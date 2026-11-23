@@ -1,0 +1,49 @@
+# The applications whose icons' menus `cargo xtask check app-menus` opens,
+# and for looking at them: `cargo xtask nest --scene app-menu`, then a
+# right click on an icon. Nothing of GNOME was captured with a menu open.
+#
+# The dash's six favourites, as every scene has them. Files has actions of
+# its own, one of them a new window; Calculator says it has one window
+# only. Settings is on the bus under its name and offers to quit there,
+# and no new window. Ghostty is not on the bus.
+
+[fixture]
+time = "2026-11-14T08:28:00"
+power = { profile = "performance", battery = { percentage = 91 } }
+audio = { output = { volume = 0.3 } }
+network = { primary = { kind = "wifi", strength = 70 } }
+
+[fixture.apps]
+installed = [
+    { id = "app.zen_browser.zen", name = "Zen Browser", icon = "web-browser" },
+    { id = "org.gnome.Calendar", name = "Calendar", icon = "org.gnome.Calendar" },
+    { id = "org.gnome.Nautilus", name = "Files", icon = "org.gnome.Nautilus", actions = [
+        { id = "new-window", name = "New Window", exec = "nautilus --new-window" },
+        { id = "search", name = "Search for Files", exec = "nautilus --search" },
+    ] },
+    { id = "org.gnome.Software", name = "Software", icon = "org.gnome.Software" },
+    { id = "org.gnome.TextEditor", name = "Text Editor", icon = "org.gnome.TextEditor" },
+    { id = "org.gnome.Calculator", name = "Calculator", icon = "org.gnome.Calculator", single_main_window = true },
+    { id = "com.mitchellh.ghostty", name = "Ghostty", icon = "utilities-terminal" },
+    { id = "org.gnome.Settings", name = "Settings", icon = "org.gnome.Settings" },
+    { id = "org.example.Maps", name = "Maps", icon = "application-x-executable" },
+    { id = "org.example.Notes", name = "Notes", icon = "application-x-executable" },
+]
+
+[fixture.app_actions.remote."org.gnome.Settings"]
+actions = ["quit"]
+
+[[steps]]
+window = { color = "#f6f5f4", app-id = "app.zen_browser.zen" }
+
+[[steps]]
+window = { color = "#f6f5f4", app-id = "com.mitchellh.ghostty" }
+
+[[steps]]
+window = { color = "#f6f5f4", app-id = "org.gnome.Settings" }
+
+[[steps]]
+action = { FocusWorkspaceDown = {} }
+
+[[steps]]
+action = { OpenOverview = {} }

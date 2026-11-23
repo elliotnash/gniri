@@ -19,8 +19,9 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
-/// linux/input-event-codes.h `BTN_LEFT`.
+/// linux/input-event-codes.h `BTN_LEFT` and `BTN_RIGHT`.
 const BUTTON_LEFT: u32 = 0x110;
+const BUTTON_RIGHT: u32 = 0x111;
 
 #[derive(Default)]
 struct Globals {
@@ -131,6 +132,28 @@ impl Pointer {
             wayland_client::protocol::wl_pointer::ButtonState::Released,
         );
         self.flush()
+    }
+
+    fn click_button(&mut self, button: u32, spot: (f64, f64)) -> Result<()> {
+        self.move_to(spot)?;
+        std::thread::sleep(Duration::from_millis(60));
+        let state = |state| {
+            self.pointer.button(self.time(), button, state);
+            self.flush()
+        };
+        state(wayland_client::protocol::wl_pointer::ButtonState::Pressed)?;
+        std::thread::sleep(Duration::from_millis(30));
+        state(wayland_client::protocol::wl_pointer::ButtonState::Released)
+    }
+
+    /// Goes to `spot` and clicks there.
+    pub fn click(&mut self, spot: (f64, f64)) -> Result<()> {
+        self.click_button(BUTTON_LEFT, spot)
+    }
+
+    /// Goes to `spot` and clicks there with the secondary button.
+    pub fn right_click(&mut self, spot: (f64, f64)) -> Result<()> {
+        self.click_button(BUTTON_RIGHT, spot)
     }
 
     /// Moves to `to` in small steps, as a hand would, a few milliseconds
