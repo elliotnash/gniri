@@ -13,8 +13,8 @@ use gniri_core::{FixedClock, LocalTime};
 use serde::Deserialize;
 
 use crate::{
-    apps, audio, bluetooth, brightness, events, idle, mpris, network, notifications, polkit, power,
-    rfkill, search, session, toggles, user, world_clocks,
+    app_actions, apps, audio, bluetooth, brightness, events, idle, mpris, network, notifications,
+    polkit, power, rfkill, search, session, toggles, user, world_clocks,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -40,6 +40,9 @@ pub struct Fixture {
     pub idle: idle::State,
     /// The applications the dash, the app grid and the search show.
     pub apps: apps::State,
+    /// What the applications that run export on the bus: nothing is asked
+    /// of a scene's windows.
+    pub app_actions: app_actions::State,
     /// The search providers, with what each finds whatever is searched
     /// for: nothing answers a scene's search.
     pub search: search::State,

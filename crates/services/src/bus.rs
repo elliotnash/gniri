@@ -127,6 +127,29 @@ async fn contain(name: &str, backend: impl Future<Output = zbus::Result<()>>) {
     }
 }
 
+/// Waits for `future`, but no longer than `limit`: `None` once that has
+/// passed. The bus thread has no clock of its own to wait on, so a thread
+/// that sleeps is the clock; this is for calls that are rare.
+pub async fn within<T>(limit: std::time::Duration, future: impl Future<Output = T>) -> Option<T> {
+    let (ring, rang) = async_channel::bounded::<()>(1);
+    let spawned = std::thread::Builder::new()
+        .name("bus-timeout".to_owned())
+        .spawn(move || {
+            std::thread::sleep(limit);
+            let _ = ring.send_blocking(());
+        });
+    if spawned.is_err() {
+        // No clock: as long as it takes.
+        return Some(future.await);
+    }
+    async { Some(future.await) }
+        .or(async {
+            let _ = rang.recv().await;
+            None
+        })
+        .await
+}
+
 /// A boxed stream, for [`merge`].
 pub type Wakes<T> = Pin<Box<dyn Stream<Item = T>>>;
 
@@ -184,6 +207,16 @@ mod tests {
         let mut items: Vec<i32> = futures_lite::future::block_on(merged.collect());
         items.sort_unstable();
         assert_eq!(items, [1, 2, 10, 20, 30]);
+    }
+
+    #[test]
+    fn a_wait_ends_when_its_time_is_up() {
+        use std::time::Duration;
+        let never = futures_lite::future::pending::<()>();
+        let waited = futures_lite::future::block_on(within(Duration::from_millis(20), never));
+        assert_eq!(waited, None);
+        let at_once = futures_lite::future::block_on(within(Duration::from_secs(60), async { 7 }));
+        assert_eq!(at_once, Some(7));
     }
 
     #[test]
