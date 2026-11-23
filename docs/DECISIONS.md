@@ -1024,6 +1024,73 @@ The picture was chosen, for menus, banners, the OSD and dialogs.
 - **Opening is as it was**: the blur is there in full from the first
   frame, under a tint that fades in.
 
+## What the app menus taught
+
+### Structure
+
+- **The menu is on the stage, not on the overview's surface.** A dash
+  item's menu is over niri's windows, which only the compositor can blur;
+  and nothing of one surface can be blurred under another part of it
+  (M7). So the overview says which application and where its icon is on
+  the output, and the stage builds the menu and places it
+  (`Menu::App` beside the panel's two, in the one piece of state).
+- **`BoxPointer` is arithmetic once the arrow is gone.** GNOME's theme
+  gives the pointer no base, border or radius; what is left is the rise,
+  the side, the flip to the other side and the clamp to the work area
+  (`widgets/boxpointer.rs`), a port tested as such. The rise is part of
+  the menu's own width or height on the source's side, which is why
+  `.popup-menu`'s `min-width` comes out six pixels less for a menu
+  beside its icon.
+- **GTK's CSS has no `max-width`.** The menu's is an `AdwClamp`, in
+  points, which follow the text's size as upstream's em do.
+- **The icon cannot be hovered while its menu is open**: the stage is in
+  front of it. GNOME forces the hover; here the icon has a class the
+  theme gives the hovered look (`menu-open`).
+- **Gestures for the menu are on the whole surface**, like the drags' and
+  for the same reason. Claiming the long press ends the icon's own click
+  and what might have become a drag; the drag's gesture claims first if
+  the pointer moves.
+- **What an application offers on the bus is kept, not asked when the
+  menu opens**: a backend follows the application ids that have windows
+  (`app_actions`), so the menu is built from state like everything else,
+  a scene can say what an application offers, and no menu waits for an
+  application that hangs. GNOME's action muxer is the same idea.
+- **The menu's rows are a pure function** of the application as it is
+  (`Subject::rows`), GNOME's separator rule included: one line between
+  any two parts that have something in them.
+
+### What went wrong on the way
+
+- **A stage whose first frame is empty never appears.** A closed menu has
+  opacity 0 and is not drawn. The stage maps, and an idle adds the class
+  that opens the menu; if GTK paints first, the frame has nothing in it,
+  no buffer is attached, niri does not map the surface, and GTK waits
+  for a frame callback that never comes: the menu is open in every
+  dump and nowhere on screen, and clicks go to what is behind. The
+  panel's menus had always won that race. The second app menu of a
+  session lost it every time: presenting a window GTK has shown before
+  waits for an activation token, and the configure is there by the time
+  it returns. The stage now always draws one pixel, as good as clear, so
+  that no frame of it is empty (S3's rule, kept by the surface itself).
+  The banner and the OSD open the same way and have not shown it.
+- **GTK moves the focus on from a widget that is taken away, later.** The
+  item a menu was chosen from by keyboard has the focus when its menu is
+  removed; the focus then turned up on the next menu's first item, and
+  the first arrow key went to the second. The stage takes the focus
+  away before it removes a menu, and after a window is shown, which
+  gives it to the first thing that takes it.
+
+### Harness
+
+- **A headless mutter is the host for the checks too**, where the real
+  host's screen is locked (docs/TESTING.md, "Watching things move"):
+  `env -u NIRI_SOCKET WAYLAND_DISPLAY=gniri-host cargo xtask check ...`.
+- **The harness's pointer clicked through a menu** that the compositor
+  did not yet have under it. The checks that use `wlrctl` wait for the
+  widget to be hovered; so do these now.
+- **The widget dump says where the keyboard is** (`focus`, for
+  `:focus-visible`).
+
 ## Standing rules
 
 - Nested niri: never `--session`; find the instance through the `NIRI_SOCKET`

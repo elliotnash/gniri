@@ -222,6 +222,7 @@ part's name after `check` runs that one alone.
 | `config` | The config file changing under a running shell |
 | `outputs` | Outputs going and coming back, and one changing its scale |
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
+| `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does |
 | `language` | gniri in German: GNOME's translations, dates, sentences with numbers |
 
 `language` asks gettext what each text should read and compares, so it
@@ -237,6 +238,20 @@ translated, and nobody reading English would see why.
 virtual pointer), since `wlrctl` can click but not hold a button down. It
 leaves two pictures of drags under way, `target/visual/drag-room.png` and
 `drag-folder-preview.png`, to look at.
+
+`app-menus` uses the same pointer, which has a second button, with the
+`app-menu` scene's applications: one with actions of its own, one that
+says it has a single window, and one the scene has on the session bus
+with a quit action and no new window. It leaves `dash.png`, `grid.png`
+and `search.png` under `target/visual/app-menus/`, each with a menu
+open. What a running application offers on the bus is asked by a backend
+of its own, whose test (`crates/services/tests/app_actions_bus.rs`) has
+python-dbusmock objects stand in for applications and GNOME Software.
+
+A click on a surface that was only just mapped goes to whatever is
+behind it until the compositor has the surface under the pointer. The
+checks wait for the widget to show the pointer on it before they click
+(`click_on`, and `choose` in `app-menus`).
 
 The network agent's bus test (`crates/services/tests/network_agent_bus.rs`)
 runs a gnome-keyring of its own on its private bus, with a login keyring

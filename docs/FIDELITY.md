@@ -360,9 +360,10 @@ search results to it and takes none of niri's own away.
 ## Dash
 
 - **Favourites** are the config file's list until something is dragged to,
-  within or out of the dash; from then on they are the state file's,
-  until the config file is given another list. An item has no menu: no
-  "Pin to Dash", "New Window" or "Quit", no list of its windows.
+  within or out of the dash, or pinned or unpinned from its menu; from
+  then on they are the state file's, until the config file is given
+  another list.
+- **An item's menu** is GNOME's ("App menus" below).
 - **Dragging** works as in GNOME: to the dash to pin, within it, onto the
   apps button to unpin ("Unpin"). Applications cannot be dragged from
   the search results, nor onto a workspace to open there. The room made
@@ -384,6 +385,47 @@ search results to it and takes none of niri's own away.
   starts.
 - **The name over an item** is built from GNOME's stylesheet and source;
   the capture has none to compare with.
+
+## App menus
+
+A right click on an application's icon, holding the icon down, or the
+Menu key (or Shift+F10) with the keyboard on it, opens GNOME's menu for
+it: in the dash, in the app grid, in a folder and among what a search
+found. It lists the application's windows, "New Window", the actions its
+desktop entry has, "Pin to Dash" or "Unpin", "App Details" and "Quit",
+each where GNOME shows it.
+
+- **The look** is built from GNOME's and blur-my-shell's stylesheets and
+  from `boxpointer.js`'s arithmetic; no capture was taken with a menu
+  open. The menu's parts are those of the quick settings' menus, which
+  are compared.
+- **It is blurred as the panel's menus are**, by the compositor, and
+  shows what is behind it: the windows, the app grid, the dash.
+- **Opening and closing**: it fades and slides in from its icon's side as
+  GNOME's does, and does not grow from 96% of its size (see "Blur").
+- **What the menu holds is settled as it opens.** GNOME's follows the
+  application while the menu is up: a window that opens meanwhile joins
+  the list. Here the menu shows what was so when it opened.
+- **"New Window" and "Quit"** go by what the application offers on the
+  session bus, as in GNOME: an application that is the only instance of
+  itself and has no new-window action is not offered one, and one with a
+  quit action is asked to quit and otherwise has its windows closed.
+  GNOME learns an application's name on the bus from its windows, over a
+  protocol of GTK's that niri does not speak; gniri looks for the
+  application under the application id of its windows, which is where a
+  GTK application is. One that is on the bus under another name is taken
+  for not being there: it is offered "New Window", which starts it once
+  more, and "Quit" closes its windows.
+- **An entry's action** runs the command the entry gives it, as the
+  application itself is started; one without a command, in an entry that
+  is `DBusActivatable`, is asked for over the bus. GNOME asks every
+  `DBusActivatable` entry over the bus.
+- **"App Details"** shows only for an application with a desktop entry;
+  GNOME offers it for a window without one too, where it leads nowhere.
+- **Not there:** "Launch using Discrete Graphics Card", and the windows
+  section's titles following a window that is renamed while the menu
+  shows.
+- **A folder** has no menu, as in GNOME.
 
 ## App grid
 

@@ -22,7 +22,8 @@ What it is:
   out, and the polkit authentication agent;
 - GNOME's dress for niri's overview: the search entry, the dash with the
   favourite and the running applications, the app grid with its folders
-  (icons are dragged about as in GNOME), and a search that
+  (icons are dragged about as in GNOME, and a right click opens an
+  application's menu: its windows, pinning, quitting), and a search that
   finds applications and asks the ones that offer results of their own
   (Files, Calculator, Characters, Software and so on);
 - the dialogs the system asks through: for a Wi-Fi network's password, and
