@@ -40,6 +40,13 @@ pub struct App {
     pub startup_wm_class: Option<String>,
     /// The command wants a terminal to run in.
     pub terminal: bool,
+    /// What else it can be started to do: the entry's `Actions`.
+    pub actions: Vec<desktop_entry::Action>,
+    /// Whether the entry says it has one window and no more; `None`
+    /// where it says nothing.
+    pub single_main_window: Option<bool>,
+    /// The entry is `DBusActivatable`.
+    pub dbus_activatable: bool,
 }
 
 impl From<DesktopEntry> for App {
@@ -56,6 +63,9 @@ impl From<DesktopEntry> for App {
             categories: entry.categories,
             startup_wm_class: entry.startup_wm_class,
             terminal: entry.terminal,
+            actions: entry.actions,
+            single_main_window: entry.single_main_window,
+            dbus_activatable: entry.dbus_activatable,
         }
     }
 }

@@ -13,6 +13,31 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
+
+/// One of an entry's `Actions`: something else the application can be
+/// started to do, such as opening a new window (a `[Desktop Action]`
+/// group).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Action {
+    /// The name the entry's `Actions` key lists it by.
+    pub id: String,
+    /// What a menu calls it, in the user's language where the file has it.
+    pub name: String,
+    /// Its `Exec` key as written. An entry that is `DBusActivatable` may
+    /// leave it out.
+    pub exec: Option<String>,
+}
+
+impl Action {
+    /// The command that runs the action, if it has one. `app` is the
+    /// application's name, which `%c` stands for.
+    pub fn command(&self, app: &str) -> Option<Vec<String>> {
+        split_exec(self.exec.as_deref()?, app)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DesktopEntry {
     /// The file's name without ".desktop".
@@ -42,6 +67,16 @@ pub struct DesktopEntry {
     pub not_show_in: Vec<String>,
     /// `TryExec`: a program that must exist for the entry to count.
     pub try_exec: Option<String>,
+    /// `Actions`, in the order the entry lists them; one without a group
+    /// of its own, or without a name there, is left out.
+    pub actions: Vec<Action>,
+    /// `SingleMainWindow`, or GNOME's older `X-GNOME-SingleWindow`:
+    /// whether the application says it has one window and no more.
+    /// `None` where it says nothing.
+    pub single_main_window: Option<bool>,
+    /// `DBusActivatable`: the application can be started, and asked for
+    /// its actions, over the session bus under the entry's id.
+    pub dbus_activatable: bool,
 }
 
 /// A `;`-separated list, as the specification writes them.
@@ -245,18 +280,51 @@ impl DesktopEntry {
             id: id.to_owned(),
             ..Self::default()
         };
+        /// The group a line is in.
+        enum Group {
+            Entry,
+            /// A `[Desktop Action]`: its place in `groups`.
+            Action(usize),
+            Other,
+        }
+        /// What a `[Desktop Action]` group says.
+        #[derive(Default)]
+        struct ActionGroup {
+            id: String,
+            name: String,
+            localized: Localized,
+            exec: Option<String>,
+        }
+
         let mut name = Localized::default();
         let mut generic_name = Localized::default();
         let mut comment = Localized::default();
         let mut keywords = Localized::default();
-        let mut in_group = false;
+        let mut listed: Vec<String> = Vec::new();
+        let mut groups: Vec<ActionGroup> = Vec::new();
+        let mut single_window = None;
+        let mut gnome_single_window = None;
+        let mut group = Group::Other;
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with('[') {
-                in_group = line == "[Desktop Entry]";
+                group = if line == "[Desktop Entry]" {
+                    Group::Entry
+                } else if let Some(id) = line
+                    .strip_prefix("[Desktop Action ")
+                    .and_then(|rest| rest.strip_suffix(']'))
+                {
+                    groups.push(ActionGroup {
+                        id: id.trim().to_owned(),
+                        ..ActionGroup::default()
+                    });
+                    Group::Action(groups.len() - 1)
+                } else {
+                    Group::Other
+                };
                 continue;
             }
-            if !in_group || line.starts_with('#') {
+            if matches!(group, Group::Other) || line.starts_with('#') {
                 continue;
             }
             let Some((key, value)) = line.split_once('=') else {
@@ -266,8 +334,20 @@ impl DesktopEntry {
             let text = || Some(value.to_owned()).filter(|value| !value.is_empty());
             let key = key.trim();
             // `Name[de]`: a text in one language.
-            if let Some((key, language)) = key.strip_suffix(']').and_then(|key| key.split_once('['))
-            {
+            let localized = key.strip_suffix(']').and_then(|key| key.split_once('['));
+            if let Group::Action(index) = group {
+                let action = &mut groups[index];
+                match (key, localized) {
+                    (_, Some(("Name", language))) => {
+                        action.localized.offer(language, value, languages);
+                    }
+                    ("Name", None) => action.name = value.to_owned(),
+                    ("Exec", None) => action.exec = text(),
+                    _ => {}
+                }
+                continue;
+            }
+            if let Some((key, language)) = localized {
                 match key {
                     "Name" => name.offer(language, value, languages),
                     "GenericName" => generic_name.offer(language, value, languages),
@@ -291,6 +371,10 @@ impl DesktopEntry {
                 "OnlyShowIn" => entry.only_show_in = list(value),
                 "NotShowIn" => entry.not_show_in = list(value),
                 "TryExec" => entry.try_exec = text(),
+                "Actions" => listed = list(value),
+                "SingleMainWindow" => single_window = Some(value == "true"),
+                "X-GNOME-SingleWindow" => gnome_single_window = Some(value == "true"),
+                "DBusActivatable" => entry.dbus_activatable = value == "true",
                 "Type" if value != "Application" => return None,
                 "Hidden" if value == "true" => return None,
                 _ => {}
@@ -314,6 +398,22 @@ impl DesktopEntry {
                 if !entry.keywords.contains(&keyword) {
                     entry.keywords.push(keyword);
                 }
+            }
+        }
+        // The specification's key wins over GNOME's own.
+        entry.single_main_window = single_window.or(gnome_single_window);
+        for id in listed {
+            let Some(at) = groups.iter().position(|group| group.id == id) else {
+                continue;
+            };
+            let group = groups.swap_remove(at);
+            let name = group.localized.take().unwrap_or(group.name);
+            if !name.is_empty() {
+                entry.actions.push(Action {
+                    id,
+                    name,
+                    exec: group.exec,
+                });
             }
         }
         Some(entry)
@@ -492,12 +592,92 @@ Exec=gnome-software --search
 ";
 
     #[test]
-    fn reads_the_main_group_only() {
+    fn an_action_does_not_change_the_entry() {
         let entry = DesktopEntry::parse_in("org.gnome.Software", SOFTWARE, &[]).unwrap();
         assert_eq!(entry.name, "Software");
         assert_eq!(entry.english_name, None);
         assert_eq!(entry.icon.as_deref(), Some("org.gnome.Software"));
         assert_eq!(entry.command().unwrap(), ["gnome-software"]);
+        // The group is there, but the entry does not list it.
+        assert!(entry.actions.is_empty());
+    }
+
+    #[test]
+    fn reads_the_actions_the_entry_lists() {
+        let text = "\
+[Desktop Entry]
+Name=Files
+Exec=nautilus --new-window %U
+DBusActivatable=true
+Actions=new-window;missing;nameless;search;
+
+[Desktop Action search]
+Name=Search
+Name[de]=Suchen
+Exec=nautilus --search %c
+
+[Desktop Action new-window]
+Name=New Window
+Name[de]=Neues Fenster
+
+[Desktop Action nameless]
+Exec=nautilus --nameless
+
+[Desktop Action unlisted]
+Name=Not Offered
+Exec=nautilus --unlisted
+
+[Some Other Group]
+Name=Not the application's
+";
+        let german = ["de".to_owned()];
+        let entry = DesktopEntry::parse_in("org.gnome.Nautilus", text, &german).unwrap();
+        assert_eq!(entry.name, "Files");
+        assert!(entry.dbus_activatable);
+        // In the order of the `Actions` key, whatever that of the groups.
+        assert_eq!(
+            entry.actions,
+            [
+                Action {
+                    id: "new-window".to_owned(),
+                    name: "Neues Fenster".to_owned(),
+                    exec: None,
+                },
+                Action {
+                    id: "search".to_owned(),
+                    name: "Suchen".to_owned(),
+                    exec: Some("nautilus --search %c".to_owned()),
+                },
+            ]
+        );
+        assert_eq!(entry.actions[0].command("Files"), None);
+        assert_eq!(
+            entry.actions[1].command("Files").unwrap(),
+            ["nautilus", "--search", "Files"]
+        );
+        let english = DesktopEntry::parse_in("org.gnome.Nautilus", text, &[]).unwrap();
+        assert_eq!(english.actions[0].name, "New Window");
+    }
+
+    #[test]
+    fn an_entry_can_say_it_has_one_window_only() {
+        let entry = |text: &str| {
+            DesktopEntry::parse("x", &format!("[Desktop Entry]\nName=X\n{text}")).unwrap()
+        };
+        assert_eq!(entry("").single_main_window, None);
+        assert_eq!(
+            entry("SingleMainWindow=true").single_main_window,
+            Some(true)
+        );
+        assert_eq!(
+            entry("X-GNOME-SingleWindow=true").single_main_window,
+            Some(true)
+        );
+        assert_eq!(
+            entry("X-GNOME-SingleWindow=true\nSingleMainWindow=false").single_main_window,
+            Some(false)
+        );
+        assert!(!entry("").dbus_activatable);
     }
 
     fn languages(environment: &[(&str, &str)]) -> Vec<String> {
