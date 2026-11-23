@@ -9,6 +9,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::widgets::motion::Eased;
+use crate::widgets::popup_menu::{self, item};
 
 /// One row of a menu's list.
 #[derive(Clone)]
@@ -67,18 +68,6 @@ pub struct ToggleMenu {
     placeholder: gtk::Label,
     /// Separator and fixed entries below the list.
     footer: gtk::Box,
-}
-
-/// A `.popup-menu-item` row with its contents in a box.
-fn item(children: &[gtk::Widget]) -> gtk::Button {
-    let row = gtk::Box::builder().css_classes(["popup-menu-box"]).build();
-    for child in children {
-        row.append(child);
-    }
-    gtk::Button::builder()
-        .css_classes(["popup-menu-item"])
-        .child(&row)
-        .build()
 }
 
 fn entry_item(entry: &Entry) -> gtk::Button {
@@ -289,16 +278,7 @@ impl ToggleMenu {
 
     /// `PopupSeparatorMenuItem`, below the list.
     pub fn add_separator(&self) {
-        let line = gtk::Box::builder()
-            .css_classes(["popup-separator-menu-item-separator"])
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        let row = gtk::Box::builder()
-            .css_classes(["popup-menu-item", "popup-separator-menu-item"])
-            .build();
-        row.append(&line);
-        self.footer.append(&row);
+        self.footer.append(&popup_menu::separator(None));
     }
 
     /// A plain entry below the list (`addAction`, `addSettingsAction`).

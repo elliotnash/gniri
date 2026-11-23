@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The stage: a full-screen overlay surface that holds whichever menu is
-//! open on its output, and is unmapped while none is.
+//! open on its output, and is unmapped while none is. The menus are the
+//! panel's two, which open under the panel, and that of an application's
+//! icon in the overview, which opens beside the icon (`app_menu.rs`).
 //!
 //! The menu is an ordinary widget on it; the compositor blurs behind the
 //! menu alone because GTK reports the `backdrop-filter` region of that
@@ -22,10 +24,12 @@ use gtk::{cairo, gdk, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 
 use super::layer::{self, Anchor, Zone};
+use crate::app_menu;
 use crate::date_menu::{self, DateMenu};
-use crate::menus::Menu;
+use crate::menus::{AppMenu, Menu};
 use crate::quick_settings::{self, QuickSettings};
 use crate::services::Services;
+use crate::widgets::boxpointer::{self, Rect};
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
 
 /// boxpointer.js `POPUP_ANIMATION_TIME`: how long a menu takes to fade in or
@@ -42,9 +46,14 @@ struct Inner {
     services: Rc<Services>,
     /// Height of this output's panel right now, 0 without one.
     panel_height: Box<dyn Fn() -> i32>,
+    /// The output the stage covers.
+    monitor: gdk::Monitor,
     /// Built when first opened, then kept.
     quick_settings: RefCell<Option<QuickSettings>>,
     date_menu: RefCell<Option<DateMenu>>,
+    /// The menu of an application's icon: built each time one opens, and
+    /// kept until the next.
+    app_menu: RefCell<Option<Frosted>>,
     /// The menu that is showing.
     shown: Cell<Option<Menu>>,
     /// Counts opens and closes, so a close that was overtaken by a new open
@@ -92,22 +101,103 @@ impl Inner {
                 .borrow()
                 .as_ref()
                 .map(|menu| menu.widget.clone()),
+            Menu::App => self.app_menu.borrow().clone(),
         }
+    }
+
+    /// Builds the menu of an application's icon and puts it beside the
+    /// icon (`BoxPointer._reposition`). `None` if the application has
+    /// nothing to put in a menu.
+    fn app_menu(&self, app: &AppMenu) -> Option<Frosted> {
+        if let Some(old) = self.app_menu.take() {
+            // The keyboard may still be on the item that was chosen from
+            // it. GTK moves the focus on from a widget that is taken away,
+            // later, and would put it on an item of the new menu.
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+            self.root.remove(&old);
+        }
+        let rtl = self.root.direction() == gtk::TextDirection::Rtl;
+        let side = app.side.in_direction(rtl);
+        let widget = app_menu::build(&self.services, &app.app, side)?;
+        widget.set_hexpand(true);
+        widget.set_vexpand(true);
+        widget.set_halign(gtk::Align::Start);
+        widget.set_valign(gtk::Align::Start);
+        // In the tree before it is measured: its texts are the stage's.
+        self.root.append(&widget);
+        let (_, width, _, _) = widget.measure(gtk::Orientation::Horizontal, -1);
+        let (_, height, _, _) = widget.measure(gtk::Orientation::Vertical, width);
+
+        // The stage covers its output; menus keep clear of the panel.
+        let screen = self.monitor.geometry();
+        let top = (self.panel_height)();
+        let work_area = Rect {
+            x: 0,
+            y: top,
+            width: screen.width(),
+            height: screen.height() - top,
+        };
+        let placed = boxpointer::place(side, app.source, (width, height), work_area, ARROW_RISE);
+        if placed.side != side {
+            widget.remove_css_class(side.class());
+            widget.add_css_class(placed.side.class());
+        }
+        // The box's start is at the right where text runs that way.
+        widget.set_margin_start(if rtl {
+            screen.width() - placed.x - width
+        } else {
+            placed.x
+        });
+        widget.set_margin_top(placed.y);
+        self.app_menu.replace(Some(widget.clone()));
+        Some(widget)
     }
 
     fn show(self: &Rc<Self>, menu: Menu) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
 
-        // Only one menu shows; the other, if it was open, goes at once.
+        // Only one menu shows; another, if it was open, goes at once.
         self.shown.set(Some(menu));
-        for other in [Menu::QuickSettings, Menu::DateMenu] {
+        for other in [Menu::QuickSettings, Menu::DateMenu, Menu::App] {
             if other != menu
                 && let Some(widget) = self.widget(other)
             {
                 widget.close(None);
                 widget.set_visible(false);
             }
+        }
+
+        if menu == Menu::App {
+            let app = self.services.menus.with(|menus| menus.app().cloned());
+            let Some((app, widget)) =
+                app.and_then(|app| self.app_menu(&app).map(|widget| (app, widget)))
+            else {
+                // Nothing to show: then no menu is open.
+                self.shown.set(None);
+                self.services.menus.update(|menus| menus.close());
+                return;
+            };
+            self.present(&widget, generation);
+            // A window that is shown gives the keyboard to the first
+            // thing that takes it, without showing so. A menu the pointer
+            // opened has it on nothing, and an arrow key starts at the
+            // first item (`PopupMenuManager`): the focus is taken away
+            // again, and the way down to where it was, or the next arrow
+            // key would go on from there.
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+            let mut on_the_way = Some(self.window.clone().upcast::<gtk::Widget>());
+            while let Some(widget) = on_the_way {
+                on_the_way = widget.focus_child();
+                widget.set_focus_child(None::<&gtk::Widget>);
+            }
+            // A menu the keyboard opened has it on its first item, for
+            // all to see (`AppIcon._onKeyboardPopupMenu`).
+            if app.keyboard {
+                widget.child_focus(gtk::DirectionType::TabForward);
+                self.window.set_focus_visible(true);
+            }
+            return;
         }
 
         let (widget, align) = match menu {
@@ -131,6 +221,7 @@ impl Inner {
                 // It opens under the clock: the middle of the panel.
                 (date_menu.widget.clone(), gtk::Align::Center)
             }
+            Menu::App => return,
         };
         if widget.parent().is_none() {
             widget.set_hexpand(true);
@@ -146,7 +237,12 @@ impl Inner {
         widget.show_live();
         widget.set_visible(true);
         widget.set_margin_top((self.panel_height)() + ARROW_RISE);
+        self.present(&widget, generation);
+    }
 
+    /// Maps the stage with `widget` on it, and starts the menu's opening.
+    fn present(self: &Rc<Self>, widget: &Frosted, generation: u64) {
+        let widget = widget.clone();
         self.window.present();
         self.update_input_region();
         // The surface must be on screen with the menu in its closed look
@@ -228,15 +324,34 @@ pub fn build(
     frosted::prepare();
 
     let root = gtk::Box::builder().hexpand(true).vexpand(true).build();
-    window.set_child(Some(&root));
+    // A menu in its closed look is not drawn at all, and a frame with
+    // nothing in it is never committed: the compositor then never maps
+    // the surface, and GTK waits for ever to be told the frame was shown
+    // (docs/DECISIONS.md, S3). Whether a menu's first frame has the menu
+    // in it is a race between that frame and the idle that opens the
+    // menu. So the stage always draws one pixel, in its corner over the
+    // panel, and every frame of it is one the compositor gets.
+    let ink = gtk::Box::builder()
+        .css_classes(["stage-ink"])
+        .width_request(1)
+        .height_request(1)
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Start)
+        .can_target(false)
+        .build();
+    let layers = gtk::Overlay::builder().child(&root).build();
+    layers.add_overlay(&ink);
+    window.set_child(Some(&layers));
 
     let inner = Rc::new(Inner {
         window: window.clone(),
         root: root.clone(),
         services: Rc::clone(services),
         panel_height: Box::new(panel_height),
+        monitor: monitor.clone(),
         quick_settings: RefCell::new(None),
         date_menu: RefCell::new(None),
+        app_menu: RefCell::new(None),
         shown: Cell::new(None),
         generation: Cell::new(0),
     });
@@ -291,15 +406,16 @@ pub fn build(
 
     let output: Option<String> = monitor.connector().map(Into::into);
     let subscription = services.menus.select(
+        // Another application's menu is another menu.
         move |menus| {
             menus
                 .open
                 .as_ref()
                 .filter(|open| open.output == output)
-                .map(|open| open.menu)
+                .map(|open| (open.menu, open.app.clone()))
         },
         move |menu| match menu {
-            Some(menu) => inner.show(*menu),
+            Some((menu, _)) => inner.show(*menu),
             None => inner.hide(),
         },
     );

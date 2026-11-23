@@ -3,6 +3,7 @@
 //! gniri: a GNOME Shell lookalike for the niri compositor.
 
 mod app;
+mod app_menu;
 mod date_menu;
 mod debug;
 mod dialogs;

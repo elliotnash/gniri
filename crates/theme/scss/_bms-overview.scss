@@ -88,9 +88,11 @@ $bms_dash_checked_hover: bms-ink(0.25);
 
     .show-apps .overview-icon { color: $bms_dash_fg; }
 
-    // Hover on the icon box, not on the button around it.
+    // Hover on the icon box, not on the button around it. An item whose
+    // menu is open looks pointed at (`AppIcon.setForcedHighlight`).
     .overview-tile, .show-apps {
-        &:hover .overview-icon { background-color: $bms_dash_hover; }
+        &:hover .overview-icon,
+        &.menu-open .overview-icon { background-color: $bms_dash_hover; }
         &:active .overview-icon { background-color: $bms_dash_active; }
     }
 
@@ -137,7 +139,7 @@ $bms_dash_checked_hover: bms-ink(0.25);
     .search-provider-icon {
         background-color: transparent;
 
-        &:hover, &.selected { background-color: $bms_overview_hover; }
+        &:hover, &.selected, &.menu-open { background-color: $bms_overview_hover; }
         &:active, &.selected:hover { background-color: $bms_overview_active; }
         &.selected:active { background-color: $bms_overview_selected_active; }
     }
@@ -223,7 +225,7 @@ $bms_folder_fg: bms-pick(rgba(255, 255, 255, 0.9), rgba(0, 0, 0, 0.85));
         color: $bms_folder_fg;
         background-color: transparent;
 
-        &:hover, &.selected { background-color: bms-ink(0.13); }
+        &:hover, &.selected, &.menu-open { background-color: bms-ink(0.13); }
         &:active { background-color: bms-ink(0.19); }
     }
 

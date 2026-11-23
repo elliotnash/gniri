@@ -34,6 +34,12 @@ $popup_arrow_rise: $base_padding;
     transition: opacity $popup_animation_time $ease_out_quad,
                 transform $popup_animation_time $ease_out_quad;
 
+    // A menu that opens from something other than the panel comes from
+    // the side that thing is on (crates/shell/src/widgets/boxpointer.rs).
+    &.source-bottom { transform: translateY($popup_arrow_rise); }
+    &.source-left { transform: translateX(-$popup_arrow_rise); }
+    &.source-right { transform: translateX($popup_arrow_rise); }
+
     &.open {
         opacity: 1;
         transform: none;
@@ -68,9 +74,41 @@ $popup_arrow_rise: $base_padding;
 
 // separator
 .popup-separator-menu-item {
+    // %menuitem's `spacing`, between a heading and its line
+    border-spacing: $base_padding;
+
     .popup-separator-menu-item-separator {
         min-height: 1px; // not really the whole box
         background-color: $borders_color;
+    }
+}
+
+// right-click app menu (crates/shell/src/app_menu.rs)
+//
+//   GniriFrosted.popup-menu-content.app-menu     .popup-menu.app-menu and its bin
+//     clamp
+//       box.app-menu-items                         PopupMenu.box
+//
+// Upstream's `.popup-menu { min-width: 15em }` is of the whole menu: its
+// content's padding and border are in it, and so is the pointer's rise
+// where the menu is beside what it opened from. `.app-menu`'s `max-width`
+// is in the code, which GTK's CSS has no word for.
+$app_menu_min_width: 220px - 2 * ($base_padding + 1px);
+
+.app-menu {
+    .app-menu-items { min-width: em_at_most($app_menu_min_width); }
+
+    &.source-left .app-menu-items,
+    &.source-right .app-menu-items {
+        min-width: em_at_most($app_menu_min_width - $popup_arrow_rise);
+    }
+
+    // "Open Windows" label
+    .popup-separator-menu-item:first-child > label {
+        @include caption_heading;
+
+        &:dir(ltr) { margin-right: $base_margin * 2; }
+        &:dir(rtl) { margin-left: $base_margin * 2; }
     }
 }
 

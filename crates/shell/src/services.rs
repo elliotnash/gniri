@@ -12,8 +12,9 @@ use gniri_services::desktop_entry::DesktopEntry;
 use gniri_services::keyboard::LayoutNames;
 use gniri_services::user::User;
 use gniri_services::{
-    Bus, Fixture, Link, Model, apps, audio, bluetooth, brightness, events, idle, logind, mpris,
-    network, night_light, niri, notifications, power, rfkill, search, session, state, toggles,
+    Bus, Fixture, Link, Model, app_actions, apps, audio, bluetooth, brightness, events, idle,
+    logind, mpris, network, night_light, niri, notifications, power, rfkill, search, session,
+    state, toggles,
 };
 use gtk::glib;
 
@@ -249,6 +250,8 @@ pub struct Services {
     pub idle: Service<idle::State>,
     /// The installed applications.
     pub apps: Service<apps::State>,
+    /// What the applications that run export on the session bus.
+    pub app_actions: Service<app_actions::State>,
     /// The applications that answer the overview's search, and what they
     /// found.
     pub search: Service<search::State>,
@@ -346,6 +349,12 @@ impl Services {
                 apps.inject(apps::Event::Installed(fixture.apps.installed));
                 Self {
                     apps,
+                    app_actions: Service::fake(
+                        "app-actions",
+                        fixture.app_actions,
+                        scheduler,
+                        log_ref,
+                    ),
                     events: Service::fake(
                         "events",
                         scene_events(&fixture.events),
@@ -452,6 +461,7 @@ impl Services {
                     })
                 };
                 let search = Service::live("search", search, scheduler, log_ref);
+                let app_actions = session_bus.add("app actions", app_actions::backend::run);
                 let (night_light, night_light_tuner) =
                     night_light::backend::spawn(config.night_light.temperature);
                 session_bus.start();
@@ -482,6 +492,7 @@ impl Services {
                 }
                 Self {
                     apps,
+                    app_actions: Service::live("app-actions", app_actions, scheduler, log_ref),
                     events: Service::live("events", calendar, scheduler, log_ref),
                     world_clocks,
                     _world_clocks_watch: world_clocks_watch,
@@ -743,9 +754,15 @@ impl Services {
                 None => return false,
             },
         };
-        let Some(mut command) = command else {
+        let Some(command) = command else {
             return false;
         };
+        self.launch_command(id, command, terminal)
+    }
+
+    /// Starts an application's command, in a terminal if it wants one.
+    /// False if it does and none is installed.
+    fn launch_command(&self, id: &str, mut command: Vec<String>, terminal: bool) -> bool {
         if terminal {
             let Some(mut terminal) = apps::terminal_prefix(on_path) else {
                 eprintln!("gniri: {id} wants a terminal and none is installed");
@@ -757,6 +774,48 @@ impl Services {
         let command: Vec<&str> = command.iter().map(String::as_str).collect();
         self.launch(&command);
         true
+    }
+
+    /// Starts an installed application for one of its desktop entry's
+    /// `Actions` (`shell_app_launch_action`). Returns false if the entry
+    /// has no such action, or no way to run it.
+    ///
+    /// The action's own command is run where it has one, as the
+    /// application's is; an entry that leaves it to the session bus
+    /// (`DBusActivatable`) is asked there.
+    pub fn launch_app_action(&self, id: &str, action: &str) -> bool {
+        if self.sandboxed {
+            self.commands
+                .push("launch-app-action", &format_args!("{id} {action}"));
+            return true;
+        }
+        let Some(app) = self.apps.state.with(|apps| apps.app(id).cloned()) else {
+            return false;
+        };
+        let Some(found) = app.actions.iter().find(|other| other.id == action) else {
+            return false;
+        };
+        match found.command(&app.name) {
+            Some(command) => self.launch_command(id, command, app.terminal),
+            None if app.dbus_activatable => {
+                self.app_actions
+                    .send(app_actions::Command::ActivateDesktopAction {
+                        app: app.id.clone(),
+                        action: action.to_owned(),
+                    });
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether GNOME Software is there to show an application's details
+    /// (`AppMenu._updateDetailsVisibility`).
+    pub fn has_software(&self) -> bool {
+        const SOFTWARE: &str = "org.gnome.Software";
+        self.apps.state.with(|apps| apps.app(SOFTWARE).is_some())
+            // Installed, though not for menus. A scene has what it lists.
+            || (!self.sandboxed && DesktopEntry::find(SOFTWARE).is_some())
     }
 
     /// Whether an application with this desktop entry is installed. Always
@@ -774,6 +833,13 @@ impl Services {
         {
             eprintln!("gniri: cannot focus a window: {error}");
         }
+    }
+
+    /// Asks a window to close, as its own close button would.
+    pub fn close_window(&self, id: u64) {
+        self.commands
+            .push("niri", &format_args!("CloseWindow({id})"));
+        self.niri_action(niri_ipc::Action::CloseWindow { id: Some(id) });
     }
 
     /// Closes niri's overview, and with it everything gniri shows on it.

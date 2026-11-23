@@ -463,8 +463,39 @@ fn activate(
                 services
                     .overview
                     .update(|overview| *overview = crate::overview::Overview::default());
+                // The menu of an icon goes with the icon (`AppIcon`
+                // closes its menu when the overview hides).
+                services.menus.update(|menus| {
+                    if menus.app().is_some() {
+                        menus.close();
+                    }
+                });
             }
         }
+    });
+    // The applications that have windows are asked what they export on
+    // the bus, for their menus. Nothing is asked of a scene's.
+    let track_apps = (!services.sandboxed).then(|| {
+        services.niri.select(
+            |niri| {
+                let mut apps: Vec<String> = niri
+                    .windows
+                    .iter()
+                    .filter_map(|window| window.app_id.clone())
+                    .collect();
+                apps.sort_unstable();
+                apps.dedup();
+                apps
+            },
+            {
+                let services = Rc::clone(&services);
+                move |apps: &Vec<String>| {
+                    services
+                        .app_actions
+                        .send(gniri_services::app_actions::Command::Track(apps.clone()));
+                }
+            },
+        )
     });
     // What is typed is asked of the search providers.
     let search = services.overview.select(crate::overview::Overview::terms, {
@@ -530,6 +561,7 @@ fn activate(
         search,
         restyle,
     ];
+    subscriptions.extend(track_apps);
     subscriptions.extend(idle::start(&services, app));
 
     Some(Running {

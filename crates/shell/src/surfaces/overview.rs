@@ -17,19 +17,27 @@
 //! starts a search (docs/DECISIONS.md, S9). niri's own keys for the
 //! overview therefore arrive here: Escape, Enter and the arrows are
 //! handed on as the actions niri would have run.
+//!
+//! An application's icon opens its menu on a right click, on a long press
+//! and on the Menu key (`AppIcon`'s gestures and its `popup-menu`). The
+//! menu itself is on the stage, in front of this surface
+//! (`surfaces/stage.rs`).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
 use gniri_core::Subscription;
+use gniri_services::apps::Entry;
 use gniri_services::capture;
 use gtk::{cairo, gdk, glib, graphene};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 use niri_ipc::Action;
 
 use super::layer::{self, Anchor, Zone};
+use crate::app_menu;
+use crate::menus::AppMenu;
 use crate::overview::app_grid::{self, Shown, View};
 use crate::overview::controls::{Controls, Parts};
 use crate::overview::{
@@ -37,8 +45,14 @@ use crate::overview::{
 };
 use crate::services::Services;
 use crate::style;
+use crate::widgets::boxpointer::{Rect, Side};
 use crate::widgets::frosted;
 use crate::widgets::motion::Eased;
+
+/// The class of the icon whose menu is open: it is drawn as if the pointer
+/// were on it (`AppIcon.setForcedHighlight`), which it cannot be while
+/// the stage is in front.
+const MENU_OPEN: &str = "menu-open";
 
 /// An opacity, eased.
 fn opacity_of(widget: &impl IsA<gtk::Widget>) -> Eased {
@@ -84,6 +98,8 @@ struct Inner {
     covering: Eased,
     grid_fade: Eased,
     search_fade: Eased,
+    /// The icon whose menu is open.
+    menu_source: RefCell<Option<gtk::Widget>>,
 }
 
 /// One output's overview surface. Dropping it stops it following the
@@ -403,6 +419,103 @@ impl Inner {
         true
     }
 
+    /// Marks `button` as the icon whose menu is open, and no other.
+    fn set_menu_source(&self, button: Option<&gtk::Widget>) {
+        if let Some(old) = self.menu_source.replace(button.cloned()) {
+            old.remove_css_class(MENU_OPEN);
+        }
+        if let Some(button) = button {
+            button.add_css_class(MENU_OPEN);
+        }
+    }
+
+    /// Opens the menu of the application whose icon `button` is, with the
+    /// icon on its `side` (`AppIcon.popupMenu`). False if the application
+    /// has nothing to put in one.
+    fn popup_menu(&self, app: &str, button: &gtk::Widget, side: Side, keyboard: bool) -> bool {
+        if !app_menu::has_rows(&self.services, app) {
+            return false;
+        }
+        let Some(bounds) = self.bounds(button) else {
+            return false;
+        };
+        // The stage covers the output; this surface starts under whatever
+        // reserves the top of it.
+        let above = (self.monitor.geometry().height() - self.window.height()).max(0);
+        let menu = AppMenu {
+            app: app.to_owned(),
+            source: Rect {
+                x: bounds.x(),
+                y: above + bounds.y(),
+                width: bounds.width(),
+                height: bounds.height(),
+            },
+            side,
+            keyboard,
+        };
+        // The name over a dash item goes as its menu comes.
+        self.dash.hide_label();
+        self.set_menu_source(Some(button));
+        let output = self.monitor.connector();
+        self.services
+            .menus
+            .update(|menus| menus.open_app(menu, output.as_deref()));
+        true
+    }
+
+    /// Opens the menu of the application whose icon is at `point` of the
+    /// controls, if there is one there: an item of the dash, an
+    /// application in the app grid or in the open folder, or one a search
+    /// found.
+    fn popup_menu_at(&self, point: (f64, f64)) -> bool {
+        // A dash item's menu is above the dash, an icon's beside it
+        // (`popupMenuSide`).
+        let icon = match self.dragging.source_at(point) {
+            Some((drag::Source::Dash { app, .. }, button)) => Some((app, button, Side::Bottom)),
+            Some((
+                drag::Source::Grid(Entry::App(app)) | drag::Source::Folder { app, .. },
+                button,
+            )) => Some((app, button, Side::Left)),
+            // A folder has no menu.
+            Some((drag::Source::Grid(Entry::Folder { .. }), _)) => None,
+            None if self.services.overview.with(overview::Overview::searching) => self
+                .controls
+                .pick(point.0, point.1, gtk::PickFlags::DEFAULT)
+                .and_then(|picked| self.search_results.app_of(&picked))
+                .map(|(app, button)| (app, button, Side::Left)),
+            None => None,
+        };
+        icon.is_some_and(|(app, button, side)| self.popup_menu(&app, &button, side, false))
+    }
+
+    /// Opens the menu of the application the keyboard is on: the one the
+    /// arrow keys chose in the app grid or a folder, or among what a
+    /// search found the one Enter would start.
+    fn popup_menu_selected(&self) -> bool {
+        let state = self.services.overview.get();
+        let icon = if state.searching() {
+            if state.quiet {
+                return false;
+            }
+            self.search_results.app_at(state.selected.unwrap_or(0))
+        } else if state.folder.is_some() || state.apps {
+            let view = if state.folder.is_some() {
+                &self.folder.view
+            } else {
+                &*self.app_display
+            };
+            state.selected.and_then(|selected| {
+                let Shown::App { id, .. } = view.item_at(selected)? else {
+                    return None;
+                };
+                Some((id, view.tile(selected)?.button.upcast()))
+            })
+        } else {
+            None
+        };
+        icon.is_some_and(|(app, button)| self.popup_menu(&app, &button, Side::Left, true))
+    }
+
     /// What Enter does.
     fn activate(&self) {
         let state = self.services.overview.get();
@@ -471,6 +584,11 @@ impl Inner {
             gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
                 self.activate();
                 true
+            }
+            // The keys of St's `popup-menu` signal.
+            gdk::Key::Menu => self.popup_menu_selected(),
+            gdk::Key::F10 if modifiers.contains(gdk::ModifierType::SHIFT_MASK) && plain => {
+                self.popup_menu_selected()
             }
             gdk::Key::Left if plain => self.arrow(Direction::Left),
             gdk::Key::Right if plain => self.arrow(Direction::Right),
@@ -662,7 +780,45 @@ pub fn build(
         cover,
         panel_cover,
         generation: Cell::new(0),
+        menu_source: RefCell::new(None),
     });
+
+    // A right click on an application's icon opens its menu, and so does
+    // holding the icon down (`AppIcon`'s two gestures). Both are on the
+    // whole surface, as the drags' gesture is and for the same reason:
+    // icons are rebuilt under them.
+    let secondary = gtk::GestureClick::builder()
+        .button(gdk::BUTTON_SECONDARY)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    secondary.connect_pressed({
+        let inner = Rc::downgrade(&inner);
+        move |gesture, _, x, y| {
+            if let Some(inner) = inner.upgrade()
+                && inner.popup_menu_at((x, y))
+            {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        }
+    });
+    inner.controls.add_controller(secondary);
+    let long_press = gtk::GestureLongPress::builder()
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    long_press.connect_pressed({
+        let inner = Rc::downgrade(&inner);
+        move |gesture, x, y| {
+            // Claiming it ends the icon's own click, and what might have
+            // become a drag.
+            if let Some(inner) = inner.upgrade()
+                && !inner.dragging.active()
+                && inner.popup_menu_at((x, y))
+            {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+        }
+    });
+    inner.controls.add_controller(long_press);
 
     // The input region and the cover's place follow the layout.
     window.connect_map({
@@ -739,6 +895,15 @@ pub fn build(
         services.niri.select(|niri| niri.windows.len(), {
             let tick = tick.clone();
             move |_| tick()
+        }),
+        // Its menu closed: the icon is as the pointer has it again.
+        services.menus.select(|menus| menus.app().is_some(), {
+            let inner = Rc::downgrade(&inner);
+            move |open: &bool| {
+                if let Some(inner) = inner.upgrade().filter(|_| !*open) {
+                    inner.set_menu_source(None);
+                }
+            }
         }),
         services
             .apps

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The icons the overview is made of. Port of `BaseIcon` (iconGrid.js),
-//! and of `AppIcon`, `FolderIcon` and `AppViewItem` (appDisplay.js)
-//! without their menus. Dragging them is `overview/drag.rs`.
+//! and of `AppIcon`, `FolderIcon` and `AppViewItem` (appDisplay.js).
+//! Dragging them is `overview/drag.rs`, and an application's menu
+//! `app_menu.rs`.
 //!
 //! Widget trees, with the actors they stand for:
 //!

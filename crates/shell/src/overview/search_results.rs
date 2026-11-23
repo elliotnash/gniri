@@ -389,6 +389,27 @@ impl Inner {
 }
 
 impl SearchResults {
+    /// The application that is result number `index`, with its tile.
+    pub fn app_at(&self, index: usize) -> Option<(String, gtk::Widget)> {
+        match self.inner.shown.borrow().get(index)? {
+            (Found::App(app), tile) => Some((app.clone(), tile.clone())),
+            (Found::Result { .. }, _) => None,
+        }
+    }
+
+    /// The application whose tile `widget` is or is inside, with the tile.
+    pub fn app_of(&self, widget: &gtk::Widget) -> Option<(String, gtk::Widget)> {
+        let shown = self.inner.shown.borrow();
+        let mut current = Some(widget.clone());
+        while let Some(widget) = current {
+            if let Some((Found::App(app), tile)) = shown.iter().find(|(_, tile)| *tile == widget) {
+                return Some((app.clone(), tile.clone()));
+            }
+            current = widget.parent();
+        }
+        None
+    }
+
     /// Everything that is shown, in the order the arrow keys take.
     pub fn found(&self) -> Vec<Found> {
         self.inner

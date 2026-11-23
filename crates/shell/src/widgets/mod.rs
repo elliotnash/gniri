@@ -3,11 +3,13 @@
 //! Widgets shared by several parts of the shell.
 
 pub mod avatar;
+pub mod boxpointer;
 pub mod frosted;
 pub mod level;
 pub mod motion;
 pub mod password_entry;
 pub mod picture;
+pub mod popup_menu;
 pub mod scale_bin;
 pub mod slider;
 pub mod square;

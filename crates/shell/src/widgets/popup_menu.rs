@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The rows of a menu. Port of the kinds of item in `js/ui/popupMenu.js`
+//! that gniri's menus use.
+//!
+//! ```text
+//! button.popup-menu-item                         PopupMenuItem
+//!   box.popup-menu-box                             (the item's own layout)
+//!     label
+//! box.popup-menu-item.popup-separator-menu-item  PopupSeparatorMenuItem
+//!   label                                          its text, if it has one
+//!   box.popup-separator-menu-item-separator        its line
+//! ```
+
+use gtk::prelude::*;
+
+/// A `.popup-menu-item` row with its contents in a box.
+pub fn item(children: &[gtk::Widget]) -> gtk::Button {
+    let row = gtk::Box::builder().css_classes(["popup-menu-box"]).build();
+    for child in children {
+        row.append(child);
+    }
+    gtk::Button::builder()
+        .css_classes(["popup-menu-item"])
+        .child(&row)
+        .build()
+}
+
+/// A row that is only a text (`PopupMenuItem`). One too long for its menu
+/// is cut short.
+pub fn text_item(label: &str) -> gtk::Button {
+    item(&[gtk::Label::builder()
+        .label(label)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build()
+        .upcast()])
+}
+
+/// `PopupSeparatorMenuItem`: a line, after `heading` if it has one.
+pub fn separator(heading: Option<&str>) -> gtk::Box {
+    let row = gtk::Box::builder()
+        .css_classes(["popup-menu-item", "popup-separator-menu-item"])
+        .build();
+    if let Some(heading) = heading {
+        row.append(
+            &gtk::Label::builder()
+                .label(heading)
+                .valign(gtk::Align::Center)
+                .build(),
+        );
+    }
+    row.append(
+        &gtk::Box::builder()
+            .css_classes(["popup-separator-menu-item-separator"])
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    row
+}

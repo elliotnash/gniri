@@ -910,6 +910,15 @@ impl Dragging {
         Self { inner }
     }
 
+    /// The icon at `(x, y)` of the controls that could be dragged, with
+    /// its button: an application's or a folder's. It is also what a menu
+    /// opens from.
+    pub fn source_at(&self, point: (f64, f64)) -> Option<(Source, gtk::Widget)> {
+        self.inner
+            .source_at(point)
+            .map(|(source, button, _)| (source, button))
+    }
+
     /// Whether something is being dragged.
     pub fn active(&self) -> bool {
         self.inner.drag.borrow().is_some()

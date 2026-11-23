@@ -8,12 +8,35 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A menu that opens from the panel.
+use crate::widgets::boxpointer::{Rect, Side};
+
+/// A menu the stage shows: one of the panel's, or an application's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 pub enum Menu {
     QuickSettings,
-    /// The calendar and the notification list, under the clock.
+    /// The calendar and the notification list, under the clock. Its name
+    /// is the one `gniri msg` and GNOME have for it.
+    #[allow(clippy::enum_variant_names)]
     DateMenu,
+    /// The menu of an application's icon in the overview. It opens from
+    /// an icon, never by name ([`Menus::open_app`]).
+    #[value(skip)]
+    App,
+}
+
+/// The menu of an application's icon: whose it is and where it points.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppMenu {
+    /// The application: its desktop entry's id, or the application id of
+    /// windows that have no entry.
+    pub app: String,
+    /// The icon it opened from, on its output.
+    pub source: Rect,
+    /// The side of the menu the icon is on.
+    pub side: Side,
+    /// It was opened from the keyboard, which is then on its first item
+    /// (`AppIcon._onKeyboardPopupMenu`).
+    pub keyboard: bool,
 }
 
 /// A menu inside the quick settings menu, opened from one of its items.
@@ -39,6 +62,8 @@ pub struct Open {
     /// Key of the notification source whose group is open in the date
     /// menu's list.
     pub group: Option<String>,
+    /// What an application's menu is of, while that is the menu.
+    pub app: Option<AppMenu>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,15 +78,35 @@ impl Menus {
             .is_some_and(|open| open.menu == menu && open.output.as_deref() == output)
     }
 
+    /// Opens one of the panel's menus. An application's menu has an icon
+    /// to open from, and is not opened by name.
     pub fn open(&mut self, menu: Menu, output: Option<&str>) {
-        if !self.is_open(menu, output) {
+        if menu != Menu::App && !self.is_open(menu, output) {
             self.open = Some(Open {
                 menu,
                 output: output.map(str::to_owned),
                 submenu: None,
                 group: None,
+                app: None,
             });
         }
+    }
+
+    /// Opens the menu of an application's icon, in place of whatever menu
+    /// is open.
+    pub fn open_app(&mut self, app: AppMenu, output: Option<&str>) {
+        self.open = Some(Open {
+            menu: Menu::App,
+            output: output.map(str::to_owned),
+            submenu: None,
+            group: None,
+            app: Some(app),
+        });
+    }
+
+    /// The application whose menu is open.
+    pub fn app(&self) -> Option<&AppMenu> {
+        self.open.as_ref().and_then(|open| open.app.as_ref())
     }
 
     pub fn close(&mut self) {
@@ -223,6 +268,39 @@ mod tests {
             menus.is_open(Menu::QuickSettings, None),
             "closing the submenu leaves the menu"
         );
+    }
+
+    #[test]
+    fn an_applications_menu_opens_from_its_icon_alone() {
+        let mut menus = Menus::default();
+        menus.open(Menu::App, None);
+        assert_eq!(menus, Menus::default(), "there is no icon to point at");
+
+        let files = AppMenu {
+            app: "org.gnome.Nautilus".to_owned(),
+            source: Rect {
+                x: 100,
+                y: 600,
+                width: 76,
+                height: 88,
+            },
+            side: Side::Bottom,
+            keyboard: false,
+        };
+        menus.open(Menu::QuickSettings, Some("eDP-1"));
+        menus.set_submenu(Some(Submenu::Wifi));
+        menus.open_app(files.clone(), Some("eDP-1"));
+        assert!(menus.is_open(Menu::App, Some("eDP-1")));
+        assert_eq!(menus.app(), Some(&files));
+        assert_eq!(menus.submenu(), None, "the other menu went, with its own");
+
+        // It has nothing inside to go back out of.
+        menus.back();
+        assert_eq!(menus, Menus::default());
+
+        menus.open_app(files, None);
+        menus.toggle(Menu::DateMenu, None);
+        assert_eq!(menus.app(), None);
     }
 
     #[test]

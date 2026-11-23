@@ -2,9 +2,10 @@
 
 //! The dash: the favourite and the running applications in a row at the
 //! bottom of the overview, and the button that opens the app grid. Port of
-//! `Dash` and `ShowAppsIcon` in `js/ui/dash.js`, without the items' menus.
-//! Dragging an item, or an application to the dash, is `overview/drag.rs`;
-//! this module only shows where it would go.
+//! `Dash` and `ShowAppsIcon` in `js/ui/dash.js`. Dragging an item, or an
+//! application to the dash, is `overview/drag.rs`; this module only shows
+//! where it would go. An item's menu is `app_menu.rs`, opened by the
+//! overview's surface.
 //!
 //! Widget tree, with the actors it stands for:
 //!
@@ -476,6 +477,12 @@ impl Dash {
         if self.inner.sized_for.get() != (max_width, max_height) {
             self.inner.set_max_size(max_width, max_height);
         }
+    }
+
+    /// Takes the name of the item under the pointer away: its menu is
+    /// opening (`AppIcon.shouldShowTooltip`).
+    pub fn hide_label(&self) {
+        self.inner.hide_label();
     }
 
     /// The label that names the item under the pointer. It is laid out by

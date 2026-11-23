@@ -41,7 +41,8 @@ pub struct Node {
     /// Widget name (the CSS id), empty if none was set.
     pub name: String,
     pub classes: Vec<String>,
-    /// Of "hover", "active", "checked", "insensitive".
+    /// Of "hover", "active", "checked", "insensitive", and "focus" where
+    /// the keyboard is on it and shows.
     pub states: Vec<&'static str>,
     /// Border box as `[x, y, width, height]` in the surface's logical pixels.
     #[serde(rename = "box")]
@@ -125,6 +126,7 @@ fn node(widget: &gtk::Widget, root: &gtk::Widget) -> Node {
         (gtk::StateFlags::ACTIVE, "active"),
         (gtk::StateFlags::CHECKED, "checked"),
         (gtk::StateFlags::INSENSITIVE, "insensitive"),
+        (gtk::StateFlags::FOCUS_VISIBLE, "focus"),
     ]
     .into_iter()
     .filter(|(flag, _)| flags.contains(*flag))

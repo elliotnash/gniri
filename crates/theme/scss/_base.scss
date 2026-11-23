@@ -23,6 +23,12 @@ window.gniri-layer {
     -gtk-icon-palette: success #4e9a06, warning #f5793e, error #cc0000;
 }
 
+// One pixel of the stage that is always drawn, as good as clear, so that
+// no frame of it is empty (surfaces/stage.rs).
+.stage-ink {
+    background-color: rgba(0, 0, 0, 0.01);
+}
+
 // The screens fading to black as the session goes idle (surfaces/fade.rs):
 // GNOME's lightbox, black whatever the style.
 .gniri-fade {
