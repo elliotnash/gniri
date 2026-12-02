@@ -129,7 +129,11 @@ pub fn run(cli: Cli) -> glib::ExitCode {
         }
     });
     // Pass no arguments: clap already consumed them.
-    app.run_with_args::<&str>(&[])
+    let status = app.run_with_args::<&str>(&[]);
+    match EXIT_STATUS.with(std::cell::Cell::get) {
+        0 => status,
+        failed => glib::ExitCode::from(failed),
+    }
 }
 
 /// An application for one of gniri's processes, themed as the shell is.
@@ -237,11 +241,11 @@ pub fn run_helper(
 }
 
 thread_local! {
-    /// What [`run_helper`] exits with.
+    /// What [`run_helper`] exits with, and [`run`] if it is not 0.
     static EXIT_STATUS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
-/// Ends a helper process with `status`.
+/// Ends the process with `status`.
 pub fn quit_with(app: &adw::Application, status: u8) {
     EXIT_STATUS.with(|current| current.set(status));
     app.quit();
@@ -412,7 +416,14 @@ fn activate(
     // Before anything is built: nothing is to show in the wrong style
     // first.
     let appearance = style::follow(config.appearance.style, fixture.as_ref());
-    let services = Services::start(config, fixture, cli.locker_arguments());
+    // Without niri's events the shell cannot show the overview. A niri
+    // that has restarted listens on a new socket, and only a new process
+    // is given its path: so quit with a failure, which under systemd
+    // starts one.
+    let services = Services::start(config, fixture, cli.locker_arguments(), {
+        let app = app.clone();
+        move || quit_with(&app, 1)
+    });
 
     let ready = ReadyTracker::new();
     let wallpaper_for = {

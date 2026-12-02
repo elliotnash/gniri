@@ -13,6 +13,13 @@ Description=gniri, a GNOME Shell lookalike for niri
 PartOf=graphical-session.target
 After=graphical-session.target
 Requisite=graphical-session.target
+# niri can restart on its own: an update of its package does that, and the
+# session target stays up through it. gniri goes with it, and starts again
+# only once niri is ready, which is when niri has given systemd the path of
+# its new socket. Ordered by the target alone, gniri came back too soon,
+# with the old path, and never heard from niri again.
+PartOf=niri.service
+After=niri.service
 
 [Service]
 # The installed copy has the full path here. systemd looks only in

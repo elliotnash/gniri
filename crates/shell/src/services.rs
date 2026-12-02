@@ -293,10 +293,13 @@ impl Services {
     /// `locker_arguments` are what the screen locker is started with
     /// before its subcommand: the options that make it read the same
     /// configuration as this process.
+    ///
+    /// `niri_lost` runs once if niri's event stream cannot be had or ends.
     pub fn start(
         config: Config,
         fixture: Option<Fixture>,
         locker_arguments: Vec<String>,
+        niri_lost: impl FnOnce() + 'static,
     ) -> Rc<Self> {
         let scheduler = scheduler();
         let log = CommandLog::default();
@@ -319,7 +322,7 @@ impl Services {
         let niri = Store::new(niri::State::default(), Rc::clone(&scheduler));
         let socket = niri::socket_path();
         match &socket {
-            Some(socket) => follow_niri(niri.clone(), niri::watch(socket)),
+            Some(socket) => follow_niri(niri.clone(), niri::watch(socket), niri_lost),
             None => eprintln!("gniri: NIRI_SOCKET is not set; workspaces will not be shown"),
         }
 
@@ -1054,7 +1057,11 @@ fn tick(time: Store<LocalTime>, every_second: bool, current: Rc<Cell<u64>>, gene
     });
 }
 
-fn follow_niri(store: Store<niri::State>, messages: async_channel::Receiver<niri::Message>) {
+fn follow_niri(
+    store: Store<niri::State>,
+    messages: async_channel::Receiver<niri::Message>,
+    lost: impl FnOnce() + 'static,
+) {
     glib::spawn_future_local(async move {
         let mut tracker = niri::Tracker::default();
         while let Ok(message) = messages.recv().await {
@@ -1066,6 +1073,7 @@ fn follow_niri(store: Store<niri::State>, messages: async_channel::Receiver<niri
                 niri::Message::Disconnected(reason) => {
                     eprintln!("gniri: lost the niri event stream: {reason}");
                     store.update(|current| current.connected = false);
+                    lost();
                     break;
                 }
             }
