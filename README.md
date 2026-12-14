@@ -115,6 +115,23 @@ did them before, or the two get in each other's way:
 - **`nm-applet`**, if you want gniri's dialog to be the one that asks for a
   Wi-Fi password.
 
+On Fedora, start the keyring with niri too: GNOME's session starts it, and
+niri's does not. There the login screen gives your password to oo7, the
+keyring service, to unlock your keyring with, but only if oo7 starts within
+two minutes. Nothing in a niri session starts it, so the first program to
+ask for a password it kept (a browser, VS Code, gniri for a Wi-Fi network)
+starts gnome-keyring instead, which cannot see oo7's keyring and asks you
+to make a new one. Have niri start oo7, and send those programs to it:
+
+```
+systemctl --user add-wants niri.service oo7-daemon.service
+mkdir -p ~/.local/share/dbus-1/services
+cp data/dbus/org.freedesktop.secrets.service ~/.local/share/dbus-1/services/
+```
+
+then log out and in again. Where the login screen starts gnome-keyring
+itself (`pam_gnome_keyring`), there is nothing to do.
+
 ## Settings
 
 Settings go in `~/.config/gniri/config.toml`; `docs/CONFIG.md` describes
