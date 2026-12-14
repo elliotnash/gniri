@@ -204,6 +204,57 @@ fn sleep_waits_for_the_lock() {
 }
 
 #[test]
+fn sleep_still_waits_after_the_screen_was_locked_and_unlocked() {
+    let Some(mut setup) = setup(true) else {
+        return;
+    };
+    setup.session.wait("logind", |state| state.can_suspend);
+    setup.wait_for_sleep_delay(true);
+
+    // Locked and unlocked again, with no sleep in between.
+    setup.session.send(Command::Lock);
+    let locker = setup.started();
+    locker.send_blocking(Report::Locked).unwrap();
+    setup.session.wait("the lock", |state| state.locked);
+    locker.send_blocking(Report::Gone(Exit::Unlocked)).unwrap();
+    setup.session.wait("the unlock", |state| !state.locked);
+    assert!(setup.delays_sleep(), "the next sleep must wait for a lock");
+
+    // A locker the compositor turned away changes nothing either.
+    setup.session.send(Command::Lock);
+    let refused = setup.started();
+    refused.send_blocking(Report::Gone(Exit::Refused)).unwrap();
+    setup.not_started();
+    assert!(setup.delays_sleep(), "the next sleep must wait for a lock");
+
+    // And the next sleep does wait.
+    setup.prepare_for_sleep(true);
+    let locker = setup.started();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(setup.delays_sleep(), "sleep must wait for the lock");
+    locker.send_blocking(Report::Locked).unwrap();
+    setup.wait_for_sleep_delay(false);
+}
+
+#[test]
+fn a_locker_turned_away_does_not_hold_up_sleep() {
+    let Some(mut setup) = setup(true) else {
+        return;
+    };
+    setup.session.wait("logind", |state| state.can_suspend);
+    setup.wait_for_sleep_delay(true);
+
+    setup.prepare_for_sleep(true);
+    let refused = setup.started();
+    assert!(setup.delays_sleep());
+    refused.send_blocking(Report::Gone(Exit::Refused)).unwrap();
+    setup.wait_for_sleep_delay(false);
+
+    setup.prepare_for_sleep(false);
+    setup.wait_for_sleep_delay(true);
+}
+
+#[test]
 fn without_lock_on_suspend_sleep_is_left_alone() {
     let Some(mut setup) = setup(false) else {
         return;

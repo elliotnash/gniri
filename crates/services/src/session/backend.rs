@@ -53,6 +53,9 @@ struct Lock<'a> {
     failures: u32,
     /// Holds logind back from sleeping while it is there.
     inhibitor: Option<OwnedFd>,
+    /// logind has said that the machine is about to sleep, and not yet that
+    /// it has woken.
+    sleeping: bool,
 }
 
 impl Lock<'_> {
@@ -87,9 +90,13 @@ impl Lock<'_> {
         }
     }
 
-    /// Closing the descriptor releases the inhibitor.
+    /// Lets a sleep that waits for the lock go ahead, by closing the
+    /// inhibitor's descriptor. With none waiting the inhibitor stays, for
+    /// the next one: the screen may be unlocked again by then.
     fn let_sleep(&mut self) {
-        self.inhibitor = None;
+        if self.sleeping {
+            self.inhibitor = None;
+        }
     }
 
     async fn set_locked(&mut self, locked: bool) -> bool {
@@ -218,6 +225,7 @@ pub async fn run(
         locked: false,
         failures: 0,
         inhibitor: None,
+        sleeping: false,
     };
     lock.hold_sleep().await;
 
@@ -240,7 +248,7 @@ pub async fn run(
                         if wanted {
                             lock.hold_sleep().await;
                         } else {
-                            lock.let_sleep();
+                            lock.inhibitor = None;
                         }
                         Ok(())
                     }
@@ -255,6 +263,7 @@ pub async fn run(
             }
             Wake::LockRequested | Wake::Retry => lock.start(),
             Wake::Sleep(true) => {
+                lock.sleeping = true;
                 if lock.lock_on_suspend && !lock.locked {
                     // The inhibitor goes once the locker says "locked".
                     lock.start();
@@ -262,7 +271,10 @@ pub async fn run(
                     lock.let_sleep();
                 }
             }
-            Wake::Sleep(false) => lock.hold_sleep().await,
+            Wake::Sleep(false) => {
+                lock.sleeping = false;
+                lock.hold_sleep().await;
+            }
             Wake::Locker(report) => {
                 if !lock.handle(report).await {
                     break; // The shell went away.
