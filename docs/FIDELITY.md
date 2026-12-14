@@ -493,10 +493,12 @@ each where GNOME shows it.
 - **No automatic suspend.** GNOME suspends an idle laptop after 15
   minutes on battery. gniri turns the screens off and locks; logind
   suspends on a closed lid.
-- **What holds idleness off.** niri counts the idle time and honours the
-  Wayland idle-inhibit protocol (video players, Firefox). Programs that
-  only ask over D-Bus (`org.freedesktop.ScreenSaver`, GNOME's session
-  manager) are not heard.
+- **What holds idleness off.** niri counts the idle time, and stops while
+  a program asks it to over the Wayland idle-inhibit protocol (video
+  players, Firefox) or over D-Bus (`org.freedesktop.ScreenSaver`, whose
+  name niri owns). Programs that only ask GNOME's session manager are not
+  heard. While something holds it off the screen neither dims, turns off
+  nor locks by itself, and a locked screen stays on.
 - **Settings** are in gniri's config file (`[idle]`, `[lock]`), not in
   GNOME Settings.
 
