@@ -1092,6 +1092,32 @@ The picture was chosen, for menus, banners, the OSD and dialogs.
 - **The widget dump says where the keyboard is** (`focus`, for
   `:focus-visible`).
 
+## Quick search: a menu over another exclusive surface
+
+The quick search (`gniri msg search`) is a surface on the overlay layer
+that takes the keyboard exclusively, as a dialog does. Its menus (a
+section's ⋮ and the ⓘ) were to go on the stage, as an icon's menu in the
+overview does, for the real blur and the fade. The stage is on the
+overlay layer too and also takes the keyboard exclusively.
+
+Script: `spikes/gjs/stacked_overlay.js`, in nested niri on a headless
+mutter, keys sent with `wtype`.
+
+| What | Who got the keys |
+|---|---|
+| The quick search mapped, then the stage over it | The quick search, though the stage is drawn in front |
+| The stage unmapped, or mapped again | The quick search |
+| The quick search unmapped while the stage is mapped | The stage |
+| The quick search's mode set to none (or on demand), then the stage mapped | The stage |
+| The quick search set back to exclusive while the stage is still mapped | The quick search, at once |
+
+Of two exclusive surfaces on one layer niri gives the keyboard to the one
+it has had longer, whichever is in front; the overview's surface is on
+the top layer, below the stage's, which is why an icon's menu there gets
+the keys. So the quick search gives up the keyboard while one of its
+menus is open, and takes it back as the menu's state says it closed,
+without waiting for the stage's fade.
+
 ## Standing rules
 
 - Nested niri: never `--session`; find the instance through the `NIRI_SOCKET`
