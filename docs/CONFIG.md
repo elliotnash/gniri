@@ -141,7 +141,13 @@ Calculator.
 | Key | Default | |
 |---|---|---|
 | `providers` | `true` | Ask the applications that offer search results (Files, Calculator, Characters, Software and so on) beside finding applications by name. |
-| `disabled` | none | Applications that are not asked, by desktop entry: `["org.gnome.Software"]`. |
+| `disabled` | none | Applications that are not asked, by desktop entry: `["org.gnome.Software"]`. Those hidden from a search's ⋮ menu are left out too; they are kept in the state file, below. |
+
+### `[quick_search]`
+
+| Key | Default | |
+|---|---|---|
+| `web_search` | `"https://www.google.com/search?q={}"` | The address the quick search's last row opens, with what was typed in place of `{}`: `"https://duckduckgo.com/?q={}"`. `""` leaves the row out. |
 
 ### `[commands]`
 
@@ -153,14 +159,16 @@ Calculator.
 
 `~/.local/state/gniri/state.toml` (`$XDG_STATE_HOME/gniri/`) is the
 shell's own: the arrangement of the app grid and its folders, the dash's
-favourites once something has been dragged to or from it, and whether Do
-Not Disturb and Night Light are on. Delete it to start again from GNOME's
-arrangement and the config file's favourites.
+favourites once something has been dragged to or from it, whether Do Not
+Disturb and Night Light are on, how much each application is used (for
+the quick search's recent applications and the order of a search's) and
+the search sections hidden from their ⋮ menu. Delete it to start again
+from GNOME's arrangement and the config file's favourites.
 
 ## What is not in this file
 
-- **Keys.** The volume, brightness, lock and app-grid keys are binds in
-  niri's config. `gniri.kdl`, the fragment niri's config includes, has
+- **Keys.** The volume, brightness, lock, app-grid and quick-search keys
+  are binds in niri's config. `gniri.kdl`, the fragment niri's config includes, has
   them; a bind of the same key after the `include` line replaces one.
 - **Blur and the overview's zoom** are niri's too, and are in the same
   fragment.

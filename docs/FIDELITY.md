@@ -463,10 +463,13 @@ each where GNOME shows it.
 
 - **Applications** are found as GLib finds them: by the words of their
   name, their program's name, their keywords, generic name and comment,
-  best match first. GNOME then puts the applications used most first;
-  gniri keeps no count and orders equal matches by name.
-- **Not found:** GNOME's own results for "power off", "lock" and the like,
-  and its offer to search GNOME Software or the web when nothing matches.
+  best match first. Of equal matches GNOME puts first the applications
+  that have had the focus longest lately; gniri counts how often each was
+  started or switched to from the shell, a count that halves after a
+  week, and then goes by name.
+- **Not found** in the overview: GNOME's own results for "power off",
+  "lock" and the like, and its offer to search GNOME Software or the web
+  when nothing matches. The quick search, below, finds the actions.
 - **Providers.** The applications asked are those that install a search
   provider for GNOME Shell, in GNOME's default order; which are asked is
   in gniri's config file, not in GNOME Settings. A provider that GNOME
@@ -480,10 +483,31 @@ each where GNOME shows it.
   or a file or sends pixels; one sent as an encoded image is left out.
 - **Keys.** Down from the applications goes to the first result under
   them, wherever the selection was in the row; Tab does nothing.
-- **Clipboard.** GNOME copies some results (a character, a calculation)
-  when they are chosen. gniri leaves that to the application the result
-  opens in.
+- **Hidden sections.** A section hidden from the quick search's ⋮ menu is
+  not asked in the overview either; GNOME has no such menu, and turns
+  providers off in GNOME Settings.
 - **While searching** the status text has no spinner beside it.
+
+## Quick search
+
+GNOME Shell has no quick search: it is gniri's own, after GNOME's design
+mockups for search (`os-mockups/search/shell-search.svg`, with ideas from
+`command-search/`), in blur-my-shell's popup style. So there is nothing to
+compare it with; its texts are GNOME's where GNOME has them (the system
+actions, their keywords, the section names, "No results") and English
+otherwise ("Show All", "Hide Search Category", "Search the web for").
+
+- **System actions** are GNOME's (`systemActions.js`): the same names, the
+  same keywords, matched as GNOME matches them, every word the start of a
+  keyword. Power Off, Restart and Log Out ask first in the end-session
+  dialog, as GNOME's do. Switch User and Lock Screen Rotation are not
+  offered.
+- **Calculations** are the Calculator provider's results that give a text
+  to copy, shown apart from its section; its other results ("Open in
+  Calculator") are left out, since Ctrl+Enter does that.
+- **Windows** are niri's, last focused first.
+- **The card's blur** is of what is behind it, as the menus' is; the
+  desktop around it is neither blurred nor dimmed.
 
 ## Idle and power
 

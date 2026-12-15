@@ -88,9 +88,9 @@ The included file sets niri's blur to match blur-my-shell (this changes blur
 for every app) and the overview's zoom to leave room for the dash, places
 gniri's surfaces, and binds the volume and brightness keys to `gniri msg
 volume up|down|mute` and `gniri msg brightness up|down`, Super+A to `gniri
-msg apps`, Super+Alt+L to `gniri msg lock` and Ctrl+Alt+Delete to `gniri msg
-power-off`. Those binds only win over binds of the same keys that come
-before the `include` line.
+msg apps`, Super+Space to `gniri msg search`, Super+Alt+L to `gniri msg
+lock` and Ctrl+Alt+Delete to `gniri msg power-off`. Those binds only win
+over binds of the same keys that come before the `include` line.
 
 Then have niri start gniri. As a systemd user service, which starts it
 again if it fails:
@@ -165,6 +165,28 @@ the app grid; gniri keeps what was dragged where in
 favourites wins again. A search asks the applications that
 offer GNOME Shell results over D-Bus, starting them as GNOME does;
 `[search]` turns that off or leaves some out.
+
+### The quick search
+
+Super+Space (`gniri msg search`) opens a search over the desktop, without
+the overview: a frosted card on the focused screen, which grows as it
+finds things. It finds what the overview's search does, and besides:
+
+- **a calculation**, from GNOME Calculator's search provider, with the
+  answer large; Enter copies it, Ctrl+Enter opens it in Calculator;
+- **the system's actions**, by GNOME's words for them: "lock", "power
+  off", "restart", "log out", "suspend", "screenshot";
+- **open windows**, by title or application; Enter switches to one;
+- **a web search** of what was typed, last; `[quick_search]` in the config
+  file names the search engine.
+
+With nothing typed it shows the applications you have used most lately.
+The arrow keys choose, Ctrl+Up and Ctrl+Down go from section to section,
+Tab shows one section at a time, Escape goes back a step and then closes
+it; the ⓘ button lists the keys. A section's ⋮ button searches in its
+application, or hides the section from both searches; the ⓘ menu shows
+it again. Super+Space with the overview open moves what was typed there
+into the quick search.
 
 ### Locking, idleness and passwords
 

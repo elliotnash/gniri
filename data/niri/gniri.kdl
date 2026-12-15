@@ -24,14 +24,15 @@ blur {
     saturation 1
 }
 
-// Menus, dialogs, banners and the OSD blur what is really behind them, as
-// blur-my-shell's popups do. So do the overview's search entry and dash,
-// over the workspaces and windows that pass behind them; behind the app
-// grid and a search they lie on gniri's own cover, which hides that blur.
+// Menus, dialogs, banners, the OSD and the quick search blur what is
+// really behind them, as blur-my-shell's popups do. So do the overview's
+// search entry and dash, over the workspaces and windows that pass behind
+// them; behind the app grid and a search they lie on gniri's own cover,
+// which hides that blur.
 // Without this rule niri blurs only the wallpaper ("xray"), which is what
 // the panel wants and is also much cheaper.
 layer-rule {
-    match namespace="^gniri-(stage|banner|osd|dialog|overview)$"
+    match namespace="^gniri-(stage|banner|osd|dialog|overview|quick-search)$"
 
     background-effect {
         xray false
@@ -68,9 +69,13 @@ overview {
 // Super+L, GNOME's, moves the focus in niri). Ctrl+Alt+Delete asks whether
 // to power off, as in GNOME.
 //
-// Super+A opens the app grid, as in GNOME.
+// Super+A opens the app grid, as in GNOME. Super+Space opens the quick
+// search, which searches as the overview does but over the desktop, or
+// closes it. (GNOME has Super+Space for the next keyboard layout; niri's
+// default config suggests the same, commented out.)
 binds {
     Super+A { spawn "gniri" "msg" "apps"; }
+    Super+Space { spawn "gniri" "msg" "search"; }
     Super+Alt+L { spawn "gniri" "msg" "lock"; }
     Ctrl+Alt+Delete { spawn "gniri" "msg" "power-off"; }
     XF86AudioRaiseVolume allow-when-locked=true { spawn "gniri" "msg" "volume" "up"; }

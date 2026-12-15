@@ -156,8 +156,11 @@ at: `cargo xtask shot look --scene date-menu-media --wallpaper '#808080'`
 `date-menu-empty`, `quick-settings-busy`, `end-session` (the dialog that
 asks before powering off), `wifi-password` (the one that asks for a
 network's password), `bluetooth-pairing` (a number to compare),
-`app-grid-folders` and `app-folder` (a folder's dialog open), and
-`date-menu-events` (a calendar with events, and world clocks).
+`app-grid-folders` and `app-folder` (a folder's dialog open),
+`date-menu-events` (a calendar with events, and world clocks), and the
+quick search, which GNOME does not have: `quick-search` (a search with
+every kind of section), `quick-search-calculation` (a calculation's
+card) and `quick-search-recent` (nothing typed).
 
 A scene that `extends` another adds to its fixture service by service:
 `[fixture.apps.layout]` keeps the base scene's installed applications. A
@@ -223,6 +226,7 @@ part's name after `check` runs that one alone.
 | `outputs` | Outputs going and coming back, and one changing its scale |
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
 | `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does |
+| `quick-search` | The quick search: what it finds, its keys, what Enter does, its filters and menus, the overview's text carried over |
 | `language` | gniri in German: GNOME's translations, dates, sentences with numbers |
 
 `language` asks gettext what each text should read and compares, so it
@@ -247,6 +251,14 @@ and `search.png` under `target/visual/app-menus/`, each with a menu
 open. What a running application offers on the bus is asked by a backend
 of its own, whose test (`crates/services/tests/app_actions_bus.rs`) has
 python-dbusmock objects stand in for applications and GNOME Software.
+
+`quick-search` types with `wtype` and is skipped without it; its clicks
+need `wlrctl`. It leaves `section-menu.png` and `help.png` under
+`target/visual/quick-search/`. A search's menu opens on the stage over
+the quick search, and niri gives the keyboard to the older of two
+exclusive surfaces, so the quick search lets go of the keyboard while the
+menu is open; the part checks, by the dump's `keyboard`, that the menu
+has it and that the quick search has it back once it closes.
 
 A click on a surface that was only just mapped goes to whatever is
 behind it until the compositor has the surface under the pointer. The
@@ -321,6 +333,8 @@ gniri msg debug idle dim --resumed
 gniri msg apps                   # the overview, on the app grid
 gniri msg debug show-apps --off  # back to the windows
 gniri msg debug search calc      # as if typed into the overview
+gniri msg search                 # the quick search, or closes it
+gniri msg debug quick-search 12*7   # the quick search, as if that were typed
 gniri msg debug page 1           # the app grid's second page
 gniri msg debug pairing confirm --device Phone --pin 482193   # as if BlueZ asked
 gniri msg debug unplug           # as if every output had been unplugged
