@@ -879,6 +879,17 @@ impl Services {
         self.usage.update(|usage| usage.note(id, now));
     }
 
+    /// Takes a search provider out of the searches ("Hide Search
+    /// Category"), or with `hidden` false puts it back.
+    pub fn set_search_hidden(&self, provider: &str, hidden: bool) {
+        self.search_hidden.update(|list| {
+            list.retain(|other| other != provider);
+            if hidden {
+                list.push(provider.to_owned());
+            }
+        });
+    }
+
     /// Puts `text` on the clipboard. Under a fixture it is only logged:
     /// the session's clipboard is not a scene's to change.
     pub fn copy(&self, text: &str) {
@@ -1065,9 +1076,17 @@ fn canned_search(canned: search::State, options: search::Options) -> Link<search
         };
         while let Ok(command) = commands.recv().await {
             match command {
+                // As the backend does, the providers that are asked now
+                // are asked what is being searched for.
                 search::Command::Configure(options) => {
                     providers = asked(&options);
                     let _ = events.send(announce(&providers)).await;
+                    if !terms.is_empty() {
+                        for provider in &providers {
+                            let all = expanded.as_ref() == Some(&provider.id);
+                            let _ = events.send(answer(provider, &terms, all)).await;
+                        }
+                    }
                 }
                 search::Command::Search(new_terms) => {
                     terms = new_terms;

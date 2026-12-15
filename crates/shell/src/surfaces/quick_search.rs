@@ -54,12 +54,14 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 
+use crate::menus::{SearchMenu, SearchMenuKind};
 use crate::overview::icon::{self as app_icon, set_class};
 use crate::overview::search_results::highlight;
 use crate::quick_search::results::{self, Block, ShowAll, Sources, Status, Step, Target};
-use crate::quick_search::{self, Section};
+use crate::quick_search::{self, Section, section_name};
 use crate::services::Services;
 use crate::surfaces::layer::{self, Anchor, Zone};
+use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted};
 use crate::widgets::picture;
 
@@ -130,21 +132,6 @@ fn with_sources<R>(services: &Services, read: impl FnOnce(&Sources<'_>) -> R) ->
             })
         })
     })
-}
-
-/// What a filter and a section's header call a section.
-pub fn section_name(services: &Services, section: &Section) -> String {
-    match section {
-        Section::Apps => tr("Apps"),
-        Section::Windows => tr("Windows"),
-        Section::Provider(id) => services.search.state.with(|search| {
-            search
-                .providers
-                .iter()
-                .find(|provider| provider.id == *id)
-                .map_or_else(|| id.clone(), |provider| provider.name.clone())
-        }),
-    }
 }
 
 fn label(text: &str, class: &str) -> gtk::Label {
@@ -224,6 +211,11 @@ struct View {
     columns: usize,
     /// What the keys go through, with the widget that shows each.
     targets: RefCell<Vec<(Target, gtk::Widget)>>,
+    /// Each section's header: whether it shows all or goes back, and its
+    /// menu's button if it has a menu.
+    headers: RefCell<Vec<(Section, ShowAll, Option<gtk::Button>)>>,
+    /// The output the card is on, where its menus open.
+    output: Option<String>,
     /// Set while the text is put in the entry from the state, which is no
     /// typing.
     setting: Cell<bool>,
@@ -332,10 +324,21 @@ impl View {
             results: results_box,
             columns: app_columns(width),
             targets: RefCell::default(),
+            headers: RefCell::default(),
+            output: monitor.connector().map(Into::into),
             setting: Cell::new(false),
             pending: Cell::new(false),
             closed: Cell::new(false),
             subscriptions: RefCell::default(),
+        });
+
+        help.connect_clicked({
+            let view = Rc::downgrade(&view);
+            move |help| {
+                if let Some(view) = view.upgrade() {
+                    view.open_menu(SearchMenuKind::Help, help.upcast_ref(), false);
+                }
+            }
         });
 
         // What is typed is searched for.
@@ -475,6 +478,14 @@ impl View {
                 |config| config.quick_search.web_search.clone(),
                 move |_| rebuild(),
             ),
+            services.menus.select(|menus| menus.search().is_some(), {
+                let view = Rc::downgrade(self);
+                move |open| {
+                    if let Some(view) = view.upgrade() {
+                        view.yield_keyboard(*open);
+                    }
+                }
+            }),
         ];
         self.subscriptions.replace(subscriptions);
     }
@@ -526,6 +537,7 @@ impl View {
         while let Some(child) = self.results.first_child() {
             self.results.remove(&child);
         }
+        self.headers.borrow_mut().clear();
         let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
         let mut targets = Vec::new();
         for block in &blocks {
@@ -746,16 +758,32 @@ impl View {
             header.append(&button);
         }
         // A provider's section has a menu: its application, and hiding it.
-        if matches!(section, Section::Provider(_)) {
-            let menu = gtk::Button::builder()
-                .css_classes(["quick-search-section-menu"])
-                .icon_name("view-more-symbolic")
-                .valign(gtk::Align::Center)
-                .focusable(false)
-                .build();
-            menu.update_property(&[gtk::accessible::Property::Label("Section menu")]);
-            header.append(&menu);
-        }
+        let menu = match section {
+            Section::Provider(provider) => {
+                let menu = gtk::Button::builder()
+                    .css_classes(["quick-search-section-menu"])
+                    .icon_name("view-more-symbolic")
+                    .valign(gtk::Align::Center)
+                    .focusable(false)
+                    .build();
+                menu.update_property(&[gtk::accessible::Property::Label("Section menu")]);
+                menu.connect_clicked({
+                    let (view, provider) = (Rc::downgrade(self), provider.clone());
+                    move |menu| {
+                        if let Some(view) = view.upgrade() {
+                            let kind = SearchMenuKind::Section(provider.clone());
+                            view.open_menu(kind, menu.upcast_ref(), false);
+                        }
+                    }
+                });
+                header.append(&menu);
+                Some(menu)
+            }
+            Section::Apps | Section::Windows => None,
+        };
+        self.headers
+            .borrow_mut()
+            .push((section.clone(), show_all, menu));
 
         let widget = gtk::Box::builder()
             .css_classes(["quick-search-section"])
@@ -909,8 +937,36 @@ impl View {
                 let chosen = selected
                     .filter(|index| *index < targets.len())
                     .or_else(|| results::first(&targets));
-                if let Some(target) = chosen.map(|index| &targets[index]) {
-                    quick_search::activate(&self.services, target, ctrl);
+                let Some(target) = chosen.map(|index| &targets[index]) else {
+                    return glib::Propagation::Stop;
+                };
+                // A header shows all of its section, or all sections again;
+                // one that cannot opens its menu.
+                let header = match target {
+                    Target::Header(section) => self.header(section),
+                    _ => None,
+                };
+                match (target, header) {
+                    (Target::Header(section), Some((ShowAll::None, Some(menu)))) => {
+                        self.open_section_menu(section, &menu);
+                    }
+                    (Target::Header(_), Some((ShowAll::None, None)) | None) => {}
+                    (target, _) => quick_search::activate(&self.services, target, ctrl),
+                }
+                glib::Propagation::Stop
+            }
+            // The menu of the section the keys are in.
+            gdk::Key::Menu | gdk::Key::F10
+                if key == gdk::Key::Menu || modifiers.contains(gdk::ModifierType::SHIFT_MASK) =>
+            {
+                let chosen = selected
+                    .filter(|index| *index < targets.len())
+                    .or_else(|| results::first(&targets));
+                let section = chosen.and_then(|index| results::section_of(&targets, index));
+                if let Some(section) = section
+                    && let Some((_, Some(menu))) = self.header(&section)
+                {
+                    self.open_section_menu(&section, &menu);
                 }
                 glib::Propagation::Stop
             }
@@ -927,6 +983,69 @@ impl View {
                 glib::Propagation::Stop
             }
             _ => glib::Propagation::Proceed,
+        }
+    }
+
+    /// What a section's header has: a way to show all, and a menu.
+    fn header(&self, section: &Section) -> Option<(ShowAll, Option<gtk::Button>)> {
+        self.headers
+            .borrow()
+            .iter()
+            .find(|(other, _, _)| other == section)
+            .map(|(_, show_all, menu)| (*show_all, menu.clone()))
+    }
+
+    /// Opens a section's menu from the keyboard, which goes to its first
+    /// item.
+    fn open_section_menu(&self, section: &Section, button: &gtk::Button) {
+        if let Section::Provider(provider) = section {
+            self.open_menu(
+                SearchMenuKind::Section(provider.clone()),
+                button.upcast_ref(),
+                true,
+            );
+        }
+    }
+
+    /// Opens one of the quick search's menus under `button`. The stage
+    /// shows it, over this surface and on the same output.
+    fn open_menu(&self, kind: SearchMenuKind, button: &gtk::Widget, keyboard: bool) {
+        let Some(bounds) = button.compute_bounds(&self.window) else {
+            return;
+        };
+        // Both surfaces cover the output from its corner: a place on this
+        // one is the same place on the stage. Whole pixels outward.
+        let (x, y) = (bounds.x().floor(), bounds.y().floor());
+        let source = Rect {
+            x: x as i32,
+            y: y as i32,
+            width: (bounds.x() + bounds.width() - x).ceil() as i32,
+            height: (bounds.y() + bounds.height() - y).ceil() as i32,
+        };
+        let menu = SearchMenu {
+            kind,
+            source,
+            keyboard,
+        };
+        self.services
+            .menus
+            .update(|menus| menus.open_search(menu, self.output.as_deref()));
+    }
+
+    /// Lets go of the keyboard while a menu of the quick search's is open,
+    /// and takes it back as the menu closes. Of two exclusive surfaces on
+    /// one layer niri gives the keyboard to the one that has had it longer
+    /// (docs/DECISIONS.md, "Quick search: a menu over another exclusive
+    /// surface").
+    fn yield_keyboard(&self, menu_open: bool) {
+        if self.closed.get() {
+            return;
+        }
+        if menu_open {
+            self.window.set_keyboard_mode(KeyboardMode::None);
+        } else {
+            self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+            self.text.grab_focus_without_selecting();
         }
     }
 

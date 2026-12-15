@@ -22,6 +22,30 @@ pub enum Menu {
     /// an icon, never by name ([`Menus::open_app`]).
     #[value(skip)]
     App,
+    /// A menu of the quick search's: a section's, or its help. It opens
+    /// from a button, never by name ([`Menus::open_search`]).
+    #[value(skip)]
+    Search,
+}
+
+/// Which of the quick search's menus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SearchMenuKind {
+    /// A provider's section: its application, and hiding it from the
+    /// search. By the provider's desktop entry id.
+    Section(String),
+    /// The keys, and the categories that were hidden.
+    Help,
+}
+
+/// A menu of the quick search's, and the button it opened from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchMenu {
+    pub kind: SearchMenuKind,
+    /// The button, on its output. The menu opens under it.
+    pub source: Rect,
+    /// It was opened from the keyboard, which is then on its first item.
+    pub keyboard: bool,
 }
 
 /// The menu of an application's icon: whose it is and where it points.
@@ -64,6 +88,8 @@ pub struct Open {
     pub group: Option<String>,
     /// What an application's menu is of, while that is the menu.
     pub app: Option<AppMenu>,
+    /// Which of the quick search's menus, while that is the menu.
+    pub search: Option<SearchMenu>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,13 +107,14 @@ impl Menus {
     /// Opens one of the panel's menus. An application's menu has an icon
     /// to open from, and is not opened by name.
     pub fn open(&mut self, menu: Menu, output: Option<&str>) {
-        if menu != Menu::App && !self.is_open(menu, output) {
+        if !matches!(menu, Menu::App | Menu::Search) && !self.is_open(menu, output) {
             self.open = Some(Open {
                 menu,
                 output: output.map(str::to_owned),
                 submenu: None,
                 group: None,
                 app: None,
+                search: None,
             });
         }
     }
@@ -101,12 +128,31 @@ impl Menus {
             submenu: None,
             group: None,
             app: Some(app),
+            search: None,
         });
     }
 
     /// The application whose menu is open.
     pub fn app(&self) -> Option<&AppMenu> {
         self.open.as_ref().and_then(|open| open.app.as_ref())
+    }
+
+    /// Opens one of the quick search's menus, in place of whatever menu
+    /// is open.
+    pub fn open_search(&mut self, menu: SearchMenu, output: Option<&str>) {
+        self.open = Some(Open {
+            menu: Menu::Search,
+            output: output.map(str::to_owned),
+            submenu: None,
+            group: None,
+            app: None,
+            search: Some(menu),
+        });
+    }
+
+    /// The quick search's menu that is open.
+    pub fn search(&self) -> Option<&SearchMenu> {
+        self.open.as_ref().and_then(|open| open.search.as_ref())
     }
 
     pub fn close(&mut self) {

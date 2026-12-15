@@ -509,6 +509,13 @@ $bms_dialog_border_color: bms-ink(0.1);
     }
 }
 
+.quick-search-menu {
+    .quick-search-keycap { background-color: bms-ink(0.12); }
+    .quick-search-key-joint { color: $bms_dim_fg_color; }
+    .quick-search-show-category { @include bms-button(0.1, 0.15, 0.3); }
+    .quick-search-show-category { @include bms-focus-ring; }
+}
+
 :root {
     --gniri-bms-dialog-color: #{bms-fold($bms_popup_tint, $bms_dialog_backdrop)};
     --gniri-bms-dialog-border-color: #{$bms_dialog_border_color};

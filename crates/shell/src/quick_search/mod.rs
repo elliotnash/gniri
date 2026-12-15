@@ -10,10 +10,12 @@
 //! drawn on is `surfaces::quick_search`.
 
 pub mod actions;
+pub mod menu;
 pub mod results;
 
 use std::rc::Rc;
 
+use gniri_core::tr;
 use gniri_services::search;
 
 use crate::services::Services;
@@ -107,9 +109,29 @@ impl QuickSearch {
     }
 }
 
-/// Closes the quick search.
+/// What a filter and a section's header call a section.
+pub fn section_name(services: &Services, section: &Section) -> String {
+    match section {
+        Section::Apps => tr("Apps"),
+        Section::Windows => tr("Windows"),
+        Section::Provider(id) => services.search.state.with(|search| {
+            search
+                .providers
+                .iter()
+                .find(|provider| provider.id == *id)
+                .map_or_else(|| id.clone(), |provider| provider.name.clone())
+        }),
+    }
+}
+
+/// Closes the quick search, and its menu if one is open.
 pub fn close(services: &Services) {
     services.quick_search.update(QuickSearch::close);
+    services.menus.update(|menus| {
+        if menus.search().is_some() {
+            menus.close();
+        }
+    });
 }
 
 /// Does what Enter does on `target`, with Ctrl held if `second`: opens

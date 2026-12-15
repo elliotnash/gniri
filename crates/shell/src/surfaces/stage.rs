@@ -2,8 +2,9 @@
 
 //! The stage: a full-screen overlay surface that holds whichever menu is
 //! open on its output, and is unmapped while none is. The menus are the
-//! panel's two, which open under the panel, and that of an application's
-//! icon in the overview, which opens beside the icon (`app_menu.rs`).
+//! panel's two, which open under the panel, that of an application's icon
+//! in the overview, which opens beside the icon (`app_menu.rs`), and the
+//! quick search's, which open under their buttons (`quick_search::menu`).
 //!
 //! The menu is an ordinary widget on it; the compositor blurs behind the
 //! menu alone because GTK reports the `backdrop-filter` region of that
@@ -27,9 +28,10 @@ use super::layer::{self, Anchor, Zone};
 use crate::app_menu;
 use crate::date_menu::{self, DateMenu};
 use crate::menus::{AppMenu, Menu};
+use crate::quick_search;
 use crate::quick_settings::{self, QuickSettings};
 use crate::services::Services;
-use crate::widgets::boxpointer::{self, Rect};
+use crate::widgets::boxpointer::{self, Rect, Side};
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
 
 /// boxpointer.js `POPUP_ANIMATION_TIME`: how long a menu takes to fade in or
@@ -51,9 +53,10 @@ struct Inner {
     /// Built when first opened, then kept.
     quick_settings: RefCell<Option<QuickSettings>>,
     date_menu: RefCell<Option<DateMenu>>,
-    /// The menu of an application's icon: built each time one opens, and
-    /// kept until the next.
-    app_menu: RefCell<Option<Frosted>>,
+    /// The menu that opens beside something, an application's icon's or
+    /// one of the quick search's: built each time one opens, and kept
+    /// until the next.
+    beside: RefCell<Option<Frosted>>,
     /// The menu that is showing.
     shown: Cell<Option<Menu>>,
     /// Counts opens and closes, so a close that was overtaken by a new open
@@ -101,7 +104,7 @@ impl Inner {
                 .borrow()
                 .as_ref()
                 .map(|menu| menu.widget.clone()),
-            Menu::App => self.app_menu.borrow().clone(),
+            Menu::App | Menu::Search => self.beside.borrow().clone(),
         }
     }
 
@@ -109,16 +112,27 @@ impl Inner {
     /// icon (`BoxPointer._reposition`). `None` if the application has
     /// nothing to put in a menu.
     fn app_menu(&self, app: &AppMenu) -> Option<Frosted> {
-        if let Some(old) = self.app_menu.take() {
+        self.take_beside();
+        let rtl = self.root.direction() == gtk::TextDirection::Rtl;
+        let side = app.side.in_direction(rtl);
+        let widget = app_menu::build(&self.services, &app.app, side)?;
+        Some(self.put_beside(widget, app.source, side))
+    }
+
+    /// Takes away the last menu that opened beside something.
+    fn take_beside(&self) {
+        if let Some(old) = self.beside.take() {
             // The keyboard may still be on the item that was chosen from
             // it. GTK moves the focus on from a widget that is taken away,
             // later, and would put it on an item of the new menu.
             gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
             self.root.remove(&old);
         }
+    }
+
+    /// Puts `widget` beside `source`, which is on its `side`.
+    fn put_beside(&self, widget: Frosted, source: Rect, side: Side) -> Frosted {
         let rtl = self.root.direction() == gtk::TextDirection::Rtl;
-        let side = app.side.in_direction(rtl);
-        let widget = app_menu::build(&self.services, &app.app, side)?;
         widget.set_hexpand(true);
         widget.set_vexpand(true);
         widget.set_halign(gtk::Align::Start);
@@ -137,7 +151,7 @@ impl Inner {
             width: screen.width(),
             height: screen.height() - top,
         };
-        let placed = boxpointer::place(side, app.source, (width, height), work_area, ARROW_RISE);
+        let placed = boxpointer::place(side, source, (width, height), work_area, ARROW_RISE);
         if placed.side != side {
             widget.remove_css_class(side.class());
             widget.add_css_class(placed.side.class());
@@ -149,8 +163,8 @@ impl Inner {
             placed.x
         });
         widget.set_margin_top(placed.y);
-        self.app_menu.replace(Some(widget.clone()));
-        Some(widget)
+        self.beside.replace(Some(widget.clone()));
+        widget
     }
 
     fn show(self: &Rc<Self>, menu: Menu) {
@@ -159,7 +173,7 @@ impl Inner {
 
         // Only one menu shows; another, if it was open, goes at once.
         self.shown.set(Some(menu));
-        for other in [Menu::QuickSettings, Menu::DateMenu, Menu::App] {
+        for other in [Menu::QuickSettings, Menu::DateMenu, Menu::App, Menu::Search] {
             if other != menu
                 && let Some(widget) = self.widget(other)
             {
@@ -168,11 +182,21 @@ impl Inner {
             }
         }
 
-        if menu == Menu::App {
-            let app = self.services.menus.with(|menus| menus.app().cloned());
-            let Some((app, widget)) =
-                app.and_then(|app| self.app_menu(&app).map(|widget| (app, widget)))
-            else {
+        if matches!(menu, Menu::App | Menu::Search) {
+            let built = if menu == Menu::App {
+                let app = self.services.menus.with(|menus| menus.app().cloned());
+                app.and_then(|app| self.app_menu(&app).map(|widget| (app.keyboard, widget)))
+            } else {
+                let search = self.services.menus.with(|menus| menus.search().cloned());
+                search.map(|search| {
+                    self.take_beside();
+                    // It opens under its button.
+                    let widget = quick_search::menu::build(&self.services, &search.kind);
+                    let widget = self.put_beside(widget, search.source, Side::Top);
+                    (search.keyboard, widget)
+                })
+            };
+            let Some((keyboard, widget)) = built else {
                 // Nothing to show: then no menu is open.
                 self.shown.set(None);
                 self.services.menus.update(|menus| menus.close());
@@ -193,7 +217,7 @@ impl Inner {
             }
             // A menu the keyboard opened has it on its first item, for
             // all to see (`AppIcon._onKeyboardPopupMenu`).
-            if app.keyboard {
+            if keyboard {
                 widget.child_focus(gtk::DirectionType::TabForward);
                 self.window.set_focus_visible(true);
             }
@@ -221,7 +245,7 @@ impl Inner {
                 // It opens under the clock: the middle of the panel.
                 (date_menu.widget.clone(), gtk::Align::Center)
             }
-            Menu::App => return,
+            Menu::App | Menu::Search => return,
         };
         if widget.parent().is_none() {
             widget.set_hexpand(true);
@@ -351,7 +375,7 @@ pub fn build(
         monitor: monitor.clone(),
         quick_settings: RefCell::new(None),
         date_menu: RefCell::new(None),
-        app_menu: RefCell::new(None),
+        beside: RefCell::new(None),
         shown: Cell::new(None),
         generation: Cell::new(0),
     });
@@ -412,10 +436,10 @@ pub fn build(
                 .open
                 .as_ref()
                 .filter(|open| open.output == output)
-                .map(|open| (open.menu, open.app.clone()))
+                .map(|open| (open.menu, open.app.clone(), open.search.clone()))
         },
         move |menu| match menu {
-            Some((menu, _)) => inner.show(*menu),
+            Some((menu, _, _)) => inner.show(*menu),
             None => inner.hide(),
         },
     );

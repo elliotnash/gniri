@@ -157,3 +157,53 @@ $quick_search_spacing: 10px;
     padding: 14px;
     @include title_4;
 }
+
+// Its menus, on the stage (crates/shell/src/quick_search/menu.rs):
+//
+//   box.popup-menu-content.quick-search-menu
+//     box.quick-search-menu-items
+//       button.popup-menu-item                      a section's
+//       label.quick-search-menu-heading              the help's
+//       grid.quick-search-keys
+//         box.quick-search-keycaps
+//           label.quick-search-keycap
+//           label.quick-search-key-joint            "+" and "/"
+//       box.quick-search-hidden
+//         box.quick-search-hidden-category
+//           button.quick-search-show-category
+
+.quick-search-help-menu {
+    padding: 6px 10px 10px;
+    border-spacing: 8px;
+    min-width: 280px;
+}
+
+.quick-search-menu-heading {
+    font-weight: bold;
+    margin-top: 4px;
+}
+
+.quick-search-keys {
+    // Its spacing is in the code: a grid takes none from here.
+}
+
+.quick-search-keycaps { border-spacing: 4px; }
+
+.quick-search-keycap {
+    min-width: 14px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-weight: bold;
+    @include fontsize(9pt);
+}
+
+.quick-search-hidden { border-spacing: 4px; }
+
+.quick-search-hidden-category { border-spacing: 12px; }
+
+.quick-search-show-category {
+    all: unset;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-weight: bold;
+}
