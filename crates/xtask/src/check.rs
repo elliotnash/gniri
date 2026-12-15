@@ -570,9 +570,10 @@ fn panel_and_overview() -> Result<(usize, usize)> {
 type Part = fn() -> Result<(usize, usize)>;
 
 /// The parts, by the names `cargo xtask check <part>` takes.
-const PARTS: [(&str, Part); 15] = [
+const PARTS: [(&str, Part); 16] = [
     ("panel", panel_and_overview),
     ("overview", overview),
+    ("quick-search", quick_search),
     ("folders", folders_and_dragging),
     ("app-menus", app_menus),
     ("quick-settings", quick_settings),
@@ -3825,5 +3826,335 @@ fn overview() -> Result<(usize, usize)> {
     passed += checker.passed;
     failed += checker.failed;
     checker.session.quit()?;
+    Ok((passed, failed))
+}
+
+/// Presses `name` with `modifier` (`ctrl`, `shift`) held.
+fn key_with(session: &Session, modifier: &str, name: &str) -> Result<()> {
+    let status = session
+        .client_command("wtype")
+        .args(["-M", modifier, "-k", name, "-m", modifier])
+        .status()
+        .context("running wtype")?;
+    if !status.success() {
+        bail!("wtype failed");
+    }
+    Ok(())
+}
+
+/// The quick search (`gniri msg search`): what it finds and in what
+/// order, the keys that move through it, what Enter does, its filters
+/// and menus, and what closes it. Under the `quick-search` scene's
+/// fixture, whose providers answer every search alike.
+fn quick_search() -> Result<(usize, usize)> {
+    const SURFACE: &str = "gniri-quick-search";
+    const ENTRY: &str = ".quick-search-entry GtkText";
+    if !on_path("wtype") {
+        println!("quick-search: skipped, wtype is not installed");
+        return Ok((0, 0));
+    }
+
+    let on = |session: &Session, selector: &str| on_surface(session, SURFACE, selector);
+    let is_open = |session: &Session| Ok(surface(session, SURFACE)?.is_some());
+    let is_closed = |session: &Session| Ok(surface(session, SURFACE)?.is_none());
+    let entry_text = |session: &Session| -> Result<Option<String>> {
+        Ok(on(session, ENTRY)?.and_then(|entry| entry["text"].as_str().map(str::to_owned)))
+    };
+    // What the keys are on: the texts of the result that is marked.
+    let selected = |session: &Session| -> Result<Vec<String>> {
+        Ok(on(session, ".quick-search-results .selected")?
+            .map(|node| texts(&node))
+            .unwrap_or_default())
+    };
+    // The texts of every node with `class` on the card, in order.
+    let all = |session: &Session, class: &str| -> Result<Vec<String>> {
+        let Some(found) = surface(session, SURFACE)? else {
+            return Ok(Vec::new());
+        };
+        let mut found_texts = Vec::new();
+        tree::walk(&found["tree"], &mut |node| {
+            if tree::classes(node).contains(&class) {
+                found_texts.extend(texts(node));
+            }
+        });
+        Ok(found_texts)
+    };
+    let titles = |session: &Session| all(session, "quick-search-section-title");
+    let filter = |session: &Session| -> Result<Option<String>> {
+        Ok(on(session, ".quick-search-filter.selected")?
+            .and_then(|node| texts(&node).into_iter().next()))
+    };
+    // Opens it, and types `text` once it has the keyboard: what is typed
+    // before then goes elsewhere, so it is emptied and typed again until
+    // it has all of it.
+    let open_with = |session: &Session, text: &str| -> Result<()> {
+        if surface(session, SURFACE)?.is_none() {
+            session.gniri_msg(&["search"])?;
+        }
+        for _ in 0..4 {
+            session.gniri_msg(&["debug", "sync"])?;
+            type_text(session, text)?;
+            let arrived = wait_until_within(
+                "the text to arrive",
+                std::time::Duration::from_millis(700),
+                || Ok(entry_text(session)?.as_deref() == Some(text)),
+            );
+            if arrived.is_ok() {
+                return Ok(());
+            }
+            session.gniri_msg(&["debug", "quick-search", ""])?;
+        }
+        bail!("the quick search never took {text:?} from the keyboard")
+    };
+
+    let fixture = Scene::load("quick-search")?.write_fixture("check-quick-search", None)?;
+    let session = Session::start(&SessionOptions {
+        name: "check-quick-search".to_owned(),
+        niri_config: None,
+        renderer: "vulkan".to_owned(),
+        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
+    })?;
+    // Pictures of its menus, to look at.
+    let shots = session::visual_dir()?.join("quick-search");
+    fs::create_dir_all(&shots)?;
+    let mut checker = Checker {
+        session,
+        passed: 0,
+        failed: 0,
+    };
+    checker
+        .session
+        .spawn_app_window(WINDOW, Some("org.gnome.TextEditor"))?;
+    checker
+        .session
+        .spawn_app_window(WINDOW, Some("org.gnome.Settings"))?;
+
+    println!("quick-search: finding");
+    checker.session.gniri_msg(&["search"])?;
+    checker.expect("gniri msg search opens it", is_open);
+    checker.expect(
+        "with nothing typed it shows the applications used last, the most lately first",
+        |session| Ok(all(session, "quick-search-app")? == ["Files", "Settings", "Text Editor"]),
+    );
+    open_with(&checker.session, "set")?;
+    checker.expect(
+        "typing finds an application, a window, and what the providers have",
+        |session| Ok(titles(session)? == ["Windows", "Settings", "Files"]),
+    );
+    checker.expect(
+        "each section that found something has a filter",
+        |session| {
+            Ok(all(session, "quick-search-filter")? == ["Apps", "Windows", "Settings", "Files"])
+        },
+    );
+    checker.expect("the providers are asked what was typed", |session| {
+        sent(session, "search: Search([\"set\"])")
+    });
+    checker.expect("the first result is the one Enter would take", |session| {
+        Ok(selected(session)? == ["Settings"])
+    });
+
+    println!("quick-search: keys");
+    key(&checker.session, "Down")?;
+    checker.expect("Down goes under the applications", |session| {
+        Ok(selected(session)?.first().map(String::as_str) == Some("gniri debug window"))
+    });
+    key_with(&checker.session, "ctrl", "Down")?;
+    checker.expect("Ctrl+Down goes to the next section's header", |session| {
+        Ok(selected(session)? == ["Settings"]
+            && on(session, ".quick-search-section-header.selected")?.is_some())
+    });
+    key_with(&checker.session, "ctrl", "Down")?;
+    checker.expect("and on to the one after", |session| {
+        Ok(selected(session)? == ["Files", "Show All"])
+    });
+    key(&checker.session, "Return")?;
+    checker.expect(
+        "Enter on Show All shows the section alone, with its filter chosen",
+        |session| {
+            Ok(titles(session)? == ["Files"]
+                && filter(session)?.as_deref() == Some("Files")
+                && all(session, "quick-search-show-all")? == ["Hide All"])
+        },
+    );
+    checker.expect("and asks its provider for everything it has", |session| {
+        Ok(
+            sent(session, "search: Expand(Some(\"org.gnome.Nautilus\"))")?
+                && count_on(session, SURFACE, "", "quick-search-row")? == 8,
+        )
+    });
+    key(&checker.session, "Escape")?;
+    checker.expect("Escape lets go of the filter first", |session| {
+        Ok(filter(session)?.is_none()
+            && titles(session)? == ["Windows", "Settings", "Files"]
+            && sent(session, "search: Expand(None)")?)
+    });
+    key(&checker.session, "Tab")?;
+    checker.expect("Tab chooses the first filter", |session| {
+        Ok(filter(session)?.as_deref() == Some("Apps"))
+    });
+    key(&checker.session, "Tab")?;
+    checker.expect("and then the next", |session| {
+        Ok(filter(session)?.as_deref() == Some("Windows") && titles(session)? == ["Windows"])
+    });
+    key_with(&checker.session, "shift", "Tab")?;
+    key_with(&checker.session, "shift", "Tab")?;
+    checker.expect("Shift+Tab goes back to every section", |session| {
+        Ok(filter(session)?.is_none())
+    });
+    key(&checker.session, "Escape")?;
+    checker.expect("Escape then empties the entry", |session| {
+        Ok(entry_text(session)?.as_deref() == Some("") && is_open(session)?)
+    });
+    key(&checker.session, "Escape")?;
+    checker.expect("and then closes the quick search", is_closed);
+
+    println!("quick-search: Enter");
+    open_with(&checker.session, "set")?;
+    key(&checker.session, "Return")?;
+    checker.expect(
+        "Enter on a running application shows its window",
+        |session| sent(session, "niri: FocusWindow("),
+    );
+    checker.expect("and closes the quick search", is_closed);
+    // The scene's providers find something whatever is typed.
+    open_with(&checker.session, "zzz")?;
+    checker.expect("the last row searches the web", |session| {
+        Ok(all(session, "quick-search-web")? == ["Search the web for “zzz”"])
+    });
+    for _ in 0..20 {
+        if on(&checker.session, ".quick-search-web.selected")?.is_some() {
+            break;
+        }
+        key(&checker.session, "Down")?;
+        checker.session.gniri_msg(&["debug", "sync"])?;
+    }
+    key(&checker.session, "Return")?;
+    checker.expect("Enter there opens the browser on the search", |session| {
+        sent(
+            session,
+            "launch: [\"xdg-open\", \"https://www.google.com/search?q=zzz\"]",
+        )
+    });
+    checker.expect("(closed)", is_closed);
+
+    println!("quick-search: menus");
+    open_with(&checker.session, "set")?;
+    key_with(&checker.session, "ctrl", "Down")?;
+    key_with(&checker.session, "ctrl", "Down")?;
+    checker.expect("(on the Settings header)", |session| {
+        Ok(selected(session)? == ["Settings"])
+    });
+    key(&checker.session, "Return")?;
+    let has_keyboard = |session: &Session, namespace: &str| -> Result<bool> {
+        Ok(surface(session, namespace)?.is_some_and(|found| found["keyboard"] == true))
+    };
+    checker.expect(
+        "Enter on a header that cannot show more opens its menu",
+        |session| {
+            Ok(on_stage(session, ".quick-search-menu")?
+                .is_some_and(|menu| texts(&menu) == ["Search in Settings", "Hide Search Category"]))
+        },
+    );
+    checker.expect(
+        "which has the keyboard, the quick search letting go",
+        |session| Ok(has_keyboard(session, "gniri-stage")? && !has_keyboard(session, SURFACE)?),
+    );
+    checker
+        .session
+        .screenshot(&shots.join("section-menu.png"))?;
+    key(&checker.session, "Down")?;
+    key(&checker.session, "Return")?;
+    checker.expect("Hide Search Category takes the section away", |session| {
+        Ok(titles(session)? == ["Windows", "Files"]
+            && on_stage(session, ".quick-search-menu")?.is_none())
+    });
+    checker.expect("and its provider is no longer asked", |session| {
+        sent(
+            session,
+            "search: Configure(Options { enabled: true, disabled: [\"org.gnome.Settings\"] })",
+        )
+    });
+    checker.expect("the quick search has the keyboard again", |session| {
+        has_keyboard(session, SURFACE)
+    });
+    type_text(&checker.session, "u")?;
+    checker.expect("and what is typed goes to the entry", |session| {
+        Ok(entry_text(session)?.as_deref() == Some("setu"))
+    });
+    key(&checker.session, "BackSpace")?;
+    if on_path("wlrctl") {
+        click_on(&checker.session, SURFACE, ".quick-search-help")?;
+        checker.expect(
+            "the help lists the keys and the hidden categories",
+            |session| {
+                Ok(
+                    on_stage(session, ".quick-search-help-menu")?.is_some_and(|menu| {
+                        let texts = texts(&menu);
+                        ["Keyboard Controls", "Hidden Categories", "Settings", "Show"]
+                            .iter()
+                            .all(|wanted| texts.iter().any(|text| text == wanted))
+                    }),
+                )
+            },
+        );
+        checker.session.screenshot(&shots.join("help.png"))?;
+        click(&checker.session, ".quick-search-show-category")?;
+        checker.expect("Show puts the category back", |session| {
+            Ok(titles(session)? == ["Windows", "Settings", "Files"])
+        });
+        key(&checker.session, "Escape")?;
+        checker.expect("Escape closes the help, and not the search", |session| {
+            Ok(on_stage(session, ".quick-search-help-menu")?.is_none()
+                && entry_text(session)?.as_deref() == Some("set"))
+        });
+        // Beside the card, on the left of the output.
+        let (_, height) = output_size(&checker.session)?;
+        pointer_to(&checker.session, 20, height / 2)?;
+        pointer(&checker.session, &["click", "left"])?;
+        checker.expect("a click beside the card closes it", is_closed);
+    } else {
+        println!("  (the pointer's checks are skipped: wlrctl is not installed)");
+        key(&checker.session, "Escape")?;
+        key(&checker.session, "Escape")?;
+    }
+
+    println!("quick-search: the overview and the lock");
+    checker.expect("(closed)", is_closed);
+    checker.session.action(Action::OpenOverview {})?;
+    checker.expect("(the overview is open)", |session| {
+        session.overview_is_open()
+    });
+    checker.session.gniri_msg(&["debug", "search", "calc"])?;
+    checker.session.gniri_msg(&["search"])?;
+    checker.expect(
+        "opened from the overview, it takes what was typed there",
+        |session| {
+            Ok(entry_text(session)?.as_deref() == Some("calc") && !session.overview_is_open()?)
+        },
+    );
+    checker.session.action(Action::OpenOverview {})?;
+    checker.expect("opening the overview closes it", is_closed);
+    checker.session.action(Action::CloseOverview {})?;
+    open_with(&checker.session, "lock")?;
+    checker.expect("the system's actions are found by their words", |session| {
+        Ok(selected(session)? == ["Lock Screen"])
+    });
+    key(&checker.session, "Return")?;
+    checker.expect("Enter on one does it", |session| {
+        sent(session, "session: Lock")
+    });
+    checker.session.gniri_msg(&["debug", "locked", "--off"])?;
+    checker.session.gniri_msg(&["search"])?;
+    checker.expect("(open)", is_open);
+    checker.session.gniri_msg(&["debug", "locked"])?;
+    checker.expect("locking the screen closes it", is_closed);
+
+    let Checker {
+        session,
+        passed,
+        failed,
+    } = checker;
+    session.quit()?;
     Ok((passed, failed))
 }
