@@ -29,6 +29,10 @@ width = 120
 name = "centre"
 anchor = "center"
 width = 240
+# The clock's text is centred in its pill, a pixel below GNOME's
+# (docs/FIDELITY.md). Over the real wallpaper, where text is compared too,
+# that pixel brings the strip from about 1.7% to 3.9%.
+real_rmse_percent = 4.5
 
 [[regions]]
 name = "right"

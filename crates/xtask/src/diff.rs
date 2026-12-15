@@ -143,6 +143,10 @@ struct Region {
     anchor: Anchor,
     /// Logical pixels. Unset (with `anchor = "stretch"`) for the whole root.
     width: Option<f64>,
+    /// Tier 3: the RMS error this strip may have, where
+    /// `real_rmse_percent` in thresholds.toml cannot hold. The map says
+    /// why.
+    real_rmse_percent: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -1054,7 +1058,10 @@ fn check_state(context: &Job, state: &State, checks: &mut Vec<Check>) -> Result<
             tier: "real",
             subject: format!("{}: {}", state.scene, region.name),
             detail: format!("RMSE {rmse:.2}%, brightness off by {brightness:.2}%"),
-            pass: rmse <= thresholds.real_rmse_percent
+            pass: rmse
+                <= region
+                    .real_rmse_percent
+                    .unwrap_or(thresholds.real_rmse_percent)
                 && brightness <= thresholds.real_brightness_percent,
             montage: Some(picture),
         });

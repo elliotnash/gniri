@@ -128,6 +128,14 @@ $panel_button_hpadding: $base_padding * 2;
                 margin-top: 0;
                 margin-bottom: 0;
             }
+
+            // The clock's text sits in a pill of its own, so it is centred
+            // in it, which Pango's line does by itself: without the padding
+            // above that lifts panel labels to where St draws them, which
+            // left the text a pixel high in the pill.
+            .clock {
+                padding-bottom: 0;
+            }
         }
     }
 

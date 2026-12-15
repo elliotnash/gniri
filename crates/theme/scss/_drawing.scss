@@ -103,8 +103,15 @@
     }
 
     @if $highlighted_child {
-        // The button itself draws nothing; its child does.
-        background-color: transparent;
+        // The button itself draws nothing; its child does. A .panel-button
+        // has already had this mixin's plain fills, and `:checked:hover`
+        // and `:active:hover` are more specific than a bare `&`, so each
+        // state is cleared by name: otherwise hovering an open menu's
+        // button fills the whole button around its child.
+        &, &:focus-visible, &:hover, &:active, &:checked,
+        &:active:hover, &:checked:hover {
+            background-color: transparent;
+        }
         border: none;
 
         #{$child_class} {

@@ -38,6 +38,10 @@ lists everything known to fall outside that, and why.
   takes no keyboard focus yet.
 - **Clock after resume.** After a suspend the clock can be stale until the
   next minute starts.
+- **The clock's text is centred in its pill**, a pixel lower than GNOME
+  draws it. GNOME's sits about a pixel above the middle of the pill that
+  shows on hover and while the date menu is open, and looked wrong there.
+  The panel's other labels stay where GNOME has them.
 - **Menus.** Clicking the keyboard-layout indicator switches to the next
   layout instead of opening a menu.
 

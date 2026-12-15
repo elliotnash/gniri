@@ -303,7 +303,10 @@ These hold for every widget port that follows.
   Sans 11 as 19px tall and Pango under GTK as 18px; centred in the bar that
   put our glyphs a pixel lower. Labels in the panel get 2px of bottom padding
   to move their centre up one pixel. Calibrated for the default font at
-  scale 1.25.
+  scale 1.25. Not the clock's: its label is its own pill, and GNOME's text
+  sits off its middle, which showed whenever the pill did. Centred, it is
+  a pixel below GNOME's, which the panel's centre strip allows for in
+  `tests/visual/map/panel.toml`.
 - **Symbolic icon palette.** The "success", "warning" and "error" parts of
   symbolic icons are drawn in St's built-in colours (`#4e9a06`, `#f5793e`,
   `#cc0000`), because GNOME's theme never sets them. libadwaita's are
