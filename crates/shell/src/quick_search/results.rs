@@ -17,7 +17,8 @@ use super::Section;
 use super::actions::{self, Action};
 
 /// The provider whose answers are calculations: shown as cards of their
-/// own, not in a section.
+/// own, not in a section. Each calculation comes with a result to open
+/// Calculator on it, which the card's own button stands for.
 pub const CALCULATOR: &str = "org.gnome.Calculator";
 
 /// What the quick search draws from.
@@ -96,30 +97,6 @@ pub enum Target {
     Web,
 }
 
-impl Block {
-    /// What the keys go through in it, in order.
-    pub fn targets(&self) -> Vec<Target> {
-        match self {
-            Self::Apps { apps, .. } => apps.iter().cloned().map(Target::App).collect(),
-            Self::Calculation { provider, result } => vec![Target::Calculation {
-                provider: provider.clone(),
-                result: result.id.clone(),
-            }],
-            Self::Action(action) => vec![Target::Action(*action)],
-            Self::Section { section, rows, .. } => std::iter::once(Target::Header(section.clone()))
-                .chain(rows.iter().cloned())
-                .collect(),
-            Self::Status(_) => Vec::new(),
-            Self::Web => vec![Target::Web],
-        }
-    }
-}
-
-/// Every target of `blocks`, in the order the keys take.
-pub fn targets(blocks: &[Block]) -> Vec<Target> {
-    blocks.iter().flat_map(Block::targets).collect()
-}
-
 /// Whether `window` is one every term is in the title or the
 /// application's name of.
 fn window_matches(apps: &apps::State, window: &Window, terms: &[String]) -> bool {
@@ -166,7 +143,7 @@ fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
             .filter(|window| window_matches(sources.apps, window, &words))
             .collect()
     };
-    windows.sort_by(|a, b| b.focus_time.cmp(&a.focus_time));
+    windows.sort_by_key(|window| std::cmp::Reverse(window.focus_time));
     let calculations = sources
         .search
         .shown()
@@ -175,6 +152,7 @@ fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
             provider
                 .results
                 .iter()
+                .filter(|result| result.clipboard_text.is_some())
                 .map(|result| (provider.id.as_str(), result))
         })
         .collect();
@@ -301,7 +279,7 @@ pub fn blocks(
     // One section alone, with everything it has.
     if let Some(filter) = filter {
         let block = match filter {
-            Section::Apps => (!found.apps.is_empty()).then(|| Block::Apps {
+            Section::Apps => (!found.apps.is_empty()).then_some(Block::Apps {
                 apps: found.apps,
                 recent: false,
             }),
@@ -500,6 +478,25 @@ mod tests {
         }
     }
 
+    /// What GNOME Calculator answers: the calculation, and a result that
+    /// opens Calculator on it.
+    fn calculator() -> Provider {
+        Provider {
+            id: CALCULATOR.to_owned(),
+            name: "Calculator".to_owned(),
+            results: vec![
+                ResultItem {
+                    description: Some(" = 169".to_owned()),
+                    clipboard_text: Some("169".to_owned()),
+                    ..item("(708-32)/4")
+                },
+                item("open-in-calculator-(708-32)/4"),
+            ],
+            total: 2,
+            ..Provider::default()
+        }
+    }
+
     fn searched(providers: Vec<Provider>) -> search::State {
         let mut state = search::State::default();
         state.apply(Event::Providers(
@@ -540,7 +537,7 @@ mod tests {
                 apps: installed(),
                 usage: Usage::default(),
                 search: searched(vec![
-                    provider(CALCULATOR, 1, 1),
+                    calculator(),
                     provider("org.gnome.Settings", 2, 2),
                     provider("org.gnome.Nautilus", 5, 12),
                     provider("org.example.Empty", 0, 0),
@@ -604,7 +601,7 @@ mod tests {
             kinds(&blocks),
             [
                 "apps org.gnome.Calculator,org.kicad.pcbcalc",
-                "calculation org.gnome.Calculator-0",
+                "calculation (708-32)/4",
                 "Windows None 2",
                 "Provider(\"org.gnome.Settings\") None 2",
                 "Provider(\"org.gnome.Nautilus\") Show 5",

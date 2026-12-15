@@ -427,6 +427,88 @@ $bms_dialog_border_color: bms-ink(0.1);
     .user-icon { color: bms-pick(#ffffff, $bms_popup_fg_color); }
 }
 
+// The quick search, which is gniri's own: a card in the popups' tint, with
+// the entry and the buttons of a dialog, and its cards and sections sheets
+// of white as the messages in the list are. What the keys are on is
+// filled as the overview's results are.
+.quick-search {
+    @include bms-blur;
+    color: $bms_popup_fg_color;
+    background-color: bms-fold($bms_popup_tint);
+    border: 1px solid $bms_dialog_border_color;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, bms-pick(0.35, 0.18));
+
+    .quick-search-entry {
+        color: $bms_popup_fg_color;
+        background-color: bms-ink(0.1);
+        box-shadow: inset 0 0 0 2px $bms_focus_ring_color;
+
+        image, > text > placeholder { color: $bms_dim_fg_color; }
+    }
+
+    .quick-search-help,
+    .quick-search-card-button,
+    .quick-search-filter {
+        @include bms-button(0.1, 0.15, 0.3);
+    }
+
+    .quick-search-filter.selected {
+        color: st-transparentize(-st-accent-fg-color, 0);
+        background-color: st-transparentize(-st-accent-color, 0);
+
+        &:hover { background-color: bms-accent-state(-st-accent-color, 4%); }
+        &:active { background-color: bms-accent-state(-st-accent-color, 9%); }
+    }
+
+    .quick-search-section-menu,
+    .quick-search-show-all {
+        @include bms-button(0, bms-pick(0.13, 0.15), bms-pick(0.19, 0.3));
+    }
+
+    .quick-search-card,
+    .quick-search-section {
+        background-color: $bms_card_color;
+        border: 1px solid $bms_card_border_color;
+    }
+
+    .quick-search-row {
+        border-top: 1px solid $bms_card_border_color;
+    }
+
+    .quick-search-app,
+    .quick-search-row {
+        background-color: transparent;
+
+        &:hover { background-color: bms-ink(0.08); }
+    }
+
+    .quick-search-card:hover { background-color: $bms_card_hover_color; }
+
+    .quick-search-app,
+    .quick-search-card,
+    .quick-search-row {
+        &.selected { background-color: bms-ink(0.13); }
+        &:active, &.selected:active { background-color: bms-ink(0.19); }
+    }
+
+    // A header the keys are on says so with its button: Enter takes it.
+    .quick-search-section-header.selected {
+        background-color: bms-ink(0.08);
+
+        .quick-search-show-all {
+            color: bms-accent-state(-st-accent-color, 10%);
+        }
+    }
+
+    .quick-search-symbol { background-color: bms-ink(0.1); }
+
+    .quick-search-description,
+    .quick-search-expression,
+    .quick-search-status {
+        color: $bms_dim_fg_color;
+    }
+}
+
 :root {
     --gniri-bms-dialog-color: #{bms-fold($bms_popup_tint, $bms_dialog_backdrop)};
     --gniri-bms-dialog-border-color: #{$bms_dialog_border_color};

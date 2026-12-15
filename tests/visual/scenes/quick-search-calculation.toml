@@ -1,0 +1,16 @@
+# The quick search answering a calculation, as GNOME Calculator answers
+# one: the calculation with what to copy, and a result that opens
+# Calculator on it, which the card's button stands for.
+
+extends = "quick-search"
+
+[fixture.search]
+providers = [
+    { id = "org.gnome.Calculator", name = "Calculator", icon = "org.gnome.Calculator", total = 2, results = [
+        { id = "(708-32)/4", name = "(708-32)/4", description = " = 169", clipboard_text = "169", icon = { name = "edit-copy-symbolic" } },
+        { id = "open-in-calculator-(708-32)/4", name = "Open in Calculator", icon = { name = "org.gnome.Calculator" } },
+    ] },
+]
+
+[[steps]]
+gniri = ["debug", "quick-search", "(708-32)/4"]

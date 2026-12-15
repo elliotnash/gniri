@@ -1,0 +1,62 @@
+# The quick search (`gniri msg search`) over two windows: "set" finds an
+# application, its window, and what Settings and Files have for it; Files
+# has more than it shows. It has no GNOME capture: it is gniri's own, after
+# GNOME's design for its search.
+
+[fixture]
+time = "2026-11-14T08:28:00"
+power = { profile = "performance", battery = { percentage = 91 } }
+audio = { output = { volume = 0.3 } }
+network = { primary = { kind = "wifi", strength = 70 } }
+session = { can_suspend = true, can_restart = true, can_power_off = true }
+
+# Files and Settings were used lately: they are the recent applications.
+[fixture.usage]
+"org.gnome.Nautilus" = { score = 4.0, last = 1794644000 }
+"org.gnome.Settings" = { score = 2.0, last = 1794630000 }
+"org.gnome.TextEditor" = { score = 1.0, last = 1794500000 }
+
+[fixture.apps]
+installed = [
+    { id = "org.gnome.Calculator", name = "Calculator", icon = "org.gnome.Calculator" },
+    { id = "org.gnome.Nautilus", name = "Files", icon = "org.gnome.Nautilus" },
+    { id = "org.gnome.Settings", name = "Settings", icon = "org.gnome.Settings" },
+    { id = "org.gnome.Software", name = "Software", icon = "org.gnome.Software" },
+    { id = "org.gnome.TextEditor", name = "Text Editor", icon = "org.gnome.TextEditor" },
+]
+
+[[fixture.search.providers]]
+id = "org.gnome.Settings"
+name = "Settings"
+icon = "org.gnome.Settings"
+total = 3
+results = [
+    { id = "bluetooth", name = "Bluetooth", description = "Turn Bluetooth on and off and connect your devices", icon = { name = "bluetooth-active-symbolic" } },
+    { id = "display", name = "Displays", description = "Choose how to use connected monitors and projectors", icon = { name = "video-display-symbolic" } },
+    { id = "sound", name = "Sound", description = "Change sound levels, inputs, outputs, and alert sounds", icon = { name = "audio-speakers-symbolic" } },
+]
+
+[[fixture.search.providers]]
+id = "org.gnome.Nautilus"
+name = "Files"
+icon = "org.gnome.Nautilus"
+total = 8
+results = [
+    { id = "file:///home/user/settings.toml", name = "settings.toml", description = "~/Projects/shell", icon = { name = "text-x-generic" } },
+    { id = "file:///home/user/reset-notes.md", name = "reset-notes.md", description = "~/Documents", icon = { name = "text-x-generic" } },
+    { id = "file:///home/user/settlement.pdf", name = "settlement.pdf", description = "~/Downloads", icon = { name = "application-pdf" } },
+    { id = "file:///home/user/sunset.jpg", name = "sunset.jpg", description = "~/Pictures", icon = { name = "image-x-generic" } },
+    { id = "file:///home/user/offsets", name = "offsets", description = "~/Projects", icon = { name = "folder" } },
+    { id = "file:///home/user/settings.bak", name = "settings.bak", description = "~/Projects/shell", icon = { name = "text-x-generic" } },
+    { id = "file:///home/user/assets", name = "assets", description = "~/Projects/site", icon = { name = "folder" } },
+    { id = "file:///home/user/set-up.sh", name = "set-up.sh", description = "~/Projects", icon = { name = "text-x-script" } },
+]
+
+[[steps]]
+window = { color = "#f6f5f4", app-id = "org.gnome.TextEditor" }
+
+[[steps]]
+window = { color = "#deddda", app-id = "org.gnome.Settings" }
+
+[[steps]]
+gniri = ["debug", "quick-search", "set"]

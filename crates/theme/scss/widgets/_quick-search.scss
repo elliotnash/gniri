@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The quick search (`gniri msg search`). Not GNOME Shell's: it follows
+// GNOME's design for its search (os-mockups/search/shell-search.svg).
+//
+// Widget tree (crates/shell/src/surfaces/quick_search.rs):
+//
+//   box.quick-search-stage
+//     box.quick-search                      the card
+//       box.quick-search-content
+//         box.quick-search-bar
+//           box.quick-search-entry
+//           button.quick-search-help
+//         box.quick-search-filters
+//           button.quick-search-filter
+//         scrolledwindow.quick-search-scroll
+//           box.quick-search-results
+//             grid.quick-search-apps
+//               button.quick-search-app
+//             button.quick-search-card.quick-search-calculation
+//             button.quick-search-card.quick-search-action
+//             box.quick-search-section
+//               box.quick-search-section-header
+//               button.quick-search-row
+//             label.quick-search-status
+//             button.quick-search-card.quick-search-web
+//
+// The card's padding, the tiles' width and their spacing are in the code,
+// which counts with them. Only the geometry is here; the colours are
+// blur-my-shell's popup's (_bms-popup.scss).
+
+$quick_search_radius: 18px;
+$quick_search_item_radius: 12px;
+$quick_search_spacing: 10px;
+
+.quick-search {
+    padding: 12px;
+    border-radius: $quick_search_radius;
+
+    // A popup's fade, with a short drop instead of its scale: a blurred
+    // widget must not be scaled (docs/DECISIONS.md, S3).
+    opacity: 0;
+    transform: translateY(-8px);
+    transition: opacity $popup_animation_time $ease_out_quad,
+                transform $popup_animation_time $ease_out_quad;
+
+    &.open {
+        opacity: 1;
+        transform: none;
+    }
+
+    button {
+        all: unset;
+        transition: background-color $tile_transition $st_transition_easing;
+    }
+
+    label { @include st_line_height; }
+}
+
+.quick-search-content { border-spacing: $quick_search_spacing; }
+
+.quick-search-bar { border-spacing: 8px; }
+
+.quick-search-entry {
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border-spacing: 8px;
+    @include fontsize(12pt);
+}
+
+.quick-search .quick-search-help,
+.quick-search .quick-search-section-menu,
+.quick-search .quick-search-card-button {
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 999px;
+
+    image { -gtk-icon-size: 16px; }
+}
+
+.quick-search .quick-search-section-menu {
+    min-width: 28px;
+    min-height: 28px;
+}
+
+.quick-search-filters { border-spacing: 6px; }
+
+.quick-search .quick-search-filter {
+    padding: 5px 14px;
+    border-radius: 999px;
+    font-weight: bold;
+}
+
+.quick-search-results { border-spacing: $quick_search_spacing; }
+
+.quick-search-scroll { background: none; }
+
+.quick-search .quick-search-app {
+    padding: 10px 4px 8px;
+    border-radius: $quick_search_item_radius;
+
+    > box { border-spacing: 6px; }
+}
+
+.quick-search .quick-search-card {
+    padding: 10px 14px;
+    border-radius: $quick_search_item_radius;
+
+    > box { border-spacing: 14px; }
+}
+
+.quick-search .quick-search-calculation {
+    padding: 14px;
+
+    .quick-search-answer {
+        @include title_1;
+    }
+}
+
+.quick-search .quick-search-symbol {
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 999px;
+}
+
+.quick-search-section {
+    border-radius: $quick_search_item_radius;
+}
+
+.quick-search-section-header {
+    padding: 6px 8px 6px 14px;
+    border-spacing: 4px;
+    border-radius: $quick_search_item_radius $quick_search_item_radius 0 0;
+
+    .quick-search-section-title { font-weight: bold; }
+}
+
+.quick-search .quick-search-show-all {
+    padding: 4px 10px;
+    border-radius: 999px;
+}
+
+.quick-search .quick-search-row {
+    padding: 8px 14px;
+
+    > box { border-spacing: 14px; }
+
+    &:last-child {
+        border-radius: 0 0 $quick_search_item_radius $quick_search_item_radius;
+    }
+}
+
+.quick-search-description { @include fontsize(10pt); }
+
+.quick-search-status {
+    padding: 14px;
+    @include title_4;
+}

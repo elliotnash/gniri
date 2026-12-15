@@ -79,6 +79,7 @@ impl Drop for PolkitAgent {
 struct Running {
     _outputs: Rc<Outputs>,
     _dialogs: Rc<dialogs::Host>,
+    _quick_search: crate::surfaces::quick_search::Host,
     _ipc: Option<gio::SocketService>,
     _subscriptions: Vec<gniri_core::Subscription>,
     _polkit: Option<PolkitAgent>,
@@ -631,6 +632,7 @@ fn activate(
     Some(Running {
         _outputs: outputs,
         _dialogs: dialogs,
+        _quick_search: crate::surfaces::quick_search::host(app, &services),
         _ipc: ipc,
         _subscriptions: subscriptions,
         _polkit: polkit,
