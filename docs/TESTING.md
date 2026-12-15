@@ -66,13 +66,21 @@ skips each of these with a note when its tools are not installed:
   in a directory of the test's own
   (`crates/services/tests/search_bus.rs`).
 
+- **App indicators**: gniri's own StatusNotifierWatcher on a private bus,
+  with items the test itself serves as Electron and libappindicator would,
+  a DBusMenu, and another program's watcher that gniri follows and then
+  takes over from (`crates/services/tests/tray_bus.rs`). Needs only
+  `dbus-daemon`.
+
 One test asks the system's real PAM, with a wrong password, and so only
 runs on request: `cargo test -p gniri-services -- --ignored real_pam`.
 
 To see what a backend reports from the real system, without changing
 anything: `cargo run -p gniri-services --example watch -- power` (or
 `network`, `bluetooth`, `brightness`, `audio`, `rfkill`, `mpris`,
-`session`, `idle`, `apps`, `events`). `events` asks the calendar server
+`session`, `idle`, `apps`, `events`, `tray`). `tray` is the watcher while it
+runs, where nothing else is: the indicators of running applications register
+with it. `events` asks the calendar server
 for the next thirty days, which starts it and Evolution Data Server. `-- search calc` asks the installed search
 providers for "calc", which starts them, as GNOME Shell's search does.
 

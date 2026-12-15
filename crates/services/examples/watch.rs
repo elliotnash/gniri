@@ -7,7 +7,7 @@
 //! ```
 //!
 //! Services: power, network, bluetooth, brightness, audio, rfkill, mpris,
-//! session, idle, apps, search, events.
+//! session, idle, apps, search, events, tray.
 //!
 //! It only listens; it never sends a command. `session` shows what logind
 //! would let this session do and never locks: a request to lock is only
@@ -32,7 +32,7 @@ use gniri_services::session::locker::{Locker, Report};
 use gniri_services::{Bus, Link, Model};
 use gniri_services::{
     apps, audio, bluetooth, brightness, events, idle, logind, mpris, network, power, rfkill,
-    search, session,
+    search, session, tray,
 };
 
 /// A locker that locks nothing.
@@ -72,6 +72,12 @@ fn main() {
         "brightness" => on_bus!(brightness),
         "audio" => print(audio::backend::spawn()),
         "rfkill" => print(rfkill::backend::spawn()),
+        "tray" => {
+            let mut bus = Bus::session();
+            let link = bus.add::<tray::State, _, _>("tray", tray::backend::run);
+            bus.start();
+            print(link);
+        }
         "mpris" => {
             let mut bus = Bus::session();
             let link = bus.add::<mpris::State, _, _>("mpris", mpris::backend::run);

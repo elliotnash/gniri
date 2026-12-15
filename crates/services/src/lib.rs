@@ -34,6 +34,7 @@ pub mod search;
 pub mod session;
 pub mod state;
 pub mod toggles;
+pub mod tray;
 pub mod user;
 pub mod world_clocks;
 
