@@ -27,6 +27,7 @@ pub struct Config {
     pub lock: Lock,
     pub dash: Dash,
     pub search: Search,
+    pub quick_search: QuickSearch,
     pub commands: Commands,
 }
 
@@ -284,6 +285,49 @@ impl Default for Search {
     }
 }
 
+/// The quick search (`gniri msg search`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct QuickSearch {
+    /// The address its last row opens to search the web, with `{}` where
+    /// the words searched for go. Empty for no such row.
+    pub web_search: String,
+}
+
+impl Default for QuickSearch {
+    fn default() -> Self {
+        Self {
+            web_search: "https://www.google.com/search?q={}".to_owned(),
+        }
+    }
+}
+
+impl QuickSearch {
+    /// The address that searches the web for `query`, if there is one.
+    pub fn web_search_url(&self, query: &str) -> Option<String> {
+        if self.web_search.is_empty() {
+            return None;
+        }
+        Some(self.web_search.replace("{}", &url_encode(query.trim())))
+    }
+}
+
+/// `text` as it may stand in a URL's query: every byte but the unreserved
+/// ones written as `%XX`, spaces as `+`.
+fn url_encode(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(char::from(byte));
+            }
+            b' ' => encoded.push('+'),
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
 /// Programs gniri starts.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -376,6 +420,12 @@ impl Config {
         {
             return Err(Error::Invalid(format!(
                 "dash.icon_size: {size} is not one of 16, 22, 24, 32, 48 and 64"
+            )));
+        }
+        let web_search = &config.quick_search.web_search;
+        if !web_search.is_empty() && !web_search.contains("{}") {
+            return Err(Error::Invalid(format!(
+                "quick_search.web_search: {web_search:?} has no {{}} for the words searched for"
             )));
         }
         for (key, list) in [
@@ -587,6 +637,26 @@ mod tests {
             .join("\n");
         let config = parse(&uncommented).unwrap();
         assert_ne!(config, Config::default());
+    }
+
+    #[test]
+    fn the_web_search_takes_the_words_searched_for() {
+        let config = Config::default();
+        assert_eq!(
+            config.quick_search.web_search_url(" rust & gtk4 "),
+            Some("https://www.google.com/search?q=rust+%26+gtk4".to_owned())
+        );
+        let off = parse("[quick_search]\nweb_search = \"\"").unwrap();
+        assert_eq!(off.quick_search.web_search_url("x"), None);
+        let other = parse("[quick_search]\nweb_search = \"https://duckduckgo.com/?q={}\"").unwrap();
+        assert_eq!(
+            other.quick_search.web_search_url("é"),
+            Some("https://duckduckgo.com/?q=%C3%A9".to_owned())
+        );
+        assert!(matches!(
+            parse("[quick_search]\nweb_search = \"https://example.com\""),
+            Err(Error::Invalid(_))
+        ));
     }
 
     #[test]

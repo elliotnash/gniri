@@ -249,7 +249,14 @@ pub fn activate_dash_item(services: &Rc<Services>, item: &DashItem) {
 /// Starts an application, or shows it if it is running, and leaves the
 /// overview.
 pub fn activate_app(services: &Rc<Services>, app: &App) {
-    services.note_used(&app.id);
+    open_app(services, &app.id);
+    services.close_overview();
+}
+
+/// Shows the application's window that was used last, or starts it if it
+/// has none, and counts the use.
+pub fn open_app(services: &Services, id: &str) {
+    services.note_used(id);
     let favorites = &services.favorites();
     let window = services.niri.with(|niri| {
         let dash = services
@@ -259,16 +266,15 @@ pub fn activate_app(services: &Rc<Services>, app: &App) {
         dash.favorites
             .iter()
             .chain(&dash.running)
-            .find(|item| item.id == app.id)
+            .find(|item| item.id == id)
             .and_then(|item| item.windows.first().copied())
     });
     match window {
         Some(window) => services.focus_window(window),
         None => {
-            services.launch_app(&app.id);
+            services.launch_app(id);
         }
     }
-    services.close_overview();
 }
 
 /// Opens a provider's result (`SearchResult.activate`): the provider is

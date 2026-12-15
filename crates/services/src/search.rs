@@ -122,7 +122,8 @@ impl Default for Options {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// The user's choice of providers changed: look again for which are
-    /// installed and asked. Whatever is being searched for is dropped.
+    /// installed and asked, and ask those afresh what is being searched
+    /// for.
     Configure(Options),
     /// Search for these terms; none ends the search.
     Search(Vec<String>),

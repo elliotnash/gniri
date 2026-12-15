@@ -21,6 +21,7 @@ use gtk::glib;
 use crate::dialogs::end_session;
 use crate::menus::Menus;
 use crate::overview::Overview;
+use crate::quick_search::QuickSearch;
 use crate::settings;
 
 /// Runs store notifications from the GLib main loop.
@@ -270,6 +271,8 @@ pub struct Services {
     pub menus: Store<Menus>,
     /// What shows on top of niri's overview while it is open.
     pub overview: Store<Overview>,
+    /// The quick search, and where it is open.
+    pub quick_search: Store<QuickSearch>,
     /// The dialog that asks before logging out, restarting or powering
     /// off, while it is open.
     pub end_session: Store<Option<end_session::Kind>>,
@@ -423,6 +426,7 @@ impl Services {
                     niri_client: socket.map(niri::Client::new),
                     menus,
                     overview,
+                    quick_search: Store::new(QuickSearch::default(), Rc::clone(scheduler)),
                     end_session,
                     commands: log.clone(),
                     sandboxed,
@@ -558,6 +562,7 @@ impl Services {
                     niri_client: socket.map(niri::Client::new),
                     menus,
                     overview,
+                    quick_search: Store::new(QuickSearch::default(), Rc::clone(scheduler)),
                     end_session,
                     commands: log.clone(),
                     sandboxed,

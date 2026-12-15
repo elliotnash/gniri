@@ -102,6 +102,11 @@
 # Applications that are not asked, by desktop entry.
 # disabled = ["org.gnome.Software", "org.gnome.Boxes"]
 
+[quick_search]
+# What the quick search's last row opens to search the web, with {} where
+# the words go. Default: Google. Set to "" for no such row.
+# web_search = "https://duckduckgo.com/?q={}"
+
 [commands]
 # The settings application, started as `<settings> <panel>` by entries such
 # as "Power Settings" (panels: power, wifi, bluetooth, sound). Default:

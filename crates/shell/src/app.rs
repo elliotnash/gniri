@@ -469,6 +469,7 @@ fn activate(
         move |open| {
             if *open {
                 services.menus.update(|menus| menus.close());
+                crate::quick_search::close(&services);
                 services.apps.send(gniri_services::apps::Command::Refresh);
             } else {
                 services
@@ -508,18 +509,48 @@ fn activate(
             },
         )
     });
-    // What is typed is asked of the search providers.
-    let search = services.overview.select(crate::overview::Overview::terms, {
+    // What is typed is asked of the search providers: in the quick search
+    // while it is open, else in the overview.
+    let ask = {
         let services = Rc::clone(&services);
-        move |terms| {
-            // Nothing was being searched for and nothing is: say nothing.
-            if !terms.is_empty() || services.search.state.with(|state| !state.terms.is_empty()) {
+        move || {
+            let terms = services
+                .quick_search
+                .with(|state| state.is_open().then(|| state.terms()))
+                .unwrap_or_else(|| services.overview.with(crate::overview::Overview::terms));
+            // What is being searched for already, or nothing again: say
+            // nothing.
+            if services.search.state.with(|state| state.terms != terms) {
                 services
                     .search
-                    .send(gniri_services::search::Command::Search(terms.clone()));
+                    .send(gniri_services::search::Command::Search(terms));
             }
         }
+    };
+    let search = services.overview.select(crate::overview::Overview::terms, {
+        let ask = ask.clone();
+        move |_| ask()
     });
+    let quick_search = services
+        .quick_search
+        .select(|state| (state.is_open(), state.terms()), move |_| ask());
+    // The quick search's filter has all of its provider's results.
+    let expand = services
+        .quick_search
+        .select(crate::quick_search::QuickSearch::expanded, {
+            let services = Rc::clone(&services);
+            move |expanded| {
+                if services
+                    .search
+                    .state
+                    .with(|state| state.expanded != *expanded)
+                {
+                    services
+                        .search
+                        .send(gniri_services::search::Command::Expand(expanded.clone()));
+                }
+            }
+        });
     // A search category that was hidden or shown again: the providers
     // that are asked change.
     let hidden = services.search_hidden.select(Clone::clone, {
@@ -554,6 +585,7 @@ fn activate(
             if *locked {
                 services.menus.update(|menus| menus.close());
                 services.end_session.update(|open| *open = None);
+                crate::quick_search::close(&services);
                 // Nor does anything ask from under the lock screen: GNOME
                 // has no agent while it is locked.
                 if services
@@ -588,6 +620,8 @@ fn activate(
         close_menus_for_dialog,
         close_for_lock,
         search,
+        quick_search,
+        expand,
         hidden,
         restyle,
     ];
@@ -602,6 +636,33 @@ fn activate(
         _polkit: polkit,
         _config_watch: config_watch,
     })
+}
+
+/// Opens the quick search on `output`, or the output with niri's focused
+/// workspace, with `query` typed. Open already, it stays where it is and
+/// `query` is typed into it.
+fn open_quick_search(
+    services: &Services,
+    outputs: &Outputs,
+    output: Option<String>,
+    query: &str,
+) -> ipc::Reply {
+    let output = output
+        .or_else(|| services.quick_search.with(|state| state.output.clone()))
+        .or_else(|| services.niri.with(|niri| niri.focused_output.clone()))
+        .or_else(|| outputs.default_output())
+        .ok_or("there is no output")?;
+    if services.session.state.with(|session| session.locked) {
+        return Err("the screen is locked".to_owned());
+    }
+    services.quick_search.update(|state| {
+        if state.output.as_deref() == Some(output.as_str()) {
+            state.set_query(query);
+        } else {
+            state.open(&output, query);
+        }
+    });
+    Ok(serde_json::Value::Null)
 }
 
 /// Answers one `gniri msg` request.
@@ -736,6 +797,27 @@ fn handle(
                 overview.quiet = quiet;
             });
             Ok(Value::Null)
+        }
+        ipc::Request::QuickSearch => {
+            if services
+                .quick_search
+                .with(crate::quick_search::QuickSearch::is_open)
+            {
+                crate::quick_search::close(services);
+                return Ok(Value::Null);
+            }
+            // What was typed in the overview carries over; the overview
+            // closes, as the quick search is not drawn over it.
+            let query = if services.niri.with(|niri| niri.overview_open) {
+                services.close_overview();
+                services.overview.with(|overview| overview.query.clone())
+            } else {
+                String::new()
+            };
+            open_quick_search(services, outputs, None, &query)
+        }
+        ipc::Request::QuickSearchText { text, output } => {
+            open_quick_search(services, outputs, output, &text)
         }
         ipc::Request::Page(page) => {
             services.overview.update(|overview| overview.page = page);

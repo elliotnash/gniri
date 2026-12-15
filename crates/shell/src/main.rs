@@ -18,6 +18,7 @@ mod outputs;
 mod overview;
 mod panel;
 mod polkit;
+mod quick_search;
 mod quick_settings;
 mod ready;
 mod services;
@@ -124,6 +125,9 @@ enum Message {
     /// Show the app grid, opening the overview for it, or close the
     /// overview if the grid is showing. GNOME has this on Super+A.
     Apps,
+    /// Open the quick search on the focused output, or close it. Bind this
+    /// to Super+Space.
+    Search,
     /// Inspect or drive the running shell (for tests).
     Debug {
         #[command(subcommand)]
@@ -183,6 +187,14 @@ enum DebugRequest {
     },
     /// Turn to a page of the app grid, counting from 0.
     Page { page: usize },
+    /// Open the quick search with a text typed in it.
+    QuickSearch {
+        #[arg(default_value = "")]
+        text: String,
+        /// Connector name of the output; the focused output if unset.
+        #[arg(long)]
+        output: Option<String>,
+    },
     /// Open an app folder's dialog, by the folder's id, as a click on its
     /// icon does.
     OpenFolder { folder: String },
@@ -222,6 +234,7 @@ impl Message {
             Self::Restart => ipc::Request::EndSession(dialogs::end_session::Kind::Restart),
             Self::PowerOff => ipc::Request::EndSession(dialogs::end_session::Kind::PowerOff),
             Self::Apps => ipc::Request::Apps,
+            Self::Search => ipc::Request::QuickSearch,
             Self::Debug { request } => match request {
                 DebugRequest::DumpTree => ipc::Request::DumpTree,
                 DebugRequest::Sync => ipc::Request::Sync,
@@ -240,6 +253,9 @@ impl Message {
                 DebugRequest::ShowApps { off } => ipc::Request::ShowApps(!off),
                 DebugRequest::Search { text, quiet } => ipc::Request::Search { text, quiet },
                 DebugRequest::Page { page } => ipc::Request::Page(page),
+                DebugRequest::QuickSearch { text, output } => {
+                    ipc::Request::QuickSearchText { text, output }
+                }
                 DebugRequest::OpenFolder { folder } => ipc::Request::Folder(Some(folder)),
                 DebugRequest::CloseFolder => ipc::Request::Folder(None),
                 DebugRequest::Pairing(pairing) => ipc::Request::Pairing(pairing),

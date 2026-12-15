@@ -102,6 +102,15 @@ pub enum Request {
     },
     /// Turn to a page of the app grid.
     Page(usize),
+    /// Open the quick search on the focused output, with what is typed in
+    /// the overview's search if that is open; close it if it is open.
+    QuickSearch,
+    /// Open the quick search, on `output` or the focused output, with
+    /// `text` typed in it as if it had been typed.
+    QuickSearchText {
+        text: String,
+        output: Option<String>,
+    },
     /// What the lock screen lists of the notifications: answered once it
     /// is not what the lock screen says it has.
     LockNotifications(Option<Vec<crate::lock::notifications::Listed>>),
