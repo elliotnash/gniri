@@ -26,6 +26,7 @@ mod settings;
 mod sound;
 mod style;
 mod surfaces;
+mod tray;
 mod widgets;
 
 use std::path::PathBuf;
@@ -155,6 +156,15 @@ enum DebugRequest {
     /// Open the group of one application's notifications in the date menu,
     /// by the key of its source (the name of its widget in the dump).
     OpenGroup { source: String },
+    /// Open the menu of an application's indicator in the bar, by its
+    /// application's id or its key on the bus; without one, the menu of
+    /// the indicators the bar has no room for.
+    OpenTrayMenu {
+        item: Option<String>,
+        /// Connector name of the output; the first with a panel if unset.
+        #[arg(long)]
+        output: Option<String>,
+    },
     /// Close whatever menu is open.
     CloseMenu,
     /// Show the on-screen display with a given icon, label and level.
@@ -242,6 +252,9 @@ impl Message {
                 DebugRequest::OpenMenu { menu, output } => ipc::Request::OpenMenu { menu, output },
                 DebugRequest::OpenSubmenu { submenu } => ipc::Request::OpenSubmenu(submenu),
                 DebugRequest::OpenGroup { source } => ipc::Request::OpenGroup(source),
+                DebugRequest::OpenTrayMenu { item, output } => {
+                    ipc::Request::OpenTrayMenu { item, output }
+                }
                 DebugRequest::CloseMenu => ipc::Request::CloseMenu,
                 DebugRequest::Osd { icon, label, level } => {
                     ipc::Request::Osd { icon, label, level }

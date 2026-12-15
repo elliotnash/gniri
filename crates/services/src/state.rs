@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::apps::{Layout, Usage};
+use crate::tray::Arrangement;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -33,6 +34,9 @@ pub struct Saved {
     /// How much each application has been used lately.
     #[serde(skip_serializing_if = "is_unused")]
     pub usage: Usage,
+    /// Where the applications' indicators were dragged to.
+    #[serde(skip_serializing_if = "Arrangement::is_empty")]
+    pub tray: Arrangement,
 }
 
 fn is_unused(usage: &Usage) -> bool {
@@ -131,6 +135,10 @@ mod tests {
                 usage.note("org.gnome.Nautilus", 1_766_000_000);
                 usage
             },
+            tray: crate::tray::Arrangement {
+                bar: vec!["solaar".to_owned()],
+                overflow: vec!["com.automattic.Beeper".to_owned()],
+            },
         };
         save(&path, &saved).unwrap();
         assert_eq!(load(&path), saved);
@@ -138,7 +146,7 @@ mod tests {
         // arrangement stays the default as it changes between releases.
         save(&path, &Saved::default()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        for absent in ["apps", "search_hidden", "usage"] {
+        for absent in ["apps", "search_hidden", "usage", "tray"] {
             assert!(!text.contains(absent), "{absent} in {text}");
         }
         // A file from before these were kept reads as it did.

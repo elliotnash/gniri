@@ -107,6 +107,12 @@
 # the words go. Default: Google. Set to "" for no such row.
 # web_search = "https://duckduckgo.com/?q={}"
 
+[tray]
+# How many of the applications' indicators (tray icons) the bar shows; the
+# others are in the menu of the "⋯" button beside them. Default: 4. 0 puts
+# them all there. Which ones are on the bar is changed by dragging them.
+# max_icons = 6
+
 [commands]
 # The settings application, started as `<settings> <panel>` by entries such
 # as "Power Settings" (panels: power, wifi, bluetooth, sound). Default:

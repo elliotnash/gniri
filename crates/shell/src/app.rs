@@ -712,6 +712,11 @@ fn handle(
             services.menus.update(|menus| menus.set_group(Some(source)));
             Ok(Value::Null)
         }
+        ipc::Request::OpenTrayMenu { item, output } => {
+            let output = output.or_else(|| outputs.default_output());
+            crate::panel::open_tray_menu(output.as_deref(), item.as_deref())?;
+            Ok(Value::Null)
+        }
         ipc::Request::CloseMenu => {
             services.menus.update(|menus| menus.close());
             Ok(Value::Null)

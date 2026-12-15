@@ -149,6 +149,15 @@ Calculator.
 |---|---|---|
 | `web_search` | `"https://www.google.com/search?q={}"` | The address the quick search's last row opens, with what was typed in place of `{}`: `"https://duckduckgo.com/?q={}"`. `""` leaves the row out. |
 
+### `[tray]`
+
+The applications' indicators: the icons applications such as chat clients
+and device managers put in the bar.
+
+| Key | Default | |
+|---|---|---|
+| `max_icons` | `4` | How many of them the bar shows, left of the system status icons. The others are in the menu of the "⋯" button beside them. `0` puts them all there. Which ones are on the bar, and in what order, is changed by dragging them (kept in the state file, below). |
+
 ### `[commands]`
 
 | Key | Default | |
@@ -161,8 +170,9 @@ Calculator.
 shell's own: the arrangement of the app grid and its folders, the dash's
 favourites once something has been dragged to or from it, whether Do Not
 Disturb and Night Light are on, how much each application is used (for
-the quick search's recent applications and the order of a search's) and
-the search sections hidden from their ⋮ menu. Delete it to start again
+the quick search's recent applications and the order of a search's), the
+search sections hidden from their ⋮ menu, and where the applications'
+indicators were dragged. Delete it to start again
 from GNOME's arrangement and the config file's favourites.
 
 ## What is not in this file

@@ -31,6 +31,7 @@ use crate::menus::{AppMenu, Menu};
 use crate::quick_search;
 use crate::quick_settings::{self, QuickSettings};
 use crate::services::Services;
+use crate::tray;
 use crate::widgets::boxpointer::{self, Rect, Side};
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
 
@@ -53,10 +54,13 @@ struct Inner {
     /// Built when first opened, then kept.
     quick_settings: RefCell<Option<QuickSettings>>,
     date_menu: RefCell<Option<DateMenu>>,
-    /// The menu that opens beside something, an application's icon's or
-    /// one of the quick search's: built each time one opens, and kept
-    /// until the next.
+    /// The menu that opens beside something, an application's icon's, one
+    /// of the quick search's or one of the bar's indicators': built each
+    /// time one opens, and kept until the next.
     beside: RefCell<Option<Frosted>>,
+    /// What keeps an indicator's menu up to date while it shows; dropped
+    /// as it closes, which tells the application so.
+    tray_live: RefCell<Option<tray::menu::Live>>,
     /// The menu that is showing.
     shown: Cell<Option<Menu>>,
     /// Counts opens and closes, so a close that was overtaken by a new open
@@ -104,7 +108,7 @@ impl Inner {
                 .borrow()
                 .as_ref()
                 .map(|menu| menu.widget.clone()),
-            Menu::App | Menu::Search => self.beside.borrow().clone(),
+            Menu::App | Menu::Search | Menu::Tray => self.beside.borrow().clone(),
         }
     }
 
@@ -173,7 +177,14 @@ impl Inner {
 
         // Only one menu shows; another, if it was open, goes at once.
         self.shown.set(Some(menu));
-        for other in [Menu::QuickSettings, Menu::DateMenu, Menu::App, Menu::Search] {
+        self.tray_live.take();
+        for other in [
+            Menu::QuickSettings,
+            Menu::DateMenu,
+            Menu::App,
+            Menu::Search,
+            Menu::Tray,
+        ] {
             if other != menu
                 && let Some(widget) = self.widget(other)
             {
@@ -182,10 +193,19 @@ impl Inner {
             }
         }
 
-        if matches!(menu, Menu::App | Menu::Search) {
+        if matches!(menu, Menu::App | Menu::Search | Menu::Tray) {
             let built = if menu == Menu::App {
                 let app = self.services.menus.with(|menus| menus.app().cloned());
                 app.and_then(|app| self.app_menu(&app).map(|widget| (app.keyboard, widget)))
+            } else if menu == Menu::Tray {
+                let tray = self.services.menus.with(|menus| menus.tray().cloned());
+                tray.and_then(|tray| {
+                    self.take_beside();
+                    let (widget, live) = tray::menu::build(&self.services, &tray)?;
+                    self.tray_live.replace(Some(live));
+                    // It opens under its button in the bar.
+                    Some((false, self.put_beside(widget, tray.source, Side::Top)))
+                })
             } else {
                 let search = self.services.menus.with(|menus| menus.search().cloned());
                 search.map(|search| {
@@ -245,7 +265,7 @@ impl Inner {
                 // It opens under the clock: the middle of the panel.
                 (date_menu.widget.clone(), gtk::Align::Center)
             }
-            Menu::App | Menu::Search => return,
+            Menu::App | Menu::Search | Menu::Tray => return,
         };
         if widget.parent().is_none() {
             widget.set_hexpand(true);
@@ -284,6 +304,8 @@ impl Inner {
     fn hide(self: &Rc<Self>) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
+        // The application hears its menu closed as it starts to fade.
+        self.tray_live.take();
         if !self.window.is_visible() {
             return;
         }
@@ -376,6 +398,7 @@ pub fn build(
         quick_settings: RefCell::new(None),
         date_menu: RefCell::new(None),
         beside: RefCell::new(None),
+        tray_live: RefCell::new(None),
         shown: Cell::new(None),
         generation: Cell::new(0),
     });
@@ -436,10 +459,17 @@ pub fn build(
                 .open
                 .as_ref()
                 .filter(|open| open.output == output)
-                .map(|open| (open.menu, open.app.clone(), open.search.clone()))
+                .map(|open| {
+                    (
+                        open.menu,
+                        open.app.clone(),
+                        open.search.clone(),
+                        open.tray.clone(),
+                    )
+                })
         },
         move |menu| match menu {
-            Some((menu, _, _)) => inner.show(*menu),
+            Some((menu, _, _, _)) => inner.show(*menu),
             None => inner.hide(),
         },
     );

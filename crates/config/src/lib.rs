@@ -28,6 +28,7 @@ pub struct Config {
     pub dash: Dash,
     pub search: Search,
     pub quick_search: QuickSearch,
+    pub tray: Tray,
     pub commands: Commands,
 }
 
@@ -309,6 +310,21 @@ impl QuickSearch {
             return None;
         }
         Some(self.web_search.replace("{}", &url_encode(query.trim())))
+    }
+}
+
+/// The applications' indicators in the bar.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tray {
+    /// How many of them the bar shows; the others are in the menu of the
+    /// "⋯" button beside them. 0 puts them all there.
+    pub max_icons: u32,
+}
+
+impl Default for Tray {
+    fn default() -> Self {
+        Self { max_icons: 4 }
     }
 }
 

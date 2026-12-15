@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::{
     app_actions, apps, audio, bluetooth, brightness, events, idle, mpris, network, notifications,
-    polkit, power, rfkill, search, session, toggles, user, world_clocks,
+    polkit, power, rfkill, search, session, toggles, tray, user, world_clocks,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -56,6 +56,10 @@ pub struct Fixture {
     pub events: events::Fixture,
     /// The places GNOME Clocks keeps clocks for.
     pub world_clocks: Vec<world_clocks::Clock>,
+    /// The applications' indicators, with their menus.
+    pub tray: tray::State,
+    /// Where indicators were dragged to, as the state file keeps it.
+    pub tray_arrangement: tray::Arrangement,
     /// Who the lock screen and the authentication dialog show.
     pub user: user::User,
     /// For `gniri lock`.

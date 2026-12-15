@@ -10,4 +10,5 @@ pub mod overview;
 pub mod panel;
 pub mod quick_search;
 pub mod stage;
+pub mod tooltip;
 pub mod wallpaper;

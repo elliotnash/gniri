@@ -26,6 +26,22 @@ pub enum Menu {
     /// from a button, never by name ([`Menus::open_search`]).
     #[value(skip)]
     Search,
+    /// The menu of an application's indicator in the bar, or of the
+    /// bar's overflow button. It opens from its button
+    /// ([`Menus::toggle_tray`]).
+    #[value(skip)]
+    Tray,
+}
+
+/// A menu that opens from the bar's indicators, and the button it opened
+/// from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayMenu {
+    /// The indicator (its key on the bus), or `None` for the overflow's
+    /// menu, which lists the indicators the bar has no room for.
+    pub item: Option<String>,
+    /// The button, on its output. The menu opens under it.
+    pub source: Rect,
 }
 
 /// Which of the quick search's menus.
@@ -90,6 +106,8 @@ pub struct Open {
     pub app: Option<AppMenu>,
     /// Which of the quick search's menus, while that is the menu.
     pub search: Option<SearchMenu>,
+    /// Which of the bar's indicators' menus, while that is the menu.
+    pub tray: Option<TrayMenu>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -107,7 +125,7 @@ impl Menus {
     /// Opens one of the panel's menus. An application's menu has an icon
     /// to open from, and is not opened by name.
     pub fn open(&mut self, menu: Menu, output: Option<&str>) {
-        if !matches!(menu, Menu::App | Menu::Search) && !self.is_open(menu, output) {
+        if !matches!(menu, Menu::App | Menu::Search | Menu::Tray) && !self.is_open(menu, output) {
             self.open = Some(Open {
                 menu,
                 output: output.map(str::to_owned),
@@ -115,6 +133,7 @@ impl Menus {
                 group: None,
                 app: None,
                 search: None,
+                tray: None,
             });
         }
     }
@@ -129,6 +148,7 @@ impl Menus {
             group: None,
             app: Some(app),
             search: None,
+            tray: None,
         });
     }
 
@@ -147,12 +167,44 @@ impl Menus {
             group: None,
             app: None,
             search: Some(menu),
+            tray: None,
         });
     }
 
     /// The quick search's menu that is open.
     pub fn search(&self) -> Option<&SearchMenu> {
         self.open.as_ref().and_then(|open| open.search.as_ref())
+    }
+
+    /// What clicking an indicator or the overflow button does: open its
+    /// menu in place of whatever menu is open, or close it if it is the
+    /// one showing.
+    pub fn toggle_tray(&mut self, menu: TrayMenu, output: Option<&str>) {
+        let showing = self.open.as_ref().is_some_and(|open| {
+            open.output.as_deref() == output
+                && open
+                    .tray
+                    .as_ref()
+                    .is_some_and(|tray| tray.item == menu.item)
+        });
+        if showing {
+            self.close();
+            return;
+        }
+        self.open = Some(Open {
+            menu: Menu::Tray,
+            output: output.map(str::to_owned),
+            submenu: None,
+            group: None,
+            app: None,
+            search: None,
+            tray: Some(menu),
+        });
+    }
+
+    /// The bar's menu that is open: an indicator's or the overflow's.
+    pub fn tray(&self) -> Option<&TrayMenu> {
+        self.open.as_ref().and_then(|open| open.tray.as_ref())
     }
 
     pub fn close(&mut self) {
@@ -347,6 +399,40 @@ mod tests {
         menus.open_app(files, None);
         menus.toggle(Menu::DateMenu, None);
         assert_eq!(menus.app(), None);
+    }
+
+    #[test]
+    fn an_indicators_menu_toggles_from_its_button() {
+        let source = Rect {
+            x: 900,
+            y: 0,
+            width: 30,
+            height: 32,
+        };
+        let chat = TrayMenu {
+            item: Some("chat".to_owned()),
+            source,
+        };
+        let overflow = TrayMenu { item: None, source };
+        let mut menus = Menus::default();
+        menus.open(Menu::Tray, None);
+        assert_eq!(menus, Menus::default(), "it has no button to open from");
+
+        menus.toggle(Menu::QuickSettings, Some("eDP-1"));
+        menus.toggle_tray(chat.clone(), Some("eDP-1"));
+        assert!(menus.is_open(Menu::Tray, Some("eDP-1")));
+        assert_eq!(menus.tray(), Some(&chat));
+        // Another indicator's takes its place; the same one closes it.
+        menus.toggle_tray(overflow.clone(), Some("eDP-1"));
+        assert_eq!(menus.tray(), Some(&overflow));
+        menus.toggle_tray(overflow.clone(), Some("eDP-1"));
+        assert_eq!(menus, Menus::default());
+        // On another output it is another menu.
+        menus.toggle_tray(chat.clone(), Some("eDP-1"));
+        menus.toggle_tray(chat, Some("HDMI-A-1"));
+        assert!(menus.is_open(Menu::Tray, Some("HDMI-A-1")));
+        menus.back();
+        assert_eq!(menus, Menus::default());
     }
 
     #[test]

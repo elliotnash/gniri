@@ -162,8 +162,22 @@ $bms_menu_button_checked: bms-pick(
     color: $bms_popup_fg_color;
 
     &:hover, &:focus-visible { background-color: bms-ink(0.13); }
-    &:active, &:checked { background-color: bms-ink(0.19); }
+    &:active, &:checked, &.popup-submenu-menu-item.open { background-color: bms-ink(0.19); }
     &:disabled { color: $bms_disabled_fg_color; }
+}
+
+// base.css: a submenu that unfolds in a menu is clear, and its box is a
+// little whiter (darker on the light style) than the menu, with its own
+// rounded corners at the bottom.
+.popup-sub-menu {
+    background: transparent;
+    border-color: transparent;
+    border-radius: 0 0 13px 13px;
+
+    > .popup-sub-menu-box {
+        background-color: bms-pick(rgba(255, 255, 255, 0.11), rgba(0, 0, 0, 0.11));
+        border-radius: 0 0 13px 13px;
+    }
 }
 
 // base.css: `.quick-toggle-menu { background: rgba(255,255,255,0.08);

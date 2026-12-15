@@ -62,6 +62,12 @@ pub enum Request {
     OpenSubmenu(Submenu),
     /// Open the group of one application's notifications in the date menu.
     OpenGroup(String),
+    /// Open the menu of an application's indicator in the bar, by its key
+    /// or its application, or the overflow's menu if `item` is `None`.
+    OpenTrayMenu {
+        item: Option<String>,
+        output: Option<String>,
+    },
     /// Close whatever menu is open.
     CloseMenu,
     Volume(VolumeKey),

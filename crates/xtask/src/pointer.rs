@@ -22,6 +22,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 /// linux/input-event-codes.h `BTN_LEFT` and `BTN_RIGHT`.
 const BUTTON_LEFT: u32 = 0x110;
 const BUTTON_RIGHT: u32 = 0x111;
+const BUTTON_MIDDLE: u32 = 0x112;
 
 #[derive(Default)]
 struct Globals {
@@ -154,6 +155,11 @@ impl Pointer {
     /// Goes to `spot` and clicks there with the secondary button.
     pub fn right_click(&mut self, spot: (f64, f64)) -> Result<()> {
         self.click_button(BUTTON_RIGHT, spot)
+    }
+
+    /// Goes to `spot` and clicks there with the middle button.
+    pub fn middle_click(&mut self, spot: (f64, f64)) -> Result<()> {
+        self.click_button(BUTTON_MIDDLE, spot)
     }
 
     /// Moves to `to` in small steps, as a hand would, a few milliseconds

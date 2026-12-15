@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The applications' indicators: in the bar (crates/shell/src/panel/tray.rs),
+// their menus (crates/shell/src/tray/menu.rs) and what they say under the
+// bar (crates/shell/src/surfaces/tooltip.rs). GNOME has no tray; this is
+// what its AppIndicator extension makes of GNOME's own widgets.
+//
+//   .gniri-panel
+//     box.tray-box
+//       button.panel-button.tray-button          IndicatorStatusIcon
+//         box
+//           image.system-status-icon               AppIndicatorsIconActor
+//           label.tray-label                       its label
+//       button.panel-button.tray-overflow        (gniri's own)
+//
+//   GniriFrosted.popup-menu-content.tray-menu    the menu's box pointer and bin
+//     clamp
+//       box.tray-menu-items                        PopupMenu.box
+//         button.popup-menu-item.popup-ornamented-menu-item   PopupMenuItem
+//           box.popup-menu-box
+//             image.popup-menu-ornament
+//             label
+//             image.popup-menu-icon                its own icon, at the end
+//         box.popup-separator-menu-item
+//         button.popup-menu-item.popup-submenu-menu-item      PopupSubMenuMenuItem
+//           box.popup-menu-box
+//             (image.popup-menu-icon.tray-menu-icon)   the overflow's rows
+//             label
+//             image.popup-menu-arrow
+//         revealer
+//           box.popup-sub-menu                       PopupSubMenu
+//             box.popup-sub-menu-box                   its box
+//
+//   label.dash-label.tray-tooltip                what an indicator says
+
+.gniri-panel .panel-button {
+    // indicatorStatusIcon.js: compact, `-natural-hpadding: 10px`, less the
+    // border St counts inside it; and the icon without its margins.
+    &.tray-button,
+    &.tray-overflow {
+        padding: 0 (10px - $panel_button_border);
+
+        .system-status-icon { margin: 0; }
+    }
+
+    // A text an indicator shows beside its icon (`XAyatanaLabel`).
+    .tray-label {
+        &:dir(ltr) { margin-left: $base_margin; }
+        &:dir(rtl) { margin-right: $base_margin; }
+    }
+
+    // An icon in colour is not recoloured by the bar's foreground.
+    .system-status-icon:not(.symbolic) { -gtk-icon-style: regular; }
+}
+
+// popupMenu.js `PopupSubMenuMenuItem`: the arrow turns down as its
+// submenu unfolds, in the time the submenu takes.
+.popup-menu-arrow {
+    -gtk-icon-size: $scalable_icon_size;
+    transition: -gtk-icon-transform 250ms $ease_out_expo;
+}
+
+.popup-submenu-menu-item.open .popup-menu-arrow {
+    &:dir(ltr) { -gtk-icon-transform: rotate(90deg); }
+    &:dir(rtl) { -gtk-icon-transform: rotate(-90deg); }
+}
+
+.popup-ornamented-menu-item {
+    &:dir(ltr) { padding-left: $base_padding; }
+    &:dir(rtl) { padding-right: $base_padding; }
+}
+
+.tray-menu {
+    // `.popup-menu { min-width: 15em }`, as the application menus have it.
+    .tray-menu-items { min-width: em_at_most($app_menu_min_width); }
+
+    // The overflow's rows show each application's own icon, in colour
+    // where it has no symbolic one.
+    .tray-menu-icon:not(.symbolic),
+    .tray-menu-picture {
+        -gtk-icon-style: regular;
+    }
+
+    // An open submenu's row has `:checked`'s look, and its corners
+    // meet the submenu.
+    .popup-submenu-menu-item.open {
+        border-radius: $menuitem_border_radius $menuitem_border_radius 0 0;
+    }
+
+    .popup-sub-menu {
+        border-radius: 0 0 ($menuitem_border_radius + 1px) ($menuitem_border_radius + 1px);
+        margin-bottom: $base_padding;
+        border: 1px solid transparent;
+        border-top-width: 0;
+
+        .popup-menu-item {
+            border-radius: 0;
+
+            &:last-child {
+                border-radius: 0 0 $menuitem_border_radius $menuitem_border_radius;
+            }
+        }
+
+        // separators in submenus, which leave the ornament's room
+        .popup-separator-menu-item {
+            &:dir(ltr) { margin-right: 2.5em; }
+            &:dir(rtl) { margin-left: 2.5em; }
+        }
+    }
+}
+
+// What an indicator says, centred under it.
+.tray-tooltip {
+    // Several lines, of which the first may be a title.
+    @include st_line_height;
+}

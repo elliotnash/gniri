@@ -165,7 +165,8 @@ at: `cargo xtask shot look --scene date-menu-media --wallpaper '#808080'`
 asks before powering off), `wifi-password` (the one that asks for a
 network's password), `bluetooth-pairing` (a number to compare),
 `app-grid-folders` and `app-folder` (a folder's dialog open),
-`date-menu-events` (a calendar with events, and world clocks), and the
+`date-menu-events` (a calendar with events, and world clocks), `tray`
+(applications' indicators, some in the overflow), and the
 quick search, which GNOME does not have: `quick-search` (a search with
 every kind of section), `quick-search-calculation` (a calculation's
 card) and `quick-search-recent` (nothing typed).
@@ -234,6 +235,7 @@ part's name after `check` runs that one alone.
 | `outputs` | Outputs going and coming back, and one changing its scale |
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
 | `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does |
+| `tray` | The applications' indicators in the bar: what shows where, what each click asks of an application, their menus and the overflow's, tooltips |
 | `quick-search` | The quick search: what it finds, its keys, what Enter does, its filters and menus, the overview's text carried over |
 | `language` | gniri in German: GNOME's translations, dates, sentences with numbers |
 
@@ -259,6 +261,14 @@ and `search.png` under `target/visual/app-menus/`, each with a menu
 open. What a running application offers on the bus is asked by a backend
 of its own, whose test (`crates/services/tests/app_actions_bus.rs`) has
 python-dbusmock objects stand in for applications and GNOME Software.
+
+`tray` uses the same pointer, with its middle button too, on the `tray`
+scene's indicators, which the fixture invents: no application is behind
+them, and what a click asked for is read back from the command log. It
+leaves `bar.png`, `menu.png` (a submenu unfolded), `overflow.png` and
+`tooltip.png` under `target/visual/tray/`. The backend is checked on a
+private bus by `crates/services/tests/tray_bus.rs`, with stand-ins for
+an Electron application, a libappindicator one and another watcher.
 
 `quick-search` types with `wtype` and is skipped without it; its clicks
 need `wlrctl`. It leaves `section-menu.png` and `help.png` under
@@ -334,6 +344,8 @@ gniri msg debug open-submenu wifi
 gniri msg debug open-menu date-menu
 gniri msg debug notify --app Chat --action reply=Reply "A message" "Its text"
 gniri msg debug open-group debug:Chat   # a group of the date menu's list
+gniri msg debug open-tray-menu org.example.Chat   # an indicator's menu, by its application
+gniri msg debug open-tray-menu   # the menu of the indicators the bar has no room for
 gniri msg power-off              # the end-session dialog
 gniri msg debug close-dialog
 gniri msg debug idle dim         # as if nobody had touched anything for that long

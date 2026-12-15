@@ -4,13 +4,15 @@
 //!
 //! Layout as in GNOME's user session: activities on the left, the clock in
 //! the centre, and on the right the screen-sharing indicator, the keyboard
-//! layout and the system status button.
+//! layout and the system status button. Before those, the applications'
+//! indicators, which GNOME shows only with its AppIndicator extension.
 
 mod activities;
 mod clock;
 mod keyboard;
 mod screencast;
 mod status;
+mod tray;
 
 use std::rc::Rc;
 
@@ -18,6 +20,8 @@ use gniri_core::Subscription;
 use gtk::prelude::*;
 
 use crate::services::Services;
+
+pub use tray::open_menu as open_tray_menu;
 
 /// The bar and what keeps it up to date. Dropping it stops the updates.
 pub struct Bar {
@@ -34,6 +38,7 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
 
     left.append(&activities::build(services, output, &mut subscriptions));
     centre.append(&clock::build(services, output, &mut subscriptions));
+    right.append(&tray::build(services, output, &mut subscriptions));
     right.append(&screencast::build(services, &mut subscriptions));
     right.append(&keyboard::build(services, &mut subscriptions));
     right.append(&status::build(services, output, &mut subscriptions));

@@ -14,7 +14,7 @@ use gniri_services::user::User;
 use gniri_services::{
     Bus, Fixture, Link, Model, app_actions, apps, audio, bluetooth, brightness, events, idle,
     logind, mpris, network, night_light, niri, notifications, power, rfkill, search, session,
-    state, toggles,
+    state, toggles, tray,
 };
 use gtk::glib;
 
@@ -265,6 +265,10 @@ pub struct Services {
     pub events: Service<events::State>,
     /// The places there are world clocks for.
     pub world_clocks: Store<Vec<gniri_services::world_clocks::Clock>>,
+    /// The applications' indicators.
+    pub tray: Service<tray::State>,
+    /// Where indicators were dragged to.
+    pub tray_arrangement: Store<tray::Arrangement>,
     /// Keeps `world_clocks` following GNOME Clocks' setting.
     _world_clocks_watch: Vec<gtk::gio::Settings>,
     /// Which menu is open, and where.
@@ -374,6 +378,8 @@ impl Services {
                     ),
                     world_clocks: Store::new(fixture.world_clocks, Rc::clone(scheduler)),
                     _world_clocks_watch: Vec::new(),
+                    tray: Service::fake("tray", fixture.tray, scheduler, log_ref),
+                    tray_arrangement: Store::new(fixture.tray_arrangement, Rc::clone(scheduler)),
                     search: Service::live(
                         "search",
                         canned_search(
@@ -483,6 +489,7 @@ impl Services {
                 };
                 let search = Service::live("search", search, scheduler, log_ref);
                 let app_actions = session_bus.add("app actions", app_actions::backend::run);
+                let tray = session_bus.add("tray", tray::backend::run);
                 let (night_light, night_light_tuner) =
                     night_light::backend::spawn(config.night_light.temperature);
                 session_bus.start();
@@ -513,6 +520,8 @@ impl Services {
                     events: Service::live("events", calendar, scheduler, log_ref),
                     world_clocks,
                     _world_clocks_watch: world_clocks_watch,
+                    tray: Service::live("tray", tray, scheduler, log_ref),
+                    tray_arrangement: Store::new(saved.tray.clone(), Rc::clone(scheduler)),
                     search,
                     search_hidden: Store::new(saved.search_hidden.clone(), Rc::clone(scheduler)),
                     usage: Store::new(saved.usage.clone(), Rc::clone(scheduler)),
@@ -603,6 +612,7 @@ impl Services {
                 saved.apps = (layout != apps::Layout::default()).then_some(layout);
                 saved.search_hidden = services.search_hidden.get();
                 saved.usage = services.usage.get();
+                saved.tray = services.tray_arrangement.get();
                 if let Err(error) = state::save(&path, &saved) {
                     eprintln!("gniri: cannot write {}: {error}", path.display());
                 }
@@ -633,6 +643,10 @@ impl Services {
                 move |_| save()
             }),
             self.usage.select(Clone::clone, {
+                let save = after_first(Rc::clone(&save));
+                move |_| save()
+            }),
+            self.tray_arrangement.select(Clone::clone, {
                 let save = after_first(Rc::clone(&save));
                 move |_| save()
             }),

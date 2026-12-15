@@ -1,0 +1,125 @@
+# Applications' indicators in the bar, for `cargo xtask check tray` and
+# for looking at them: `cargo xtask nest --scene tray`, then a click on an
+# indicator, or `gniri msg debug open-tray-menu org.example.Chat` (the
+# overflow's menu without an indicator). GNOME has no tray to compare with.
+#
+# Six indicators show and one does not (Updates is passive): four in the
+# bar, which is as many as `[tray] max_icons` lets in, and two in the
+# overflow. Chat activates on a click and has a menu with every kind of
+# entry. Battery cannot be activated, so a click opens its menu. Sync's
+# icon is in colour only. Weather has a label beside its icon. VPN is only
+# a menu. Printer has no menu at all.
+
+[fixture]
+time = "2026-11-14T08:28:00"
+power = { profile = "performance", battery = { percentage = 91 } }
+audio = { output = { volume = 0.3 } }
+network = { primary = { kind = "wifi", strength = 70 } }
+
+[fixture.apps]
+installed = [
+    { id = "org.example.Chat", name = "Chat", icon = "mail-unread" },
+    { id = "solaar", name = "Solaar", icon = "battery-good" },
+    { id = "org.example.Sync", name = "Sync", icon = "emblem-synchronizing" },
+    { id = "org.example.Weather", name = "Weather", icon = "weather-few-clouds" },
+    { id = "org.example.Vpn", name = "VPN", icon = "network-vpn" },
+    { id = "org.example.Printer", name = "Printer", icon = "printer" },
+]
+
+[[fixture.tray.items]]
+key = ":1.40/StatusNotifierItem"
+id = "chrome_status_icon_1"
+title = "Chat"
+icon = { name = "mail-unread" }
+tooltip = { title = "Chat", text = "3 unread messages<br>from 2 people" }
+activates = true
+app_hints = ["org.example.Chat"]
+
+[fixture.tray.items.menu]
+items = [
+    { id = 1, label = "_Show Chat" },
+    { id = 2, separator = true },
+    { id = 3, label = "Do Not Disturb", toggle = { check = true } },
+    { id = 4, label = "Mute Sounds", toggle = { check = false } },
+    { id = 5, label = "Status", submenu = true, children = [
+        { id = 6, label = "Online", toggle = { radio = true } },
+        { id = 7, label = "Away", toggle = { radio = false } },
+        { id = 8, separator = true },
+        { id = 9, label = "Invisible", toggle = { radio = false }, enabled = false },
+    ] },
+    { id = 10, label = "Settings", icon_name = "emblem-system-symbolic" },
+    { id = 11, label = "Hidden", visible = false },
+    { id = 12, separator = true },
+    { id = 13, label = "_Quit" },
+]
+
+[[fixture.tray.items]]
+key = ":1.41/org/ayatana/NotificationItem/indicator_solaar"
+id = "indicator-solaar"
+title = "Solaar"
+icon = { name = "battery-good" }
+app_hints = ["solaar", "indicator-solaar"]
+
+[fixture.tray.items.menu]
+items = [
+    { id = 1, label = "MX Master 3: 80%", icon_name = "battery-good-symbolic" },
+    { id = 2, separator = true },
+    { id = 3, label = "About Solaar" },
+    { id = 4, label = "Quit Solaar" },
+]
+
+[[fixture.tray.items]]
+key = ":1.42/StatusNotifierItem"
+id = "sync"
+title = "Sync"
+icon = { name = "emblem-synchronizing" }
+activates = true
+app_hints = ["org.example.Sync"]
+
+[fixture.tray.items.menu]
+items = [
+    { id = 1, label = "Up to date", enabled = false },
+    { id = 2, label = "Pause Syncing" },
+]
+
+[[fixture.tray.items]]
+key = ":1.43/StatusNotifierItem"
+id = "weather"
+title = "Weather"
+icon = { name = "weather-few-clouds" }
+label = "8°"
+activates = true
+app_hints = ["org.example.Weather"]
+
+[[fixture.tray.items]]
+key = ":1.44/StatusNotifierItem"
+id = "vpn"
+title = "VPN"
+icon = { name = "network-vpn" }
+item_is_menu = true
+app_hints = ["org.example.Vpn"]
+
+[fixture.tray.items.menu]
+items = [
+    { id = 1, label = "Connected to Office" },
+    { id = 2, label = "Disconnect" },
+]
+
+[[fixture.tray.items]]
+key = ":1.45/StatusNotifierItem"
+id = "printer"
+title = "Printer"
+icon = { name = "printer" }
+activates = true
+app_hints = ["org.example.Printer"]
+
+[[fixture.tray.items]]
+key = ":1.46/StatusNotifierItem"
+id = "updates"
+title = "Updates"
+status = "passive"
+icon = { name = "software-update-available" }
+app_hints = ["org.example.Updates"]
+
+[[steps]]
+window = "#f6f5f4"

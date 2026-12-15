@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The applications' indicators: which application each belongs to, which
+//! show in the bar and which in the overflow's menu, and how their icons
+//! are drawn. GNOME Shell has no tray; this follows its AppIndicator
+//! extension, in gniri's dress (docs/FIDELITY.md, "App indicators").
+//!
+//! The bar shows them (`panel/tray.rs`); the stage shows their menus
+//! ([`menu`]).
+
+pub mod menu;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use gniri_services::apps;
+use gniri_services::niri::Window;
+use gniri_services::tray::{self, Item, Placed};
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+
+use crate::services::Services;
+
+/// `.system-status-icon { icon-size }`: an indicator is drawn this large.
+pub const ICON_SIZE: i32 = 16;
+
+/// The application `item` belongs to: the desktop entry of a window of
+/// its process, else of one of the names it may go by, else the likeliest
+/// of those names.
+pub fn app_of(item: &Item, apps: &apps::State, windows: &[Window]) -> String {
+    let by_window = item.pid.and_then(|pid| {
+        windows
+            .iter()
+            .filter(|window| window.pid == Some(pid))
+            .find_map(|window| apps.app_for_window(window.app_id.as_deref()?))
+    });
+    by_window
+        .or_else(|| {
+            item.app_hints
+                .iter()
+                .find_map(|hint| apps.app_for_window(hint))
+        })
+        .map(|app| app.id.clone())
+        .or_else(|| item.app_hints.first().cloned())
+        .unwrap_or_else(|| item.id.clone())
+}
+
+/// The indicators that show, each with the id it is arranged by: its
+/// application's, and a number after it for an application's second.
+pub fn identify(services: &Services) -> Vec<(String, Item)> {
+    let items: Vec<Item> = services.tray.state.with(|state| {
+        state
+            .items
+            .iter()
+            .filter(|item| item.visible())
+            .cloned()
+            .collect()
+    });
+    let apps = services.apps.state.with(Clone::clone);
+    let windows = services.niri.with(|niri| niri.windows.clone());
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    items
+        .into_iter()
+        .map(|item| {
+            let app = app_of(&item, &apps, &windows);
+            let count = seen.entry(app.clone()).or_insert(0);
+            *count += 1;
+            let id = if *count == 1 {
+                app
+            } else {
+                format!("{app}#{count}")
+            };
+            (id, item)
+        })
+        .collect()
+}
+
+/// Where the indicators that show go, as items, and the ids they were
+/// placed by.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Placement {
+    pub bar: Vec<(String, Item)>,
+    pub overflow: Vec<(String, Item)>,
+}
+
+impl Placement {
+    /// The ids alone, as the arrangement takes them.
+    pub fn ids(&self) -> Placed {
+        Placed {
+            bar: self.bar.iter().map(|(id, _)| id.clone()).collect(),
+            overflow: self.overflow.iter().map(|(id, _)| id.clone()).collect(),
+        }
+    }
+}
+
+/// How many indicators the bar has room for.
+pub fn room(services: &Services) -> usize {
+    services
+        .config
+        .with(|config| config.tray.max_icons)
+        .try_into()
+        .unwrap_or(usize::MAX)
+}
+
+/// Where the indicators that show go now.
+pub fn place(services: &Services) -> Placement {
+    let shown = identify(services);
+    let ids: Vec<String> = shown.iter().map(|(id, _)| id.clone()).collect();
+    let placed = services
+        .tray_arrangement
+        .with(|arrangement| arrangement.place(&ids, room(services)));
+    let take = |ids: Vec<String>| {
+        ids.into_iter()
+            .filter_map(|id| shown.iter().find(|(other, _)| *other == id).cloned())
+            .collect()
+    };
+    Placement {
+        bar: take(placed.bar),
+        overflow: take(placed.overflow),
+    }
+}
+
+/// A token the application may raise a window with
+/// (`AppIndicator.provideActivationToken`).
+pub fn activation_token() -> Option<String> {
+    let context = gdk::Display::default()?.app_launch_context();
+    context
+        .startup_notify_id(None::<&gio::AppInfo>, &[])
+        .map(Into::into)
+}
+
+/// Where on the screen the middle of `widget`'s bottom edge is: what an
+/// application is told was clicked.
+pub fn point_under(widget: &impl IsA<gtk::Widget>) -> tray::Point {
+    let widget = widget.as_ref();
+    let Some(native) = widget.native() else {
+        return tray::Point::default();
+    };
+    let corner = native
+        .surface()
+        .and_then(|surface| surface.display().monitor_at_surface(&surface))
+        .map(|monitor| monitor.geometry())
+        .map_or((0, 0), |geometry| (geometry.x(), geometry.y()));
+    let bounds = widget.compute_bounds(&native);
+    let (x, y) = bounds.map_or((0.0, 0.0), |bounds| {
+        (
+            bounds.x() + bounds.width() / 2.0,
+            bounds.y() + bounds.height(),
+        )
+    });
+    tray::Point {
+        x: corner.0 + x as i32,
+        y: corner.1 + y as i32,
+    }
+}
+
+thread_local! {
+    /// Icon themes that look in an item's own directory first, by that
+    /// directory.
+    static THEMES: RefCell<HashMap<String, gtk::IconTheme>> = RefCell::default();
+}
+
+/// The icon theme with `directory` before the display's own places.
+fn theme_with(display: &gdk::Display, directory: &str) -> gtk::IconTheme {
+    THEMES.with(|themes| {
+        themes
+            .borrow_mut()
+            .entry(directory.to_owned())
+            .or_insert_with(|| {
+                let default = gtk::IconTheme::for_display(display);
+                let theme = gtk::IconTheme::new();
+                let mut path: Vec<std::path::PathBuf> = vec![directory.into()];
+                path.extend(default.search_path());
+                let path: Vec<&std::path::Path> = path.iter().map(AsRef::as_ref).collect();
+                theme.set_search_path(&path);
+                theme.set_theme_name(Some(&default.theme_name()));
+                theme.set_display(Some(display));
+                theme
+            })
+            .clone()
+    })
+}
+
+/// The texture of a picture an item sent.
+fn texture(pixmap: &tray::Pixmap) -> gdk::Texture {
+    gdk::MemoryTexture::new(
+        pixmap.width,
+        pixmap.height,
+        gdk::MemoryFormat::A8r8g8b8,
+        &glib::Bytes::from(&pixmap.data[..]),
+        pixmap.width as usize * 4,
+    )
+    .upcast()
+}
+
+/// Shows `item`'s icon in `image`: its icon theme name, as the symbolic
+/// icon of that name where the theme has one, so that it is drawn as the
+/// bar's own icons are; else the picture it sent. Returns whether what is
+/// shown is symbolic.
+pub fn show_icon(image: &gtk::Image, item: &Item) -> bool {
+    let icon = item.shown_icon();
+    let display = image.display();
+    let size = ICON_SIZE * image.scale_factor();
+    if let Some(name) = icon.name.as_deref() {
+        if name.starts_with('/') {
+            if let Ok(texture) = gdk::Texture::from_filename(name) {
+                image.set_paintable(Some(&texture));
+                return false;
+            }
+        } else {
+            let symbolic = if name.ends_with("-symbolic") {
+                name.to_owned()
+            } else {
+                format!("{name}-symbolic")
+            };
+            let theme = gtk::IconTheme::for_display(&display);
+            // Its own directory first: that is where it means to be found.
+            if let Some(directory) = item.icon_theme_path.as_deref() {
+                let own = theme_with(&display, directory);
+                for (candidate, symbolic) in [(symbolic.as_str(), true), (name, false)] {
+                    if own.has_icon(candidate) && !theme.has_icon(candidate) {
+                        let paintable = own.lookup_icon(
+                            candidate,
+                            &[],
+                            ICON_SIZE,
+                            image.scale_factor(),
+                            image.direction(),
+                            gtk::IconLookupFlags::empty(),
+                        );
+                        image.set_paintable(Some(&paintable));
+                        return symbolic;
+                    }
+                }
+            }
+            if theme.has_icon(&symbolic) {
+                image.set_icon_name(Some(&symbolic));
+                return true;
+            }
+            if theme.has_icon(name) {
+                image.set_icon_name(Some(name));
+                return false;
+            }
+        }
+    }
+    match icon.pixmap(size) {
+        Some(pixmap) => image.set_paintable(Some(&texture(pixmap))),
+        None => image.set_icon_name(Some("image-missing")),
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use gniri_services::apps::App;
+
+    use super::*;
+
+    fn app(id: &str, class: Option<&str>) -> App {
+        App {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            startup_wm_class: class.map(str::to_owned),
+            ..App::default()
+        }
+    }
+
+    fn electron(pid: u32, hints: &[&str]) -> Item {
+        Item {
+            key: format!("org.kde.StatusNotifierItem-{pid}-1/StatusNotifierItem"),
+            id: "chrome_status_icon_1".to_owned(),
+            pid: Some(pid),
+            app_hints: hints.iter().map(|hint| (*hint).to_owned()).collect(),
+            ..Item::default()
+        }
+    }
+
+    #[test]
+    fn an_indicator_belongs_to_the_application_of_its_process() {
+        let apps = apps::State {
+            installed: vec![
+                app("com.automattic.Beeper", None),
+                app("solaar", None),
+                app("teams-for-linux", Some("teams-for-linux")),
+            ],
+            ..apps::State::default()
+        };
+        let window = |pid: u32, app_id: &str| Window {
+            pid: Some(pid),
+            app_id: Some(app_id.to_owned()),
+            ..Window::default()
+        };
+        let windows = [window(7, "teams-for-linux")];
+        // Its window says whose it is.
+        assert_eq!(
+            app_of(&electron(7, &["chrome_status_icon_1"]), &apps, &windows),
+            "teams-for-linux"
+        );
+        // Else its unit or its command does.
+        assert_eq!(
+            app_of(
+                &electron(8, &["com.automattic.Beeper", "beeper"]),
+                &apps,
+                &windows
+            ),
+            "com.automattic.Beeper"
+        );
+        assert_eq!(
+            app_of(&electron(9, &["python3", "solaar"]), &apps, &[]),
+            "solaar"
+        );
+        // Else the likeliest name, then its id.
+        assert_eq!(app_of(&electron(10, &["unknown"]), &apps, &[]), "unknown");
+        assert_eq!(
+            app_of(&electron(11, &[]), &apps, &[]),
+            "chrome_status_icon_1"
+        );
+    }
+}

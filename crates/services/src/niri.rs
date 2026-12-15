@@ -48,6 +48,8 @@ pub struct Window {
     /// When it last had the focus, on the monotonic clock: seconds and
     /// nanoseconds. Unset for a window that never had it.
     pub focus_time: Option<(u64, u32)>,
+    /// The process it belongs to, where niri knows it.
+    pub pid: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -139,6 +141,7 @@ impl Tracker {
                 title: window.title.clone(),
                 focused: window.is_focused,
                 focus_time: window.focus_timestamp.map(|time| (time.secs, time.nanos)),
+                pid: window.pid.and_then(|pid| u32::try_from(pid).ok()),
             })
             .collect();
         windows.sort_by_key(|window| window.id);
