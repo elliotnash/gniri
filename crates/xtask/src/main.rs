@@ -4,6 +4,7 @@
 
 mod check;
 mod diff;
+mod host;
 mod install;
 mod pointer;
 mod report;
@@ -25,6 +26,10 @@ use session::{Session, SessionOptions};
 struct Cli {
     #[command(subcommand)]
     command: Command,
+    /// Run the nested sessions in a headless mutter, on a virtual monitor
+    /// at scale 1.25, instead of as windows on the screen.
+    #[arg(long, global = true)]
+    headless: bool,
 }
 
 #[derive(Subcommand)]
@@ -126,7 +131,14 @@ impl SessionArgs {
 }
 
 fn run() -> Result<bool> {
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    // Stopped when it goes out of scope, after the sessions in it.
+    let _host = match cli.command {
+        Command::Install { .. } | Command::Uninstall { .. } => None,
+        _ if cli.headless => Some(host::Host::start().context("starting the headless host")?),
+        _ => None,
+    };
+    match cli.command {
         Command::Nest { session } => {
             let session = session.start("nest")?;
             println!("NIRI_SOCKET={}", session.niri_socket.display());

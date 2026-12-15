@@ -933,7 +933,8 @@ was unlocked by `loginctl unlock-session`.
   only when its host shows its window; behind the host's lock screen
   every animation stands still. mutter's `--headless --virtual-monitor`
   hosts it instead, for watching motion (not for the pixel comparisons:
-  its output scale is not the reference's).
+  its output scale is not the reference's). Since then given the
+  reference's scale, it is for those too: "A test host off the screen".
 
 ### Harness
 
@@ -1089,6 +1090,7 @@ The picture was chosen, for menus, banners, the OSD and dialogs.
 - **A headless mutter is the host for the checks too**, where the real
   host's screen is locked (docs/TESTING.md, "Watching things move"):
   `env -u NIRI_SOCKET WAYLAND_DISPLAY=gniri-host cargo xtask check ...`.
+  Now `cargo xtask --headless check ...`.
 - **The harness's pointer clicked through a menu** that the compositor
   did not yet have under it. The checks that use `wlrctl` wait for the
   widget to be hovered; so do these now.
@@ -1160,6 +1162,31 @@ without waiting for the stage's fade.
   from the dump right after a menu is rebuilt is that of a widget not yet
   laid out (the corner of its parent): the check syncs before reading
   one.
+
+## A test host off the screen
+
+Every nested session was a window on the screen of whoever ran the
+tests, coming and going with each run. `cargo xtask --headless`
+(`crates/xtask/src/host.rs`) starts a headless mutter for the run and
+puts every nested session in it instead.
+
+- **The host's monitor has the reference's scale.** mutter gives a
+  virtual monitor scale 1, where nested niri's window of 1280x800
+  logical pixels is 1280x800 physical ones, and its output at scale 1.25
+  only 1024x640: the overview's checks of the panel failed there. mutter
+  takes no scale on its command line, so xtask sets 1.25 over
+  `org.gnome.Mutter.DisplayConfig` on a bus of the host's own (mutter 51
+  allows fractional scales without an experimental setting). Then the
+  window is 1600x1000 pixels as on the laptop, and `diff panel` gives the
+  same numbers as in a window.
+- **The monitor is the reference screen**, 2240x1400 pixels (1792x1120
+  logical), which leaves the nested window room: mutter maximizes a new
+  window that nearly fills its monitor, and this one fills half.
+- **The host is in xtask's process group**, the nested session in one of
+  its own. A Ctrl-C in the terminal stops mutter and its bus with xtask,
+  and with its host gone the nested niri ends too.
+- **No settings of the user's.** mutter runs with GSettings in memory and
+  a config directory under `target/visual`, as the nested session does.
 
 ## Standing rules
 

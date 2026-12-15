@@ -6,6 +6,7 @@ cargo xtask diff quick-settings # looks: gniri against the GNOME reference
 cargo xtask check               # behaviour: gniri driven in a live session
 cargo xtask check overview      # one part of it (see "What the checks cover")
 cargo xtask report              # diff every component, write an HTML page
+cargo xtask --headless check    # any of these, with nothing on the screen
 ```
 
 `diff`, `check` and `report` run gniri inside a nested niri window, so they
@@ -14,15 +15,24 @@ stalls nested niri completely). You can keep working in other windows. They
 also need ImageMagick (`magick`); `check` uses `wlrctl` for pointer input and
 `wtype` for keys, and skips those checks without them.
 
+With `--headless`, before or after the command, the nested window goes
+into a headless mutter that xtask starts and stops around the run, and
+nothing appears on the screen. mutter's virtual monitor is the reference
+screen (2240x1400 at scale 1.25), so the nested output has the size and
+scale it has in a window and the comparisons come out the same. A headless
+host never locks or blanks, so the run does not wait on the screen either.
+It needs `mutter` and `dbus-daemon`; its log is
+`target/visual/logs/host-mutter.log`.
+
 Every run uses `tests/visual/scenes/config.toml`, never your own config, a
 private D-Bus session bus, and a fixture in place of the system: no click in
 a test turns your Wi-Fi off. It also runs in American English whatever your
 own language is, since that is what the reference was captured in.
 
-A run needs the screen unlocked. Behind GNOME's lock screen a nested
-session stalls, and the harness refuses to start; behind gniri's own it
-goes on slowly, the harness says so and waits five times as long for
-everything, and what depends on the nested output's size (the
+Without `--headless` a run needs the screen unlocked. Behind GNOME's lock
+screen a nested session stalls, and the harness refuses to start; behind
+gniri's own it goes on slowly, the harness says so and waits five times
+as long for everything, and what depends on the nested output's size (the
 comparisons with the reference) is not to be trusted.
 
 The session around it can be GNOME's or niri's own (with gniri as its
@@ -186,11 +196,9 @@ succession (`niri msg action screenshot-screen`).
 
 A nested niri draws only when its host shows its window: behind the host's
 lock screen, or with its screens off, every animation stands still until
-something asks for a frame. A headless mutter is a host that always draws:
-
-    dbus-run-session -- mutter --headless --wayland --no-x11 \
-        --virtual-monitor 1280x800 --wayland-display gniri-host &
-    env -u NIRI_SOCKET WAYLAND_DISPLAY=gniri-host cargo xtask nest --scene motion
+something asks for a frame. A headless host always draws:
+`cargo xtask --headless nest --scene motion`, then screenshots with the
+`NIRI_SOCKET` it prints.
 
 ### The lock screen and the dialogs
 

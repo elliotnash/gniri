@@ -3,9 +3,11 @@
 //! A nested niri session running gniri, for development and visual tests.
 //!
 //! niri runs as a window inside the current Wayland session (its winit
-//! backend). The session gets a private D-Bus session bus, so gniri can own
-//! names such as `org.freedesktop.Notifications` that the host desktop
-//! already holds, and nothing it does leaks into the real session.
+//! backend), or with `--headless` inside a headless mutter that shows
+//! nothing (crates/xtask/src/host.rs). The session gets a private D-Bus
+//! session bus, so gniri can own names such as
+//! `org.freedesktop.Notifications` that the host desktop already holds, and
+//! nothing it does leaks into the real session.
 
 use std::cell::RefCell;
 use std::fs::{self, File};
@@ -21,6 +23,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use niri_ipc::socket::Socket;
 use niri_ipc::{Action, Event, Request, Response};
+
+use crate::host;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -157,6 +161,9 @@ const NESTED_SIZE: (i32, i32) = (1280, 800);
 
 /// The socket of the niri this process runs in, if it runs in one.
 fn host_niri_socket() -> Option<PathBuf> {
+    if host::display().is_some() {
+        return None;
+    }
     std::env::var_os("NIRI_SOCKET")
         .filter(|socket| !socket.is_empty())
         .map(PathBuf::from)
@@ -270,10 +277,17 @@ impl Session {
 
     /// Starts a session whose processes run in `language`.
     pub fn start_in(options: &SessionOptions, language: Language) -> Result<Self> {
-        if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-            bail!("WAYLAND_DISPLAY is not set: nested niri needs a running Wayland session");
+        // A headless host is always showing.
+        let headless = host::display();
+        if headless.is_none() {
+            if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+                bail!(
+                    "WAYLAND_DISPLAY is not set: nested niri needs a running Wayland session \
+                     (or --headless)"
+                );
+            }
+            check_host_is_showing()?;
         }
-        check_host_is_showing()?;
 
         let root = workspace_root();
         let gniri = build_gniri(&root)?;
@@ -297,7 +311,7 @@ impl Session {
         // While the session runs, hold off the host's idle blanking: a long
         // test run with nobody at the keyboard would otherwise lock the
         // screen and stall niri halfway through.
-        let mut command = if gnome_session_manager_runs() {
+        let mut command = if headless.is_none() && gnome_session_manager_runs() {
             let mut command = Command::new("gnome-session-inhibit");
             command
                 .args(["--inhibit", "idle", "--reason", "gniri nested test session"])
@@ -337,6 +351,9 @@ impl Session {
             // be stopped together and none is left behind.
             .process_group(0);
         language.apply(&mut command);
+        if let Some(display) = headless {
+            command.env("WAYLAND_DISPLAY", display);
+        }
 
         let mut process = command.spawn().context("starting dbus-run-session niri")?;
 
@@ -391,11 +408,12 @@ impl Session {
             wayland_display: field("wayland_display")?,
             language,
         };
-        if let Some(window) = host_window {
+        if host_window.is_some() || headless.is_some() {
             // The window was resized after it was mapped; nothing is to be
             // looked at before the nested output has its size. The host
             // may also have taken its border, or a title bar, out of what
             // was asked for: then the window is made larger by as much.
+            // A headless mutter gives the window the size it asks for.
             let mut tries = 0;
             let settled = wait_until_within(
                 "the nested output to have its size",
@@ -417,7 +435,9 @@ impl Session {
                     tries += 1;
                     // Every few looks: the output follows the window a
                     // moment late.
-                    if tries % 8 == 0 {
+                    if let Some(window) = host_window
+                        && tries % 8 == 0
+                    {
                         grow_host_window(window, short);
                     }
                     Ok(false)
