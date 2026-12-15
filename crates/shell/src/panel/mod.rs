@@ -12,7 +12,7 @@ mod clock;
 mod keyboard;
 mod screencast;
 mod status;
-mod tray;
+pub mod tray;
 
 use std::rc::Rc;
 
@@ -22,7 +22,6 @@ use gtk::prelude::*;
 use crate::services::Services;
 
 pub use tray::open_menu as open_tray_menu;
-
 /// The bar and what keeps it up to date. Dropping it stops the updates.
 pub struct Bar {
     pub widget: gtk::CenterBox,

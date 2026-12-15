@@ -27,8 +27,13 @@
 //! changes an entry, or fills its menu in only once asked
 //! (`AboutToShow`), has the change show at once. What was unfolded, and
 //! the entry the keyboard was on, stay so.
+//!
+//! A row of the overflow's menu can be dragged: up and down it moves among
+//! the others, and up over the bar it shows in the bar where it would go
+//! (`panel::tray::preview`), the icon following the pointer. The stage
+//! covers the bar, so the whole drag is the stage's.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -39,6 +44,7 @@ use gtk::{gdk, glib};
 
 use super::{activation_token, point_under, show_icon};
 use crate::menus::TrayMenu;
+use crate::panel;
 use crate::services::Services;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
@@ -66,12 +72,32 @@ struct Fold {
     content: gtk::Box,
 }
 
+/// A drag of one of the overflow menu's rows.
+struct RowDrag {
+    /// The indicator's key on the bus.
+    key: String,
+    /// Where it was pressed, on the menu's box.
+    start: (f64, f64),
+    started: bool,
+    /// Where it goes if let go of now: a place among those of the bar
+    /// (`true`) or of the overflow. `None` before the pointer has gone
+    /// anywhere.
+    to: Option<(bool, usize)>,
+    /// What follows the pointer, on the stage.
+    ghost: Option<gtk::Box>,
+}
+
 struct View {
     services: Rc<Services>,
+    /// The output whose stage shows it.
+    output: Option<String>,
     /// The indicator whose menu it is, or `None` for the overflow's.
     item: Option<String>,
-    /// For the overflow's: the indicators it lists.
-    listed: Vec<String>,
+    /// The indicators it shows: its own, or for the overflow's those the
+    /// bar has no room for.
+    listed: RefCell<Vec<String>>,
+    /// What those were when last shown, so that only a change rebuilds.
+    last: RefCell<Option<Vec<Option<Item>>>>,
     items: gtk::Box,
     /// What is unfolded, from the outermost in: at most one in each
     /// submenu, as in GNOME.
@@ -79,18 +105,22 @@ struct View {
     folds: RefCell<HashMap<Place, Fold>>,
     /// Every entry's row, to give the keyboard back to after a rebuild.
     rows: RefCell<HashMap<Place, gtk::Button>>,
+    drag: RefCell<Option<RowDrag>>,
+    /// Something changed during a drag; the menu catches up at its end.
+    stale: Cell<bool>,
 }
 
 /// Keeps a tray menu up to date while it shows. Dropping it stops that,
 /// and tells the applications their menus closed.
 pub struct Live {
     view: Rc<View>,
-    _subscription: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
         let view = &self.view;
+        view.clear_drag();
         let open = view.open.take();
         for (key, id) in open.into_iter().rev() {
             view.services.tray.send(Command::MenuClosed { key, id });
@@ -158,6 +188,230 @@ impl View {
             token: activation_token(),
         });
         self.services.menus.update(|menus| menus.close());
+    }
+
+    /// Shows what the menu's indicators are now, if that changed, or
+    /// closes the menu if nothing is left to show.
+    fn refresh(self: &Rc<Self>) {
+        if self.drag.borrow().as_ref().is_some_and(|drag| drag.started) {
+            self.stale.set(true);
+            return;
+        }
+        if self.item.is_none() {
+            let keys = super::place(&self.services)
+                .overflow
+                .into_iter()
+                .map(|(_, item)| item.key)
+                .collect();
+            self.listed.replace(keys);
+        }
+        let subjects = self
+            .services
+            .tray
+            .state
+            .with(|state| subjects(state, &self.listed.borrow()));
+        if self.last.borrow().as_ref() == Some(&subjects) {
+            return;
+        }
+        if is_empty(self.item.is_some(), &subjects) {
+            self.services.menus.update(|menus| menus.close());
+            return;
+        }
+        self.rebuild(&subjects);
+        self.last.replace(Some(subjects));
+    }
+
+    /// The overflow's row of the indicator under `(x, y)` on the menu's
+    /// box.
+    fn row_at(&self, (x, y): (f64, f64)) -> Option<String> {
+        if self.item.is_some() {
+            return None;
+        }
+        let point = gtk::graphene::Point::new(x as f32, y as f32);
+        let rows = self.rows.borrow();
+        self.listed
+            .borrow()
+            .iter()
+            .find(|key| {
+                rows.get(&((*key).clone(), 0)).is_some_and(|row| {
+                    row.compute_bounds(&self.items)
+                        .is_some_and(|bounds| bounds.contains_point(&point))
+                })
+            })
+            .cloned()
+    }
+
+    /// The widgets of an indicator's row, the row and what unfolds under
+    /// it, in order.
+    fn row_widgets(&self, key: &str) -> Vec<gtk::Widget> {
+        let place = (key.to_owned(), 0);
+        if let Some(fold) = self.folds.borrow().get(&place) {
+            return vec![fold.row.clone().upcast(), fold.revealer.clone().upcast()];
+        }
+        self.rows
+            .borrow()
+            .get(&place)
+            .map(|row| vec![row.clone().upcast()])
+            .unwrap_or_default()
+    }
+
+    /// The pointer of a drag is at `(x, y)` on the menu's box.
+    fn drag_to(self: &Rc<Self>, (x, y): (f64, f64)) {
+        let Some(key) = self.drag.borrow().as_ref().map(|drag| drag.key.clone()) else {
+            return;
+        };
+        let Some(item) = self
+            .services
+            .tray
+            .state
+            .with(|state| state.item(&key).cloned())
+        else {
+            return;
+        };
+        let Some(overlay) = self
+            .items
+            .ancestor(gtk::Overlay::static_type())
+            .and_downcast::<gtk::Overlay>()
+        else {
+            return;
+        };
+        let started = self.drag.borrow().as_ref().is_some_and(|drag| drag.started);
+        if !started {
+            // Nothing is unfolded while rows move.
+            self.fold_from(0, false);
+            for widget in self.row_widgets(&key) {
+                widget.add_css_class("tray-dragging");
+            }
+            let image = gtk::Image::builder()
+                .css_classes(["system-status-icon"])
+                .build();
+            if show_icon(&image, &item) {
+                image.add_css_class("symbolic");
+            }
+            let ghost = gtk::Box::builder()
+                .css_classes(["tray-drag-ghost"])
+                .halign(gtk::Align::Start)
+                .valign(gtk::Align::Start)
+                .can_target(false)
+                .build();
+            ghost.append(&image);
+            overlay.add_overlay(&ghost);
+            if let Some(drag) = self.drag.borrow_mut().as_mut() {
+                drag.started = true;
+                drag.ghost = Some(ghost);
+            }
+        }
+
+        // On the stage, which is the output from its corner.
+        let (px, py) = self
+            .items
+            .compute_point(&overlay, &gtk::graphene::Point::new(x as f32, y as f32))
+            .map_or((x, y), |point| (f64::from(point.x()), f64::from(point.y())));
+        if let Some(ghost) = self
+            .drag
+            .borrow()
+            .as_ref()
+            .and_then(|drag| drag.ghost.clone())
+        {
+            // Its size, without the margins that place it, which a
+            // measure counts in.
+            let (_, width, _, _) = ghost.measure(gtk::Orientation::Horizontal, -1);
+            let width = width - ghost.margin_start() - ghost.margin_end();
+            let (_, height, _, _) = ghost.measure(gtk::Orientation::Vertical, -1);
+            let height = height - ghost.margin_top() - ghost.margin_bottom();
+            let rtl = overlay.direction() == gtk::TextDirection::Rtl;
+            let left = (px - f64::from(width) / 2.0).round() as i32;
+            ghost.set_margin_start(if rtl {
+                overlay.width() - left - width
+            } else {
+                left
+            });
+            ghost.set_margin_top((py - f64::from(height) / 2.0).round() as i32);
+        }
+
+        let output = self.output.as_deref();
+        let to = if py < panel::tray::bar_bottom(output) {
+            // Over the bar: where in it, or the head of the overflow over
+            // "⋯".
+            let place = panel::tray::place_at(output, px);
+            panel::tray::preview(output, place.map(|place| (&item, place)));
+            match place {
+                Some(place) => (true, place),
+                None => (false, 0),
+            }
+        } else {
+            panel::tray::preview(output, None);
+            // Among the overflow's other rows: below each whose middle it
+            // is past.
+            let listed = self.listed.borrow().clone();
+            let others: Vec<&String> = listed.iter().filter(|other| **other != key).collect();
+            let middle = |other: &str| {
+                self.rows
+                    .borrow()
+                    .get(&(other.to_owned(), 0))
+                    .and_then(|row| row.compute_bounds(&self.items))
+                    .map(|bounds| f64::from(bounds.y() + bounds.height() / 2.0))
+            };
+            let place = others
+                .iter()
+                .filter(|other| middle(other).is_some_and(|middle| y > middle))
+                .count();
+            // The row moves there as the pointer goes.
+            let mut after = place
+                .checked_sub(1)
+                .and_then(|before| others.get(before))
+                .and_then(|before| self.row_widgets(before).last().cloned());
+            for widget in self.row_widgets(&key) {
+                self.items.reorder_child_after(&widget, after.as_ref());
+                after = Some(widget);
+            }
+            (false, place)
+        };
+        if let Some(drag) = self.drag.borrow_mut().as_mut() {
+            drag.to = Some(to);
+        }
+    }
+
+    /// Takes away what a drag shows, on the stage and in the bar, and
+    /// returns the drag.
+    fn clear_drag(&self) -> Option<RowDrag> {
+        let drag = self.drag.take()?;
+        if let Some(ghost) = &drag.ghost
+            && let Some(overlay) = ghost.parent().and_downcast::<gtk::Overlay>()
+        {
+            overlay.remove_overlay(ghost);
+        }
+        if drag.started {
+            panel::tray::preview(self.output.as_deref(), None);
+        }
+        for widget in self.row_widgets(&drag.key) {
+            widget.remove_css_class("tray-dragging");
+        }
+        Some(drag)
+    }
+
+    /// The drag is over: let go of (`drop`) or given up.
+    fn end_drag(self: &Rc<Self>, drop: bool) {
+        let Some(drag) = self.clear_drag() else {
+            return;
+        };
+        if !drag.started {
+            return;
+        }
+        if drop && let Some((to_bar, place)) = drag.to {
+            let id = super::place(&self.services)
+                .overflow
+                .into_iter()
+                .find(|(_, item)| item.key == drag.key)
+                .map(|(id, _)| id);
+            if let Some(id) = id {
+                panel::tray::move_to(&self.services, &id, to_bar, place);
+            }
+        }
+        // The rows were moved about: shown again as they are now.
+        self.stale.set(false);
+        self.last.replace(None);
+        self.refresh();
     }
 
     /// Fills the menu in again from what its indicators are now, keeping
@@ -481,10 +735,27 @@ fn subjects(state: &tray::State, keys: &[String]) -> Vec<Option<Item>> {
     keys.iter().map(|key| state.item(key).cloned()).collect()
 }
 
-/// Builds the menu `menu` says, under its button, and keeps it up to date
-/// for as long as the [`Live`] is kept. `None` if there would be nothing
-/// in it.
-pub fn build(services: &Rc<Services>, menu: &TrayMenu) -> Option<(Frosted, Live)> {
+/// Whether a menu of these would have nothing in it: an indicator's that
+/// has no menu (or has gone), or an overflow's with nothing in it.
+fn is_empty(own: bool, subjects: &[Option<Item>]) -> bool {
+    if own {
+        !subjects
+            .first()
+            .and_then(Option::as_ref)
+            .is_some_and(Item::has_menu)
+    } else {
+        subjects.iter().all(Option::is_none)
+    }
+}
+
+/// Builds the menu `menu` says, under its button on `output`, and keeps
+/// it up to date for as long as the [`Live`] is kept. `None` if there
+/// would be nothing in it.
+pub fn build(
+    services: &Rc<Services>,
+    menu: &TrayMenu,
+    output: Option<&str>,
+) -> Option<(Frosted, Live)> {
     let (item, listed) = match &menu.item {
         Some(key) => (Some(key.clone()), vec![key.clone()]),
         None => {
@@ -498,14 +769,7 @@ pub fn build(services: &Rc<Services>, menu: &TrayMenu) -> Option<(Frosted, Live)
         }
     };
     let first = services.tray.state.with(|state| subjects(state, &listed));
-    let empty = match &item {
-        Some(_) => !first
-            .first()
-            .and_then(Option::as_ref)
-            .is_some_and(Item::has_menu),
-        None => first.iter().all(Option::is_none),
-    };
-    if empty {
+    if is_empty(item.is_some(), &first) {
         return None;
     }
 
@@ -515,12 +779,16 @@ pub fn build(services: &Rc<Services>, menu: &TrayMenu) -> Option<(Frosted, Live)
         .build();
     let view = Rc::new(View {
         services: Rc::clone(services),
+        output: output.map(str::to_owned),
         item: item.clone(),
-        listed: listed.clone(),
+        listed: RefCell::new(listed),
+        last: RefCell::default(),
         items: items.clone(),
         open: RefCell::default(),
         folds: RefCell::default(),
         rows: RefCell::default(),
+        drag: RefCell::default(),
+        stale: Cell::new(false),
     });
     if let Some(key) = &item {
         view.send(Command::MenuOpened {
@@ -528,33 +796,28 @@ pub fn build(services: &Rc<Services>, menu: &TrayMenu) -> Option<(Frosted, Live)
             id: 0,
         });
     }
-    // Filled in by the subscription, which is called at once.
-    let subscription = services.tray.state.select(
-        {
-            let listed = view.listed.clone();
-            move |state| subjects(state, &listed)
-        },
-        {
-            let view = Rc::downgrade(&view);
-            move |subjects: &Vec<Option<Item>>| {
-                let Some(view) = view.upgrade() else {
-                    return;
-                };
-                let gone = match &view.item {
-                    Some(_) => !subjects
-                        .first()
-                        .and_then(Option::as_ref)
-                        .is_some_and(Item::has_menu),
-                    None => subjects.iter().all(Option::is_none),
-                };
-                if gone {
-                    view.services.menus.update(|menus| menus.close());
-                } else {
-                    view.rebuild(subjects);
-                }
+    view.refresh();
+    let refresh = {
+        let view = Rc::downgrade(&view);
+        move || {
+            if let Some(view) = view.upgrade() {
+                view.refresh();
             }
-        },
-    );
+        }
+    };
+    let refresh = Rc::new(refresh);
+    let mut subscriptions = vec![services.tray.state.subscribe({
+        let refresh = Rc::clone(&refresh);
+        move |_| refresh()
+    })];
+    // The overflow's indicators change as they are dragged about.
+    if item.is_none() {
+        subscriptions.push(services.tray_arrangement.subscribe({
+            let refresh = Rc::clone(&refresh);
+            move |_| refresh()
+        }));
+        items.add_controller(row_drag(&view));
+    }
 
     let limit = MAX_WIDTH - CONTENT_FRAME;
     let clamp = adw::Clamp::builder()
@@ -569,7 +832,79 @@ pub fn build(services: &Rc<Services>, menu: &TrayMenu) -> Option<(Frosted, Live)
         widget,
         Live {
             view,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         },
     ))
+}
+
+/// dnd.js: a press on one of the overflow's rows becomes a drag once the
+/// pointer has gone further than the drag threshold, and is then no
+/// longer a click.
+fn row_drag(view: &Rc<View>) -> gtk::GestureDrag {
+    let gesture = gtk::GestureDrag::builder()
+        .button(gdk::BUTTON_PRIMARY)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    gesture.connect_drag_begin({
+        let view = Rc::downgrade(view);
+        move |gesture, x, y| {
+            let key = view.upgrade().and_then(|view| {
+                let key = view.row_at((x, y))?;
+                view.drag.replace(Some(RowDrag {
+                    key: key.clone(),
+                    start: (x, y),
+                    started: false,
+                    to: None,
+                    ghost: None,
+                }));
+                Some(key)
+            });
+            if key.is_none() {
+                gesture.set_state(gtk::EventSequenceState::Denied);
+            }
+        }
+    });
+    gesture.connect_drag_update({
+        let view = Rc::downgrade(view);
+        move |gesture, dx, dy| {
+            let Some(view) = view.upgrade() else {
+                return;
+            };
+            let Some((start, started)) = view
+                .drag
+                .borrow()
+                .as_ref()
+                .map(|drag| (drag.start, drag.started))
+            else {
+                return;
+            };
+            if !started {
+                let threshold = gtk::Settings::default()
+                    .map_or(8, |settings| settings.gtk_dnd_drag_threshold());
+                if dx.abs() <= f64::from(threshold) && dy.abs() <= f64::from(threshold) {
+                    return;
+                }
+                // The row's own click is over.
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+            view.drag_to((start.0 + dx, start.1 + dy));
+        }
+    });
+    gesture.connect_drag_end({
+        let view = Rc::downgrade(view);
+        move |_, _, _| {
+            if let Some(view) = view.upgrade() {
+                view.end_drag(true);
+            }
+        }
+    });
+    gesture.connect_cancel({
+        let view = Rc::downgrade(view);
+        move |_, _| {
+            if let Some(view) = view.upgrade() {
+                view.end_drag(false);
+            }
+        }
+    });
+    gesture
 }

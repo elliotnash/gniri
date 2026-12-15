@@ -19,6 +19,12 @@
 //! activated; a secondary click opens its menu; a middle click is its
 //! secondary activation; the wheel scrolls it. While the pointer rests on
 //! one, what it says about itself shows under the bar.
+//!
+//! An indicator dragged along the bar moves among the others as the
+//! pointer goes, and one let go of on "⋯" goes to the head of the
+//! overflow; the "⋯" shows for as long as the drag lasts. One dragged out
+//! of the overflow's menu shows in the bar where it would go
+//! ([`preview`]). Where each goes is kept in the state file.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -55,13 +61,7 @@ thread_local! {
 /// Opens the menu of the indicator `item` (its key, or the id it is
 /// arranged by) in the bar on `output`, or the overflow's menu.
 pub fn open_menu(output: Option<&str>, item: Option<&str>) -> Result<(), String> {
-    let inner = BARS
-        .with(|bars| {
-            bars.borrow()
-                .get(&output.map(str::to_owned))
-                .and_then(Weak::upgrade)
-        })
-        .ok_or("there is no bar on that output")?;
+    let inner = bar(output).ok_or("there is no bar on that output")?;
     let open = |key: Option<String>, widget: &gtk::Button| {
         let showing = inner
             .services
@@ -93,6 +93,72 @@ pub fn open_menu(output: Option<&str>, item: Option<&str>) -> Result<(), String>
     Ok(())
 }
 
+/// The bar on `output`, while there is one.
+fn bar(output: Option<&str>) -> Option<Rc<Inner>> {
+    BARS.with(|bars| {
+        bars.borrow()
+            .get(&output.map(str::to_owned))
+            .and_then(Weak::upgrade)
+    })
+}
+
+/// Where an indicator dragged to `x`, on the output, would go among those
+/// of the bar on `output`: its place among them. Over "⋯" (or past it)
+/// that is `None`, the overflow. With no bar there, the first place.
+pub fn place_at(output: Option<&str>, x: f64) -> Option<usize> {
+    let Some(inner) = bar(output) else {
+        return Some(0);
+    };
+    inner.place_at(x, None)
+}
+
+/// Shows in the bar on `output` where `key`'s indicator, dragged out of
+/// the overflow's menu, would go: a stand-in at `place`, with the
+/// indicator a full bar would give up hidden. `None` shows the bar as it
+/// is.
+pub fn preview(output: Option<&str>, shown: Option<(&Item, usize)>) {
+    if let Some(inner) = bar(output) {
+        inner.preview(shown);
+    }
+}
+
+/// How tall the bar on `output` is: a drag above that is over it.
+pub fn bar_bottom(output: Option<&str>) -> f64 {
+    bar(output)
+        .and_then(|inner| {
+            let native = inner.row.native()?;
+            let bounds = inner.row.compute_bounds(&native)?;
+            Some(f64::from(bounds.y() + bounds.height()))
+        })
+        .unwrap_or(0.0)
+}
+
+/// Writes down that the indicator arranged as `id` was let go of at
+/// `place` among those of the bar (`to_bar`) or of the overflow.
+pub fn move_to(services: &Services, id: &str, to_bar: bool, place: usize) {
+    let placed = tray::place(services).ids();
+    let room = tray::room(services);
+    let moved = services
+        .tray_arrangement
+        .with(|arrangement| arrangement.moved(&placed, id, to_bar, place, room));
+    services
+        .tray_arrangement
+        .update(|arrangement| *arrangement = moved);
+}
+
+/// A drag of one of the bar's own indicators.
+struct Drag {
+    /// Its key on the bus.
+    key: String,
+    /// Where it was pressed, on the row.
+    start: (f64, f64),
+    /// Whether the pointer has gone far enough for it to be a drag.
+    started: bool,
+    /// Where it goes if let go of now: a place among the bar's others, or
+    /// the overflow.
+    to: Option<usize>,
+}
+
 /// One indicator's button.
 struct Indicator {
     key: String,
@@ -120,6 +186,11 @@ struct Inner {
     /// An indicator that was asked to activate, and when: if it says it
     /// cannot be, its menu opens instead.
     activating: RefCell<Option<(String, Instant)>>,
+    /// The indicator being dragged, from the press on.
+    drag: RefCell<Option<Drag>>,
+    /// What stands in for an indicator dragged out of the overflow's menu,
+    /// while it is over the bar.
+    stand_in: RefCell<Option<gtk::Button>>,
 }
 
 impl Inner {
@@ -429,8 +500,236 @@ impl Inner {
         }
     }
 
+    /// The indicator whose button has `(x, y)` on the row.
+    fn indicator_at(&self, (x, y): (f64, f64)) -> Option<String> {
+        let point = gtk::graphene::Point::new(x as f32, y as f32);
+        self.indicators
+            .borrow()
+            .iter()
+            .find(|indicator| {
+                indicator
+                    .button
+                    .compute_bounds(&self.row)
+                    .is_some_and(|bounds| bounds.contains_point(&point))
+            })
+            .map(|indicator| indicator.key.clone())
+    }
+
+    /// Where something dragged to `x`, on the output, would go: its place
+    /// among the bar's indicators but `except`, or `None` over "⋯" and
+    /// past it. Each indicator whose middle it is past counts, so that
+    /// the place under the pointer is the one the dragged thing takes.
+    /// Over the stand-in of something dragged out of the overflow's menu
+    /// it is where that is: the bar is laid out from its end, and making
+    /// room moves the indicators before the stand-in, so the place would
+    /// otherwise swing between two.
+    fn place_at(&self, x: f64, except: Option<&str>) -> Option<usize> {
+        let native = self.row.native()?;
+        if let Some(stand_in) = self.stand_in.borrow().as_ref()
+            && stand_in.parent().is_some()
+            && let Some(bounds) = stand_in.compute_bounds(&native)
+            && x >= f64::from(bounds.x())
+            && x < f64::from(bounds.x() + bounds.width())
+        {
+            let mut place = 0;
+            let mut child = self.row.first_child();
+            while let Some(current) = child {
+                if current == *stand_in.upcast_ref::<gtk::Widget>() {
+                    return Some(place);
+                }
+                if current.is_visible() && current != *self.overflow.upcast_ref::<gtk::Widget>() {
+                    place += 1;
+                }
+                child = current.next_sibling();
+            }
+        }
+        let middle = |widget: &gtk::Widget| {
+            widget
+                .compute_bounds(&native)
+                .map(|bounds| f64::from(bounds.x() + bounds.width() / 2.0))
+        };
+        let rtl = self.row.direction() == gtk::TextDirection::Rtl;
+        let past = |middle: f64| if rtl { x < middle } else { x > middle };
+        if self.overflow.is_visible()
+            && let Some(bounds) = self.overflow.compute_bounds(&native)
+        {
+            let start = f64::from(if rtl {
+                bounds.x() + bounds.width()
+            } else {
+                bounds.x()
+            });
+            if past(start) {
+                return None;
+            }
+        }
+        Some(
+            self.indicators
+                .borrow()
+                .iter()
+                .filter(|indicator| Some(indicator.key.as_str()) != except)
+                .filter(|indicator| indicator.button.is_visible())
+                .filter_map(|indicator| middle(indicator.button.upcast_ref()))
+                .filter(|middle| past(*middle))
+                .count(),
+        )
+    }
+
+    /// Takes the press at `at` on the row as the start of a drag, if it is
+    /// on an indicator.
+    fn press(&self, at: (f64, f64)) -> bool {
+        let Some(key) = self.indicator_at(at) else {
+            return false;
+        };
+        self.drag.replace(Some(Drag {
+            key,
+            start: at,
+            started: false,
+            to: None,
+        }));
+        true
+    }
+
+    /// The pointer of a drag is at `(x, y)` on the row: the dragged
+    /// indicator moves to where it would go, or "⋯" shows it would take
+    /// it.
+    fn drag_to(self: &Rc<Self>, (x, y): (f64, f64)) {
+        let (key, start) = match self.drag.borrow().as_ref() {
+            Some(drag) => (drag.key.clone(), drag.started),
+            None => return,
+        };
+        if !start {
+            self.hide_label();
+            self.close_menus();
+            // "⋯" takes it even when nothing else is in the overflow.
+            self.overflow.set_visible(true);
+            self.row.set_visible(true);
+        }
+        let Some(native) = self.row.native() else {
+            return;
+        };
+        let x = self
+            .row
+            .compute_point(&native, &gtk::graphene::Point::new(x as f32, y as f32))
+            .map_or(x, |point| f64::from(point.x()));
+        let to = self.place_at(x, Some(&key));
+        let indicators = self.indicators.borrow();
+        if let Some(dragged) = indicators.iter().find(|indicator| indicator.key == key) {
+            dragged.button.add_css_class("tray-dragging");
+            if let Some(place) = to {
+                let others: Vec<&Indicator> = indicators
+                    .iter()
+                    .filter(|indicator| indicator.key != key)
+                    .collect();
+                let after = place
+                    .checked_sub(1)
+                    .and_then(|before| others.get(before))
+                    .map(|indicator| indicator.button.clone().upcast::<gtk::Widget>());
+                self.row
+                    .reorder_child_after(&dragged.button, after.as_ref());
+            }
+        }
+        if to.is_none() {
+            self.overflow.add_css_class("tray-drop-target");
+        } else {
+            self.overflow.remove_css_class("tray-drop-target");
+        }
+        if let Some(drag) = self.drag.borrow_mut().as_mut() {
+            drag.started = true;
+            drag.to = to;
+        }
+    }
+
+    /// The drag is over: let go of (`drop`) or given up. The bar shows
+    /// the arrangement as it is then.
+    fn end_drag(self: &Rc<Self>, drop: bool) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        self.overflow.remove_css_class("tray-drop-target");
+        for indicator in self.indicators.borrow().iter() {
+            indicator.button.remove_css_class("tray-dragging");
+        }
+        if drag.started && drop {
+            let id = self
+                .indicators
+                .borrow()
+                .iter()
+                .find(|indicator| indicator.key == drag.key)
+                .map(|indicator| indicator.button.widget_name().to_string());
+            if let Some(id) = id {
+                move_to(&self.services, &id, drag.to.is_some(), drag.to.unwrap_or(0));
+            }
+        }
+        // What the drag moved goes back to where the arrangement says,
+        // which may be where it was let go of.
+        self.update();
+    }
+
+    /// Shows where an indicator dragged out of the overflow's menu would
+    /// go, or the bar as it is (`None`).
+    fn preview(self: &Rc<Self>, shown: Option<(&Item, usize)>) {
+        let Some((item, place)) = shown else {
+            if let Some(stand_in) = self.stand_in.take() {
+                self.row.remove(&stand_in);
+            }
+            for indicator in self.indicators.borrow().iter() {
+                indicator.button.set_visible(true);
+            }
+            return;
+        };
+        let stand_in = self
+            .stand_in
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let image = gtk::Image::builder()
+                    .css_classes(["system-status-icon"])
+                    .build();
+                let stand_in = button(&image);
+                stand_in.add_css_class("tray-button");
+                stand_in.add_css_class("tray-dragging");
+                stand_in.set_can_target(false);
+                stand_in
+            })
+            .clone();
+        if let Some(image) = stand_in.child().and_downcast::<gtk::Image>() {
+            if show_icon(&image, item) {
+                image.add_css_class("symbolic");
+            } else {
+                image.remove_css_class("symbolic");
+            }
+        }
+        // A full bar gives up its last indicator to make room.
+        let room = tray::room(&self.services);
+        let indicators = self.indicators.borrow();
+        if room == 0 {
+            if stand_in.parent().is_some() {
+                self.row.remove(&stand_in);
+            }
+            return;
+        }
+        let full = indicators.len() >= room;
+        for (index, indicator) in indicators.iter().enumerate() {
+            indicator
+                .button
+                .set_visible(!(full && index + 1 == indicators.len()));
+        }
+        let after = place
+            .checked_sub(1)
+            .and_then(|before| indicators.get(before))
+            .map(|indicator| indicator.button.clone().upcast::<gtk::Widget>());
+        if stand_in.parent().is_none() {
+            self.row.insert_child_after(&stand_in, after.as_ref());
+        } else {
+            self.row.reorder_child_after(&stand_in, after.as_ref());
+        }
+    }
+
     /// Puts the indicators where they go now.
     fn update(self: &Rc<Self>) {
+        // Not under a drag of the bar's own: it puts them right as it ends.
+        if self.drag.borrow().as_ref().is_some_and(|drag| drag.started) {
+            return;
+        }
         let placement = tray::place(&self.services);
         let mut old = self.indicators.take();
         let mut new = Vec::new();
@@ -547,6 +846,8 @@ pub fn build(
         label_showing: Cell::new(false),
         label_generation: Cell::new(0),
         activating: RefCell::default(),
+        drag: RefCell::default(),
+        stand_in: RefCell::default(),
     });
     BARS.with(|bars| {
         bars.borrow_mut()
@@ -561,6 +862,66 @@ pub fn build(
             }
         }
     });
+
+    // dnd.js: a press on an indicator becomes a drag once the pointer has
+    // gone further than the drag threshold, and is then no longer a click.
+    // While the button is held the bar's surface has the pointer wherever
+    // it goes.
+    let gesture = gtk::GestureDrag::builder()
+        .button(gdk::BUTTON_PRIMARY)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    gesture.connect_drag_begin({
+        let inner = Rc::downgrade(&inner);
+        move |gesture, x, y| {
+            if !inner.upgrade().is_some_and(|inner| inner.press((x, y))) {
+                gesture.set_state(gtk::EventSequenceState::Denied);
+            }
+        }
+    });
+    gesture.connect_drag_update({
+        let inner = Rc::downgrade(&inner);
+        move |gesture, dx, dy| {
+            let Some(inner) = inner.upgrade() else {
+                return;
+            };
+            let Some((start, started)) = inner
+                .drag
+                .borrow()
+                .as_ref()
+                .map(|drag| (drag.start, drag.started))
+            else {
+                return;
+            };
+            if !started {
+                let threshold = gtk::Settings::default()
+                    .map_or(8, |settings| settings.gtk_dnd_drag_threshold());
+                if dx.abs() <= f64::from(threshold) && dy.abs() <= f64::from(threshold) {
+                    return;
+                }
+                // The indicator's own click is over.
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+            inner.drag_to((start.0 + dx, start.1 + dy));
+        }
+    });
+    gesture.connect_drag_end({
+        let inner = Rc::downgrade(&inner);
+        move |_, _, _| {
+            if let Some(inner) = inner.upgrade() {
+                inner.end_drag(true);
+            }
+        }
+    });
+    gesture.connect_cancel({
+        let inner = Rc::downgrade(&inner);
+        move |_, _| {
+            if let Some(inner) = inner.upgrade() {
+                inner.end_drag(false);
+            }
+        }
+    });
+    row.add_controller(gesture);
 
     // Where they go follows the indicators, the applications they are
     // found to belong to, where they were dragged and how many fit. The

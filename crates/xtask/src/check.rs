@@ -4218,6 +4218,7 @@ fn tray() -> Result<(usize, usize)> {
             .ok_or_else(|| anyhow!("the bar has no indicator {name:?}"))
     };
     let spot = |session: &Session, name: &str| -> Result<(f64, f64)> {
+        session.gniri_msg(&["debug", "sync"])?;
         let [x, y, width, height] = tree::rect(&button(session, name)?, "box")?;
         Ok((x + width / 2.0, y + height / 2.0))
     };
@@ -4537,6 +4538,197 @@ fn tray() -> Result<(usize, usize)> {
     pointer.glide_to(away)?;
     checker.expect("leaving it takes the tooltip away", |session| {
         Ok(surface(session, TOOLTIP)?.is_none())
+    });
+
+    println!("tray: dragging");
+    let bar = |session: &Session| -> Result<Vec<String>> {
+        Ok(buttons(session)?
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| name != "more")
+            .collect())
+    };
+    // Presses on `from` once what is there shows the pointer on it
+    // (`hovered`), goes to `to` as a hand would and lets go.
+    let drag = |pointer: &mut crate::pointer::Pointer,
+                session: &Session,
+                from: (f64, f64),
+                hovered: &dyn Fn(&Session) -> Result<bool>,
+                to: (f64, f64),
+                shot: Option<&Path>|
+     -> Result<()> {
+        session.gniri_msg(&["debug", "sync"])?;
+        wait_until_within(
+            "the pointer to reach what is dragged",
+            std::time::Duration::from_secs(3),
+            || {
+                pointer.move_to((from.0 + 1.0, from.1))?;
+                pointer.move_to(from)?;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                hovered(session)
+            },
+        )?;
+        pointer.press()?;
+        pointer.glide_to(to)?;
+        // Resting there a moment, as a hand would before letting go.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        pointer.move_to((to.0 + 1.0, to.1))?;
+        pointer.move_to(to)?;
+        session.gniri_msg(&["debug", "sync"])?;
+        if let Some(shot) = shot {
+            session.screenshot(shot)?;
+        }
+        pointer.release()
+    };
+    // Where things are once they are laid out: a menu rebuilt a moment ago
+    // has rows that have no place yet.
+    let right_of = |session: &Session, name: &str| -> Result<(f64, f64)> {
+        session.gniri_msg(&["debug", "sync"])?;
+        let [x, y, width, height] = tree::rect(&button(session, name)?, "box")?;
+        Ok((x + width - 4.0, y + height / 2.0))
+    };
+    // Over the bar, before its first indicator: the first place, however
+    // the bar makes room (it grows towards its start).
+    let first_place = |session: &Session| -> Result<(f64, f64)> {
+        session.gniri_msg(&["debug", "sync"])?;
+        let panel = panel(session)?;
+        let [x, y, _, height] = tree::rect(tree::select(&panel, ".tray-box")?, "box")?;
+        Ok((x - 60.0, y + height / 2.0))
+    };
+    let on_button = |name: &'static str| {
+        move |session: &Session| -> Result<bool> { Ok(has_state(&button(session, name)?, "hover")) }
+    };
+    let on_row = |label: &'static str| {
+        move |session: &Session| -> Result<bool> { Ok(has_state(&entry(session, label)?, "hover")) }
+    };
+    let row = |session: &Session, label: &str| -> Result<(f64, f64)> {
+        session.gniri_msg(&["debug", "sync"])?;
+        let [x, y, width, height] = tree::rect(&entry(session, label)?, "box")?;
+        Ok((x + width / 2.0, y + height / 2.0))
+    };
+
+    let (from, to) = (
+        spot(&checker.session, "org.example.Chat")?,
+        right_of(&checker.session, "org.example.Weather")?,
+    );
+    drag(
+        &mut pointer,
+        &checker.session,
+        from,
+        &on_button("org.example.Chat"),
+        to,
+        None,
+    )?;
+    checker.expect("an indicator dragged along the bar goes there", |session| {
+        Ok(bar(session)?
+            == [
+                "solaar",
+                "org.example.Sync",
+                "org.example.Weather",
+                "org.example.Chat",
+            ])
+    });
+    checker.expect("and is neither activated nor opened", |session| {
+        Ok(
+            count(session, &format!("tray: Activate {{ key: {CHAT:?}"))? == 1
+                && on_stage(session, MENU)?.is_none(),
+        )
+    });
+    let (from, to) = (
+        spot(&checker.session, "solaar")?,
+        spot(&checker.session, "more")?,
+    );
+    drag(
+        &mut pointer,
+        &checker.session,
+        from,
+        &on_button("solaar"),
+        to,
+        Some(&shots.join("drag-bar.png")),
+    )?;
+    checker.expect("one let go of on \"⋯\" leaves the bar", |session| {
+        Ok(bar(session)?
+            == [
+                "org.example.Sync",
+                "org.example.Weather",
+                "org.example.Chat",
+            ])
+    });
+    open(&mut pointer, &checker.session, "more", "left")?;
+    checker.expect("for the head of the overflow", |session| {
+        Ok(menu(session)? == ["Solaar", "VPN", "Printer"])
+    });
+
+    let (from, to) = (
+        row(&checker.session, "Printer")?,
+        first_place(&checker.session)?,
+    );
+    drag(
+        &mut pointer,
+        &checker.session,
+        from,
+        &on_row("Printer"),
+        to,
+        Some(&shots.join("drag-overflow.png")),
+    )?;
+    checker.expect(
+        "a row of the overflow's menu dragged onto the bar goes there",
+        |session| {
+            Ok(bar(session)?
+                == [
+                    "org.example.Printer",
+                    "org.example.Sync",
+                    "org.example.Weather",
+                    "org.example.Chat",
+                ])
+        },
+    );
+    checker.expect("and the menu shows what is left", |session| {
+        Ok(menu(session)? == ["Solaar", "VPN"])
+    });
+    let (from, to) = (
+        row(&checker.session, "VPN")?,
+        first_place(&checker.session)?,
+    );
+    drag(
+        &mut pointer,
+        &checker.session,
+        from,
+        &on_row("VPN"),
+        to,
+        None,
+    )?;
+    checker.expect(
+        "onto a full bar it pushes the bar's last indicator out",
+        |session| {
+            Ok(bar(session)?
+                == [
+                    "org.example.Vpn",
+                    "org.example.Printer",
+                    "org.example.Sync",
+                    "org.example.Weather",
+                ]
+                && menu(session)? == ["Chat", "Solaar"])
+        },
+    );
+    let (from, below) = (
+        row(&checker.session, "Chat")?,
+        row(&checker.session, "Solaar")?,
+    );
+    drag(
+        &mut pointer,
+        &checker.session,
+        from,
+        &on_row("Chat"),
+        (below.0, below.1 + 8.0),
+        None,
+    )?;
+    checker.expect("a row dragged down the menu goes there", |session| {
+        Ok(menu(session)? == ["Solaar", "Chat"])
+    });
+    pointer.click(away)?;
+    checker.expect("the menu closes as before", |session| {
+        Ok(on_stage(session, MENU)?.is_none())
     });
 
     let Checker {

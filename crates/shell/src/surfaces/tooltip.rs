@@ -131,12 +131,6 @@ impl Tooltip {
         }
     }
 
-    /// What it shows now, if it shows anything.
-    pub fn text(&self) -> Option<String> {
-        (self.window.is_visible() && self.label.has_css_class("shown"))
-            .then(|| self.label.text().into())
-    }
-
     pub fn destroy(&self) {
         self.window.destroy();
     }

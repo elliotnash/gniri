@@ -201,7 +201,9 @@ impl Inner {
                 let tray = self.services.menus.with(|menus| menus.tray().cloned());
                 tray.and_then(|tray| {
                     self.take_beside();
-                    let (widget, live) = tray::menu::build(&self.services, &tray)?;
+                    let output = self.monitor.connector();
+                    let (widget, live) =
+                        tray::menu::build(&self.services, &tray, output.as_deref())?;
                     self.tray_live.replace(Some(live));
                     // It opens under its button in the bar.
                     Some((false, self.put_beside(widget, tray.source, Side::Top)))

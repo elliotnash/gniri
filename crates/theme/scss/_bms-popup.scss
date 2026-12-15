@@ -161,7 +161,7 @@ $bms_menu_button_checked: bms-pick(
 .popup-menu-item {
     color: $bms_popup_fg_color;
 
-    &:hover, &:focus-visible { background-color: bms-ink(0.13); }
+    &:hover, &:focus-visible, &.tray-dragging { background-color: bms-ink(0.13); }
     &:active, &:checked, &.popup-submenu-menu-item.open { background-color: bms-ink(0.19); }
     &:disabled { color: $bms_disabled_fg_color; }
 }

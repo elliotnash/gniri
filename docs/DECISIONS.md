@@ -1118,6 +1118,46 @@ the keys. So the quick search gives up the keyboard while one of its
 menus is open, and takes it back as the menu's state says it closed,
 without waiting for the stage's fade.
 
+## What the indicators taught
+
+### Structure
+
+- **gniri is the watcher.** Applications register with
+  `org.kde.StatusNotifierWatcher`, which GNOME does not have; gniri
+  serves it, and where another program has the name first it registers
+  as a host with that one and follows its list, taking the name over if
+  it goes. The backend follows each item's and menu's signals, so the
+  state is always what the applications last said, and a menu shows live.
+- **An indicator is named by its application**, not by what it calls
+  itself: every Electron item's id is `chrome_status_icon_1`. The process
+  behind it gives the names to try (its window's application id in niri,
+  its systemd unit, its command), in that order. The arrangement in the
+  state file is by those names, so it holds across restarts.
+- **Whether an item can be activated is in its introspection**, not in a
+  property: libappindicator's items have no `Activate`, and the extension
+  reads the XML to know. Introspection has a DOCTYPE, which roxmltree
+  refuses unless told to allow it.
+- **The overflow's menu and the bar are on two surfaces, and a drag
+  crosses them without the compositor.** The stage covers the bar, so a
+  row dragged up out of the menu is followed by the stage over the bar,
+  and the bar is asked to show a stand-in where the indicator would go;
+  dragging along the bar is the bar's own (while the button is held its
+  surface has the pointer wherever it goes). No Wayland drag and drop.
+- **The bar is laid out from its end**, so making room in it moves what
+  is before the stand-in, not after: the place under the pointer is kept
+  while the pointer is on the stand-in, or it swings between two.
+- **A widget's measure counts its margins.** The dragged icon is placed
+  on the stage by its margins, so its size is the measure less them, or
+  each move feeds the last margin back in.
+
+### Harness
+
+- **`tray`** clicks through the `tray` scene's indicators with the
+  harness's pointer, middle button included, and drags. A position read
+  from the dump right after a menu is rebuilt is that of a widget not yet
+  laid out (the corner of its parent): the check syncs before reading
+  one.
+
 ## Standing rules
 
 - Nested niri: never `--session`; find the instance through the `NIRI_SOCKET`

@@ -32,6 +32,9 @@
 //             box.popup-sub-menu-box                   its box
 //
 //   label.dash-label.tray-tooltip                what an indicator says
+//
+//   box.tray-drag-ghost                          a row dragged out of the
+//     image.system-status-icon                   overflow's menu, on the stage
 
 .gniri-panel .panel-button {
     // indicatorStatusIcon.js: compact, `-natural-hpadding: 10px`, less the
@@ -50,6 +53,40 @@
     }
 
     // An icon in colour is not recoloured by the bar's foreground.
+    .system-status-icon:not(.symbolic) { -gtk-icon-style: regular; }
+
+    // What is dragged, and "⋯" while letting go would put it there, look
+    // pressed.
+    &.tray-dragging,
+    &.tray-drop-target {
+        background-color: transparentize($panel_fg_color, .72);
+    }
+}
+
+// The bar is transparent over the overview, its buttons in the system's
+// colours.
+.gniri-panel.overview .panel-button {
+    &.tray-dragging,
+    &.tray-drop-target {
+        background-color: transparentize($system_panel_fg_color, .72);
+    }
+}
+
+// A row of the overflow's menu being dragged looks pointed at.
+.tray-menu .popup-menu-item.tray-dragging {
+    background-color: $hover_bg_color;
+}
+
+// An indicator dragged out of the overflow's menu follows the pointer in
+// a pill like the dash's label.
+.tray-drag-ghost {
+    background-color: transparentize(black, 0.1);
+    border: 1px solid transparentize($light_1, 0.9);
+    color: $light_1;
+    border-radius: $forced_circular_radius;
+    padding: $base_padding;
+
+    .system-status-icon { -gtk-icon-size: $scalable_icon_size; }
     .system-status-icon:not(.symbolic) { -gtk-icon-style: regular; }
 }
 

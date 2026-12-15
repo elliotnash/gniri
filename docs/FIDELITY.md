@@ -509,6 +509,47 @@ otherwise ("Show All", "Hide Search Category", "Search the web for").
 - **The card's blur** is of what is behind it, as the menus' is; the
   desktop around it is neither blurred nor dimmed.
 
+## App indicators
+
+GNOME Shell has no tray. Applications' indicators (KDE's
+StatusNotifierItem, with DBusMenu menus) are shown as GNOME's
+AppIndicator extension (v66, compact mode, its default) shows them, in
+blur-my-shell's popup style; the extension is followed where the
+protocols leave a choice.
+
+- **Where they are.** Left of the screen-sharing indicator, the keyboard
+  layout and the system status, on every output's bar. The extension
+  puts them in the same box and lets the user pick a place; gniri does
+  not.
+- **How many.** At most `[tray] max_icons` (four unless the config says
+  otherwise) are in the bar; the others are in the menu of a "⋯" button,
+  which the extension does not have. That menu has a row for each, which
+  unfolds the indicator's own menu or, for one with none, activates it.
+- **Arranging.** An indicator can be dragged along the bar, onto "⋯", and
+  out of "⋯"'s menu onto the bar or to another place in it; where each
+  goes is kept in the state file by its application's id. The limit is
+  firm: one dragged onto a full bar sends the bar's last other indicator
+  to the head of the overflow. The extension has no arranging.
+- **Icons.** An icon of the theme is drawn in its symbolic form where the
+  theme has one, so that it takes the bar's colour; otherwise, and for a
+  picture an application sends, in its own colours. The extension draws
+  the icon the application names (it may be set to recolour it). The
+  overlay icon an indicator may send is not drawn.
+- **Tooltips.** Resting on an indicator shows its tooltip (or its name)
+  under the bar in the dash's label; the extension shows none.
+- **Clicks** are the extension's: a click activates, or opens the menu
+  where the indicator is only a menu or cannot be activated (also when it
+  turns out to refuse); a secondary click opens the menu; a middle click
+  is the secondary activation; the wheel scrolls. A double click is not
+  told apart.
+- **Menus** are GNOME's menus as the extension makes them: the check mark
+  or radio dot before the label, an unset radio showing nothing, the
+  entry's icon at the end, submenus unfolding in place one at a time.
+  Shortcuts an application shows beside an entry are not drawn.
+- **Not shown:** XEmbed icons (the extension shows them through X11's
+  tray; there is no X11 here), and passive indicators, as in the
+  extension. Indicators are not shown on the lock screen.
+
 ## Idle and power
 
 - **Dimming** sets the backlight to 30% at once, as
