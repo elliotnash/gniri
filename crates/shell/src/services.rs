@@ -838,6 +838,18 @@ impl Services {
         }
     }
 
+    /// Puts `text` on the clipboard. Under a fixture it is only logged:
+    /// the session's clipboard is not a scene's to change.
+    pub fn copy(&self, text: &str) {
+        self.commands.push("clipboard", &text);
+        if self.sandboxed {
+            return;
+        }
+        if let Some(display) = gtk::gdk::Display::default() {
+            gtk::gdk::prelude::DisplayExt::clipboard(&display).set_text(text);
+        }
+    }
+
     /// Asks a window to close, as its own close button would.
     pub fn close_window(&self, id: u64) {
         self.commands
@@ -955,7 +967,7 @@ fn scene_events(scene: &events::Fixture) -> events::State {
 
 /// A stand-in for the search providers under a fixture: whatever is
 /// searched for, each provider of the scene answers with the results the
-/// scene gives it.
+/// scene gives it, the first few of them unless all are wanted.
 fn canned_search(canned: search::State) -> Link<search::State> {
     let (link, events, commands) = Link::new();
     glib::spawn_future_local(async move {
@@ -969,22 +981,44 @@ fn canned_search(canned: search::State) -> Link<search::State> {
             })
             .collect();
         let _ = events.send(search::Event::Providers(infos)).await;
-        while let Ok(command) = commands.recv().await {
-            let search::Command::Search(terms) = command else {
-                continue;
+        let mut terms: Vec<String> = Vec::new();
+        let mut expanded: Option<String> = None;
+        let answer = |provider: &search::Provider, terms: &[String], all: bool| {
+            let limit = if all {
+                search::ALL_RESULTS
+            } else {
+                search::MAX_RESULTS
             };
-            if terms.is_empty() {
-                continue;
+            search::Event::Results {
+                terms: terms.to_vec(),
+                provider: provider.id.clone(),
+                results: provider.results.iter().take(limit).cloned().collect(),
+                total: provider.total.max(provider.results.len()),
             }
-            for provider in &canned.providers {
-                let _ = events
-                    .send(search::Event::Results {
-                        terms: terms.clone(),
-                        provider: provider.id.clone(),
-                        results: provider.results.clone(),
-                        total: provider.total,
-                    })
-                    .await;
+        };
+        while let Ok(command) = commands.recv().await {
+            match command {
+                search::Command::Search(new_terms) => {
+                    terms = new_terms;
+                    if terms.is_empty() {
+                        continue;
+                    }
+                    for provider in &canned.providers {
+                        let all = expanded.as_ref() == Some(&provider.id);
+                        let _ = events.send(answer(provider, &terms, all)).await;
+                    }
+                }
+                search::Command::Expand(provider) => {
+                    expanded = provider;
+                    let wanted = canned
+                        .providers
+                        .iter()
+                        .find(|provider| expanded.as_ref() == Some(&provider.id));
+                    if let Some(provider) = wanted.filter(|_| !terms.is_empty()) {
+                        let _ = events.send(answer(provider, &terms, true)).await;
+                    }
+                }
+                _ => {}
             }
         }
     });

@@ -19,6 +19,10 @@ pub use crate::notifications::Image;
 /// provider are shown.
 pub const MAX_RESULTS: usize = 5;
 
+/// How many results of the one provider whose results are all wanted
+/// ([`Command::Expand`]) are shown at most. Files can find thousands.
+pub const ALL_RESULTS: usize = 50;
+
 /// One thing a provider found.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -28,6 +32,9 @@ pub struct ResultItem {
     pub name: String,
     pub description: Option<String>,
     pub icon: Option<Image>,
+    /// What goes to the clipboard when it is opened (its `clipboardText`),
+    /// as Calculator's answer does.
+    pub clipboard_text: Option<String>,
 }
 
 /// An application that answers searches, and what it found last.
@@ -39,7 +46,8 @@ pub struct Provider {
     /// The application's name and icon.
     pub name: String,
     pub icon: Option<String>,
-    /// The results that are shown: at most [`MAX_RESULTS`].
+    /// The results that are shown: at most [`MAX_RESULTS`], or for the
+    /// provider whose results are all wanted [`ALL_RESULTS`].
     pub results: Vec<ResultItem>,
     /// How many it found in all.
     pub total: usize,
@@ -70,6 +78,9 @@ pub struct State {
     pub terms: Vec<String>,
     /// Every provider, in the order their results are listed.
     pub providers: Vec<Provider>,
+    /// The provider all of whose results are wanted, if any
+    /// ([`Command::Expand`]).
+    pub expanded: Option<String>,
 }
 
 #[derive(Debug)]
@@ -115,6 +126,10 @@ pub enum Command {
     Configure(Options),
     /// Search for these terms; none ends the search.
     Search(Vec<String>),
+    /// Show every result of this provider, up to [`ALL_RESULTS`], in the
+    /// search that is running and in those after it; `None` goes back to
+    /// the first few of each.
+    Expand(Option<String>),
     /// Open a result, as a click on it does.
     Activate {
         provider: String,
@@ -210,6 +225,16 @@ impl Model for State {
                     }
                 }
             }
+            // The others go back to their first few at once; the one that
+            // is expanded fills in as its answer comes.
+            Command::Expand(expanded) => {
+                self.expanded.clone_from(expanded);
+                for provider in &mut self.providers {
+                    if self.expanded.as_ref() != Some(&provider.id) {
+                        provider.results = first_results(&provider.results, MAX_RESULTS);
+                    }
+                }
+            }
             // The providers that are left are announced by the backend.
             Command::Configure(_) | Command::Activate { .. } | Command::LaunchSearch { .. } => {}
         }
@@ -220,13 +245,31 @@ impl Model for State {
 /// beside them the first `limit` of those a provider marks "special:"
 /// (such as GNOME Software's offer to search for more).
 pub fn filter_results(results: &[String], limit: usize) -> Vec<String> {
+    let ids: Vec<&String> = results.iter().collect();
+    pick(&ids, limit).into_iter().cloned().collect()
+}
+
+/// [`filter_results`] of results that are already described.
+fn first_results(results: &[ResultItem], limit: usize) -> Vec<ResultItem> {
+    let items: Vec<&ResultItem> = results.iter().collect();
+    pick(&items, limit).into_iter().cloned().collect()
+}
+
+/// What [`filter_results`] keeps, of anything with an id.
+fn pick<'a, T: AsRef<str> + ?Sized>(results: &[&'a T], limit: usize) -> Vec<&'a T> {
     if results.len() <= limit {
         return results.to_vec();
     }
-    let special = |id: &&String| id.starts_with("special:");
+    let special = |id: &&&T| (**id).as_ref().starts_with("special:");
     let regular = results.iter().filter(|id| !special(id)).take(limit);
     let special = results.iter().filter(special).take(limit);
-    regular.chain(special).cloned().collect()
+    regular.chain(special).copied().collect()
+}
+
+impl AsRef<str> for ResultItem {
+    fn as_ref(&self) -> &str {
+        &self.id
+    }
 }
 
 #[cfg(test)]
@@ -340,6 +383,35 @@ mod tests {
             .map(|provider| (provider.id.as_str(), provider.results.len()))
             .collect();
         assert_eq!(ids, [("software", 1), ("contacts", 0)]);
+    }
+
+    #[test]
+    fn expanding_one_provider_puts_the_others_back_to_their_first_few() {
+        let mut state = searching_for("calc");
+        let many: Vec<ResultItem> = (0..8).map(|number| item(&number.to_string())).collect();
+        state.predict(&Command::Expand(Some("files".to_owned())));
+        for provider in ["files", "software"] {
+            state.apply(Event::Results {
+                terms: terms("calc"),
+                provider: provider.to_owned(),
+                results: many.clone(),
+                total: 30,
+            });
+        }
+        let counts = |state: &State| -> Vec<usize> {
+            state
+                .providers
+                .iter()
+                .map(|provider| provider.results.len())
+                .collect()
+        };
+        assert_eq!(counts(&state), [8, 8]);
+        state.predict(&Command::Expand(Some("software".to_owned())));
+        assert_eq!(counts(&state), [5, 8], "files went back, software stays");
+        assert_eq!(state.expanded.as_deref(), Some("software"));
+        state.predict(&Command::Expand(None));
+        assert_eq!(counts(&state), [5, 5]);
+        assert_eq!(state.providers[0].more(), 25);
     }
 
     #[test]

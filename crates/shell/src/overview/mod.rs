@@ -267,6 +267,30 @@ pub fn activate_app(services: &Rc<Services>, app: &App) {
     services.close_overview();
 }
 
+/// Opens a provider's result (`SearchResult.activate`): the provider is
+/// told, and what the result says to copy goes to the clipboard.
+pub fn activate_result(services: &Services, provider: &str, result: &str, terms: &[String]) {
+    services.search.send(search::Command::Activate {
+        provider: provider.to_owned(),
+        result: result.to_owned(),
+        terms: terms.to_vec(),
+    });
+    let copied = services.search.state.with(|search| {
+        search
+            .providers
+            .iter()
+            .find(|other| other.id == provider)?
+            .results
+            .iter()
+            .find(|other| other.id == result)?
+            .clipboard_text
+            .clone()
+    });
+    if let Some(text) = copied {
+        services.copy(&text);
+    }
+}
+
 /// Does what a click on `found` does.
 pub fn activate_found(services: &Rc<Services>, found: &Found, terms: &[String]) {
     match found {
@@ -277,11 +301,7 @@ pub fn activate_found(services: &Rc<Services>, found: &Found, terms: &[String]) 
             }
         }
         Found::Result { provider, result } => {
-            services.search.send(search::Command::Activate {
-                provider: provider.clone(),
-                result: result.clone(),
-                terms: terms.to_vec(),
-            });
+            activate_result(services, provider, result, terms);
             services.close_overview();
         }
     }

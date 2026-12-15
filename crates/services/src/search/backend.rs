@@ -26,7 +26,9 @@ use async_channel::{Receiver, Sender};
 use futures_lite::future::or;
 use zbus::{OwnedVariant, Variant};
 
-use super::{Command, Event, Image, MAX_RESULTS, ProviderInfo, ResultItem, filter_results};
+use super::{
+    ALL_RESULTS, Command, Event, Image, MAX_RESULTS, ProviderInfo, ResultItem, filter_results,
+};
 use crate::desktop_entry::{self, DesktopEntry};
 use crate::notifications::Pixels;
 
@@ -318,6 +320,7 @@ pub fn results(ids: &[String], metas: &[Meta]) -> Result<Vec<ResultItem>, String
                     name,
                     description: meta_text(meta, "description"),
                     icon: meta_icon(meta),
+                    clipboard_text: meta_text(meta, "clipboardText"),
                 }),
                 _ => Err("a result meta without a name or an id".to_owned()),
             }
@@ -425,6 +428,12 @@ struct Answer {
     provider: String,
     results: Vec<ResultItem>,
     total: usize,
+    /// The ids of everything it found, of which `results` describes the
+    /// first few.
+    found: Vec<String>,
+    /// `results` describes as many as are wanted of a provider that is
+    /// expanded.
+    all: bool,
 }
 
 /// A bus error that only says the provider is not there to be asked.
@@ -461,40 +470,67 @@ async fn callable(connection: &zbus::Connection, provider: &ProviderSpec) -> zbu
     has_owner(connection, &provider.bus_name).await
 }
 
-/// Asks one provider: what it found, and what the first few of those are.
+/// Calls one of `provider`'s methods with a list of strings.
+async fn call_with_list(
+    connection: &zbus::Connection,
+    provider: &ProviderSpec,
+    method: &'static str,
+    argument: Vec<String>,
+) -> zbus::Result<zbus::Message> {
+    connection
+        .call_method(
+            Some(provider.bus_name.as_str()),
+            provider.object_path.as_str(),
+            Some(INTERFACE),
+            method,
+            &(argument),
+        )
+        .await
+}
+
+/// What the first `limit` of `found` are (`filter_results`).
+async fn describe(
+    connection: &zbus::Connection,
+    provider: &ProviderSpec,
+    found: &[String],
+    limit: usize,
+) -> zbus::Result<Vec<ResultItem>> {
+    let shown = filter_results(found, limit);
+    if shown.is_empty() {
+        return Ok(Vec::new());
+    }
+    let metas: Vec<Meta> = call_with_list(connection, provider, "GetResultMetas", shown.clone())
+        .await?
+        .body()
+        .deserialize()?;
+    results(&shown, &metas).map_err(zbus::Error::Failure)
+}
+
+/// Asks one provider: what it found, and what the first `limit` of those
+/// are.
 async fn ask(
     connection: &zbus::Connection,
     provider: &ProviderSpec,
     terms: &[String],
-) -> zbus::Result<(Vec<ResultItem>, usize)> {
+    limit: usize,
+) -> zbus::Result<(Vec<ResultItem>, Vec<String>)> {
     if !callable(connection, provider).await? {
-        return Ok((Vec::new(), 0));
+        return Ok((Vec::new(), Vec::new()));
     }
-    let call = |method: &'static str, argument: Vec<String>| async move {
-        connection
-            .call_method(
-                Some(provider.bus_name.as_str()),
-                provider.object_path.as_str(),
-                Some(INTERFACE),
-                method,
-                &(argument),
-            )
-            .await
-    };
-    let found: Vec<String> = call("GetInitialResultSet", terms.to_vec())
-        .await?
-        .body()
-        .deserialize()?;
-    let shown = filter_results(&found, MAX_RESULTS);
-    if shown.is_empty() {
-        return Ok((Vec::new(), 0));
+    let found: Vec<String> =
+        call_with_list(connection, provider, "GetInitialResultSet", terms.to_vec())
+            .await?
+            .body()
+            .deserialize()?;
+    let results = describe(connection, provider, &found, limit).await?;
+    Ok((results, found))
+}
+
+/// Says what went wrong asking a provider, unless it is only not there.
+fn report(provider: &ProviderSpec, error: &zbus::Error) {
+    if !absent(error) {
+        eprintln!("gniri: search: {}: {error}", provider.info.id);
     }
-    let metas: Vec<Meta> = call("GetResultMetas", shown.clone())
-        .await?
-        .body()
-        .deserialize()?;
-    let results = results(&shown, &metas).map_err(zbus::Error::Failure)?;
-    Ok((results, found.len()))
 }
 
 /// A provider's answer to a search; a failure is an answer of nothing.
@@ -502,20 +538,46 @@ async fn answer(
     connection: zbus::Connection,
     provider: ProviderSpec,
     terms: Vec<String>,
+    all: bool,
 ) -> Answer {
-    let (results, total) = match ask(&connection, &provider, &terms).await {
-        Ok(found) => found,
+    let limit = if all { ALL_RESULTS } else { MAX_RESULTS };
+    let (results, found) = match ask(&connection, &provider, &terms, limit).await {
+        Ok(answered) => answered,
         Err(error) => {
-            if !absent(&error) {
-                eprintln!("gniri: search: {}: {error}", provider.info.id);
-            }
-            (Vec::new(), 0)
+            report(&provider, &error);
+            (Vec::new(), Vec::new())
         }
     };
     Answer {
         provider: provider.info.id,
         results,
-        total,
+        total: found.len(),
+        found,
+        all,
+    }
+}
+
+/// More of what a provider has already found: as many as are wanted of a
+/// provider that is expanded. A failure keeps what was shown.
+async fn answer_all(
+    connection: zbus::Connection,
+    provider: ProviderSpec,
+    found: Vec<String>,
+    shown: Vec<ResultItem>,
+) -> Answer {
+    let results = match describe(&connection, &provider, &found, ALL_RESULTS).await {
+        Ok(results) => results,
+        Err(error) => {
+            report(&provider, &error);
+            shown
+        }
+    };
+    Answer {
+        provider: provider.info.id,
+        results,
+        total: found.len(),
+        found,
+        all: true,
     }
 }
 
@@ -592,6 +654,10 @@ pub async fn serve(
     let mut asking: Tasks<Answer> = Tasks::new();
     let mut awaited: Vec<String> = Vec::new();
     let mut telling: Tasks<()> = Tasks::new();
+    // What each provider found for the terms, and what of it was shown.
+    let mut found: HashMap<String, (Vec<String>, Vec<ResultItem>)> = HashMap::new();
+    // The provider all of whose results are wanted.
+    let mut expanded: Option<String> = None;
 
     loop {
         let wake = or(
@@ -622,46 +688,42 @@ pub async fn serve(
                 alarm.cancel();
             }
         };
-        match wake {
+        // The terms to search for afresh, if this wake asks for that.
+        let search = match wake {
             Wake::Closed => return Ok(()),
-            Wake::Told => {}
+            Wake::Told => None,
             Wake::Command(Command::Configure(options)) => {
-                // What the old providers were asked is of no use; the
-                // shell searches again if something is typed.
-                asking.clear();
-                awaited.clear();
-                finished(&awaited);
-                number += 1;
-                terms.clear();
+                // The providers that are left are asked again for what is
+                // being searched for; until they answer, the state keeps
+                // what they found before.
                 providers = load(&options);
                 if announce(&providers).await.is_err() {
                     return Ok(());
                 }
+                Some(std::mem::take(&mut terms))
             }
-            Wake::Command(Command::Search(new_terms)) => {
-                // Whatever the last search still waits for is of no use.
-                asking.clear();
-                awaited.clear();
-                number += 1;
-                terms = new_terms;
-                if terms.is_empty() {
-                    finished(&awaited);
-                    continue;
+            Wake::Command(Command::Search(new_terms)) => Some(new_terms),
+            Wake::Command(Command::Expand(provider)) => {
+                expanded = provider;
+                // Its answer to the search that runs, if it has given it,
+                // told again in full.
+                let known = expanded.as_ref().and_then(|id| {
+                    Some((
+                        providers.iter().find(|other| other.info.id == *id)?,
+                        found.get(id)?,
+                    ))
+                });
+                if let Some((provider, (ids, shown))) = known
+                    && shown.len() < filter_results(ids, ALL_RESULTS).len()
+                {
+                    asking.add(answer_all(
+                        connection.clone(),
+                        provider.clone(),
+                        ids.clone(),
+                        shown.clone(),
+                    ));
                 }
-                let started = Event::Started {
-                    terms: terms.clone(),
-                };
-                if events.send(started).await.is_err() {
-                    return Ok(());
-                }
-                for provider in &providers {
-                    awaited.push(provider.info.id.clone());
-                    asking.add(answer(connection.clone(), provider.clone(), terms.clone()));
-                }
-                match &alarm {
-                    Some(alarm) if !awaited.is_empty() => alarm.set(number, timeout),
-                    _ => {}
-                }
+                None
             }
             Wake::Command(Command::Activate {
                 provider,
@@ -676,6 +738,7 @@ pub async fn serve(
                         (result, terms, 0u32),
                     ));
                 }
+                None
             }
             Wake::Command(Command::LaunchSearch { provider, terms }) => {
                 if let Some(provider) = providers.iter().find(|other| other.info.id == provider) {
@@ -686,10 +749,31 @@ pub async fn serve(
                         (terms, 0u32),
                     ));
                 }
+                None
             }
             Wake::Answer(answer) => {
                 awaited.retain(|provider| *provider != answer.provider);
                 finished(&awaited);
+                // A provider expanded while its answer was on the way:
+                // the rest of what it found is asked for at once.
+                if !answer.all
+                    && expanded.as_ref() == Some(&answer.provider)
+                    && let Some(provider) = providers
+                        .iter()
+                        .find(|other| other.info.id == answer.provider)
+                    && answer.results.len() < filter_results(&answer.found, ALL_RESULTS).len()
+                {
+                    asking.add(answer_all(
+                        connection.clone(),
+                        provider.clone(),
+                        answer.found.clone(),
+                        answer.results.clone(),
+                    ));
+                }
+                found.insert(
+                    answer.provider.clone(),
+                    (answer.found, answer.results.clone()),
+                );
                 let event = Event::Results {
                     terms: terms.clone(),
                     provider: answer.provider,
@@ -699,6 +783,7 @@ pub async fn serve(
                 if events.send(event).await.is_err() {
                     return Ok(());
                 }
+                None
             }
             Wake::Late(late) => {
                 // An alarm of a search that has been replaced since.
@@ -718,7 +803,42 @@ pub async fn serve(
                         return Ok(());
                     }
                 }
+                None
             }
+        };
+
+        let Some(new_terms) = search else {
+            continue;
+        };
+        // Whatever the last search still waits for is of no use.
+        asking.clear();
+        awaited.clear();
+        found.clear();
+        number += 1;
+        terms = new_terms;
+        if terms.is_empty() {
+            finished(&awaited);
+            continue;
+        }
+        let started = Event::Started {
+            terms: terms.clone(),
+        };
+        if events.send(started).await.is_err() {
+            return Ok(());
+        }
+        for provider in &providers {
+            awaited.push(provider.info.id.clone());
+            let all = expanded.as_ref() == Some(&provider.info.id);
+            asking.add(answer(
+                connection.clone(),
+                provider.clone(),
+                terms.clone(),
+                all,
+            ));
+        }
+        match &alarm {
+            Some(alarm) if !awaited.is_empty() => alarm.set(number, timeout),
+            _ => {}
         }
     }
 }
@@ -1035,6 +1155,7 @@ Version=2
                 ("id", text("b")),
                 ("name", text("Second")),
                 ("description", text("")),
+                ("clipboardText", text("2")),
             ]),
         ];
         assert_eq!(
@@ -1045,12 +1166,14 @@ Version=2
                     name: "First".to_owned(),
                     description: Some("Of two".to_owned()),
                     icon: Some(Image::Name("folder".to_owned())),
+                    clipboard_text: None,
                 },
                 ResultItem {
                     id: "b".to_owned(),
                     name: "Second".to_owned(),
                     description: None,
                     icon: None,
+                    clipboard_text: Some("2".to_owned()),
                 },
             ]
         );

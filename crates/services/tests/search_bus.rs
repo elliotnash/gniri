@@ -36,6 +36,7 @@ ret = [{
     'id': name,
     'name': 'Result ' + name,
     'description': 'About ' + name,
+    'clipboardText': 'Copied ' + name,
     'icon': dbus.Struct((
         'themed',
         dbus.Array(['folder-symbolic', 'folder'], signature='s', variant_level=1),
@@ -284,6 +285,7 @@ fn a_search_is_answered_with_the_first_results_and_their_number() {
     let first = &files.results[0];
     assert_eq!(first.id, "calc-0");
     assert_eq!(first.description.as_deref(), Some("About calc-0"));
+    assert_eq!(first.clipboard_text.as_deref(), Some("Copied calc-0"));
     assert_eq!(first.icon, Some(Image::Name("folder-symbolic".to_owned())));
 
     // The provider was handed every term, and asked about five results.
@@ -548,4 +550,115 @@ fn the_choice_of_providers_can_change_while_running() {
     search.wait("no provider", |state| state.providers.is_empty());
     search.send(Command::Configure(Options::default()));
     search.wait("both providers again", |state| ids(state) == [FILES, NOTES]);
+}
+
+/// The names of what `id` shows.
+fn shown(state: &search::State, id: &str) -> Vec<String> {
+    provider(state, id)
+        .results
+        .iter()
+        .map(|result| result.id.clone())
+        .collect()
+}
+
+#[test]
+fn an_expanded_provider_shows_everything_it_found() {
+    let Some(mut bus) = MockBus::start() else {
+        return;
+    };
+    const FILES: &str = "org.example.Files";
+    const NOTES: &str = "org.example.Notes";
+    let installed = Installed::new("expand");
+    installed.provider(FILES, "Files", "");
+    installed.provider(NOTES, "Notes", "");
+    add_provider(&mut bus, FILES, INITIAL_RESULTS);
+    add_provider(&mut bus, NOTES, INITIAL_RESULTS);
+
+    let mut search = serve(&bus, installed.load(&Options::default()), PROVIDER_TIMEOUT);
+    search.wait("the providers", |state| state.providers.len() == 2);
+    search_for(&mut search, "calc");
+    search.wait("the answers", |state| {
+        !state.searching() && state.shown().count() == 2
+    });
+    assert_eq!(shown(&search.state, FILES).len(), 5);
+
+    // The rest of what Files found is asked about, and nothing is searched
+    // for again.
+    let command = Command::Expand(Some(FILES.to_owned()));
+    search.state.predict(&command);
+    search.send(command);
+    search.wait("all of Files", |state| shown(state, FILES).len() == 7);
+    assert_eq!(provider(&search.state, FILES).more(), 0);
+    assert_eq!(shown(&search.state, NOTES).len(), 5);
+    assert_eq!(calls(&bus, FILES, "GetInitialResultSet").len(), 1);
+
+    // The next search has all of Files at once.
+    search_for(&mut search, "report");
+    search.wait("the next answers", |state| {
+        !state.searching()
+            && shown(state, FILES)
+                .first()
+                .is_some_and(|id| id == "report-0")
+    });
+    assert_eq!(shown(&search.state, FILES).len(), 7);
+    assert_eq!(shown(&search.state, NOTES).len(), 5);
+
+    // Back to the first few.
+    let command = Command::Expand(None);
+    search.state.predict(&command);
+    search.send(command);
+    assert_eq!(shown(&search.state, FILES).len(), 5);
+}
+
+#[test]
+fn a_provider_left_out_mid_search_takes_only_its_own_results_away() {
+    let Some(mut bus) = MockBus::start() else {
+        return;
+    };
+    const FILES: &str = "org.example.Files";
+    const NOTES: &str = "org.example.Notes";
+    let installed = Installed::new("hide");
+    installed.provider(FILES, "Files", "");
+    installed.provider(NOTES, "Notes", "");
+    add_provider(&mut bus, FILES, INITIAL_RESULTS);
+    add_provider(&mut bus, NOTES, INITIAL_RESULTS);
+
+    let root = installed.root.clone();
+    let link: Link<search::State> = bus.run(move |connection, events, commands| {
+        let load = move |options: &Options| {
+            let applications = [root.join("applications")];
+            backend::load_providers(
+                &[root.join("providers")],
+                |id| DesktopEntry::find_in(id, &applications),
+                &["niri".to_owned()],
+                options,
+            )
+        };
+        backend::serve(
+            connection,
+            events,
+            commands,
+            load,
+            Options::default(),
+            PROVIDER_TIMEOUT,
+        )
+    });
+    let mut search = Follower::new(link);
+    search.wait("both providers", |state| state.providers.len() == 2);
+    search_for(&mut search, "report");
+    search.wait("both answers", |state| {
+        !state.searching() && state.shown().count() == 2
+    });
+
+    search.send(Command::Configure(Options {
+        enabled: true,
+        disabled: vec![NOTES.to_owned()],
+    }));
+    search.wait("Files alone, asked again", |state| {
+        state.providers.len() == 1
+            && !state.searching()
+            && calls(&bus, FILES, "GetInitialResultSet").len() == 2
+    });
+    assert_eq!(search.state.terms, terms("report"), "the search goes on");
+    assert_eq!(shown(&search.state, FILES).len(), 5);
 }
