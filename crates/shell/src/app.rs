@@ -520,6 +520,24 @@ fn activate(
             }
         }
     });
+    // A search category that was hidden or shown again: the providers
+    // that are asked change.
+    let hidden = services.search_hidden.select(Clone::clone, {
+        let services = Rc::clone(&services);
+        let first = std::cell::Cell::new(true);
+        move |hidden: &Vec<String>| {
+            // At once: the backend started with the list as it was.
+            if first.replace(false) {
+                return;
+            }
+            let options = services
+                .config
+                .with(|config| crate::services::search_options(config, hidden));
+            services
+                .search
+                .send(gniri_services::search::Command::Configure(options));
+        }
+    });
     // So does a dialog, and the lock screen: neither leaves a menu open
     // behind it.
     let close_menus_for_dialog = services.end_session.select(|open| open.is_some(), {
@@ -570,6 +588,7 @@ fn activate(
         close_menus_for_dialog,
         close_for_lock,
         search,
+        hidden,
         restyle,
     ];
     subscriptions.extend(track_apps);

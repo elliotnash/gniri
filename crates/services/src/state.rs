@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the shell itself changes and has to find again when it next
-//! starts: how the applications are arranged, and the switches GNOME keeps
-//! in settings of its own.
+//! starts: how the applications are arranged and how much each is used,
+//! the search categories that were hidden, and the switches GNOME keeps in
+//! settings of its own.
 //!
 //! One TOML file, `$XDG_STATE_HOME/gniri/state.toml`. It is the shell's to
 //! write, where the config file is the user's: nothing in it is meant to
@@ -12,9 +13,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::apps::Layout;
+use crate::apps::{Layout, Usage};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Saved {
     /// Do Not Disturb is on (GNOME: `show-banners`, the other way round).
@@ -25,6 +26,17 @@ pub struct Saved {
     /// has been dragged. Absent, it is GNOME's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub apps: Option<Layout>,
+    /// Search providers that "Hide Search Category" took out of the
+    /// searches, by desktop entry id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub search_hidden: Vec<String>,
+    /// How much each application has been used lately.
+    #[serde(skip_serializing_if = "is_unused")]
+    pub usage: Usage,
+}
+
+fn is_unused(usage: &Usage) -> bool {
+    usage.0.is_empty()
 }
 
 /// `$XDG_STATE_HOME/gniri/state.toml`, falling back to `~/.local/state`.
@@ -113,13 +125,31 @@ mod tests {
                     ..Folder::default()
                 }],
             }),
+            search_hidden: vec!["org.gnome.Software".to_owned()],
+            usage: {
+                let mut usage = Usage::default();
+                usage.note("org.gnome.Nautilus", 1_766_000_000);
+                usage
+            },
         };
         save(&path, &saved).unwrap();
         assert_eq!(load(&path), saved);
         // Nothing arranged: nothing written about it, and GNOME's own
         // arrangement stays the default as it changes between releases.
         save(&path, &Saved::default()).unwrap();
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("apps"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        for absent in ["apps", "search_hidden", "usage"] {
+            assert!(!text.contains(absent), "{absent} in {text}");
+        }
+        // A file from before these were kept reads as it did.
+        std::fs::write(&path, "do_not_disturb = true\n").unwrap();
+        assert_eq!(
+            load(&path),
+            Saved {
+                do_not_disturb: true,
+                ..Saved::default()
+            }
+        );
         std::fs::remove_dir_all(directory).unwrap();
     }
 

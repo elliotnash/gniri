@@ -46,6 +46,12 @@ pub struct Fixture {
     /// The search providers, with what each finds whatever is searched
     /// for: nothing answers a scene's search.
     pub search: search::State,
+    /// The providers hidden from the searches, as the state file keeps
+    /// them.
+    pub search_hidden: Vec<String>,
+    /// How much each application has been used, as the state file keeps
+    /// it.
+    pub usage: apps::Usage,
     /// The calendar's events.
     pub events: events::Fixture,
     /// The places GNOME Clocks keeps clocks for.

@@ -11,7 +11,9 @@
 pub mod backend;
 pub mod layout;
 
-use serde::Deserialize;
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 pub use self::layout::{Entry, Folder, GridItem, Layout, ShownFolder};
 use crate::desktop_entry::{self, DesktopEntry};
@@ -385,21 +387,40 @@ impl State {
             .collect()
     }
 
-    /// The applications matching every one of `terms`, best match first.
-    /// GNOME orders equal matches by how often each is used; here they are
-    /// in name order.
+    /// The applications matching every one of `terms`, best match first,
+    /// equal matches in name order.
     pub fn search(&self, terms: &[String]) -> Vec<&App> {
+        self.search_used(terms, &Usage::default(), 0)
+    }
+
+    /// [`State::search`] with equal matches ordered by how much each is
+    /// used, as GNOME orders them, then by name. `now` is in seconds since
+    /// the epoch.
+    pub fn search_used(&self, terms: &[String], usage: &Usage, now: i64) -> Vec<&App> {
         if terms.is_empty() {
             return Vec::new();
         }
-        let mut found: Vec<(Rank, &App)> = self
+        let mut found: Vec<(Rank, f64, &App)> = self
             .installed
             .iter()
-            .filter_map(|app| Some((app.rank(terms)?, app)))
+            .filter_map(|app| Some((app.rank(terms)?, usage.score(&app.id, now), app)))
             .collect();
         // Stable: `installed` is in name order already.
-        found.sort_by_key(|(rank, _)| *rank);
-        found.into_iter().map(|(_, app)| app).collect()
+        found.sort_by(|(rank, score, _), (other_rank, other_score, _)| {
+            rank.cmp(other_rank)
+                .then_with(|| other_score.total_cmp(score))
+        });
+        found.into_iter().map(|(_, _, app)| app).collect()
+    }
+
+    /// The `count` installed applications used most lately, most first.
+    pub fn recent(&self, usage: &Usage, now: i64, count: usize) -> Vec<&App> {
+        usage
+            .ranked(now)
+            .into_iter()
+            .filter_map(|id| self.app(id))
+            .take(count)
+            .collect()
     }
 }
 
@@ -423,6 +444,79 @@ pub fn terminal_prefix(has: impl Fn(&str) -> bool) -> Option<Vec<String>> {
         .iter()
         .find(|terminal| has(terminal[0]))
         .map(|terminal| terminal.iter().map(|&word| word.to_owned()).collect())
+}
+
+/// How long it takes an application's use to count for half as much.
+pub const USAGE_HALF_LIFE: i64 = 7 * 24 * 60 * 60;
+/// How many applications' use is remembered: the least used go first.
+const USAGE_KEPT: usize = 100;
+
+/// How much an application has been used lately: a count that halves
+/// every [`USAGE_HALF_LIFE`] after `last`, when one was last added to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Used {
+    pub score: f64,
+    /// Seconds since the epoch.
+    pub last: i64,
+}
+
+impl Used {
+    /// What the score has come down to by `now`.
+    fn at(self, now: i64) -> f64 {
+        let age = (now - self.last).max(0) as f64;
+        self.score * 0.5_f64.powf(age / USAGE_HALF_LIFE as f64)
+    }
+}
+
+/// How much each application has been used: for the quick search's row of
+/// recent applications, and to order equally good matches of a search, as
+/// GNOME's `ShellAppUsage` does with the time each has had the focus.
+/// Here a use is a start or a switch to it from the shell.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Usage(pub BTreeMap<String, Used>);
+
+impl Usage {
+    /// Counts a use of the application `id` at `now`.
+    pub fn note(&mut self, id: &str, now: i64) {
+        let id = bare_id(id);
+        let used = self.0.get(id).copied().unwrap_or_default();
+        self.0.insert(
+            id.to_owned(),
+            Used {
+                score: used.at(now) + 1.0,
+                last: now.max(used.last),
+            },
+        );
+        if self.0.len() > USAGE_KEPT {
+            let ranked = self.ranked(now);
+            for gone in ranked[USAGE_KEPT..]
+                .iter()
+                .map(|id| (*id).to_owned())
+                .collect::<Vec<_>>()
+            {
+                self.0.remove(&gone);
+            }
+        }
+    }
+
+    /// The score of the application `id` at `now`; 0 if it was never used.
+    pub fn score(&self, id: &str, now: i64) -> f64 {
+        self.0.get(bare_id(id)).map_or(0.0, |used| used.at(now))
+    }
+
+    /// Every application that was used, most used lately first; of two
+    /// alike, the one used last.
+    pub fn ranked(&self, now: i64) -> Vec<&str> {
+        let mut ranked: Vec<(&str, f64, i64)> = self
+            .0
+            .iter()
+            .map(|(id, used)| (id.as_str(), used.at(now), used.last))
+            .collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.cmp(&a.2)));
+        ranked.into_iter().map(|(id, _, _)| id).collect()
+    }
 }
 
 #[cfg(test)]
@@ -511,6 +605,55 @@ mod tests {
             ["KiCad PCB Calculator"]
         );
         assert_eq!(names(state.search(&terms("ARITH"))), ["Calculator"]);
+    }
+
+    #[test]
+    fn use_orders_equal_matches_and_fades() {
+        const DAY: i64 = 24 * 60 * 60;
+        let state = sample();
+        let mut usage = Usage::default();
+        let now = 1_000 * DAY;
+        // Used often long ago, against once yesterday.
+        for _ in 0..4 {
+            usage.note("org.kicad.pcbcalculator.desktop", now - 30 * DAY);
+        }
+        usage.note("org.gnome.TextEditor", now - DAY);
+        assert!(usage.score("org.kicad.pcbcalculator", now) < 0.3);
+        assert!(usage.score("org.gnome.TextEditor", now) > 0.85);
+        assert_eq!(
+            names(state.recent(&usage, now, 5)),
+            ["Text Editor", "KiCad PCB Calculator"]
+        );
+
+        // Among equal matches use decides ("calc" starts a word of both
+        // names); a better match still wins (Text Editor has it only in
+        // its comment, though it was used too).
+        usage.note("org.kicad.pcbcalculator", now);
+        assert_eq!(
+            names(state.search_used(&terms("calc"), &usage, now)),
+            ["KiCad PCB Calculator", "Calculator", "Text Editor"]
+        );
+        // Without any use, name order.
+        assert_eq!(
+            names(state.search_used(&terms("calc"), &Usage::default(), now)),
+            ["Calculator", "KiCad PCB Calculator", "Text Editor"]
+        );
+
+        // Something that is not installed (any more) is not recent.
+        usage.note("org.example.Gone", now);
+        assert_eq!(state.recent(&usage, now, 1).len(), 1);
+        assert!(!names(state.recent(&usage, now, 9)).contains(&"Gone"));
+    }
+
+    #[test]
+    fn only_so_many_applications_are_remembered() {
+        let mut usage = Usage::default();
+        for number in 0..(USAGE_KEPT as i64 + 5) {
+            usage.note(&format!("app-{number}"), number * 60);
+        }
+        assert_eq!(usage.0.len(), USAGE_KEPT);
+        assert!(!usage.0.contains_key("app-0"), "the least used went");
+        assert!(usage.0.contains_key(&format!("app-{}", USAGE_KEPT + 4)));
     }
 
     #[test]

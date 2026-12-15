@@ -160,11 +160,14 @@ impl Inner {
     fn found(&self) -> Vec<Found> {
         let terms = self.services.overview.with(super::Overview::terms);
         let columns = self.app_columns();
+        let now = self.services.now();
         self.services.apps.state.with(|apps| {
-            self.services
-                .search
-                .state
-                .with(|search| super::found(apps, search, &terms, columns))
+            self.services.usage.with(|usage| {
+                self.services
+                    .search
+                    .state
+                    .with(|search| super::found(apps, (usage, now), search, &terms, columns))
+            })
         })
     }
 

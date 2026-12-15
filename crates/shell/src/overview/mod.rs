@@ -140,16 +140,18 @@ pub enum Direction {
 }
 
 /// Everything a search found that is on screen: the applications, at most
-/// `app_columns` of them, then each provider's results.
+/// `app_columns` of them and equal matches the most used first, then each
+/// provider's results.
 pub fn found(
     apps: &apps::State,
+    (usage, now): (&apps::Usage, i64),
     search: &search::State,
     terms: &[String],
     app_columns: usize,
 ) -> Vec<Found> {
     let app_terms = apps::terms(&terms.join(" "));
     let mut found: Vec<Found> = apps
-        .search(&app_terms)
+        .search_used(&app_terms, usage, now)
         .into_iter()
         .take(app_columns)
         .map(|app| Found::App(app.id.clone()))
@@ -234,6 +236,7 @@ pub fn move_in_grid(
 /// Opens the application's window that was used last, or starts it, and
 /// leaves the overview (`AppIcon.activate`).
 pub fn activate_dash_item(services: &Rc<Services>, item: &DashItem) {
+    services.note_used(&item.id);
     match item.windows.first() {
         Some(&window) => services.focus_window(window),
         None => {
@@ -246,6 +249,7 @@ pub fn activate_dash_item(services: &Rc<Services>, item: &DashItem) {
 /// Starts an application, or shows it if it is running, and leaves the
 /// overview.
 pub fn activate_app(services: &Rc<Services>, app: &App) {
+    services.note_used(&app.id);
     let favorites = &services.favorites();
     let window = services.niri.with(|niri| {
         let dash = services

@@ -255,6 +255,11 @@ pub struct Services {
     /// The applications that answer the overview's search, and what they
     /// found.
     pub search: Service<search::State>,
+    /// The search providers "Hide Search Category" took out, by desktop
+    /// entry id: left out beside those the config file leaves out.
+    pub search_hidden: Store<Vec<String>>,
+    /// How much each application has been used lately.
+    pub usage: Store<apps::Usage>,
     /// The calendar's events.
     pub events: Service<events::State>,
     /// The places there are world clocks for.
@@ -368,10 +373,15 @@ impl Services {
                     _world_clocks_watch: Vec::new(),
                     search: Service::live(
                         "search",
-                        canned_search(fixture.search),
+                        canned_search(
+                            fixture.search,
+                            search_options(&config, &fixture.search_hidden),
+                        ),
                         scheduler,
                         log_ref,
                     ),
+                    search_hidden: Store::new(fixture.search_hidden, Rc::clone(scheduler)),
+                    usage: Store::new(fixture.usage, Rc::clone(scheduler)),
                     power: Service::fake("power", fixture.power, scheduler, log_ref),
                     audio: Service::fake("audio", fixture.audio, scheduler, log_ref),
                     network: Service::fake("network", fixture.network, scheduler, log_ref),
@@ -457,8 +467,12 @@ impl Services {
                 let calendar = session_bus.add("events", events::backend::run);
                 let world_clocks = Store::new(Vec::new(), Rc::clone(scheduler));
                 let world_clocks_watch = settings::world_clocks(&world_clocks);
+                // What the shell set itself the last time it ran.
+                let saved = state::default_path()
+                    .map(|path| state::load(&path))
+                    .unwrap_or_default();
                 let search = {
-                    let options = search_options(&config);
+                    let options = search_options(&config, &saved.search_hidden);
                     session_bus.add("search", move |connection, events, commands| {
                         search::backend::run(connection, events, commands, options)
                     })
@@ -470,10 +484,6 @@ impl Services {
                 session_bus.start();
                 let notifications =
                     Service::live("notifications", notifications, scheduler, log_ref);
-                // What the shell set itself the last time it ran.
-                let saved = state::default_path()
-                    .map(|path| state::load(&path))
-                    .unwrap_or_default();
                 // GNOME keeps this in a setting; here it is in the state
                 // file.
                 let do_not_disturb = Service::fake(
@@ -500,6 +510,8 @@ impl Services {
                     world_clocks,
                     _world_clocks_watch: world_clocks_watch,
                     search,
+                    search_hidden: Store::new(saved.search_hidden.clone(), Rc::clone(scheduler)),
+                    usage: Store::new(saved.usage.clone(), Rc::clone(scheduler)),
                     power: Service::live("power", power, scheduler, log_ref),
                     audio: Service::live("audio", audio::backend::spawn(), scheduler, log_ref),
                     network: Service::live("network", network, scheduler, log_ref),
@@ -584,6 +596,8 @@ impl Services {
                     saved.night_light = on;
                 }
                 saved.apps = (layout != apps::Layout::default()).then_some(layout);
+                saved.search_hidden = services.search_hidden.get();
+                saved.usage = services.usage.get();
                 if let Err(error) = state::save(&path, &saved) {
                     eprintln!("gniri: cannot write {}: {error}", path.display());
                 }
@@ -606,6 +620,14 @@ impl Services {
                 move |_| save()
             }),
             self.do_not_disturb.state.select(|state| state.on, {
+                let save = after_first(Rc::clone(&save));
+                move |_| save()
+            }),
+            self.search_hidden.select(Clone::clone, {
+                let save = after_first(Rc::clone(&save));
+                move |_| save()
+            }),
+            self.usage.select(Clone::clone, {
                 let save = after_first(Rc::clone(&save));
                 move |_| save()
             }),
@@ -663,8 +685,9 @@ impl Services {
                 .set_temperature(config.night_light.temperature);
         }
         if config.search != old.search {
+            let hidden = self.search_hidden.get();
             self.search
-                .send(search::Command::Configure(search_options(&config)));
+                .send(search::Command::Configure(search_options(&config, &hidden)));
         }
         if config.clock.show_seconds != old.clock.show_seconds
             && let Some(ticker) = &self.ticker
@@ -838,6 +861,19 @@ impl Services {
         }
     }
 
+    /// Now, in seconds since the epoch, by the shell's clock: a scene's
+    /// stands still.
+    pub fn now(&self) -> i64 {
+        SystemClock::unix_of(&self.time.get())
+    }
+
+    /// Counts a use of an application, for the recent applications and
+    /// the order of a search's matches.
+    pub fn note_used(&self, id: &str) {
+        let now = self.now();
+        self.usage.update(|usage| usage.note(id, now));
+    }
+
     /// Puts `text` on the clipboard. Under a fixture it is only logged:
     /// the session's clipboard is not a scene's to change.
     pub fn copy(&self, text: &str) {
@@ -906,11 +942,18 @@ fn settings_program(config: &Config, sandboxed: bool) -> Option<String> {
         .filter(|program| !program.is_empty() && (sandboxed || on_path(program)))
 }
 
-/// The `[search]` settings as the search service takes them.
-fn search_options(config: &Config) -> search::Options {
+/// The `[search]` settings as the search service takes them, with the
+/// providers that were hidden from the search left out too.
+pub fn search_options(config: &Config, hidden: &[String]) -> search::Options {
     search::Options {
         enabled: config.search.providers,
-        disabled: config.search.disabled.clone(),
+        disabled: config
+            .search
+            .disabled
+            .iter()
+            .chain(hidden)
+            .cloned()
+            .collect(),
     }
 }
 
@@ -967,20 +1010,39 @@ fn scene_events(scene: &events::Fixture) -> events::State {
 
 /// A stand-in for the search providers under a fixture: whatever is
 /// searched for, each provider of the scene answers with the results the
-/// scene gives it, the first few of them unless all are wanted.
-fn canned_search(canned: search::State) -> Link<search::State> {
+/// scene gives it, the first few of them unless all are wanted. Those
+/// `options` leave out are left out, as the backend leaves them out.
+fn canned_search(canned: search::State, options: search::Options) -> Link<search::State> {
     let (link, events, commands) = Link::new();
     glib::spawn_future_local(async move {
-        let infos = canned
-            .providers
-            .iter()
-            .map(|provider| search::ProviderInfo {
-                id: provider.id.clone(),
-                name: provider.name.clone(),
-                icon: provider.icon.clone(),
-            })
-            .collect();
-        let _ = events.send(search::Event::Providers(infos)).await;
+        let asked = |options: &search::Options| -> Vec<search::Provider> {
+            let left_out = |id: &str| {
+                options
+                    .disabled
+                    .iter()
+                    .any(|other| other.strip_suffix(".desktop").unwrap_or(other) == id)
+            };
+            canned
+                .providers
+                .iter()
+                .filter(|provider| options.enabled && !left_out(&provider.id))
+                .cloned()
+                .collect()
+        };
+        let announce = |providers: &[search::Provider]| {
+            search::Event::Providers(
+                providers
+                    .iter()
+                    .map(|provider| search::ProviderInfo {
+                        id: provider.id.clone(),
+                        name: provider.name.clone(),
+                        icon: provider.icon.clone(),
+                    })
+                    .collect(),
+            )
+        };
+        let mut providers = asked(&options);
+        let _ = events.send(announce(&providers)).await;
         let mut terms: Vec<String> = Vec::new();
         let mut expanded: Option<String> = None;
         let answer = |provider: &search::Provider, terms: &[String], all: bool| {
@@ -998,20 +1060,23 @@ fn canned_search(canned: search::State) -> Link<search::State> {
         };
         while let Ok(command) = commands.recv().await {
             match command {
+                search::Command::Configure(options) => {
+                    providers = asked(&options);
+                    let _ = events.send(announce(&providers)).await;
+                }
                 search::Command::Search(new_terms) => {
                     terms = new_terms;
                     if terms.is_empty() {
                         continue;
                     }
-                    for provider in &canned.providers {
+                    for provider in &providers {
                         let all = expanded.as_ref() == Some(&provider.id);
                         let _ = events.send(answer(provider, &terms, all)).await;
                     }
                 }
                 search::Command::Expand(provider) => {
                     expanded = provider;
-                    let wanted = canned
-                        .providers
+                    let wanted = providers
                         .iter()
                         .find(|provider| expanded.as_ref() == Some(&provider.id));
                     if let Some(provider) = wanted.filter(|_| !terms.is_empty()) {
