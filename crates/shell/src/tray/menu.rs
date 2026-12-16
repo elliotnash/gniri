@@ -474,8 +474,13 @@ impl View {
             if entry.separator {
                 container.append(&popup_menu::separator(None));
             } else if entry.is_submenu() {
-                // `PopupSubMenuMenuItem`: no ornament, and no icon.
-                let fold = self.fold_row(&place, depth, None, &entry.text(), container);
+                // `PopupSubMenuMenuItem`, which inherits the ornament at
+                // the start of every item, and which the extension sets
+                // as it sets any entry's: so its label lines up with
+                // theirs. It has no icon.
+                let lead = ornament(entry.toggle).upcast();
+                let fold = self.fold_row(&place, depth, Some(lead), &entry.text(), container);
+                fold.row.add_css_class("popup-ornamented-menu-item");
                 fold.row.set_sensitive(entry.enabled);
                 self.fill(&fold.content, key, &entry.children, depth + 1);
                 self.folds.borrow_mut().insert(place, fold);
@@ -538,17 +543,18 @@ impl View {
         self.rows.borrow_mut().insert(place, button);
     }
 
-    /// A submenu's row in `container`, and under it the box its entries
-    /// go in, folded.
+    /// A submenu's row in `container`, with `lead` before its label (an
+    /// entry's ornament, or an indicator's icon in the overflow), and
+    /// under it the box its entries go in, folded.
     fn fold_row(
         self: &Rc<Self>,
         place: &Place,
         depth: usize,
-        icon: Option<gtk::Widget>,
+        lead: Option<gtk::Widget>,
         label: &str,
         container: &gtk::Box,
     ) -> Fold {
-        let mut children: Vec<gtk::Widget> = icon.into_iter().collect();
+        let mut children: Vec<gtk::Widget> = lead.into_iter().collect();
         children.push(
             gtk::Label::builder()
                 .label(label)
@@ -691,18 +697,8 @@ fn entry_icon(entry: &MenuItem) -> Option<gtk::Widget> {
 /// empty when there is none (`Ornament.NONE`); then its label; then its
 /// own icon, at the end.
 fn entry_button(entry: &MenuItem) -> gtk::Button {
-    let ornament = gtk::Image::builder()
-        .css_classes(["popup-menu-ornament"])
-        .valign(gtk::Align::Center)
-        .build();
-    let name = match entry.toggle {
-        Toggle::Check(true) => Some("ornament-check-symbolic"),
-        Toggle::Radio(true) => Some("ornament-dot-checked-symbolic"),
-        Toggle::Check(false) | Toggle::Radio(false) | Toggle::None => None,
-    };
-    ornament.set_icon_name(name);
     let mut children: Vec<gtk::Widget> = vec![
-        ornament.upcast(),
+        ornament(entry.toggle).upcast(),
         gtk::Label::builder()
             .label(entry.text())
             .ellipsize(gtk::pango::EllipsizeMode::End)
@@ -727,6 +723,22 @@ fn entry_button(entry: &MenuItem) -> gtk::Button {
         Toggle::None => {}
     }
     button
+}
+
+/// The extension's `_updateOrnament`: a check mark or a dot where the
+/// entry is on, else the room for one, empty (`Ornament.NONE`).
+fn ornament(toggle: Toggle) -> gtk::Image {
+    let name = match toggle {
+        Toggle::Check(true) => Some("ornament-check-symbolic"),
+        Toggle::Radio(true) => Some("ornament-dot-checked-symbolic"),
+        Toggle::Check(false) | Toggle::Radio(false) | Toggle::None => None,
+    };
+    let image = gtk::Image::builder()
+        .css_classes(["popup-menu-ornament"])
+        .valign(gtk::Align::Center)
+        .build();
+    image.set_icon_name(name);
+    image
 }
 
 /// What the menu shows, for following it: its indicator, or the
