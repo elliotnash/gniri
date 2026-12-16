@@ -12,8 +12,9 @@ cargo xtask --headless check    # any of these, with nothing on the screen
 `diff`, `check` and `report` run gniri inside a nested niri window, so they
 need a running Wayland session with the screen unlocked (a locked screen
 stalls nested niri completely). You can keep working in other windows. They
-also need ImageMagick (`magick`); `check` uses `wlrctl` for pointer input and
-`wtype` for keys, and skips those checks without them.
+also need ImageMagick (`magick`); `check` uses `wlrctl` for pointer input,
+`wtype` for keys and `wl-mirror` to share the screen, and skips those checks
+without them.
 
 With `--headless`, before or after the command, the nested window goes
 into a headless mutter that xtask starts and stops around the run, and

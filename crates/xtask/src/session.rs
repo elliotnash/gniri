@@ -12,7 +12,7 @@
 
 use std::cell::RefCell;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -734,11 +734,17 @@ impl Session {
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             let mut read_event = events.read_events();
-            while let Ok(event) = read_event() {
-                if let Event::ScreenshotCaptured { path } = event
-                    && sender.send(path).is_err()
-                {
-                    break;
+            loop {
+                match read_event() {
+                    Ok(Event::ScreenshotCaptured { path }) => {
+                        if sender.send(path).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    // An event of a newer niri than this niri-ipc.
+                    Err(error) if error.kind() == ErrorKind::InvalidData => {}
+                    Err(_) => break,
                 }
             }
         });
