@@ -674,7 +674,7 @@ fn folders_and_dragging() -> Result<(usize, usize)> {
     })?;
     let (width, height) = output_size(&session)?;
     let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_display, (width as u32, height as u32))?;
+        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
     let mut checker = Checker {
         session,
         passed: 0,
@@ -939,7 +939,7 @@ fn app_menus() -> Result<(usize, usize)> {
     })?;
     let (width, height) = output_size(&session)?;
     let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_display, (width as u32, height as u32))?;
+        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
     let shots = session::visual_dir()?.join("app-menus");
     fs::create_dir_all(&shots)?;
     let mut checker = Checker {
@@ -4364,7 +4364,7 @@ fn tray() -> Result<(usize, usize)> {
     })?;
     let (width, height) = output_size(&session)?;
     let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_display, (width as u32, height as u32))?;
+        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
     let shots = session::visual_dir()?.join("tray");
     fs::create_dir_all(&shots)?;
     let mut checker = Checker {

@@ -7,7 +7,8 @@
 //! nothing (crates/xtask/src/host.rs). The session gets a private D-Bus
 //! session bus, so gniri can own names such as
 //! `org.freedesktop.Notifications` that the host desktop already holds, and
-//! nothing it does leaks into the real session.
+//! a private `XDG_RUNTIME_DIR` (crates/xtask/src/runtime.rs), so nothing it
+//! does leaks into the real session.
 
 use std::cell::RefCell;
 use std::fs::{self, File};
@@ -25,6 +26,7 @@ use niri_ipc::socket::Socket;
 use niri_ipc::{Action, Event, Request, Response};
 
 use crate::host;
+use crate::runtime::{self, RuntimeDir};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -52,9 +54,13 @@ pub struct Session {
     /// have widgets of their own to dump.
     helpers: RefCell<Vec<String>>,
     pub niri_socket: PathBuf,
-    pub wayland_display: String,
+    /// The name of the nested compositor's socket in `runtime`. The host's
+    /// may well have the same name, in the user's runtime directory.
+    wayland_display: String,
     /// The language the session's processes run in.
     language: Language,
+    /// The session's `XDG_RUNTIME_DIR`, removed after the session has ended.
+    runtime: RuntimeDir,
 }
 
 /// The language of a session: its locale, and the list gettext goes by
@@ -279,15 +285,19 @@ impl Session {
     pub fn start_in(options: &SessionOptions, language: Language) -> Result<Self> {
         // A headless host is always showing.
         let headless = host::display();
-        if headless.is_none() {
-            if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-                bail!(
-                    "WAYLAND_DISPLAY is not set: nested niri needs a running Wayland session \
-                     (or --headless)"
-                );
+        let host_display = match headless {
+            Some(display) => display.to_path_buf(),
+            None => {
+                let display = runtime::user_wayland_socket()?.ok_or_else(|| {
+                    anyhow!(
+                        "WAYLAND_DISPLAY is not set: nested niri needs a running Wayland \
+                         session (or --headless)"
+                    )
+                })?;
+                check_host_is_showing()?;
+                display
             }
-            check_host_is_showing()?;
-        }
+        };
 
         let root = workspace_root();
         let gniri = build_gniri(&root)?;
@@ -304,6 +314,8 @@ impl Session {
             .niri_config
             .clone()
             .unwrap_or_else(|| root.join("tests/visual/niri/test.kdl"));
+
+        let runtime = RuntimeDir::create()?;
 
         // niri gives the command after `--` no way to redirect its output,
         // so a small shell wrapper sends gniri's output to its own log.
@@ -336,6 +348,7 @@ impl Session {
             .arg(&gniri)
             .args(&options.gniri_args)
             .current_dir(&root)
+            .env("WAYLAND_DISPLAY", &host_display)
             .env("GNIRI_INSTANCE", "test")
             .env("GNIRI_READY_FILE", &ready_file)
             .env("GNIRI_STRICT_CSS", "1")
@@ -351,9 +364,7 @@ impl Session {
             // be stopped together and none is left behind.
             .process_group(0);
         language.apply(&mut command);
-        if let Some(display) = headless {
-            command.env("WAYLAND_DISPLAY", display);
-        }
+        runtime.apply(&mut command);
 
         let mut process = command.spawn().context("starting dbus-run-session niri")?;
 
@@ -407,6 +418,7 @@ impl Session {
             niri_socket: PathBuf::from(field("niri_socket")?),
             wayland_display: field("wayland_display")?,
             language,
+            runtime,
         };
         if host_window.is_some() || headless.is_some() {
             // The window was resized after it was mapped; nothing is to be
@@ -457,6 +469,16 @@ impl Session {
     #[allow(dead_code)]
     pub fn gniri_pid(&self) -> u32 {
         self.gniri_pid
+    }
+
+    /// The session's `XDG_RUNTIME_DIR`.
+    pub fn runtime_dir(&self) -> &Path {
+        self.runtime.path()
+    }
+
+    /// The nested compositor's Wayland socket.
+    pub fn wayland_socket(&self) -> PathBuf {
+        self.runtime.path().join(&self.wayland_display)
     }
 
     fn connect(&self) -> Result<Socket> {
@@ -534,8 +556,9 @@ impl Session {
     /// The socket one of gniri's helper processes answers on in this
     /// session (crates/shell/src/ipc.rs).
     fn helper_socket(&self, helper: &str) -> PathBuf {
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
-        PathBuf::from(runtime).join(format!("gniri-{helper}.{}.sock", self.wayland_display))
+        self.runtime
+            .path()
+            .join(format!("gniri-{helper}.{}.sock", self.wayland_display))
     }
 
     /// Sends one request to a gniri process and returns what it answered.
@@ -614,6 +637,7 @@ impl Session {
             .stdout(output.try_clone()?)
             .stderr(output);
         self.language.apply(&mut command);
+        self.runtime.apply(&mut command);
         let child = command
             .spawn()
             .with_context(|| format!("starting gniri {subcommand}"))?;
@@ -692,6 +716,7 @@ impl Session {
     pub fn client_command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
         command.env("WAYLAND_DISPLAY", &self.wayland_display);
+        self.runtime.apply(&mut command);
         command
     }
 

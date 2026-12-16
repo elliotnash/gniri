@@ -8,6 +8,7 @@ mod host;
 mod install;
 mod pointer;
 mod report;
+mod runtime;
 mod scene;
 mod session;
 mod tree;
@@ -142,7 +143,8 @@ fn run() -> Result<bool> {
         Command::Nest { session } => {
             let session = session.start("nest")?;
             println!("NIRI_SOCKET={}", session.niri_socket.display());
-            println!("WAYLAND_DISPLAY={}", session.wayland_display);
+            println!("XDG_RUNTIME_DIR={}", session.runtime_dir().display());
+            println!("WAYLAND_DISPLAY={}", session.wayland_socket().display());
             println!("Running. Press Ctrl-C to stop.");
             session.wait()?;
             Ok(true)

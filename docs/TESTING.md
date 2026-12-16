@@ -29,6 +29,14 @@ private D-Bus session bus, and a fixture in place of the system: no click in
 a test turns your Wi-Fi off. It also runs in American English whatever your
 own language is, since that is what the reference was captured in.
 
+Every session also has an `XDG_RUNTIME_DIR` of its own,
+`gniri-test-<pid>-<n>` inside yours, so that the portals started on its bus
+leave yours, and with them your Flatpak applications, alone. It is removed
+when the session ends; one left by a run that was killed goes with the next
+run. Your sound server stays within the session's reach. To run something
+in a session by hand, give it both the `XDG_RUNTIME_DIR` and the
+`WAYLAND_DISPLAY` that `cargo xtask nest` prints.
+
 Without `--headless` a run needs the screen unlocked. Behind GNOME's lock
 screen a nested session stalls, and the harness refuses to start; behind
 gniri's own it goes on slowly, the harness says so and waits five times

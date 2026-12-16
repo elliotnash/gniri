@@ -18,13 +18,14 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::runtime::RuntimeDir;
 use crate::session;
 
 /// The reference screen, in physical pixels, and its scale.
@@ -33,13 +34,13 @@ const SCALE: &str = "1.25";
 
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The Wayland display of the headless host, once one runs.
-static DISPLAY: OnceLock<String> = OnceLock::new();
+/// The Wayland socket of the headless host, once one runs.
+static DISPLAY: OnceLock<PathBuf> = OnceLock::new();
 
-/// The Wayland display nested sessions run in when a headless host runs;
+/// The Wayland socket nested sessions run in when a headless host runs;
 /// `None` for the session around this process.
-pub fn display() -> Option<&'static str> {
-    DISPLAY.get().map(String::as_str)
+pub fn display() -> Option<&'static Path> {
+    DISPLAY.get().map(PathBuf::as_path)
 }
 
 /// The running host. Dropping it stops it.
@@ -50,15 +51,17 @@ pub struct Host {
     bus_address: String,
     /// The Wayland socket mutter listens on.
     socket: PathBuf,
+    /// The host's `XDG_RUNTIME_DIR`, removed after the host has stopped.
+    _runtime: RuntimeDir,
 }
 
 impl Host {
     pub fn start() -> Result<Self> {
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .ok_or_else(|| anyhow!("XDG_RUNTIME_DIR is not set"))?;
-        let name = format!("gniri-host-{}", std::process::id());
-        let socket = runtime.join(&name);
+        // What the host's bus starts stays apart from the user's, as in a
+        // nested session.
+        let runtime = RuntimeDir::create()?;
+        let name = "gniri-host";
+        let socket = runtime.path().join(name);
         let logs = session::visual_dir()?.join("logs");
         // Kept apart from the user's, as the nested session keeps its
         // settings apart: their monitors.xml is not the host's.
@@ -67,7 +70,9 @@ impl Host {
 
         // A bus of its own, where mutter owns names that the user's session
         // may already have.
-        let mut bus = Command::new("dbus-daemon")
+        let mut bus = Command::new("dbus-daemon");
+        runtime.apply(&mut bus);
+        let mut bus = bus
             .args(["--session", "--nofork", "--print-address"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -85,12 +90,14 @@ impl Host {
         }
 
         let log = File::create(logs.join("host-mutter.log"))?;
-        let mutter = Command::new("mutter")
+        let mut mutter = Command::new("mutter");
+        runtime.apply(&mut mutter);
+        let mutter = mutter
             .args(["--headless", "--wayland", "--no-x11"])
             .arg("--virtual-monitor")
             .arg(format!("{}x{}", MONITOR.0, MONITOR.1))
             .arg("--wayland-display")
-            .arg(&name)
+            .arg(name)
             .env("DBUS_SESSION_BUS_ADDRESS", &bus_address)
             .env("GSETTINGS_BACKEND", "memory")
             .env("XDG_CONFIG_HOME", &config)
@@ -116,6 +123,7 @@ impl Host {
             mutter,
             bus_address,
             socket,
+            _runtime: runtime,
         };
 
         let started = Instant::now();
@@ -135,7 +143,7 @@ impl Host {
             .context("giving the headless host's monitor scale 1.25")?;
 
         DISPLAY
-            .set(name)
+            .set(host.socket.clone())
             .map_err(|_| anyhow!("a headless host already runs"))?;
         Ok(host)
     }
@@ -193,7 +201,7 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
-        // SIGTERM first, so that mutter takes its socket away itself.
+        // SIGTERM first, so that mutter can end in order.
         if matches!(self.mutter.try_wait(), Ok(None)) {
             let _ = Command::new("kill")
                 .args(["-TERM", &self.mutter.id().to_string()])
@@ -209,9 +217,6 @@ impl Drop for Host {
         }
         let _ = self.bus.kill();
         let _ = self.bus.wait();
-        for path in [self.socket.clone(), self.socket.with_extension("lock")] {
-            let _ = fs::remove_file(path);
-        }
     }
 }
 

@@ -8,7 +8,7 @@
 //! protocol `wlrctl` uses too.
 
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
@@ -63,14 +63,11 @@ pub struct Pointer {
 }
 
 impl Pointer {
-    /// Connects to the compositor at `wayland_display` (a socket name in
-    /// `XDG_RUNTIME_DIR`), whose one output is `size` large.
-    pub fn connect(wayland_display: &str, size: (u32, u32)) -> Result<Self> {
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .ok_or_else(|| anyhow!("XDG_RUNTIME_DIR is not set"))?;
-        let stream = UnixStream::connect(runtime.join(wayland_display))
-            .with_context(|| format!("connecting to {wayland_display}"))?;
+    /// Connects to the compositor that listens on the Wayland socket
+    /// `socket`, whose one output is `size` large.
+    pub fn connect(socket: &Path, size: (u32, u32)) -> Result<Self> {
+        let stream = UnixStream::connect(socket)
+            .with_context(|| format!("connecting to {}", socket.display()))?;
         let connection = Connection::from_socket(stream)?;
         let mut queue = connection.new_event_queue();
         let handle = queue.handle();

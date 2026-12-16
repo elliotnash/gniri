@@ -1229,6 +1229,28 @@ puts every nested session in it instead.
 - **No settings of the user's.** mutter runs with GSettings in memory and
   a config directory under `target/visual`, as the nested session does.
 
+## A runtime directory for each test session
+
+A private session bus did not keep the tests apart from the user's
+session: their Flatpak applications could no longer open files after a
+run. GTK asks for the desktop portal, the private bus starts one, and with
+it a document portal, which mounts its file system at
+`$XDG_RUNTIME_DIR/doc`. That was the user's, whose own portal lost its
+mount and did not notice. So each nested session, and the headless host,
+has an `XDG_RUNTIME_DIR` of its own (`crates/xtask/src/runtime.rs`).
+
+- **It is inside the user's**: a tmpfs that goes at logout, and a path
+  short enough for a socket's (108 bytes), which `target/visual` may not
+  be.
+- **The host's display is given as a path.** A name in `WAYLAND_DISPLAY`
+  is looked for in the reader's own runtime directory, where nested niri's
+  own socket can have the same name (`wayland-1`).
+- **Sound is passed through** (`PULSE_SERVER`, `PIPEWIRE_RUNTIME_DIR`),
+  since a session without a fixture shows the real volume.
+- **Removing it never goes into a mount.** Behind the document portal's
+  are the user's real files, so it is not `fs::remove_dir_all`: what is
+  still mounted is unmounted first.
+
 ## Standing rules
 
 - Nested niri: never `--session`; find the instance through the `NIRI_SOCKET`
@@ -1240,4 +1262,5 @@ puts every nested session in it instead.
 - Scripted input in nested niri: `wtype` for keys, `wlrctl pointer` for
   clicks. `wlrctl pointer move` is relative with no acceleration, so move by
   -3000,-3000 to reach 0,0 first (this trips the hot corner; close the
-  overview afterwards). Both need the nested `WAYLAND_DISPLAY`.
+  overview afterwards). Both need the nested `XDG_RUNTIME_DIR` and
+  `WAYLAND_DISPLAY`.
