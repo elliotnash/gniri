@@ -7,6 +7,7 @@
 //! carries the event stream, read on its own thread; requests each open a
 //! short-lived second connection.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use niri_ipc::socket::Socket;
@@ -84,6 +85,14 @@ pub struct Tracker {
 impl Tracker {
     /// Applies one event and returns the state after it.
     pub fn apply(&mut self, event: Event) -> State {
+        // The start of a screencast of a kind only a newer niri has was
+        // skipped by `read_events`; niri-ipc panics on the end of a
+        // screencast it has not seen start.
+        if let Event::CastStopped { stream_id } = &event
+            && !self.raw.casts.casts.contains_key(stream_id)
+        {
+            return self.state();
+        }
         // `apply` hands back events it does not know; nothing to do with them.
         let _ = self.raw.apply(event);
         self.state()
@@ -212,7 +221,18 @@ fn read_events(socket: &Path, sender: &async_channel::Sender<Message>) -> Result
     }
     let mut next = connection.read_events();
     loop {
-        let event = next().map_err(|error| error.to_string())?;
+        let event = match next() {
+            Ok(event) => event,
+            // A newer niri sends events that this niri-ipc does not know
+            // (one of them, `TouchpadToggled`, to everyone who connects).
+            // The line was read whole, so the next event is unharmed. The
+            // end of the stream is another kind of error.
+            Err(error) if error.kind() == ErrorKind::InvalidData => {
+                eprintln!("gniri: skipped an event from niri: {error}");
+                continue;
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         if sender.send_blocking(Message::Event(event)).is_err() {
             return Ok(());
         }
@@ -278,6 +298,9 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
     use niri_ipc::{Cast, CastKind, CastTarget, KeyboardLayouts};
 
     use super::*;
@@ -300,6 +323,81 @@ mod tests {
             .workspaces_on(output)
             .map(|workspace| (workspace.id, workspace.active))
             .collect()
+    }
+
+    /// What `read_events` sends on, and returns, when niri writes `lines`
+    /// and then goes away.
+    fn read_from_niri(name: &str, lines: &str) -> (Vec<Event>, Result<(), String>) {
+        let path =
+            std::env::temp_dir().join(format!("gniri-test-{}-{name}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let reply = format!("{{\"Ok\":\"Handled\"}}\n{lines}");
+        let niri = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&stream).read_line(&mut request).unwrap();
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+        let (sender, receiver) = async_channel::unbounded();
+        let result = read_events(&path, &sender);
+        niri.join().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        drop(sender);
+        let mut events = Vec::new();
+        while let Ok(message) = receiver.recv_blocking() {
+            match message {
+                Message::Event(event) => events.push(event),
+                Message::Disconnected(reason) => panic!("{reason}"),
+            }
+        }
+        (events, result)
+    }
+
+    const OVERVIEW_OPENED: &str = "{\"OverviewOpenedOrClosed\":{\"is_open\":true}}\n";
+
+    #[test]
+    fn every_known_event_is_passed_on_until_niri_goes_away() {
+        let lines = format!("{{\"ConfigLoaded\":{{\"failed\":false}}}}\n{OVERVIEW_OPENED}");
+        let (events, result) = read_from_niri("known", &lines);
+        assert!(matches!(
+            events[..],
+            [
+                Event::ConfigLoaded { failed: false },
+                Event::OverviewOpenedOrClosed { is_open: true }
+            ]
+        ));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn events_of_a_newer_niri_are_skipped() {
+        let lines = format!(
+            "{{\"TouchpadToggled\":{{\"on\":true}}}}\n\
+             {{\"CastStartedOrChanged\":{{\"cast\":{{\"kind\":\"ExtImageCopyCapture\"}}}}}}\n\
+             {OVERVIEW_OPENED}"
+        );
+        let (events, result) = read_from_niri("newer", &lines);
+        assert!(matches!(
+            events[..],
+            [Event::OverviewOpenedOrClosed { is_open: true }]
+        ));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn an_event_cut_short_ends_the_stream() {
+        let (events, result) = read_from_niri("cut-short", "{\"OverviewOpenedOrCl");
+        assert!(events.is_empty());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn the_end_of_a_screencast_whose_start_was_skipped_changes_nothing() {
+        let mut tracker = Tracker::default();
+        let before = tracker.apply(Event::OverviewOpenedOrClosed { is_open: true });
+        let after = tracker.apply(Event::CastStopped { stream_id: 7 });
+        assert_eq!(before, after);
     }
 
     #[test]
