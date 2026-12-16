@@ -140,6 +140,7 @@ enum TileIcon {
 #[derive(Clone)]
 pub struct Tile {
     pub button: gtk::Button,
+    overlay: gtk::Overlay,
     icon: TileIcon,
     label: gtk::Label,
     dot: gtk::Box,
@@ -189,10 +190,16 @@ impl Tile {
             .build();
         Self {
             button,
+            overlay,
             icon,
             label,
             dot,
         }
+    }
+
+    /// Puts `widget` over the tile.
+    pub fn add_overlay(&self, widget: &impl IsA<gtk::Widget>) {
+        self.overlay.add_overlay(widget);
     }
 
     pub fn set(&self, name: &str, icon: Option<&str>) {

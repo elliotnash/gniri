@@ -41,7 +41,7 @@ use crate::menus::AppMenu;
 use crate::overview::app_grid::{self, Shown, View};
 use crate::overview::controls::{Controls, Parts};
 use crate::overview::{
-    self, Direction, behind, dash, drag, folder, icon, search_entry, search_results,
+    self, Direction, Found, behind, dash, drag, folder, icon, search_entry, search_results,
 };
 use crate::search_keys::{self, Along, Taker};
 use crate::services::Services;
@@ -578,6 +578,15 @@ impl Inner {
         }
     }
 
+    /// Opens the application number `index` of what a search found, as
+    /// Enter on it does.
+    fn open_numbered(&self, index: usize) {
+        let terms = self.services.overview.with(overview::Overview::terms);
+        if let Some((app, _)) = self.search_results.app_at(index) {
+            overview::activate_found(&self.services, &Found::App(app), &terms);
+        }
+    }
+
     fn key_pressed(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
         let plain = !modifiers.intersects(
             gdk::ModifierType::CONTROL_MASK
@@ -889,9 +898,28 @@ pub fn build(
         .build();
     keys.connect_key_pressed({
         let inner = Rc::downgrade(&inner);
-        move |_, key, _, modifiers| match inner.upgrade() {
-            Some(inner) => inner.key_pressed(key, modifiers),
-            None => glib::Propagation::Proceed,
+        move |keys, key, keycode, modifiers| {
+            let Some(inner) = inner.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            inner.search_results.numbers().pressed(key, modifiers);
+            let choosing = inner.services.overview.with(overview::Overview::searching)
+                && !inner.dragging.active();
+            match search_keys::numbered(keys, key, keycode, modifiers) {
+                Some(index) if choosing => {
+                    inner.open_numbered(index);
+                    glib::Propagation::Stop
+                }
+                _ => inner.key_pressed(key, modifiers),
+            }
+        }
+    });
+    search_keys::hide_on_release(&keys, &window, {
+        let inner = Rc::downgrade(&inner);
+        move |hide| {
+            if let Some(inner) = inner.upgrade() {
+                hide(inner.search_results.numbers());
+            }
         }
     });
     window.add_controller(keys);

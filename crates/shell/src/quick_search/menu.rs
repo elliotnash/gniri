@@ -17,14 +17,15 @@ use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
 
-/// The keys the help lists, and what they do. In the keys, `+` and `/`
+/// The keys the help lists, and what they do. In the keys, `+`, `/` and `–`
 /// are written between keycaps; everything else is one.
-const KEYS: [(&str, &str); 7] = [
+const KEYS: [(&str, &str); 8] = [
     ("↑ / ↓", "Move between items"),
     ("← / →", "Move between apps"),
     ("Ctrl + ↑ / ↓", "Move between sections"),
     ("↵", "Open item"),
     ("Ctrl + ↵", "Secondary action"),
+    ("Ctrl + 1 – 9", "Open app by number"),
     ("Tab", "Filter by section"),
     ("Esc", "Go back"),
 ];
@@ -85,7 +86,7 @@ fn keycaps(keys: &str) -> gtk::Box {
         .valign(gtk::Align::Center)
         .build();
     for part in keys.split(' ') {
-        let class = if matches!(part, "+" | "/") {
+        let class = if matches!(part, "+" | "/" | "–") {
             "quick-search-key-joint"
         } else {
             "quick-search-keycap"

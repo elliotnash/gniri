@@ -13,6 +13,7 @@
 //!       box.search-section              GridSearchResults (applications)
 //!         box.grid-search-results
 //!           button.overview-tile.grid-search-result   (overview/icon.rs)
+//!             label.search-number       gniri's own, while Ctrl is held
 //!         box.search-section-separator
 //!       box.search-section              ListSearchResults, one a provider
 //!         box.search-section-content
@@ -49,6 +50,7 @@ use gtk::{glib, pango};
 
 use super::icon::{self, Tile, set_class};
 use super::{Found, layout};
+use crate::search_keys::Numbers;
 use crate::services::Services;
 use crate::widgets::picture;
 
@@ -118,6 +120,8 @@ struct Inner {
     /// Every result that is shown, in the order the arrow keys take, with
     /// the widget that shows it.
     shown: RefCell<Vec<(Found, gtk::Widget)>>,
+    /// The applications' numbers.
+    numbers: Numbers,
 }
 
 pub struct SearchResults {
@@ -301,6 +305,7 @@ impl Inner {
         while let Some(child) = self.content.first_child() {
             self.content.remove(&child);
         }
+        self.numbers.clear();
         let mut shown: Vec<(Found, gtk::Widget)> = Vec::new();
         let terms = self.services.overview.with(super::Overview::terms);
         let found = self.found();
@@ -323,6 +328,9 @@ impl Inner {
                 .build();
             for app in &apps {
                 let tile = self.app_tile(app);
+                if let Some(number) = self.numbers.next() {
+                    tile.add_overlay(&number);
+                }
                 row.append(&tile.button);
                 shown.push((Found::App(app.id.clone()), tile.button.upcast()));
             }
@@ -392,6 +400,11 @@ impl Inner {
 }
 
 impl SearchResults {
+    /// The numbers on the applications.
+    pub fn numbers(&self) -> &Numbers {
+        &self.inner.numbers
+    }
+
     /// The application that is result number `index`, with its tile.
     pub fn app_at(&self, index: usize) -> Option<(String, gtk::Widget)> {
         match self.inner.shown.borrow().get(index)? {
@@ -472,6 +485,7 @@ pub fn build(services: &Rc<Services>) -> SearchResults {
         status,
         status_text,
         shown: RefCell::new(Vec::new()),
+        numbers: Numbers::default(),
     });
 
     let rebuild = {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The keys the quick search and the overview's search share: the arrows
-//! along the row of applications.
+//! along the row of applications, and Ctrl with a number to open one.
 //!
 //! The entry has the focus all along, so Left and Right are wanted twice:
 //! by the text, and by the row under it. The row goes on where the text
@@ -11,8 +11,13 @@
 //! Whatever else moves the cursor is the text's alone, and takes the
 //! selection back to the first result.
 
+use std::cell::{Cell, RefCell};
+
 use gtk::gdk;
 use gtk::prelude::*;
+
+/// As many applications have a number as there are digits for.
+const NUMBERED: usize = 9;
 
 /// A step along the row of applications.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +81,120 @@ pub fn at_end(text: &gtk::Text) -> bool {
     text.selection_bounds().is_none() && text.position() >= i32::from(text.text_length())
 }
 
+/// The digit `key` types, from 1 to 9.
+fn digit(key: gdk::Key) -> Option<usize> {
+    let digit = key.to_unicode()?.to_digit(10)?;
+    usize::try_from(digit).ok().filter(|digit| *digit > 0)
+}
+
+/// The application that Ctrl and the key just pressed ask for, counted
+/// from 0. Where the digits need Shift, as on a French keyboard, their
+/// keys count without it.
+pub fn numbered(
+    keys: &gtk::EventControllerKey,
+    key: gdk::Key,
+    keycode: u32,
+    modifiers: gdk::ModifierType,
+) -> Option<usize> {
+    let held = modifiers
+        & (gdk::ModifierType::SHIFT_MASK
+            | gdk::ModifierType::CONTROL_MASK
+            | gdk::ModifierType::ALT_MASK
+            | gdk::ModifierType::SUPER_MASK);
+    if held != gdk::ModifierType::CONTROL_MASK {
+        return None;
+    }
+    let shifted = || {
+        let group = i32::try_from(keys.group()).ok()?;
+        keys.widget()?
+            .display()
+            .map_keycode(keycode)?
+            .into_iter()
+            .find(|(place, _)| place.group() == group && place.level() == 1)
+            .and_then(|(_, key)| digit(key))
+    };
+    digit(key).or_else(shifted).map(|digit| digit - 1)
+}
+
+/// The numbers on the applications, which show while Ctrl is held.
+#[derive(Default)]
+pub struct Numbers {
+    labels: RefCell<Vec<gtk::Label>>,
+    shown: Cell<bool>,
+}
+
+impl Numbers {
+    /// Forgets the numbers: the applications are built again.
+    pub fn clear(&self) {
+        self.labels.borrow_mut().clear();
+    }
+
+    /// The number of the next application, to go over its icon. None once
+    /// the digits are used up.
+    pub fn next(&self) -> Option<gtk::Label> {
+        let mut labels = self.labels.borrow_mut();
+        let number = labels.len() + 1;
+        if number > NUMBERED {
+            return None;
+        }
+        let label = gtk::Label::builder()
+            .label(number.to_string())
+            .css_classes(["search-number"])
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .can_target(false)
+            .visible(self.shown.get())
+            .build();
+        labels.push(label.clone());
+        Some(label)
+    }
+
+    pub fn show(&self, shown: bool) {
+        if self.shown.replace(shown) != shown {
+            for label in &*self.labels.borrow() {
+                label.set_visible(shown);
+            }
+        }
+    }
+
+    /// A key was pressed. Ctrl's own event does not have it among its
+    /// modifiers yet, and that it was let go may have been told to another
+    /// surface, so any other key without it hides the numbers.
+    pub fn pressed(&self, key: gdk::Key, modifiers: gdk::ModifierType) {
+        if is_control(key) {
+            self.show(true);
+        } else if !modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+            self.show(false);
+        }
+    }
+}
+
+fn is_control(key: gdk::Key) -> bool {
+    matches!(key, gdk::Key::Control_L | gdk::Key::Control_R)
+}
+
+/// Hides the numbers as Ctrl is let go on `window`, or the window loses
+/// the keyboard. `numbers` finds them, while there are any.
+pub fn hide_on_release(
+    keys: &gtk::EventControllerKey,
+    window: &impl IsA<gtk::Window>,
+    numbers: impl Fn(&dyn Fn(&Numbers)) + Clone + 'static,
+) {
+    keys.connect_key_released({
+        let numbers = numbers.clone();
+        move |_, key, _, _| {
+            if is_control(key) {
+                numbers(&|numbers| numbers.show(false));
+            }
+        }
+    });
+    window.connect_is_active_notify(move |window| {
+        if !window.is_active() {
+            numbers(&|numbers| numbers.show(false));
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +245,14 @@ mod tests {
         );
         assert_eq!(taker(gdk::Key::Right, PLAIN, None, true, false), None);
         assert_eq!(taker(gdk::Key::Up, PLAIN, Some(0), true, false), None);
+    }
+
+    #[test]
+    fn a_number_is_a_digits_on_either_side_of_the_keyboard() {
+        assert_eq!(digit(gdk::Key::_1), Some(1));
+        assert_eq!(digit(gdk::Key::KP_9), Some(9));
+        assert_eq!(digit(gdk::Key::_0), None);
+        assert_eq!(digit(gdk::Key::a), None);
+        assert_eq!(digit(gdk::Key::Left), None);
     }
 }

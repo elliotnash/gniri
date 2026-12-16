@@ -17,6 +17,7 @@
 //           box.quick-search-results
 //             grid.quick-search-apps
 //               button.quick-search-app
+//                 label.search-number        (_search-number.scss)
 //             button.quick-search-card.quick-search-calculation
 //             button.quick-search-card.quick-search-action
 //             box.quick-search-section
@@ -100,7 +101,7 @@ $quick_search_spacing: 10px;
     padding: 10px 4px 8px;
     border-radius: $quick_search_item_radius;
 
-    > box { border-spacing: 6px; }
+    box { border-spacing: 6px; }
 }
 
 .quick-search .quick-search-card {
@@ -167,7 +168,7 @@ $quick_search_spacing: 10px;
 //       grid.quick-search-keys
 //         box.quick-search-keycaps
 //           label.quick-search-keycap
-//           label.quick-search-key-joint            "+" and "/"
+//           label.quick-search-key-joint            "+", "/" and "–"
 //       box.quick-search-hidden
 //         box.quick-search-hidden-category
 //           button.quick-search-show-category

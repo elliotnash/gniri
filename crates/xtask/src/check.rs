@@ -3704,6 +3704,26 @@ fn overview() -> Result<(usize, usize)> {
         checker.expect("until it is at the end again", |session| {
             Ok(selected(session)?.as_deref() == Some("KiCad PCB Calculator"))
         });
+        let numbers = |session: &Session| -> Result<usize> {
+            count_on(session, SURFACE, "#searchResults", "search-number")
+        };
+        let session = &checker.session;
+        let mut held = false;
+        holding_ctrl(session, || {
+            held = wait_until_within(
+                "the numbers",
+                std::time::Duration::from_millis(1500),
+                || Ok(numbers(session)? == 2),
+            )
+            .is_ok();
+            // A picture of them, once they have faded in.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            session.screenshot(&session::visual_dir()?.join("search-numbers.png"))
+        })?;
+        checker.expect("Ctrl shows the applications' numbers", |_| Ok(held));
+        checker.expect("and they go as it is let go", |session| {
+            Ok(numbers(session)? == 0)
+        });
         key(&checker.session, "Down")?;
         checker.expect("Down goes to the first provider's result", |session| {
             Ok(selected(session)?.as_deref() == Some("Pocket Calculator"))
@@ -3731,6 +3751,18 @@ fn overview() -> Result<(usize, usize)> {
         key(&checker.session, "Return")?;
         checker.expect("Enter on an application starts it", |session| {
             sent(session, "launch-app: \"org.gnome.Calculator\"")
+        });
+        checker.expect("and closes the overview", is_closed);
+
+        checker.session.action(Action::OpenOverview {})?;
+        checker.expect("(the overview is open)", is_open);
+        type_search(&checker.session, "calc")?;
+        checker.expect("(the search is back)", |session| {
+            Ok(selected(session)?.as_deref() == Some("Calculator"))
+        });
+        key_with(&checker.session, "ctrl", "2")?;
+        checker.expect("Ctrl+2 starts the second application", |session| {
+            sent(session, "launch-app: \"org.example.PcbCalculator\"")
         });
         checker.expect("and closes the overview", is_closed);
 
@@ -4057,6 +4089,21 @@ fn key_with(session: &Session, modifier: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Holds Ctrl for a while, in which `during` is to see what it wants.
+/// Only its own key: what Ctrl does to others is `key_with`'s.
+fn holding_ctrl(session: &Session, during: impl FnOnce() -> Result<()>) -> Result<()> {
+    let mut held = session
+        .client_command("wtype")
+        .args(["-P", "Control_L", "-s", "2500", "-p", "Control_L"])
+        .spawn()
+        .context("running wtype")?;
+    let seen = during();
+    if !held.wait()?.success() {
+        bail!("wtype failed");
+    }
+    seen
+}
+
 /// The quick search (`gniri msg search`): what it finds and in what
 /// order, the keys that move through it, what Enter does, its filters
 /// and menus, and what closes it. Under the `quick-search` scene's
@@ -4307,9 +4354,34 @@ fn quick_search() -> Result<(usize, usize)> {
         "Shift+Left selects text, which Right then only lets go of",
         |session| Ok(selected(session)? == ["Settings"]),
     );
-    key(&checker.session, "Escape")?;
-    key(&checker.session, "Escape")?;
-    checker.expect("(closed)", is_closed);
+    let numbers = |session: &Session| all(session, "search-number");
+    let session = &checker.session;
+    let mut held = false;
+    holding_ctrl(session, || {
+        held = wait_until_within(
+            "the numbers",
+            std::time::Duration::from_millis(1500),
+            || Ok(numbers(session)? == ["1", "2", "3"]),
+        )
+        .is_ok();
+        // Once they have faded in.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        session.screenshot(&shots.join("numbers.png"))
+    })?;
+    checker.expect("Ctrl shows their numbers", |_| Ok(held));
+    checker.expect("and they go as it is let go", |session| {
+        Ok(numbers(session)?.is_empty())
+    });
+    key_with(&checker.session, "ctrl", "4")?;
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.expect("a number that none of them has does nothing", |session| {
+        Ok(is_open(session)? && entry_text(session)?.as_deref() == Some("s"))
+    });
+    key_with(&checker.session, "ctrl", "2")?;
+    checker.expect("Ctrl+2 opens the second", |session| {
+        sent(session, "launch-app: \"org.gnome.Software\"")
+    });
+    checker.expect("and closes the quick search", is_closed);
 
     println!("quick-search: menus");
     open_with(&checker.session, "set")?;

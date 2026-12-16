@@ -154,9 +154,10 @@ dash's last button, or Super+A, shows every installed application.
 While the overview is open the keyboard is gniri's: type to search, Enter
 opens the first result, the arrow keys choose another, Escape goes back a
 step and then closes the overview. Right at the end of what you typed goes
-to the second application. With nothing typed, Enter and the arrow keys do
-what niri's own do there. Keys you have bound in niri's config work as
-always.
+to the second application; holding Ctrl numbers the applications, and
+Ctrl+2 opens the second at once. With nothing typed, Enter and the arrow
+keys do what niri's own do there. Keys you have bound in niri's config
+work as always.
 
 Which applications are always in the dash is in the config file
 (`[dash]`); the default is GNOME's. Dragging an application to the dash,
@@ -184,8 +185,9 @@ finds things. It finds what the overview's search does, and besides:
 With nothing typed it shows the applications you have used most lately.
 The arrow keys choose: Right at the end of what you typed goes to the
 second application, and Left from the first goes back into the text. Home,
-End, and the arrows with Ctrl or Shift always move in the text. Ctrl+Up
-and Ctrl+Down go from section to section, Tab shows one section at a time,
+End, and the arrows with Ctrl or Shift always move in the text. Holding
+Ctrl numbers the applications, and Ctrl+1 to Ctrl+9 open them. Ctrl+Up and
+Ctrl+Down go from section to section, Tab shows one section at a time,
 Escape goes back a step and then closes it; the ⓘ button lists the keys. A
 section's ⋮ button searches in its application, or hides the section from
 both searches; the ⓘ menu shows it again. Super+Space with the overview

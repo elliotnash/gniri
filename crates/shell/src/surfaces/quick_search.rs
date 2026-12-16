@@ -28,6 +28,7 @@
 //!           box.quick-search-results
 //!             grid.quick-search-apps
 //!               button.quick-search-app
+//!                 label.search-number          while Ctrl is held
 //!             box.quick-search-card.quick-search-calculation
 //!               label.quick-search-expression
 //!               label.quick-search-answer
@@ -60,7 +61,7 @@ use crate::overview::icon::{self as app_icon, set_class};
 use crate::overview::search_results::highlight;
 use crate::quick_search::results::{self, Block, ShowAll, Sources, Status, Step, Target};
 use crate::quick_search::{self, Section, section_name};
-use crate::search_keys::{self, Along, Taker};
+use crate::search_keys::{self, Along, Numbers, Taker};
 use crate::services::Services;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::widgets::boxpointer::Rect;
@@ -216,6 +217,8 @@ struct View {
     /// Each section's header: whether it shows all or goes back, and its
     /// menu's button if it has a menu.
     headers: RefCell<Vec<(Section, ShowAll, Option<gtk::Button>)>>,
+    /// The applications' numbers.
+    numbers: Numbers,
     /// The output the card is on, where its menus open.
     output: Option<String>,
     /// Set while the text is put in the entry from the state, which is no
@@ -327,6 +330,7 @@ impl View {
             columns: app_columns(width),
             targets: RefCell::default(),
             headers: RefCell::default(),
+            numbers: Numbers::default(),
             output: monitor.connector().map(Into::into),
             setting: Cell::new(false),
             pending: Cell::new(false),
@@ -385,9 +389,23 @@ impl View {
             .build();
         keys.connect_key_pressed({
             let view = Rc::downgrade(&view);
-            move |_, key, _, modifiers| {
-                view.upgrade()
-                    .map_or(glib::Propagation::Proceed, |view| view.key(key, modifiers))
+            move |keys, key, keycode, modifiers| {
+                let Some(view) = view.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
+                view.numbers.pressed(key, modifiers);
+                match search_keys::numbered(keys, key, keycode, modifiers) {
+                    Some(index) => view.open_app(index),
+                    None => view.key(key, modifiers),
+                }
+            }
+        });
+        search_keys::hide_on_release(&keys, &window, {
+            let view = Rc::downgrade(&view);
+            move |hide| {
+                if let Some(view) = view.upgrade() {
+                    hide(&view.numbers);
+                }
             }
         });
         window.add_controller(keys);
@@ -548,6 +566,7 @@ impl View {
             self.results.remove(&child);
         }
         self.headers.borrow_mut().clear();
+        self.numbers.clear();
         let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
         let mut targets = Vec::new();
         for block in &blocks {
@@ -726,9 +745,13 @@ impl View {
             .build();
         content.append(&image);
         content.append(&name_label);
+        let overlay = gtk::Overlay::builder().child(&content).build();
+        if let Some(number) = self.numbers.next() {
+            overlay.add_overlay(&number);
+        }
         let tile = gtk::Button::builder()
             .css_classes(["quick-search-app"])
-            .child(&content)
+            .child(&overlay)
             .width_request(APP_TILE_WIDTH)
             .focusable(false)
             .build();
@@ -899,6 +922,20 @@ impl View {
             }
             _ => adjustment.set_value(0.0),
         }
+    }
+
+    /// Opens the application number `index`, as Enter on it does. One that
+    /// is not there is no reason to do anything else.
+    fn open_app(&self, index: usize) -> glib::Propagation {
+        let target = self
+            .targets
+            .borrow()
+            .get(index)
+            .map(|(target, _)| target.clone());
+        if let Some(target @ Target::App(_)) = target {
+            quick_search::activate(&self.services, &target, false);
+        }
+        glib::Propagation::Stop
     }
 
     fn key(self: &Rc<Self>, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The number on an application among the results of the quick search and of
+// the overview's search, which Ctrl opens it with: gniri's own. It shows
+// while Ctrl is held, and not at once, so that Ctrl+C or Ctrl+V does not
+// make it flash.
+//
+//   button.quick-search-app, button.grid-search-result
+//     overlay
+//       label.search-number
+
+@keyframes search-number {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+.quick-search .quick-search-app .search-number,
+.controls-manager .grid-search-result .search-number {
+    min-width: 20px;
+    min-height: 20px;
+    margin: 4px;
+    border-radius: 999px;
+    font-weight: bold;
+    @include fontsize(9pt);
+    color: st-transparentize(-st-accent-fg-color, 0);
+    background-color: st-transparentize(-st-accent-color, 0);
+    // Where it lies on an icon of its own colour.
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    animation: search-number 100ms ease-out 150ms backwards;
+}

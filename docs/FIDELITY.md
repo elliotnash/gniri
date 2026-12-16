@@ -492,6 +492,8 @@ each where GNOME shows it.
   as in GNOME; Left from the first goes back into the text, where GNOME's
   stays. Down from the applications goes to the first result under them,
   wherever the selection was in the row; Tab does nothing.
+- **Numbers.** While Ctrl is held the applications have numbers, and Ctrl
+  with one opens it, as in the quick search. GNOME has no such thing.
 - **Hidden sections.** A section hidden from the quick search's ⋮ menu is
   not asked in the overview either; GNOME has no such menu, and turns
   providers off in GNOME Settings.
