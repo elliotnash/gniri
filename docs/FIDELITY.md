@@ -41,6 +41,9 @@ lists everything known to fall outside that, and why.
 - **The clock's text is centred in its pill**, a pixel lower than GNOME
   draws it. GNOME's sits about a pixel above the middle of the pill that
   shows on hover and while the date menu is open, and looked wrong there.
+- **The battery percentage is centred beside the battery icon**, a pixel
+  and a half lower than GNOME draws it. GNOME's digits sit above the
+  icon's middle and looked too high.
   The panel's other labels stay where GNOME has them.
 - **Menus.** Clicking the keyboard-layout indicator switches to the next
   layout instead of opening a menu.

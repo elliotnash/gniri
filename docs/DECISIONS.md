@@ -306,7 +306,10 @@ These hold for every widget port that follows.
   scale 1.25. Not the clock's: its label is its own pill, and GNOME's text
   sits off its middle, which showed whenever the pill did. Centred, it is
   a pixel below GNOME's, which the panel's centre strip allows for in
-  `tests/visual/map/panel.toml`.
+  `tests/visual/map/panel.toml`. Nor the battery percentage's: GNOME's
+  digits sit above the middle of the icon beside them, and looked too high.
+  Centred, they are a pixel and a half below GNOME's, within the right
+  strip's allowance.
 - **Symbolic icon palette.** The "success", "warning" and "error" parts of
   symbolic icons are drawn in St's built-in colours (`#4e9a06`, `#f5793e`,
   `#cc0000`), because GNOME's theme never sets them. libadwaita's are
