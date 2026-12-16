@@ -242,7 +242,7 @@ part's name after `check` runs that one alone.
 | `config` | The config file changing under a running shell |
 | `outputs` | Outputs going and coming back, and one changing its scale |
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
-| `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does |
+| `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does, that their lines do not light up under the pointer |
 | `tray` | The applications' indicators in the bar: what shows where, what each click asks of an application, their menus and the overflow's, tooltips |
 | `quick-search` | The quick search: what it finds, its keys, what Enter does, its filters and menus, the overview's text carried over |
 | `language` | gniri in German: GNOME's translations, dates, sentences with numbers |
@@ -266,7 +266,8 @@ leaves two pictures of drags under way, `target/visual/drag-room.png` and
 says it has a single window, and one the scene has on the session bus
 with a quit action and no new window. It leaves `dash.png`, `grid.png`
 and `search.png` under `target/visual/app-menus/`, each with a menu
-open. What a running application offers on the bus is asked by a backend
+open, and `dash-separator.png`, the dash's menu with the pointer on its
+last line. What a running application offers on the bus is asked by a backend
 of its own, whose test (`crates/services/tests/app_actions_bus.rs`) has
 python-dbusmock objects stand in for applications and GNOME Software.
 

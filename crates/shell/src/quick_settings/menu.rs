@@ -150,8 +150,11 @@ impl ToggleMenu {
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["popup-menu-section"])
             .build();
+        // A `PopupMenuItem` with `reactive: false`: an item to look at
+        // that does not light up under the pointer (popup_menu::separator).
         let placeholder = gtk::Label::builder()
             .css_classes(["popup-menu-item", "bt-menu-placeholder"])
+            .can_target(false)
             .wrap(true)
             .justify(gtk::Justification::Center)
             .visible(false)

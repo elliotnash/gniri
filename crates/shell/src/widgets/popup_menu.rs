@@ -40,6 +40,10 @@ pub fn text_item(label: &str) -> gtk::Button {
 pub fn separator(heading: Option<&str>) -> gtk::Box {
     let row = gtk::Box::builder()
         .css_classes(["popup-menu-item", "popup-separator-menu-item"])
+        // `reactive: false`, which GNOME also passes on as `track_hover`:
+        // the pointer goes through to the menu, so the line is never
+        // `:hover` or `:active` and never lights up as an item does.
+        .can_target(false)
         .build();
     if let Some(heading) = heading {
         row.append(

@@ -1104,6 +1104,43 @@ fn app_menus() -> Result<(usize, usize)> {
         Ok(marked(session)? == 1)
     });
     checker.session.screenshot(&shots.join("dash.png"))?;
+
+    // A separator is no item: GNOME makes it with `reactive: false`, and
+    // the pointer over it lights nothing up. The menu's box having the
+    // pointer says it is there; GTK gives `:hover` to every widget under
+    // the pointer, so a separator that took it would have it too.
+    let separators = |session: &Session| -> Result<Vec<Value>> {
+        let menu = on_stage(session, MENU)?.ok_or_else(|| anyhow!("no menu is open"))?;
+        let mut found = Vec::new();
+        tree::walk(&menu, &mut |node| {
+            if tree::classes(node).contains(&"popup-separator-menu-item") {
+                found.push(node.clone());
+            }
+        });
+        Ok(found)
+    };
+    let lines = separators(&checker.session)?;
+    checker.expect(
+        "the menu has a heading and a line between its items",
+        |_| Ok(lines.len() >= 2),
+    );
+    for (index, line) in lines.iter().enumerate() {
+        let [x, y, width, height] = tree::rect(line, "box")?;
+        pointer.move_to((x + width / 2.0, y + height / 2.0))?;
+        let what = match texts(line).first() {
+            Some(heading) => format!("the heading {heading:?} does not light up under the pointer"),
+            None => "a line between items does not light up under the pointer".to_owned(),
+        };
+        checker.expect(&what, |session| {
+            let menu = on_stage(session, MENU)?.ok_or_else(|| anyhow!("no menu is open"))?;
+            let pointed = has_state(tree::select(&menu, ".app-menu-items")?, "hover");
+            Ok(pointed && !has_state(&separators(session)?[index], "hover"))
+        });
+    }
+    checker
+        .session
+        .screenshot(&shots.join("dash-separator.png"))?;
+
     pointer.click((40.0, f64::from(height) / 2.0))?;
     checker.expect("a click beside the menu closes it", |session| {
         Ok(on_stage(session, MENU)?.is_none() && marked(session)? == 0)
