@@ -342,8 +342,9 @@ pub fn blocks(
 /// A key that moves the selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    Left,
-    Right,
+    /// Along the applications.
+    Back,
+    Forward,
     Up,
     Down,
     /// Ctrl+Up: to the header before.
@@ -384,9 +385,9 @@ pub fn step(
     let in_grid = current < apps;
     let (row, column) = (current / columns, current % columns);
     Some(match step {
-        Step::Left if in_grid && column > 0 => current - 1,
-        Step::Right if in_grid && column + 1 < columns && current + 1 < apps => current + 1,
-        Step::Left | Step::Right => current,
+        Step::Back if in_grid && column > 0 => current - 1,
+        Step::Forward if in_grid && column + 1 < columns && current + 1 < apps => current + 1,
+        Step::Back | Step::Forward => current,
         Step::Down if in_grid && current + columns < apps => current + columns,
         // Down from the last row of the applications: under them.
         Step::Down if in_grid => (apps..targets.len())
@@ -727,9 +728,9 @@ mod tests {
     fn arrows_go_along_the_applications_and_down_the_rest_past_the_headers() {
         let targets = sample();
         let go = |selected, to| step(&targets, 6, selected, to);
-        assert_eq!(go(None, Step::Right), Some(1));
-        assert_eq!(go(Some(2), Step::Right), Some(2), "end of the row");
-        assert_eq!(go(Some(0), Step::Left), Some(0));
+        assert_eq!(go(None, Step::Forward), Some(1));
+        assert_eq!(go(Some(2), Step::Forward), Some(2), "end of the row");
+        assert_eq!(go(Some(0), Step::Back), Some(0));
         assert_eq!(go(Some(1), Step::Down), Some(3));
         assert_eq!(go(Some(3), Step::Down), Some(5), "over the header");
         assert_eq!(go(Some(5), Step::Down), Some(7));
@@ -737,7 +738,7 @@ mod tests {
         assert_eq!(go(Some(7), Step::Up), Some(5));
         assert_eq!(go(Some(3), Step::Up), Some(0), "back to the row");
         assert_eq!(go(Some(0), Step::Up), Some(0));
-        assert_eq!(go(Some(5), Step::Left), Some(5));
+        assert_eq!(go(Some(5), Step::Back), Some(5));
         assert_eq!(step(&[], 6, None, Step::Down), None);
     }
 
@@ -774,7 +775,7 @@ mod tests {
             Some(4),
             "nothing under 4 in the last row"
         );
-        assert_eq!(go(Some(5), Step::Right), Some(5), "end of a row");
+        assert_eq!(go(Some(5), Step::Forward), Some(5), "end of a row");
         assert_eq!(go(Some(6), Step::Up), Some(3));
         assert_eq!(go(Some(5), Step::Down), Some(5));
         assert_eq!(first(&targets), Some(0));

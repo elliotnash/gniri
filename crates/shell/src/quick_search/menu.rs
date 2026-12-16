@@ -19,8 +19,9 @@ use crate::widgets::popup_menu;
 
 /// The keys the help lists, and what they do. In the keys, `+` and `/`
 /// are written between keycaps; everything else is one.
-const KEYS: [(&str, &str); 6] = [
+const KEYS: [(&str, &str); 7] = [
     ("↑ / ↓", "Move between items"),
+    ("← / →", "Move between apps"),
     ("Ctrl + ↑ / ↓", "Move between sections"),
     ("↵", "Open item"),
     ("Ctrl + ↵", "Secondary action"),

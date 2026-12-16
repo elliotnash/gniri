@@ -488,8 +488,10 @@ each where GNOME shows it.
   what was typed before.
 - **Pictures.** A result's picture is shown if the provider names an icon
   or a file or sends pixels; one sent as an encoded image is left out.
-- **Keys.** Down from the applications goes to the first result under
-  them, wherever the selection was in the row; Tab does nothing.
+- **Keys.** Right at the end of the text goes to the second application,
+  as in GNOME; Left from the first goes back into the text, where GNOME's
+  stays. Down from the applications goes to the first result under them,
+  wherever the selection was in the row; Tab does nothing.
 - **Hidden sections.** A section hidden from the quick search's ⋮ menu is
   not asked in the overview either; GNOME has no such menu, and turns
   providers off in GNOME Settings.

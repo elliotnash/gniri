@@ -22,6 +22,7 @@ mod polkit;
 mod quick_search;
 mod quick_settings;
 mod ready;
+mod search_keys;
 mod services;
 mod settings;
 mod sound;

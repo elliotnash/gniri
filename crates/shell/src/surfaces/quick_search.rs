@@ -60,6 +60,7 @@ use crate::overview::icon::{self as app_icon, set_class};
 use crate::overview::search_results::highlight;
 use crate::quick_search::results::{self, Block, ShowAll, Sources, Status, Step, Target};
 use crate::quick_search::{self, Section, section_name};
+use crate::search_keys::{self, Along, Taker};
 use crate::services::Services;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::widgets::boxpointer::Rect;
@@ -916,11 +917,25 @@ impl View {
                 .update(|state| state.selected = next);
             glib::Propagation::Stop
         };
-        // Left and Right stay with the text unless the keys are among the
-        // applications.
-        let in_apps = selected
-            .and_then(|index| targets.get(index))
-            .is_some_and(|target| matches!(target, Target::App(_)));
+        // Left and Right are the text's and the applications', which go on
+        // where it ends. Under the applications they are the text's.
+        let app = selected
+            .filter(|index| *index < targets.len())
+            .or_else(|| results::first(&targets))
+            .filter(|index| matches!(targets[*index], Target::App(_)));
+        let rtl = self.results.direction() == gtk::TextDirection::Rtl;
+        let at_end = search_keys::at_end(&self.text);
+        match search_keys::taker(key, modifiers, app, at_end, rtl) {
+            Some(Taker::Apps(Along::Back)) => return go(Step::Back),
+            Some(Taker::Apps(Along::Forward)) => return go(Step::Forward),
+            Some(Taker::Text) => {
+                self.services
+                    .quick_search
+                    .update(|state| state.selected = None);
+                return glib::Propagation::Proceed;
+            }
+            None => {}
+        }
         match key {
             gdk::Key::Escape => {
                 let went_back = Cell::new(false);
@@ -940,8 +955,6 @@ impl View {
             gdk::Key::Down | gdk::Key::KP_Down => {
                 go(if ctrl { Step::NextSection } else { Step::Down })
             }
-            gdk::Key::Left | gdk::Key::KP_Left if in_apps => go(Step::Left),
-            gdk::Key::Right | gdk::Key::KP_Right if in_apps => go(Step::Right),
             gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
                 let chosen = selected
                     .filter(|index| *index < targets.len())

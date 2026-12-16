@@ -43,6 +43,7 @@ use crate::overview::controls::{Controls, Parts};
 use crate::overview::{
     self, Direction, behind, dash, drag, folder, icon, search_entry, search_results,
 };
+use crate::search_keys::{self, Along, Taker};
 use crate::services::Services;
 use crate::style;
 use crate::widgets::boxpointer::{Rect, Side};
@@ -379,11 +380,6 @@ impl Inner {
     fn arrow(&self, direction: Direction) -> bool {
         let state = self.services.overview.get();
         if state.searching() {
-            // Left and right belong to the text until the selection has
-            // been moved into the results.
-            if state.selected.is_none() && matches!(direction, Direction::Left | Direction::Right) {
-                return false;
-            }
             let found = self.search_results.found();
             let selected = overview::move_among_results(&found, state.selected, direction);
             self.services
@@ -549,6 +545,39 @@ impl Inner {
         }
     }
 
+    /// What a key that moves along a line does in a search, where the text
+    /// and the applications both want it. `None` for any other.
+    fn search_key(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> Option<glib::Propagation> {
+        let state = self.services.overview.get();
+        if !state.searching() {
+            return None;
+        }
+        let current = state.selected.unwrap_or(0);
+        let app = self.search_results.app_at(current).map(|_| current);
+        let rtl = self.controls.direction() == gtk::TextDirection::Rtl;
+        match search_keys::taker(key, modifiers, app, self.entry.at_end(), rtl) {
+            Some(Taker::Apps(along)) => {
+                self.arrow(match along {
+                    Along::Back => Direction::Left,
+                    Along::Forward => Direction::Right,
+                });
+                Some(glib::Propagation::Stop)
+            }
+            Some(Taker::Text) => {
+                self.services
+                    .overview
+                    .update(|overview| overview.selected = None);
+                Some(glib::Propagation::Proceed)
+            }
+            // Nothing chosen and no applications: the text's, until the
+            // selection has been moved into the results.
+            None if state.selected.is_none() && matches!(key, gdk::Key::Left | gdk::Key::Right) => {
+                Some(glib::Propagation::Proceed)
+            }
+            None => None,
+        }
+    }
+
     fn key_pressed(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
         let plain = !modifiers.intersects(
             gdk::ModifierType::CONTROL_MASK
@@ -569,6 +598,9 @@ impl Inner {
                 return glib::Propagation::Stop;
             }
             return glib::Propagation::Proceed;
+        }
+        if let Some(taken) = self.search_key(key, modifiers) {
+            return taken;
         }
         let used = match key {
             gdk::Key::Escape => {

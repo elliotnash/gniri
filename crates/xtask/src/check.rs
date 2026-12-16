@@ -3686,9 +3686,24 @@ fn overview() -> Result<(usize, usize)> {
         });
         key(&checker.session, "Right")?;
         checker.expect(
-            "Right belongs to the text until an arrow has gone down",
+            "Right at the end of the text goes to the second application",
+            |session| Ok(selected(session)?.as_deref() == Some("KiCad PCB Calculator")),
+        );
+        key(&checker.session, "Left")?;
+        checker.expect("and Left back to the first", |session| {
+            Ok(selected(session)?.as_deref() == Some("Calculator"))
+        });
+        key(&checker.session, "Left")?;
+        key(&checker.session, "Right")?;
+        checker.session.gniri_msg(&["debug", "sync"])?;
+        checker.expect(
+            "Left from there is the text's, and so is Right within it",
             |session| Ok(selected(session)?.as_deref() == Some("Calculator")),
         );
+        key(&checker.session, "Right")?;
+        checker.expect("until it is at the end again", |session| {
+            Ok(selected(session)?.as_deref() == Some("KiCad PCB Calculator"))
+        });
         key(&checker.session, "Down")?;
         checker.expect("Down goes to the first provider's result", |session| {
             Ok(selected(session)?.as_deref() == Some("Pocket Calculator"))
@@ -4236,6 +4251,64 @@ fn quick_search() -> Result<(usize, usize)> {
             "launch: [\"xdg-open\", \"https://www.google.com/search?q=zzz\"]",
         )
     });
+    checker.expect("(closed)", is_closed);
+
+    println!("quick-search: the applications");
+    checker.session.gniri_msg(&["search"])?;
+    checker.expect("(open)", is_open);
+    key_until(&checker.session, "Right", |session| {
+        Ok(selected(session)? == ["Settings"])
+    })?;
+    checker.expect(
+        "with nothing typed Right goes to the second of them",
+        |session| Ok(selected(session)? == ["Settings"]),
+    );
+    open_with(&checker.session, "s")?;
+    checker.expect("(a search finds three)", |session| {
+        Ok(
+            all(session, "quick-search-app")? == ["Settings", "Software", "Files"]
+                && selected(session)? == ["Settings"],
+        )
+    });
+    key(&checker.session, "Right")?;
+    checker.expect("Right at the end of the text does too", |session| {
+        Ok(selected(session)? == ["Software"])
+    });
+    key(&checker.session, "Home")?;
+    checker.expect(
+        "Home goes back to the first, and into the text",
+        |session| Ok(selected(session)? == ["Settings"]),
+    );
+    key(&checker.session, "Right")?;
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.expect("where Right moves the cursor", |session| {
+        Ok(selected(session)? == ["Settings"])
+    });
+    key(&checker.session, "Right")?;
+    checker.expect("until it is at the end again", |session| {
+        Ok(selected(session)? == ["Software"])
+    });
+    key(&checker.session, "Left")?;
+    key(&checker.session, "Left")?;
+    type_text(&checker.session, "x")?;
+    checker.expect(
+        "Left goes back to the first, and from there into the text",
+        |session| Ok(entry_text(session)?.as_deref() == Some("xs")),
+    );
+    key(&checker.session, "BackSpace")?;
+    key(&checker.session, "End")?;
+    checker.expect("(the three are back)", |session| {
+        Ok(all(session, "quick-search-app")? == ["Settings", "Software", "Files"])
+    });
+    key_with(&checker.session, "shift", "Left")?;
+    key(&checker.session, "Right")?;
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.expect(
+        "Shift+Left selects text, which Right then only lets go of",
+        |session| Ok(selected(session)? == ["Settings"]),
+    );
+    key(&checker.session, "Escape")?;
+    key(&checker.session, "Escape")?;
     checker.expect("(closed)", is_closed);
 
     println!("quick-search: menus");

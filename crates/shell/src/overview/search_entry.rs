@@ -28,6 +28,7 @@ use gniri_core::Subscription;
 use gtk::prelude::*;
 
 use super::icon::set_class;
+use crate::search_keys;
 use crate::services::Services;
 
 pub struct SearchEntry {
@@ -40,6 +41,11 @@ impl SearchEntry {
     /// Puts the cursor in the entry: every key that is typed goes there.
     pub fn grab_focus(&self) {
         self.text.grab_focus_without_selecting();
+    }
+
+    /// Whether the cursor is at the end of what is typed.
+    pub fn at_end(&self) -> bool {
+        search_keys::at_end(&self.text)
     }
 
     /// Does what [`SearchEntry::grab_focus`] does, from anywhere.
