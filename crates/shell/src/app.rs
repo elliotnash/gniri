@@ -144,6 +144,8 @@ fn application(role: ipc::Role) -> adw::Application {
         // We parsed the command line ourselves; GApplication must not.
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
+    // Before the application starts GTK and libadwaita itself.
+    crate::outside_css::init_gtk_without();
     app.connect_startup(|_| {
         // GTK has set the locale by now; nothing has been written yet.
         crate::i18n::init();

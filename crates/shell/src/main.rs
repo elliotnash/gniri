@@ -15,6 +15,7 @@ mod lock;
 mod menus;
 mod messages;
 mod outputs;
+mod outside_css;
 mod overview;
 mod panel;
 mod polkit;

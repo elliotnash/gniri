@@ -91,6 +91,19 @@ impl Language {
     }
 }
 
+/// What the user's GTK stylesheet says in a test session. gniri keeps such
+/// a stylesheet out; if it did not, every widget would be wrong.
+const USER_CSS: &str = "* { min-height: 97px; border-radius: 0; color: red; }\n";
+
+/// A config directory for the test sessions: not the user's, and with a
+/// GTK stylesheet that must not show.
+fn config_home() -> Result<PathBuf> {
+    let directory = visual_dir()?.join("session-config");
+    fs::create_dir_all(directory.join("gtk-4.0"))?;
+    fs::write(directory.join("gtk-4.0/gtk.css"), USER_CSS)?;
+    Ok(directory)
+}
+
 /// The workspace root: two levels above this crate.
 pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -357,6 +370,7 @@ impl Session {
             .env("GTK_A11Y", "none")
             // Keep the user's real settings out of test runs.
             .env("GSETTINGS_BACKEND", "memory")
+            .env("XDG_CONFIG_HOME", config_home()?)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(File::create(&niri_log)?)

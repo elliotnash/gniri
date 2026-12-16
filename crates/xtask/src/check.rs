@@ -458,6 +458,17 @@ fn panel_and_overview() -> Result<(usize, usize)> {
         failed: 0,
     };
 
+    checker.expect(
+        "the user's GTK stylesheet does not reach the bar",
+        |session| {
+            let height = surface(session, "gniri-panel")?
+                .and_then(|panel| panel["height"].as_f64())
+                .ok_or_else(|| anyhow!("no panel surface is mapped"))?;
+            // It asks for 97 pixels (`USER_CSS` in session.rs).
+            Ok(height < 97.0)
+        },
+    );
+
     println!("workspace dots follow niri");
     checker.expect("an empty session has one dot, active", |session| {
         Ok(dots(session)? == [true])

@@ -1251,6 +1251,30 @@ has an `XDG_RUNTIME_DIR` of its own (`crates/xtask/src/runtime.rs`).
   are the user's real files, so it is not `fs::remove_dir_all`: what is
   still mounted is unmounted first.
 
+## The user's GTK styling stays out
+
+GTK loads `~/.config/gtk-4.0/gtk.css` into every process at a priority
+above the application's. On a machine where a theme script had written all
+of Colloid there, the quick settings had square purple toggles. gniri
+takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
+
+- **A higher priority for gniri's own theme is not enough.** It wins only
+  where it says something itself; a theme's shadows, margins and minimum
+  sizes would still come through everywhere else.
+- **Another `XDG_CONFIG_HOME` would do it**, but dconf finds the user's
+  settings there too, and the programs gniri starts inherit it.
+- **GTK does not hand out the provider**, so an emission hook on
+  `gtk-private-changed` collects the stylesheets loaded between GTK's start
+  and libadwaita's. glib-rs has no safe wrapper for hooks: this is the one
+  place with `unsafe`, and why the lint is `deny` and no longer `forbid`.
+  With the signal gone from some later GTK, gniri says so on stderr and
+  looks as the user's theme has it.
+- **Every test session has a `gtk.css` that must not show**
+  (`USER_CSS` in `crates/xtask/src/session.rs`), in a config directory of
+  its own. Until then the sessions read the user's.
+- **`GTK_THEME`** makes libadwaita leave out its own styles. The systemd
+  unit unsets it; started any other way, gniri does not guard against it.
+
 ## Standing rules
 
 - Nested niri: never `--session`; find the instance through the `NIRI_SOCKET`

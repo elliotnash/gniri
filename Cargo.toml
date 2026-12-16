@@ -48,12 +48,14 @@ nonstick = "0.1"
 # Follows niri releases and is not semver-stable: pin to the installed niri.
 niri-ipc = "=26.4.0"
 # For the shell to quit on SIGTERM: GLib's signal source, and the signal
-# numbers (no calls into libc: `unsafe` is forbidden).
+# numbers (no calls into libc, which would be `unsafe`).
 glib-unix = "0.22"
 libc = "0.2"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# To be avoided. The exceptions are marked `#[expect(unsafe_code)]`, each
+# with the reason why nothing safe does it (crates/shell/src/outside_css.rs).
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
