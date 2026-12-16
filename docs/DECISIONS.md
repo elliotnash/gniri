@@ -1123,6 +1123,44 @@ the keys. So the quick search gives up the keyboard while one of its
 menus is open, and takes it back as the menu's state says it closed,
 without waiting for the stage's fade.
 
+## A dialog over a menu
+
+Choosing a Wi-Fi network in the quick settings menu closes the list of
+networks and leaves the menu open, as in GNOME, and NetworkManager's
+question then opens the password dialog over the menu. The dialog showed,
+and the keys went to the menu: the stage and the dialog both take the
+keyboard exclusively on the overlay layer, and niri gives it to the one
+it has had longer (above). Escape closed the menu, and only then could the
+password be typed. The polkit agent's dialog, from a process of its own,
+did the same over any open menu, and any dialog over the quick search.
+
+GNOME keeps a stack of modal grabs (`Main.pushModal`): the newest has the
+keyboard, and the one under it has it back as the newest is popped. gniri
+keeps a stack of the open dialogs (`dialogs::Modals`), and everything
+under the newest lets go of the keyboard:
+
+- **The stage and the quick search** set their keyboard mode to none
+  while any dialog is open, and back to exclusive as the last closes;
+  being the older, they then have the keyboard at once.
+- **A dialog under a newer one** does the same, so of two dialogs the one
+  in front has the keys.
+- **A dialog lets go as it starts to close**, as `ModalDialog.close` pops
+  its grab before the fade: what is typed meanwhile is for what is under
+  it.
+- **The polkit agent's dialog is on the shell's stack** over the shell's
+  socket: the agent sends `Modal` as its dialog opens and keeps the
+  connection until the dialog closes. The shell never answers it and
+  holds the dialog's place until the connection closes, which it also
+  does when the agent dies.
+- **The quick search does not open under a dialog** (`gniri msg search`
+  fails): it would be drawn in front without the keyboard. GNOME's
+  keybindings do nothing under a dialog either.
+
+What is left: a dialog of the shell's that opens over the agent's is
+drawn in front, and the keyboard stays with the agent's, which is the
+older and is not told to let go. That takes a password asked for by
+polkit and a Wi-Fi, Bluetooth or end-session question at the same time.
+
 ## What the indicators taught
 
 ### Structure

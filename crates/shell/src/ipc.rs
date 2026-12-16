@@ -3,7 +3,8 @@
 //! `gniri msg`: requests to the running shell over a Unix socket.
 //!
 //! One request per connection: the client writes a line of JSON, the shell
-//! answers with a line of JSON and closes. The socket is
+//! answers with a line of JSON and closes. [`Request::Modal`] alone is not
+//! answered: the shell holds it until the client closes. The socket is
 //! `$XDG_RUNTIME_DIR/gniri.<wayland display>.sock`, so each compositor
 //! session has its own, and `$GNIRI_SOCKET` overrides it.
 //!
@@ -127,6 +128,11 @@ pub enum Request {
     /// Take every output's surfaces away as if all outputs had been
     /// unplugged (false), or build them again (true).
     Outputs(bool),
+    /// A dialog of another of gniri's processes (the polkit agent's) is
+    /// open for as long as this connection is ([`hold`]): it is on the
+    /// shell's stack of dialogs, and what is under it lets go of the
+    /// keyboard (`dialogs::Modals`). Never answered.
+    Modal,
 }
 
 /// A question for [`Request::Pairing`].
@@ -294,6 +300,19 @@ pub fn send(role: Role, request: &Request) -> Result<serde_json::Value, String> 
     reply
 }
 
+/// Sends `request` to the running process of `role` and keeps the
+/// connection, which the request lasts as long as ([`Request::Modal`]).
+/// `None` if nothing answers there. It neither waits for nor reads an
+/// answer, so it does not block.
+pub fn hold(role: Role, request: &Request) -> Option<UnixStream> {
+    let path = socket_path(role)?;
+    let mut stream = UnixStream::connect(path).ok()?;
+    let mut line = serde_json::to_string(request).ok()?;
+    line.push('\n');
+    stream.write_all(line.as_bytes()).ok()?;
+    Some(stream)
+}
+
 /// A reply that may take a while to be ready.
 pub type Pending = std::pin::Pin<Box<dyn std::future::Future<Output = Reply>>>;
 
@@ -339,6 +358,15 @@ pub fn serve(
             let input = gio::DataInputStream::new(&connection.input_stream());
             let reply: Reply = match input.read_line_utf8_future(glib::Priority::DEFAULT).await {
                 Ok(Some(line)) => match serde_json::from_str::<Request>(&line) {
+                    Ok(Request::Modal) => {
+                        // What the handler made of it lasts until the
+                        // client closes the connection, or ends.
+                        let held = handle(Request::Modal);
+                        let priority = glib::Priority::DEFAULT;
+                        while let Ok(Some(_)) = input.read_line_utf8_future(priority).await {}
+                        drop(held);
+                        return;
+                    }
                     Ok(request) => handle(request).await,
                     Err(error) => Err(format!("not a request: {error}")),
                 },

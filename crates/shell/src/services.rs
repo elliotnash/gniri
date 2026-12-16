@@ -18,7 +18,7 @@ use gniri_services::{
 };
 use gtk::glib;
 
-use crate::dialogs::end_session;
+use crate::dialogs::{Modals, end_session};
 use crate::menus::Menus;
 use crate::overview::Overview;
 use crate::quick_search::QuickSearch;
@@ -280,6 +280,9 @@ pub struct Services {
     /// The dialog that asks before logging out, restarting or powering
     /// off, while it is open.
     pub end_session: Store<Option<end_session::Kind>>,
+    /// The dialogs that are open, the shell's and the polkit agent's: what
+    /// is under them lets go of the keyboard.
+    pub modals: Store<Modals>,
     /// Who is logged in.
     pub user: User,
     pub commands: CommandLog,
@@ -434,6 +437,7 @@ impl Services {
                     overview,
                     quick_search: Store::new(QuickSearch::default(), Rc::clone(scheduler)),
                     end_session,
+                    modals: Store::new(Modals::default(), Rc::clone(scheduler)),
                     commands: log.clone(),
                     sandboxed,
                     settings_program,
@@ -573,6 +577,7 @@ impl Services {
                     overview,
                     quick_search: Store::new(QuickSearch::default(), Rc::clone(scheduler)),
                     end_session,
+                    modals: Store::new(Modals::default(), Rc::clone(scheduler)),
                     commands: log.clone(),
                     sandboxed,
                     settings_program,

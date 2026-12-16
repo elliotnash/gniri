@@ -14,7 +14,7 @@ use std::rc::Rc;
 use gniri_services::bluetooth::agent::{Command, Request};
 use gtk::prelude::*;
 
-use super::{Modal, message_content};
+use super::{Modal, Stack, message_content};
 use crate::services::Services;
 use crate::widgets::password_entry::PasswordEntry;
 
@@ -36,7 +36,12 @@ pub fn open(
     services: &Rc<Services>,
     request: &Request,
 ) -> Dialog {
-    let modal = Modal::new(app, monitor, "prompt-dialog");
+    let modal = Modal::new(
+        app,
+        monitor,
+        "prompt-dialog",
+        Stack::Shell(services.modals.clone()),
+    );
 
     let content = message_content();
     content.title.set_label(&request.title());

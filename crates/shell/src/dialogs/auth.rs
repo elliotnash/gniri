@@ -15,7 +15,7 @@ use gniri_services::polkit::{Command, Notice, Prompt, Request, State};
 use gniri_services::user::User;
 use gtk::prelude::*;
 
-use super::{Modal, message_content};
+use super::{Modal, Stack, message_content};
 use crate::services::Service;
 use crate::widgets::avatar;
 use crate::widgets::password_entry::{PasswordEntry, caps_lock_warning};
@@ -50,7 +50,7 @@ pub fn open(
     request: &Request,
     user: &User,
 ) -> Dialog {
-    let modal = Modal::new(app, monitor, "prompt-dialog");
+    let modal = Modal::new(app, monitor, "prompt-dialog", Stack::OtherProcess);
 
     let header = message_content();
     header.title.set_label(&tr("Authentication Required"));

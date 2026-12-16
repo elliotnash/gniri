@@ -54,6 +54,7 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 
+use crate::dialogs::Modals;
 use crate::menus::{SearchMenu, SearchMenuKind};
 use crate::overview::icon::{self as app_icon, set_class};
 use crate::overview::search_results::highlight;
@@ -480,9 +481,17 @@ impl View {
             ),
             services.menus.select(|menus| menus.search().is_some(), {
                 let view = Rc::downgrade(self);
-                move |open| {
+                move |_| {
                     if let Some(view) = view.upgrade() {
-                        view.yield_keyboard(*open);
+                        view.yield_keyboard();
+                    }
+                }
+            }),
+            services.modals.select(Modals::any, {
+                let view = Rc::downgrade(self);
+                move |_| {
+                    if let Some(view) = view.upgrade() {
+                        view.yield_keyboard();
                     }
                 }
             }),
@@ -1032,16 +1041,17 @@ impl View {
             .update(|menus| menus.open_search(menu, self.output.as_deref()));
     }
 
-    /// Lets go of the keyboard while a menu of the quick search's is open,
-    /// and takes it back as the menu closes. Of two exclusive surfaces on
-    /// one layer niri gives the keyboard to the one that has had it longer
-    /// (docs/DECISIONS.md, "Quick search: a menu over another exclusive
-    /// surface").
-    fn yield_keyboard(&self, menu_open: bool) {
+    /// Lets go of the keyboard while a menu of the quick search's or a
+    /// dialog is open, and takes it back as the last of them closes. Of two
+    /// exclusive surfaces on one layer niri gives the keyboard to the one
+    /// that has had it longer (docs/DECISIONS.md, "Quick search: a menu
+    /// over another exclusive surface").
+    fn yield_keyboard(&self) {
         if self.closed.get() {
             return;
         }
-        if menu_open {
+        let menu_open = self.services.menus.with(|menus| menus.search().is_some());
+        if menu_open || self.services.modals.with(Modals::any) {
             self.window.set_keyboard_mode(KeyboardMode::None);
         } else {
             self.window.set_keyboard_mode(KeyboardMode::Exclusive);

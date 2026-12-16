@@ -27,6 +27,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 use super::layer::{self, Anchor, Zone};
 use crate::app_menu;
 use crate::date_menu::{self, DateMenu};
+use crate::dialogs::Modals;
 use crate::menus::{AppMenu, Menu};
 use crate::quick_search;
 use crate::quick_settings::{self, QuickSettings};
@@ -72,7 +73,7 @@ struct Inner {
 /// `window` must still be destroyed by whoever owns it.
 pub struct Stage {
     pub window: gtk::ApplicationWindow,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Inner {
@@ -367,8 +368,21 @@ pub fn build(
         Anchor::Fill,
         Zone::Ignore,
     );
-    // A menu takes the keyboard while it is open, as GNOME's grab does.
-    window.set_keyboard_mode(KeyboardMode::Exclusive);
+    // A menu takes the keyboard while it is open, as GNOME's grab does,
+    // but not from a dialog open over it: of two surfaces that take it on
+    // this layer niri gives it to the older (`dialogs::Modals`).
+    let keyboard = services.modals.select(Modals::any, {
+        let window = window.downgrade();
+        move |dialog_open| {
+            if let Some(window) = window.upgrade() {
+                window.set_keyboard_mode(if *dialog_open {
+                    KeyboardMode::None
+                } else {
+                    KeyboardMode::Exclusive
+                });
+            }
+        }
+    });
     frosted::prepare();
 
     let root = gtk::Box::builder().hexpand(true).vexpand(true).build();
@@ -478,6 +492,6 @@ pub fn build(
 
     Stage {
         window,
-        _subscription: subscription,
+        _subscriptions: [subscription, keyboard],
     }
 }

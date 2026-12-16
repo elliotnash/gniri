@@ -237,8 +237,8 @@ part's name after `check` runs that one alone.
 | `notifications-bus` | The same over D-Bus, with `notify-send` |
 | `session` | The end-session dialog, what idleness does, a notification waking the screens |
 | `lock` | The lock screen, locking the nested session for real, and the notifications it lists |
-| `polkit` | The authentication dialog |
-| `agents` | The Wi-Fi password and Bluetooth pairing dialogs |
+| `polkit` | The authentication dialog, over an open menu |
+| `agents` | The Wi-Fi password and Bluetooth pairing dialogs, a dialog over a menu and over another |
 | `config` | The config file changing under a running shell |
 | `outputs` | Outputs going and coming back, and one changing its scale |
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
@@ -284,7 +284,11 @@ need `wlrctl`. It leaves `section-menu.png` and `help.png` under
 the quick search, and niri gives the keyboard to the older of two
 exclusive surfaces, so the quick search lets go of the keyboard while the
 menu is open; the part checks, by the dump's `keyboard`, that the menu
-has it and that the quick search has it back once it closes.
+has it and that the quick search has it back once it closes. A dialog
+over the quick search, or over a menu, takes the keyboard the same way
+(docs/DECISIONS.md, "A dialog over a menu"): `quick-search`, `agents` and
+`polkit` check that it has it, from the shell or from the polkit agent,
+and that what was under it has it back once it closes.
 
 A click on a surface that was only just mapped goes to whatever is
 behind it until the compositor has the surface under the pointer. The

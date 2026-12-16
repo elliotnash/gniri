@@ -450,6 +450,15 @@ fn activate(
                     dialogs.set_unplugged(!plugged);
                     Box::pin(async { Ok(serde_json::Value::Null) })
                 }
+                // The polkit agent's dialog, on the stack until `serve`
+                // drops this, when the agent closes the connection.
+                ipc::Request::Modal => {
+                    let grab = dialogs::ModalGrab::push(&services.modals);
+                    Box::pin(async move {
+                        let _grab = grab;
+                        std::future::pending().await
+                    })
+                }
                 request => {
                     let reply = handle(&app, &services, &outputs, request);
                     Box::pin(async move { reply })
@@ -657,6 +666,16 @@ fn open_quick_search(
     if services.session.state.with(|session| session.locked) {
         return Err("the screen is locked".to_owned());
     }
+    // GNOME's keybindings do nothing under a dialog. Opened, the quick
+    // search would be drawn over the dialog without the keyboard, which
+    // stays with the dialog.
+    if services.modals.with(dialogs::Modals::any)
+        && !services
+            .quick_search
+            .with(crate::quick_search::QuickSearch::is_open)
+    {
+        return Err("a dialog is open".to_owned());
+    }
     services.quick_search.update(|state| {
         if state.output.as_deref() == Some(output.as_str()) {
             state.set_query(query);
@@ -680,9 +699,10 @@ fn handle(
             serde_json::to_value(debug::dump::dump(app)).map_err(|error| error.to_string())
         }
         // Answered by `sync`, which has to wait, and by the caller.
-        ipc::Request::Sync | ipc::Request::Outputs(_) | ipc::Request::LockNotifications(_) => {
-            Ok(Value::Null)
-        }
+        ipc::Request::Sync
+        | ipc::Request::Outputs(_)
+        | ipc::Request::LockNotifications(_)
+        | ipc::Request::Modal => Ok(Value::Null),
         ipc::Request::Commands => Ok(Value::from(services.commands.entries())),
         ipc::Request::OpenMenu { menu, output } => {
             let output = output.or_else(|| outputs.default_output());

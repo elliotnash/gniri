@@ -168,6 +168,12 @@ fn surface(session: &Session, namespace: &str) -> Result<Option<Value>> {
         .map(|index| surfaces.swap_remove(index)))
 }
 
+/// True while the quick settings menu is open and has the keyboard.
+fn menu_has_keyboard(session: &Session) -> Result<bool> {
+    Ok(on_stage(session, ".quick-settings")?.is_some()
+        && surface(session, "gniri-stage")?.is_some_and(|stage| stage["keyboard"] == true))
+}
+
 /// Clicks the middle of the widget `selector` picks on the stage.
 fn click(session: &Session, selector: &str) -> Result<()> {
     click_on(session, "gniri-stage", selector)
@@ -2600,6 +2606,16 @@ fn authentication_dialog() -> Result<(usize, usize)> {
     let dialog = |session: &Session, selector: &str| on_surface(session, "gniri-dialog", selector);
 
     println!("authentication dialog");
+    // The agent's dialog opens over an open menu, whose surface niri would
+    // give the keyboard to, as the older (docs/DECISIONS.md, "A dialog
+    // over a menu").
+    checker
+        .session
+        .gniri_msg(&["debug", "open-menu", "quick-settings"])?;
+    checker.expect(
+        "(the quick settings menu has the keyboard)",
+        menu_has_keyboard,
+    );
     checker.session.spawn_helper("polkit")?;
     checker.expect("a request opens the dialog for the user", |session| {
         let Some(dialog) = dialog(session, ".modal-dialog")? else {
@@ -2612,6 +2628,15 @@ fn authentication_dialog() -> Result<(usize, usize)> {
                 && texts.iter().any(|text| text == "Password"),
         )
     });
+    checker.expect(
+        "over the menu, from another process, it has the keyboard",
+        |session| {
+            Ok(
+                surface(session, "gniri-dialog")?.is_some_and(|dialog| dialog["keyboard"] == true)
+                    && !menu_has_keyboard(session)?,
+            )
+        },
+    );
     checker.expect("with nothing typed there is nothing to send", |session| {
         Ok(dialog(session, AUTHENTICATE)?.is_some_and(|button| has_state(&button, "insensitive")))
     });
@@ -2638,6 +2663,8 @@ fn authentication_dialog() -> Result<(usize, usize)> {
     checker.expect("and the agent stays for the next request", |session| {
         Ok(session.helper_runs("polkit"))
     });
+    checker.expect("the menu under it has the keyboard back", menu_has_keyboard);
+    checker.session.gniri_msg(&["debug", "close-menu"])?;
 
     let Checker {
         session,
@@ -2855,6 +2882,84 @@ fn agent_dialogs() -> Result<(usize, usize)> {
         checker.expect("Escape gives up", |session| {
             Ok(sent(session, "bluetooth-agent: Reject")? && closed(session)?)
         });
+
+        // Of two surfaces that take the keyboard on the overlay layer niri
+        // gives it to the older: the menu's, under a dialog that opened
+        // over it, unless the menu lets go (docs/DECISIONS.md, "A dialog
+        // over a menu").
+        println!("Dialogs over a menu, and over each other");
+        // The dialog surface with a `.class` in it, of those open.
+        let dialog_of = |session: &Session, class: &str| -> Result<Option<Value>> {
+            let mut dump = session.dump_tree()?;
+            let surfaces = dump["surfaces"].as_array_mut();
+            Ok(surfaces.and_then(|surfaces| {
+                surfaces
+                    .iter_mut()
+                    .find(|surface| {
+                        let mut holds = false;
+                        tree::walk(&surface["tree"], &mut |node| {
+                            holds |= tree::classes(node).contains(&class);
+                        });
+                        surface["namespace"] == "gniri-dialog" && holds
+                    })
+                    .map(Value::take)
+            }))
+        };
+        let dialog_has_keyboard = |session: &Session, class: &str| -> Result<bool> {
+            Ok(dialog_of(session, class)?.is_some_and(|surface| surface["keyboard"] == true))
+        };
+        checker
+            .session
+            .gniri_msg(&["debug", "open-menu", "quick-settings"])?;
+        checker.expect(
+            "(the quick settings menu has the keyboard)",
+            menu_has_keyboard,
+        );
+        ask(&checker.session, &["enter-pin"])?;
+        checker.expect(
+            "a dialog that opens over a menu has the keyboard, and not the menu",
+            |session| {
+                Ok(dialog_has_keyboard(session, "prompt-dialog")?
+                    && on_stage(session, ".quick-settings")?.is_some()
+                    && !menu_has_keyboard(session)?)
+            },
+        );
+        type_text(&checker.session, "1234")?;
+        checker.expect("and what is typed goes to the dialog", |session| {
+            Ok(dialog_of(session, "prompt-dialog")?
+                .is_some_and(|dialog| texts(&dialog["tree"]).iter().any(|text| text == "1234")))
+        });
+        key(&checker.session, "Escape")?;
+        checker.expect(
+            "Escape closes the dialog, and the menu has the keyboard again, still open",
+            |session| Ok(closed(session)? && menu_has_keyboard(session)?),
+        );
+        checker.session.gniri_msg(&["debug", "close-menu"])?;
+
+        // The end-session dialog closes any menu as it opens, so this one
+        // is over another dialog alone.
+        ask(&checker.session, &["enter-pin"])?;
+        checker.expect("(the PIN dialog has the keyboard)", |session| {
+            dialog_has_keyboard(session, "prompt-dialog")
+        });
+        checker.session.gniri_msg(&["power-off"])?;
+        checker.expect(
+            "a dialog over another has the keyboard, and not the one under it",
+            |session| {
+                Ok(dialog_has_keyboard(session, "end-session-dialog")?
+                    && !dialog_has_keyboard(session, "prompt-dialog")?)
+            },
+        );
+        key(&checker.session, "Escape")?;
+        checker.expect(
+            "Escape closes the newer, and the older has the keyboard again",
+            |session| {
+                Ok(dialog_of(session, "end-session-dialog")?.is_none()
+                    && dialog_has_keyboard(session, "prompt-dialog")?)
+            },
+        );
+        key(&checker.session, "Escape")?;
+        checker.expect("(and Escape closes that one too)", closed);
     } else {
         println!("  skip wtype is not installed");
     }
@@ -4119,6 +4224,45 @@ fn quick_search() -> Result<(usize, usize)> {
         key(&checker.session, "Escape")?;
         key(&checker.session, "Escape")?;
     }
+
+    // A dialog over it takes the keyboard from it (docs/DECISIONS.md, "A
+    // dialog over a menu"), as one over a menu does.
+    println!("quick-search: a dialog");
+    checker.expect("(closed)", is_closed);
+    open_with(&checker.session, "dia")?;
+    checker
+        .session
+        .gniri_msg(&["debug", "pairing", "enter-pin"])?;
+    checker.expect("a dialog that opens over it has the keyboard", |session| {
+        Ok(has_keyboard(session, "gniri-dialog")? && !has_keyboard(session, SURFACE)?)
+    });
+    key(&checker.session, "Escape")?;
+    checker.expect(
+        "Escape closes the dialog, and the quick search has the keyboard again",
+        |session| {
+            Ok(surface(session, "gniri-dialog")?.is_none() && has_keyboard(session, SURFACE)?)
+        },
+    );
+    type_text(&checker.session, "l")?;
+    checker.expect("and what is typed goes to its entry", |session| {
+        Ok(entry_text(session)?.as_deref() == Some("dial"))
+    });
+    checker.session.gniri_msg(&["search"])?;
+    checker.expect("(closed)", is_closed);
+    checker
+        .session
+        .gniri_msg(&["debug", "pairing", "enter-pin"])?;
+    checker.expect("(a dialog is open)", |session| {
+        Ok(surface(session, "gniri-dialog")?.is_some())
+    });
+    let refused = checker.session.gniri_msg(&["search"]).is_err();
+    checker.expect(
+        "it does not open under a dialog, which would keep the keyboard",
+        move |session| Ok(refused && is_closed(session)?),
+    );
+    let dialog_closed = |session: &Session| Ok(surface(session, "gniri-dialog")?.is_none());
+    key_until(&checker.session, "Escape", dialog_closed)?;
+    checker.expect("(the dialog is closed)", dialog_closed);
 
     println!("quick-search: the overview and the lock");
     checker.expect("(closed)", is_closed);

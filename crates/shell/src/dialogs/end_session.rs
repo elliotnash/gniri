@@ -18,7 +18,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Modal, message_content};
+use super::{Modal, Stack, message_content};
 use crate::services::Services;
 
 /// gnome-session opens the dialog with this many seconds to decide.
@@ -142,7 +142,12 @@ pub fn open(
     services: &Rc<Services>,
     kind: Kind,
 ) -> Dialog {
-    let modal = Modal::new(app, monitor, "end-session-dialog");
+    let modal = Modal::new(
+        app,
+        monitor,
+        "end-session-dialog",
+        Stack::Shell(services.modals.clone()),
+    );
     let user = services.user.real_name.clone();
 
     let message = message_content();
