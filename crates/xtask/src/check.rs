@@ -4650,6 +4650,22 @@ fn tray() -> Result<(usize, usize)> {
         });
         Ok(icons == ["ornament-check-symbolic"])
     });
+    checker.expect(
+        "a submenu's entry keeps the room for an ornament, lined up with the others",
+        |session| {
+            let start = |label: &str| -> Result<f64> {
+                let mut found = None;
+                tree::walk(&entry(session, label)?, &mut |node| {
+                    if found.is_none() && node["text"].as_str() == Some(label) {
+                        found = Some(node.clone());
+                    }
+                });
+                let label = found.ok_or_else(|| anyhow!("{label:?} has no label"))?;
+                Ok(tree::rect(&label, "box")?[0])
+            };
+            Ok((start("Status")? - start("Show Chat")?).abs() < 0.5)
+        },
+    );
 
     choose(&mut pointer, &checker.session, "Status")?;
     checker.expect("a submenu unfolds under its entry", |session| {

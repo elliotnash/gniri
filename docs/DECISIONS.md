@@ -1195,6 +1195,11 @@ polkit and a Wi-Fi, Bluetooth or end-session question at the same time.
 - **A widget's measure counts its margins.** The dragged icon is placed
   on the stage by its margins, so its size is the measure less them, or
   each move feeds the last margin back in.
+- **A submenu's entry has an ornament too.** Every GNOME menu item is
+  born with its ornament hidden, but the extension sets every entry's,
+  submenus included, to `Ornament.NONE`: room left empty. Without it a
+  submenu's label sat an ornament's width left of the others' (Teams'
+  menu, which has several).
 
 ### Harness
 

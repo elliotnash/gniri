@@ -23,8 +23,10 @@
 //             image.popup-menu-icon                its own icon, at the end
 //         box.popup-separator-menu-item
 //         button.popup-menu-item.popup-submenu-menu-item      PopupSubMenuMenuItem
+//             (.popup-ornamented-menu-item)        where it is an entry's
 //           box.popup-menu-box
-//             (image.popup-menu-icon.tray-menu-icon)   the overflow's rows
+//             image.popup-menu-ornament            an entry's, as above
+//             (image.popup-menu-icon.tray-menu-icon)   or the overflow's rows' icon
 //             label
 //             image.popup-menu-arrow
 //         revealer
