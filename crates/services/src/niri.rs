@@ -7,13 +7,16 @@
 //! carries the event stream, read on its own thread; requests each open a
 //! short-lived second connection.
 
-use std::io::ErrorKind;
+use std::io::{BufRead, BufReader, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use niri_ipc::socket::Socket;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
-use niri_ipc::{Action, Event, Request, Response, WorkspaceReferenceArg};
+use niri_ipc::{Action, CastKind, Event, Reply, Request, Response, WorkspaceReferenceArg};
 use serde::Deserialize;
+use serde_json::Value;
 
 /// What the shell needs to know about the compositor.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -85,9 +88,8 @@ pub struct Tracker {
 impl Tracker {
     /// Applies one event and returns the state after it.
     pub fn apply(&mut self, event: Event) -> State {
-        // The start of a screencast of a kind only a newer niri has was
-        // skipped by `read_events`; niri-ipc panics on the end of a
-        // screencast it has not seen start.
+        // niri-ipc panics on the end of a screencast it has not seen start,
+        // and `read_events` skips what it cannot read.
         if let Event::CastStopped { stream_id } = &event
             && !self.raw.casts.casts.contains_key(stream_id)
         {
@@ -210,32 +212,79 @@ pub fn watch(socket: &Path) -> async_channel::Receiver<Message> {
     receiver
 }
 
+/// Reads the event stream itself rather than through [`Socket`], which
+/// gives no hold on an event it cannot make sense of.
 fn read_events(socket: &Path, sender: &async_channel::Sender<Message>) -> Result<(), String> {
-    let mut connection =
-        Socket::connect_to(socket).map_err(|error| format!("cannot connect: {error}"))?;
-    match connection.send(Request::EventStream) {
+    let mut stream =
+        UnixStream::connect(socket).map_err(|error| format!("cannot connect: {error}"))?;
+    let mut request =
+        serde_json::to_string(&Request::EventStream).map_err(|error| error.to_string())?;
+    request.push('\n');
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| error.to_string())?;
+    // There is nothing more to say. Not being able to say so is no harm.
+    let _ = stream.shutdown(Shutdown::Write);
+
+    let mut lines = BufReader::new(stream);
+    let mut line = String::new();
+    let mut next = move || {
+        line.clear();
+        match lines.read_line(&mut line) {
+            Ok(0) => Err("niri closed the connection".to_owned()),
+            Ok(_) => Ok(line.clone()),
+            Err(error) => Err(error.to_string()),
+        }
+    };
+    match serde_json::from_str::<Reply>(&next()?) {
         Ok(Ok(Response::Handled)) => {}
         Ok(Ok(other)) => return Err(format!("unexpected reply to EventStream: {other:?}")),
         Ok(Err(message)) => return Err(message),
         Err(error) => return Err(error.to_string()),
     }
-    let mut next = connection.read_events();
     loop {
-        let event = match next() {
+        let event = match parse_event(&next()?) {
             Ok(event) => event,
             // A newer niri sends events that this niri-ipc does not know
             // (one of them, `TouchpadToggled`, to everyone who connects).
-            // The line was read whole, so the next event is unharmed. The
-            // end of the stream is another kind of error.
-            Err(error) if error.kind() == ErrorKind::InvalidData => {
+            Err(error) => {
                 eprintln!("gniri: skipped an event from niri: {error}");
                 continue;
             }
-            Err(error) => return Err(error.to_string()),
         };
         if sender.send_blocking(Message::Event(event)).is_err() {
             return Ok(());
         }
+    }
+}
+
+/// Reads one event, which may have screencasts of kinds that only a newer
+/// niri has (`ExtImageCopyCapture` is one). Whatever the kind, the screen is
+/// being captured and the panel has to say so; nothing here asks for the
+/// kind, so they pass for the one that is most like them.
+fn parse_event(line: &str) -> serde_json::Result<Event> {
+    serde_json::from_str(line).or_else(|error| {
+        let Ok(mut event) = serde_json::from_str::<Value>(line) else {
+            return Err(error);
+        };
+        if let Some(casts) = event.pointer_mut("/CastsChanged/casts") {
+            casts
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .for_each(make_kind_known);
+        } else if let Some(cast) = event.pointer_mut("/CastStartedOrChanged/cast") {
+            make_kind_known(cast);
+        }
+        serde_json::from_value(event).map_err(|_| error)
+    })
+}
+
+fn make_kind_known(cast: &mut Value) {
+    if let Some(kind) = cast.get_mut("kind")
+        && CastKind::deserialize(&*kind).is_err()
+    {
+        *kind = Value::from("WlrScreencopy");
     }
 }
 
@@ -298,10 +347,9 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
 
-    use niri_ipc::{Cast, CastKind, CastTarget, KeyboardLayouts};
+    use niri_ipc::{Cast, CastTarget, KeyboardLayouts};
 
     use super::*;
 
@@ -374,7 +422,7 @@ mod tests {
     fn events_of_a_newer_niri_are_skipped() {
         let lines = format!(
             "{{\"TouchpadToggled\":{{\"on\":true}}}}\n\
-             {{\"CastStartedOrChanged\":{{\"cast\":{{\"kind\":\"ExtImageCopyCapture\"}}}}}}\n\
+             {{\"CastStartedOrChanged\":{{\"cast\":{{\"kind\":\"PipeWire\"}}}}}}\n\
              {OVERVIEW_OPENED}"
         );
         let (events, result) = read_from_niri("newer", &lines);
@@ -383,6 +431,53 @@ mod tests {
             [Event::OverviewOpenedOrClosed { is_open: true }]
         ));
         assert!(result.is_err());
+    }
+
+    /// A cast as niri writes it.
+    fn cast_json(stream_id: u64, session_id: u64, kind: &str) -> String {
+        format!(
+            "{{\"stream_id\":{stream_id},\"session_id\":{session_id},\"kind\":\"{kind}\",\
+             \"target\":{{\"Output\":{{\"name\":\"eDP-1\"}}}},\"is_dynamic_target\":false,\
+             \"is_active\":true,\"pid\":42,\"pw_node_id\":null}}"
+        )
+    }
+
+    #[test]
+    fn screencasts_of_a_newer_niris_kinds_count() {
+        let lines = format!(
+            "{{\"CastsChanged\":{{\"casts\":[{},{}]}}}}\n\
+             {{\"CastStartedOrChanged\":{{\"cast\":{}}}}}\n\
+             {{\"CastStopped\":{{\"stream_id\":1}}}}\n\
+             {{\"CastStopped\":{{\"stream_id\":2}}}}\n\
+             {{\"CastStopped\":{{\"stream_id\":3}}}}\n",
+            cast_json(1, 10, "PipeWire"),
+            cast_json(2, 11, "ExtImageCopyCapture"),
+            cast_json(3, 11, "ExtImageCopyCaptureCursor"),
+        );
+        let (events, _) = read_from_niri("cast-kinds", &lines);
+        let mut tracker = Tracker::default();
+        let sessions: Vec<_> = events
+            .into_iter()
+            .map(|event| tracker.apply(event).screencast_sessions)
+            .collect();
+        assert_eq!(
+            sessions,
+            [vec![10, 11], vec![10, 11], vec![11], vec![11], vec![]]
+        );
+    }
+
+    #[test]
+    fn a_known_kind_of_screencast_is_kept() {
+        let line = format!(
+            "{{\"CastsChanged\":{{\"casts\":[{},{}]}}}}",
+            cast_json(1, 10, "PipeWire"),
+            cast_json(2, 11, "ExtImageCopyCapture"),
+        );
+        let Event::CastsChanged { casts } = parse_event(&line).unwrap() else {
+            panic!("another event");
+        };
+        assert_eq!(casts[0].kind, CastKind::PipeWire);
+        assert_eq!(casts.len(), 2);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
-use niri_ipc::Action;
+use niri_ipc::{Action, Request, Response};
 use serde_json::Value;
 
 use crate::scene::{self, Scene};
@@ -527,6 +527,9 @@ fn panel_and_overview() -> Result<(usize, usize)> {
         Ok(near(pixel(session, BAR.0, BAR.1)?, [53, 53, 55]))
     });
 
+    println!("screen sharing");
+    sharing_shows_in_the_panel(&mut checker)?;
+
     println!("pointer");
     if on_path("wlrctl") {
         // Reaching the corner trips niri's hot corner; start from a closed
@@ -570,6 +573,49 @@ fn panel_and_overview() -> Result<(usize, usize)> {
     } = checker;
     session.quit()?;
     Ok((passed, failed))
+}
+
+/// The indicator is there while a client captures the output with
+/// ext-image-copy-capture, a kind of screencast that niri-ipc 26.4 does not
+/// know.
+fn sharing_shows_in_the_panel(checker: &mut Checker) -> Result<()> {
+    if !on_path("wl-mirror") {
+        println!("  skip wl-mirror is not installed");
+        return Ok(());
+    }
+    let indicator_shows = |session: &Session| -> Result<bool> {
+        // Only what is mapped is in the dump.
+        Ok(tree::select(&panel(session)?, ".screen-sharing-indicator").is_ok())
+    };
+    checker.expect("nothing is shared to begin with", |session| {
+        Ok(!indicator_shows(session)?)
+    });
+
+    let Response::Outputs(outputs) = checker.session.request(Request::Outputs)? else {
+        bail!("unexpected reply to Outputs");
+    };
+    let output = outputs.keys().next().context("niri has no output")?;
+    let log = fs::File::create(session::visual_dir()?.join("logs/wl-mirror.log"))?;
+    let mut mirror = checker
+        .session
+        .client_command("wl-mirror")
+        .args(["--backend", "extcopy-shm", output])
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()
+        .context("running wl-mirror")?;
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    if mirror.try_wait()?.is_some() {
+        println!("  skip this niri has no ext-image-copy-capture (see logs/wl-mirror.log)");
+        return Ok(());
+    }
+    checker.expect("capturing the output shows the indicator", indicator_shows);
+    mirror.kill()?;
+    mirror.wait()?;
+    checker.expect("and it goes when the capture ends", |session| {
+        Ok(!indicator_shows(session)?)
+    });
+    Ok(())
 }
 
 /// A part of the checks: a session of its own.

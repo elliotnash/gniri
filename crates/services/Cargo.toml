@@ -15,6 +15,7 @@ niri-ipc.workspace = true
 nonstick.workspace = true
 roxmltree.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true

@@ -672,6 +672,7 @@ dependencies = [
  "nonstick",
  "roxmltree",
  "serde",
+ "serde_json",
  "toml",
  "wayland-client",
  "wayland-protocols",
