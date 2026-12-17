@@ -4725,13 +4725,38 @@ fn quick_search() -> Result<(usize, usize)> {
         Ok(selected(session)?.first().map(String::as_str) == Some("notes.txt"))
     });
     key_with(&checker.session, "ctrl", "Return")?;
-    checker.expect("Ctrl+Enter shows it in Files", |session| {
+    let shown_in_files = |session: &Session| -> Result<usize> {
         let shown = format!("FileManager1.ShowItems\", \"['{uri}/notes.txt']\"");
         Ok(commands(session)?
             .iter()
-            .any(|command| command.contains(&shown)))
+            .filter(|command| command.contains(&shown))
+            .count())
+    };
+    checker.expect("Ctrl+Enter shows it in Files", |session| {
+        Ok(shown_in_files(session)? == 1)
     });
     checker.expect("(closed)", is_closed);
+    if on_path("wlrctl") {
+        type_path(&checker.session, &format!("{files}/notes.txt"))?;
+        click_on(&checker.session, SURFACE, ".quick-search-card-button")?;
+        checker.expect("and so does its button, without opening it", |session| {
+            Ok(shown_in_files(session)? == 2
+                && !sent(
+                    session,
+                    &format!("launch: [\"gio\", \"open\", \"{uri}/notes.txt"),
+                )?)
+        });
+        checker.expect("(closed)", is_closed);
+        type_path(&checker.session, &format!("{files}/notes.txt"))?;
+        click_on(&checker.session, SURFACE, ".quick-search-title")?;
+        checker.expect("a click beside the button opens it", |session| {
+            sent(
+                session,
+                &format!("launch: [\"gio\", \"open\", \"{uri}/notes.txt"),
+            )
+        });
+        checker.expect("(closed)", is_closed);
+    }
     type_path(&checker.session, &format!("{files}/old/notes.txt"))?;
     checker.expect(
         "what is not there leads to the nearest folder, and says so",
@@ -5005,6 +5030,31 @@ fn quick_search() -> Result<(usize, usize)> {
     checker.expect("(open)", is_open);
     checker.session.gniri_msg(&["debug", "locked"])?;
     checker.expect("locking the screen closes it", is_closed);
+
+    checker.session.quit()?;
+
+    println!("quick-search: a calculation");
+    let fixture = Scene::load("quick-search-calculation")?
+        .write_fixture("check-quick-search-calculation", None)?;
+    checker.session = Session::start(&SessionOptions {
+        name: "check-quick-search-calculation".to_owned(),
+        niri_config: None,
+        renderer: "vulkan".to_owned(),
+        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
+    })?;
+    if on_path("wlrctl") {
+        type_path(&checker.session, "(708-32)/4")?;
+        click_on(&checker.session, SURFACE, ".quick-search-card-button")?;
+        checker.expect("its button opens Calculator on it", |session| {
+            Ok(sent(session, "search: LaunchSearch")? && !sent(session, "search: Activate")?)
+        });
+        checker.expect("(closed)", is_closed);
+        type_path(&checker.session, "(708-32)/4")?;
+        click_on(&checker.session, SURFACE, ".quick-search-expression")?;
+        checker.expect("and the rest of the card copies the answer", |session| {
+            sent(session, "search: Activate")
+        });
+    }
 
     let Checker {
         session,

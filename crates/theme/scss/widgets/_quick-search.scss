@@ -152,6 +152,10 @@ $quick_search_spacing: 10px;
     }
 }
 
+.quick-search overlay:last-child > .quick-search-row {
+    border-radius: 0 0 $quick_search_item_radius $quick_search_item_radius;
+}
+
 .quick-search-description { @include fontsize(10pt); }
 
 .quick-search-status {
