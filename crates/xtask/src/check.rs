@@ -201,6 +201,8 @@ fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> {
     Ok(((f64::from(output_width) - width) / 2.0, panel_height()?))
 }
 
+const TOOLTIP: &str = "gniri-tooltip";
+
 /// Clicks the middle of the widget `selector` picks on the surface called
 /// `namespace`.
 ///
@@ -4531,8 +4533,6 @@ fn holding_ctrl(session: &Session, during: impl FnOnce() -> Result<()>) -> Resul
 fn quick_search() -> Result<(usize, usize)> {
     const SURFACE: &str = "gniri-quick-search";
     const ENTRY: &str = ".quick-search-entry GtkText";
-    /// `.dash-label.shown { transition-duration }`, and some.
-    const TIP_FADE: std::time::Duration = std::time::Duration::from_millis(300);
     if !on_path("wtype") {
         println!("quick-search: skipped, wtype is not installed");
         return Ok((0, 0));
@@ -4544,19 +4544,20 @@ fn quick_search() -> Result<(usize, usize)> {
     let entry_text = |session: &Session| -> Result<Option<String>> {
         Ok(on(session, ENTRY)?.and_then(|entry| entry["text"].as_str().map(str::to_owned)))
     };
-    // What is said under the button `selector` picks, once it is there.
+    // What is said under the button `selector` picks.
     let tip_under = |session: &Session, selector: &str| -> Result<Option<String>> {
-        let (Some(button), Some(label)) =
-            (on(session, selector)?, on(session, ".dash-label.shown")?)
-        else {
+        let (Some(button), Some(tip)) = (on(session, selector)?, surface(session, TOOLTIP)?) else {
             return Ok(None);
         };
+        let number = |value: &Value| value.as_f64().unwrap_or_default();
         let [x, y, width, height] = tree::rect(&button, "box")?;
-        let [left, top, label_width, _] = tree::rect(&label, "box")?;
-        let centred = (left + label_width / 2.0 - x - width / 2.0).abs() <= 1.0;
-        Ok((centred && (top - y - height - 6.0).abs() <= 1.0).then(|| texts(&label).concat()))
+        let (left, top) = (number(&tip["margins"][0]), number(&tip["margins"][1]));
+        let centred = (left + number(&tip["width"]) / 2.0 - x - width / 2.0).abs() <= 1.0;
+        let under = (top - y - height - 6.0).abs() <= 1.0;
+        let open = tree::select(&tip["tree"], ".gniri-tooltip.open").is_ok();
+        Ok((centred && under && open).then(|| texts(&tip["tree"]).concat()))
     };
-    let no_tip = |session: &Session| Ok(on(session, ".dash-label.shown")?.is_none());
+    let no_tip = |session: &Session| Ok(surface(session, TOOLTIP)?.is_none());
     let has_keyboard = |session: &Session, namespace: &str| -> Result<bool> {
         Ok(surface(session, namespace)?.is_some_and(|found| found["keyboard"] == true))
     };
@@ -4985,7 +4986,7 @@ fn quick_search() -> Result<(usize, usize)> {
                 Ok(tip_under(session, button)?.as_deref() == Some(does))
             });
         }
-        std::thread::sleep(TIP_FADE);
+        checker.session.gniri_msg(&["debug", "sync"])?;
         checker
             .session
             .screenshot(&shots.join("tooltip-help.png"))?;
@@ -5123,7 +5124,7 @@ fn quick_search() -> Result<(usize, usize)> {
             Ok(tip_under(session, ".quick-search-card-button")?.as_deref()
                 == Some("Open in Calculator"))
         });
-        std::thread::sleep(TIP_FADE);
+        checker.session.gniri_msg(&["debug", "sync"])?;
         checker.session.screenshot(&shots.join("tooltip.png"))?;
         checker
             .session
@@ -5275,7 +5276,6 @@ fn installing() -> Result<(usize, usize)> {
 /// from the command log; no application is behind the indicators.
 fn tray() -> Result<(usize, usize)> {
     const MENU: &str = ".tray-menu";
-    const TOOLTIP: &str = "gniri-tooltip";
     /// `-arrow-rise`: how far a menu is from the bar.
     const RISE: f64 = 6.0;
     const CHAT: &str = ":1.40/StatusNotifierItem";
@@ -5655,7 +5655,7 @@ fn tray() -> Result<(usize, usize)> {
         "resting on an indicator shows its tooltip under the bar",
         std::time::Duration::from_secs(3),
         |session| {
-            Ok(on_surface(session, TOOLTIP, ".tray-tooltip")?
+            Ok(on_surface(session, TOOLTIP, ".gniri-tooltip")?
                 .is_some_and(|label| texts(&label) == ["Chat\n3 unread messages\nfrom 2 people"]))
         },
     );

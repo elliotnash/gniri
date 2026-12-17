@@ -13,38 +13,36 @@
 //!
 //! ```text
 //! window.gniri-quick-search-window
-//!   overlay (Tips)
-//!     box.quick-search-stage                  the output; a click closes
-//!       box.quick-search (Frosted)              the card
-//!         box.quick-search-content
-//!           box.quick-search-bar
-//!             box.quick-search-entry
-//!               image                             edit-find-symbolic
-//!               text
-//!               image.quick-search-clear          edit-clear-symbolic
-//!             button.quick-search-help          ⓘ: the keys, the hidden
-//!           box.quick-search-filters
-//!             button.quick-search-filter        one a section (.selected)
-//!           scrolledwindow.quick-search-scroll
-//!             box.quick-search-results
-//!               grid.quick-search-apps
-//!                 button.quick-search-app
-//!                   label.search-number          while Ctrl is held
-//!               overlay
-//!                 button.quick-search-card.quick-search-calculation
-//!                   label.quick-search-expression
-//!                   label.quick-search-answer
-//!                 button.quick-search-card-button   opens Calculator
-//!               button.quick-search-card.quick-search-action
-//!               box.quick-search-section
-//!                 box.quick-search-section-header
-//!                   label.quick-search-section-title
-//!                   button.quick-search-show-all
-//!                   button.quick-search-section-menu     ⋮
-//!                 button.quick-search-row
-//!               label.quick-search-status          "Searching", "No results"
-//!               button.quick-search-card.quick-search-web
-//!     label.dash-label                        what an icon's button does
+//!   box.quick-search-stage                  the output; a click closes
+//!     box.quick-search (Frosted)              the card
+//!       box.quick-search-content
+//!         box.quick-search-bar
+//!           box.quick-search-entry
+//!             image                             edit-find-symbolic
+//!             text
+//!             image.quick-search-clear          edit-clear-symbolic
+//!           button.quick-search-help          ⓘ: the keys, the hidden
+//!         box.quick-search-filters
+//!           button.quick-search-filter        one a section (.selected)
+//!         scrolledwindow.quick-search-scroll
+//!           box.quick-search-results
+//!             grid.quick-search-apps
+//!               button.quick-search-app
+//!                 label.search-number          while Ctrl is held
+//!             overlay
+//!               button.quick-search-card.quick-search-calculation
+//!                 label.quick-search-expression
+//!                 label.quick-search-answer
+//!               button.quick-search-card-button   opens Calculator
+//!             button.quick-search-card.quick-search-action
+//!             box.quick-search-section
+//!               box.quick-search-section-header
+//!                 label.quick-search-section-title
+//!                 button.quick-search-show-all
+//!                 button.quick-search-section-menu     ⋮
+//!               button.quick-search-row
+//!             label.quick-search-status          "Searching", "No results"
+//!             button.quick-search-card.quick-search-web
 //! ```
 //!
 //! What the keys are on has the `selected` class.
@@ -67,10 +65,10 @@ use crate::quick_search::{self, Section, section_name};
 use crate::search_keys::{self, Along, Numbers, Taker};
 use crate::services::Services;
 use crate::surfaces::layer::{self, Anchor, Zone};
+use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted};
 use crate::widgets::picture;
-use crate::widgets::tips::Tips;
 
 /// How long the card takes to fade in and out: a popup's
 /// (`$popup_animation_time`).
@@ -323,10 +321,10 @@ impl View {
             .build();
         card.set_margin_top(top);
         stage.append(&card);
-        let tips = Tips::new(&stage);
+        let tips = Tips::new(&window, monitor);
         tips.name(&clear, "Clear");
         tips.name(&help, "Search help");
-        window.set_child(Some(&tips.widget));
+        window.set_child(Some(&stage));
         frosted::prepare();
 
         let view = Rc::new(Self {

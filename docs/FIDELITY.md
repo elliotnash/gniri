@@ -543,7 +543,7 @@ otherwise ("Show All", "Hide Search Category", "Search the web for").
   A file that no application opens is shown in Files.
 - **Windows** are niri's, last focused first.
 - **Tooltips.** Resting on a button that is only an icon shows what it does,
-  in the dash's label.
+  in a bubble blurred as the menus are.
 - **The card's blur** is of what is behind it, as the menus' is; the
   desktop around it is neither blurred nor dimmed.
 
@@ -574,7 +574,8 @@ protocols leave a choice.
   the icon the application names (it may be set to recolour it). The
   overlay icon an indicator may send is not drawn.
 - **Tooltips.** Resting on an indicator shows its tooltip (or its name)
-  under the bar in the dash's label; the extension shows none.
+  under the bar, in a bubble blurred as the menus are; the extension shows
+  none.
 - **Clicks** are the extension's: a click activates, or opens the menu
   where the indicator is only a menu or cannot be activated (also when it
   turns out to refuse); a secondary click opens the menu; a middle click

@@ -60,6 +60,8 @@ pub enum Place {
     Top { below: i32 },
     /// At the bottom, in the middle.
     Bottom,
+    /// With its corner there.
+    At { x: i32, y: i32 },
 }
 
 /// A picture of the screen where a box is, placed in the box's own
@@ -187,6 +189,7 @@ impl Frosted {
         let screen = monitor.geometry();
         let (x, y) = match place {
             Place::Fill => (0, 0),
+            Place::At { x, y } => (x, y),
             Place::Top { below } => (capture::centred(screen.width(), surface.width()), below),
             Place::Bottom => (
                 capture::centred(screen.width(), surface.width()),

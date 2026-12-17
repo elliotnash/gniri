@@ -441,6 +441,17 @@ $bms_dialog_border_color: bms-ink(0.1);
     .user-icon { color: bms-pick(#ffffff, $bms_popup_fg_color); }
 }
 
+// Clearer than a menu, as it mostly lies on the quick search's card, which is
+// dimmed already. Over white its text still has a contrast of 4.5 to 1.
+$tooltip_backdrop: 0.75;
+
+.gniri-tooltip {
+    @include bms-blur;
+    color: $bms_popup_fg_color;
+    background-color: bms-fold($bms_popup_tint, $tooltip_backdrop);
+    border: 1px solid $bms_dialog_border_color;
+}
+
 // The quick search, which is gniri's own: a card in the popups' tint, with
 // the entry and the buttons of a dialog, and its cards and sections sheets
 // of white as the messages in the list are. What the keys are on is

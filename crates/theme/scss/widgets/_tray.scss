@@ -33,8 +33,6 @@
 //           box.popup-sub-menu                       PopupSubMenu
 //             box.popup-sub-menu-box                   its box
 //
-//   label.dash-label.tray-tooltip                what an indicator says
-//
 //   box.tray-drag-ghost                          a row dragged out of the
 //     image.system-status-icon                   overflow's menu, on the stage
 
@@ -146,10 +144,4 @@
             &:dir(rtl) { margin-left: 2.5em; }
         }
     }
-}
-
-// What an indicator says, centred under it.
-.tray-tooltip {
-    // Several lines, of which the first may be a title.
-    @include st_line_height;
 }

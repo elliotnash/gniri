@@ -30,6 +30,8 @@ pub struct Surface {
     /// "left" and "right". Opposite edges both anchored means it spans the
     /// output between them; neither means it is centred.
     pub anchors: Vec<&'static str>,
+    /// How far it is from the left and the top edge, if anchored there.
+    pub margins: [i32; 2],
     /// The compositor gives the surface the keyboard.
     pub keyboard: bool,
     pub tree: Node,
@@ -109,6 +111,11 @@ pub fn dump(app: &impl IsA<gtk::Application>) -> Dump {
                     .filter(|(edge, _)| !layer || window.is_anchor(*edge))
                     .map(|(_, name)| name)
                     .collect(),
+                margins: if layer {
+                    [Edge::Left, Edge::Top].map(|edge| window.margin(edge))
+                } else {
+                    [0, 0]
+                },
                 keyboard: window.is_active(),
                 tree: node(window.upcast_ref(), window.upcast_ref()),
             }

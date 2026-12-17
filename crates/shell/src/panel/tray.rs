@@ -36,6 +36,7 @@ use gniri_core::Subscription;
 use gniri_services::notifications::markup;
 use gniri_services::tray::{Command, Item};
 use gtk::{gdk, glib};
+use gtk4_layer_shell::Layer;
 
 use super::{button, set_checked};
 use crate::menus::{Menu, TrayMenu};
@@ -292,7 +293,7 @@ impl Inner {
         let app = window.application()?.downcast::<adw::Application>().ok()?;
         let surface = window.surface()?;
         let monitor = surface.display().monitor_at_surface(&surface)?;
-        let tooltip = Tooltip::new(&app, &monitor);
+        let tooltip = Tooltip::new(&app, &monitor, Layer::Top);
         self.tooltip.replace(Some(Rc::clone(&tooltip)));
         Some(tooltip)
     }
@@ -1030,13 +1031,9 @@ pub fn build(
 }
 
 impl Drop for Inner {
-    /// The tooltip's surface goes with the bar.
     fn drop(&mut self) {
         if let Some(timer) = self.label_timer.take() {
             timer.remove();
-        }
-        if let Some(tooltip) = self.tooltip.take() {
-            tooltip.destroy();
         }
     }
 }
