@@ -149,11 +149,15 @@ pub fn activate(services: &Rc<Services>, target: &Target, second: bool) {
             });
             return;
         }
-        Target::App(id) if second => {
-            services.note_used(id);
-            services.launch_app(id);
+        Target::App(id) => {
+            services.note_chosen(&query, id);
+            if second {
+                services.note_used(id);
+                services.launch_app(id);
+            } else {
+                crate::overview::open_app(services, id);
+            }
         }
-        Target::App(id) => crate::overview::open_app(services, id),
         Target::Calculation { provider, .. } if second => {
             services.search.send(search::Command::LaunchSearch {
                 provider: provider.clone(),

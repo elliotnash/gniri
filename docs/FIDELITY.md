@@ -486,6 +486,12 @@ each where GNOME shows it.
   that have had the focus longest lately; gniri counts how often each was
   started or switched to from the shell, a count that halves after a
   week, and then goes by name.
+- **What was opened before** is first, even before a better match: gniri
+  remembers which application was opened for what was typed, in either
+  search, counted as use is. The most chosen for exactly what is typed
+  comes first, then the most chosen for the beginning of it or for
+  something it is the beginning of. GNOME has no such thing; `learn` in
+  `[search]` turns it off.
 - **Not found** in the overview: GNOME's own results for "power off",
   "lock" and the like, and its offer to search GNOME Software or the web
   when nothing matches. The quick search, below, finds the actions.

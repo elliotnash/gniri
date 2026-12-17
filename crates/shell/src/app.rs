@@ -582,6 +582,18 @@ fn activate(
                 .send(gniri_services::search::Command::Configure(options));
         }
     });
+    // What the searches remember is forgotten when they are not to, also if
+    // the config file changed while gniri was not running.
+    let forget = services.config.select(|config| config.search.learn, {
+        let services = Rc::clone(&services);
+        move |learn| {
+            if !learn {
+                services
+                    .choices
+                    .update(|choices| *choices = Default::default());
+            }
+        }
+    });
     // So does a dialog, and the lock screen: neither leaves a menu open
     // behind it.
     let close_menus_for_dialog = services.end_session.select(|open| open.is_some(), {
@@ -636,6 +648,7 @@ fn activate(
         quick_search,
         expand,
         hidden,
+        forget,
         restyle,
     ];
     subscriptions.extend(track_apps);

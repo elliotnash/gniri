@@ -9,12 +9,15 @@
 //! windows are open, and [`State::dash`] puts the two together.
 
 pub mod backend;
+pub mod choices;
 pub mod layout;
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use self::choices::Choices;
+use self::choices::Chosen;
 pub use self::layout::{Entry, Folder, GridItem, Layout, ShownFolder};
 use crate::desktop_entry::{self, DesktopEntry};
 use crate::model::Model;
@@ -390,27 +393,45 @@ impl State {
     /// The applications matching every one of `terms`, best match first,
     /// equal matches in name order.
     pub fn search(&self, terms: &[String]) -> Vec<&App> {
-        self.search_used(terms, &Usage::default(), 0)
+        self.search_used(
+            terms,
+            Habits {
+                usage: &Usage::default(),
+                choices: &Choices::default(),
+                now: 0,
+            },
+        )
     }
 
-    /// [`State::search`] with equal matches ordered by how much each is
-    /// used, as GNOME orders them, then by name. `now` is in seconds since
-    /// the epoch.
-    pub fn search_used(&self, terms: &[String], usage: &Usage, now: i64) -> Vec<&App> {
+    /// [`State::search`] with the applications that were chosen for such a
+    /// search before ahead of the others, and equal matches ordered by how
+    /// much each is used, as GNOME orders them, then by name.
+    pub fn search_used(&self, terms: &[String], habits: Habits<'_>) -> Vec<&App> {
         if terms.is_empty() {
             return Vec::new();
         }
-        let mut found: Vec<(Rank, f64, &App)> = self
+        let Habits {
+            usage,
+            choices,
+            now,
+        } = habits;
+        let mut found: Vec<(Chosen, Rank, f64, &App)> = self
             .installed
             .iter()
-            .filter_map(|app| Some((app.rank(terms)?, usage.score(&app.id, now), app)))
+            .filter_map(|app| {
+                let rank = app.rank(terms)?;
+                let chosen = choices.score(app, terms, rank, now);
+                Some((chosen, rank, usage.score(&app.id, now), app))
+            })
             .collect();
         // Stable: `installed` is in name order already.
-        found.sort_by(|(rank, score, _), (other_rank, other_score, _)| {
-            rank.cmp(other_rank)
-                .then_with(|| other_score.total_cmp(score))
+        found.sort_by(|(chosen, rank, score, _), (others, other_rank, other, _)| {
+            chosen
+                .order(others)
+                .then_with(|| rank.cmp(other_rank))
+                .then_with(|| other.total_cmp(score))
         });
-        found.into_iter().map(|(_, _, app)| app).collect()
+        found.into_iter().map(|(_, _, _, app)| app).collect()
     }
 
     /// The `count` installed applications used most lately, most first.
@@ -422,6 +443,16 @@ impl State {
             .take(count)
             .collect()
     }
+}
+
+/// What the order of a search's applications goes by, beside how well each
+/// matches.
+#[derive(Clone, Copy)]
+pub struct Habits<'a> {
+    pub usage: &'a Usage,
+    pub choices: &'a Choices,
+    /// Now, in seconds since the epoch.
+    pub now: i64,
 }
 
 /// The command a terminal application's own command is put after: the
@@ -545,7 +576,7 @@ mod tests {
         }
     }
 
-    fn sample() -> State {
+    pub(super) fn sample() -> State {
         state(vec![
             App {
                 exec: Some("nautilus --new-window %U".to_owned()),
@@ -576,7 +607,7 @@ mod tests {
         ])
     }
 
-    fn names(apps: Vec<&App>) -> Vec<&str> {
+    pub(super) fn names(apps: Vec<&App>) -> Vec<&str> {
         apps.into_iter().map(|app| app.name.as_str()).collect()
     }
 
@@ -625,17 +656,25 @@ mod tests {
             ["Text Editor", "KiCad PCB Calculator"]
         );
 
+        let choices = Choices::default();
+        fn used<'a>(usage: &'a Usage, choices: &'a Choices, now: i64) -> Habits<'a> {
+            Habits {
+                usage,
+                choices,
+                now,
+            }
+        }
         // Among equal matches use decides ("calc" starts a word of both
         // names); a better match still wins (Text Editor has it only in
         // its comment, though it was used too).
         usage.note("org.kicad.pcbcalculator", now);
         assert_eq!(
-            names(state.search_used(&terms("calc"), &usage, now)),
+            names(state.search_used(&terms("calc"), used(&usage, &choices, now))),
             ["KiCad PCB Calculator", "Calculator", "Text Editor"]
         );
         // Without any use, name order.
         assert_eq!(
-            names(state.search_used(&terms("calc"), &Usage::default(), now)),
+            names(state.search_used(&terms("calc"), used(&Usage::default(), &choices, now))),
             ["Calculator", "KiCad PCB Calculator", "Text Editor"]
         );
 

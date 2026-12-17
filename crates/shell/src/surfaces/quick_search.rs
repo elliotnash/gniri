@@ -112,19 +112,17 @@ fn app_columns(width: i32) -> usize {
 
 /// Reads everything the quick search draws from.
 fn with_sources<R>(services: &Services, read: impl FnOnce(&Sources<'_>) -> R) -> R {
-    let now = services.now();
     let web = services
         .config
         .with(|config| !config.quick_search.web_search.is_empty());
     services.apps.state.with(|apps| {
-        services.usage.with(|usage| {
+        services.with_habits(|habits| {
             services.search.state.with(|search| {
                 services.niri.with(|niri| {
                     services.session.state.with(|session| {
                         read(&Sources {
                             apps,
-                            usage,
-                            now,
+                            habits,
                             search,
                             windows: &niri.windows,
                             session,

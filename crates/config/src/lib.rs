@@ -296,7 +296,7 @@ impl Default for Dash {
     }
 }
 
-/// The overview's search.
+/// Both searches, the overview's and the quick search.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Search {
@@ -306,6 +306,9 @@ pub struct Search {
     pub providers: bool,
     /// Applications that are not asked, by desktop entry.
     pub disabled: Vec<String>,
+    /// Remember which application was opened for what was typed, and put
+    /// it first the next time. Off, what was remembered is forgotten.
+    pub learn: bool,
 }
 
 impl Default for Search {
@@ -313,6 +316,7 @@ impl Default for Search {
         Self {
             providers: true,
             disabled: Vec::new(),
+            learn: true,
         }
     }
 }
@@ -559,6 +563,7 @@ mod tests {
         assert_eq!(config.dash.favorites[2], "org.gnome.Nautilus");
         assert_eq!(config.dash.icon_size, None);
         assert!(config.search.providers && config.search.disabled.is_empty());
+        assert!(config.search.learn);
         // The Caffeine extension's.
         assert_eq!(config.caffeine.durations, [15, 30, 60]);
         assert!(config.caffeine.fullscreen && config.caffeine.popup);
@@ -616,6 +621,7 @@ mod tests {
             [search]
             providers = false
             disabled = ["org.gnome.Software"]
+            learn = false
 
             [commands]
             settings = "my-settings"
@@ -638,6 +644,7 @@ mod tests {
             Search {
                 providers: false,
                 disabled: vec!["org.gnome.Software".to_owned()],
+                learn: false,
             }
         );
         assert_eq!(

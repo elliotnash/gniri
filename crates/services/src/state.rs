@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the shell itself changes and has to find again when it next
-//! starts: how the applications are arranged and how much each is used,
-//! the search categories that were hidden, and the switches GNOME keeps in
+//! starts: how the applications are arranged, how much each is used and
+//! what it was searched for with, the search categories that were hidden, and the switches GNOME keeps in
 //! settings of its own.
 //!
 //! One TOML file, `$XDG_STATE_HOME/gniri/state.toml`. It is the shell's to
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::apps::{Layout, Usage};
+use crate::apps::{Choices, Layout, Usage};
 use crate::caffeine;
 use crate::tray::Arrangement;
 
@@ -38,6 +38,9 @@ pub struct Saved {
     /// How much each application has been used lately.
     #[serde(skip_serializing_if = "is_unused")]
     pub usage: Usage,
+    /// Which applications were opened from a search, by what was typed.
+    #[serde(skip_serializing_if = "Choices::is_empty")]
+    pub choices: Choices,
     /// Where the applications' indicators were dragged to.
     #[serde(skip_serializing_if = "Arrangement::is_empty")]
     pub tray: Arrangement,
@@ -145,6 +148,11 @@ mod tests {
                 usage.note("org.gnome.Nautilus", 1_766_000_000);
                 usage
             },
+            choices: {
+                let mut choices = Choices::default();
+                choices.note("text ed", "org.gnome.TextEditor", 1_766_000_000);
+                choices
+            },
             tray: crate::tray::Arrangement {
                 bar: vec!["solaar".to_owned()],
                 overflow: vec!["com.automattic.Beeper".to_owned()],
@@ -163,7 +171,14 @@ mod tests {
         // arrangement stays the default as it changes between releases.
         save(&path, &Saved::default()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        for absent in ["caffeine", "apps", "search_hidden", "usage", "tray"] {
+        for absent in [
+            "caffeine",
+            "apps",
+            "search_hidden",
+            "usage",
+            "choices",
+            "tray",
+        ] {
             assert!(!text.contains(absent), "{absent} in {text}");
         }
         // A file from before these were kept reads as it did.

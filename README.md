@@ -183,6 +183,9 @@ finds things. It finds what the overview's search does, and besides:
   file names the search engine.
 
 With nothing typed it shows the applications you have used most lately.
+Both searches remember which application you opened for what you typed, and
+put it first the next time, until you have opened another for it more;
+`learn` in `[search]` turns that off.
 The arrow keys choose: Right at the end of what you typed goes to the
 second application, and Left from the first goes back into the text. Home,
 End, and the arrows with Ctrl or Shift always move in the text. Holding

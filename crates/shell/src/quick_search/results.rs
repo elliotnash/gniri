@@ -24,9 +24,7 @@ pub const CALCULATOR: &str = "org.gnome.Calculator";
 /// What the quick search draws from.
 pub struct Sources<'a> {
     pub apps: &'a apps::State,
-    pub usage: &'a apps::Usage,
-    /// Now, in seconds since the epoch.
-    pub now: i64,
+    pub habits: apps::Habits<'a>,
     pub search: &'a search::State,
     pub windows: &'a [Window],
     /// What logind lets this session do.
@@ -129,7 +127,7 @@ fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
     let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
     let apps = sources
         .apps
-        .search_used(&words, sources.usage, sources.now)
+        .search_used(&words, sources.habits)
         .into_iter()
         .map(|app| app.id.clone())
         .collect();
@@ -237,7 +235,7 @@ pub fn blocks(
     if query.trim().is_empty() {
         let recent: Vec<String> = sources
             .apps
-            .recent(sources.usage, sources.now, columns)
+            .recent(sources.habits.usage, sources.habits.now, columns)
             .into_iter()
             .map(|app| app.id.clone())
             .collect();
@@ -436,7 +434,7 @@ pub fn section_of(targets: &[Target], index: usize) -> Option<Section> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gniri_services::apps::{App, Usage};
+    use gniri_services::apps::{App, Choices, Habits, Usage};
     use gniri_services::model::Model;
     use gniri_services::search::{Event, Provider, ProviderInfo};
 
@@ -527,6 +525,7 @@ mod tests {
     struct World {
         apps: apps::State,
         usage: Usage,
+        choices: Choices,
         search: search::State,
         windows: Vec<Window>,
         session: session::State,
@@ -537,6 +536,7 @@ mod tests {
             Self {
                 apps: installed(),
                 usage: Usage::default(),
+                choices: Choices::default(),
                 search: searched(vec![
                     calculator(),
                     provider("org.gnome.Settings", 2, 2),
@@ -560,8 +560,11 @@ mod tests {
         fn sources(&self) -> Sources<'_> {
             Sources {
                 apps: &self.apps,
-                usage: &self.usage,
-                now: 1_000_000,
+                habits: Habits {
+                    usage: &self.usage,
+                    choices: &self.choices,
+                    now: 1_000_000,
+                },
                 search: &self.search,
                 windows: &self.windows,
                 session: &self.session,

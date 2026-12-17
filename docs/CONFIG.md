@@ -158,6 +158,7 @@ Calculator.
 |---|---|---|
 | `providers` | `true` | Ask the applications that offer search results (Files, Calculator, Characters, Software and so on) beside finding applications by name. |
 | `disabled` | none | Applications that are not asked, by desktop entry: `["org.gnome.Software"]`. Those hidden from a search's ⋮ menu are left out too; they are kept in the state file, below. |
+| `learn` | `true` | Remember which application was opened for what was typed, in the overview's search and the quick search, and put it first the next time (kept in the state file, below). `false` goes by how well each matches and how much it is used, and forgets what was remembered. |
 
 ### `[quick_search]`
 
@@ -185,9 +186,10 @@ and device managers put in the bar.
 `~/.local/state/gniri/state.toml` (`$XDG_STATE_HOME/gniri/`) is the
 shell's own: the arrangement of the app grid and its folders, the dash's
 favourites once something has been dragged to or from it, whether Do Not
-Disturb and Night Light are on (and Caffeine, with `restore`), how much each application is used (for
-the quick search's recent applications and the order of a search's), the
-search sections hidden from their ⋮ menu, and where the applications'
+Disturb and Night Light are on (and Caffeine, with `restore`), how much
+each application is used (for the quick search's recent applications and
+the order of a search's), what was typed to open an application from a
+search (unless `learn` is off), the search sections hidden from their ⋮ menu, and where the applications'
 indicators were dragged. Delete it to start again
 from GNOME's arrangement and the config file's favourites.
 

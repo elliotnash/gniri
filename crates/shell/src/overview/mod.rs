@@ -140,18 +140,18 @@ pub enum Direction {
 }
 
 /// Everything a search found that is on screen: the applications, at most
-/// `app_columns` of them and equal matches the most used first, then each
-/// provider's results.
+/// `app_columns` of them, those chosen for it before and then the best
+/// matches first, then each provider's results.
 pub fn found(
     apps: &apps::State,
-    (usage, now): (&apps::Usage, i64),
+    habits: apps::Habits<'_>,
     search: &search::State,
     terms: &[String],
     app_columns: usize,
 ) -> Vec<Found> {
     let app_terms = apps::terms(&terms.join(" "));
     let mut found: Vec<Found> = apps
-        .search_used(&app_terms, usage, now)
+        .search_used(&app_terms, habits)
         .into_iter()
         .take(app_columns)
         .map(|app| Found::App(app.id.clone()))
@@ -301,12 +301,13 @@ pub fn activate_result(services: &Services, provider: &str, result: &str, terms:
     }
 }
 
-/// Does what a click on `found` does.
+/// Does what a click on `found` does: something a search for `terms` found.
 pub fn activate_found(services: &Rc<Services>, found: &Found, terms: &[String]) {
     match found {
         Found::App(id) => {
             let app = services.apps.state.with(|apps| apps.app(id).cloned());
             if let Some(app) = app {
+                services.note_chosen(&terms.join(" "), id);
                 activate_app(services, &app);
             }
         }

@@ -53,6 +53,8 @@ pub struct Fixture {
     /// How much each application has been used, as the state file keeps
     /// it.
     pub usage: apps::Usage,
+    /// What was chosen from searches, as the state file keeps it.
+    pub choices: apps::Choices,
     /// The calendar's events.
     pub events: events::Fixture,
     /// The places GNOME Clocks keeps clocks for.

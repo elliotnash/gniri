@@ -266,6 +266,9 @@ pub struct Services {
     pub search_hidden: Store<Vec<String>>,
     /// How much each application has been used lately.
     pub usage: Store<apps::Usage>,
+    /// Which applications were opened from the searches, by what was typed
+    /// (`search.learn`).
+    pub choices: Store<apps::Choices>,
     /// The calendar's events.
     pub events: Service<events::State>,
     /// The places there are world clocks for.
@@ -399,6 +402,7 @@ impl Services {
                     ),
                     search_hidden: Store::new(fixture.search_hidden, Rc::clone(scheduler)),
                     usage: Store::new(fixture.usage, Rc::clone(scheduler)),
+                    choices: Store::new(fixture.choices, Rc::clone(scheduler)),
                     power: Service::fake("power", fixture.power, scheduler, log_ref),
                     audio: Service::fake("audio", fixture.audio, scheduler, log_ref),
                     network: Service::fake("network", fixture.network, scheduler, log_ref),
@@ -548,6 +552,7 @@ impl Services {
                     search,
                     search_hidden: Store::new(saved.search_hidden.clone(), Rc::clone(scheduler)),
                     usage: Store::new(saved.usage.clone(), Rc::clone(scheduler)),
+                    choices: Store::new(saved.choices.clone(), Rc::clone(scheduler)),
                     power: Service::live("power", power, scheduler, log_ref),
                     audio: Service::live("audio", audio::backend::spawn(), scheduler, log_ref),
                     network: Service::live("network", network, scheduler, log_ref),
@@ -643,6 +648,7 @@ impl Services {
                 saved.apps = (layout != apps::Layout::default()).then_some(layout);
                 saved.search_hidden = services.search_hidden.get();
                 saved.usage = services.usage.get();
+                saved.choices = services.choices.get();
                 saved.tray = services.tray_arrangement.get();
                 if let Err(error) = state::save(&path, &saved) {
                     eprintln!("gniri: cannot write {}: {error}", path.display());
@@ -682,6 +688,10 @@ impl Services {
                 move |_| save()
             }),
             self.usage.select(Clone::clone, {
+                let save = after_first(Rc::clone(&save));
+                move |_| save()
+            }),
+            self.choices.select(Clone::clone, {
                 let save = after_first(Rc::clone(&save));
                 move |_| save()
             }),
@@ -940,6 +950,30 @@ impl Services {
     pub fn note_used(&self, id: &str) {
         let now = self.now();
         self.usage.update(|usage| usage.note(id, now));
+    }
+
+    /// Remembers that the application `id` was opened from a search with
+    /// `query` typed, for it to be first the next time, unless the config
+    /// file says not to.
+    pub fn note_chosen(&self, query: &str, id: &str) {
+        if self.config.with(|config| config.search.learn) {
+            let now = self.now();
+            self.choices.update(|choices| choices.note(query, id, now));
+        }
+    }
+
+    /// What the searches order applications by.
+    pub fn with_habits<R>(&self, read: impl FnOnce(apps::Habits<'_>) -> R) -> R {
+        let now = self.now();
+        self.usage.with(|usage| {
+            self.choices.with(|choices| {
+                read(apps::Habits {
+                    usage,
+                    choices,
+                    now,
+                })
+            })
+        })
     }
 
     /// Takes a search provider out of the searches ("Hide Search

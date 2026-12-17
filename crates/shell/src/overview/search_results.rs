@@ -164,13 +164,12 @@ impl Inner {
     fn found(&self) -> Vec<Found> {
         let terms = self.services.overview.with(super::Overview::terms);
         let columns = self.app_columns();
-        let now = self.services.now();
         self.services.apps.state.with(|apps| {
-            self.services.usage.with(|usage| {
+            self.services.with_habits(|habits| {
                 self.services
                     .search
                     .state
-                    .with(|search| super::found(apps, (usage, now), search, &terms, columns))
+                    .with(|search| super::found(apps, habits, search, &terms, columns))
             })
         })
     }
@@ -180,8 +179,11 @@ impl Inner {
         tile.button.add_css_class("grid-search-result");
         tile.set(&app.name, app.icon.as_deref());
         tile.button.connect_clicked({
-            let (services, app) = (Rc::clone(&self.services), app.clone());
-            move |_| super::activate_app(&services, &app)
+            let (services, found) = (Rc::clone(&self.services), Found::App(app.id.clone()));
+            move |_| {
+                let terms = services.overview.with(super::Overview::terms);
+                super::activate_found(&services, &found, &terms);
+            }
         });
         tile
     }
