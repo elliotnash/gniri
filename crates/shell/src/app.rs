@@ -86,6 +86,7 @@ struct Running {
     _polkit: Option<PolkitAgent>,
     /// Watches the config file.
     _config_watch: Option<Vec<gio::FileMonitor>>,
+    _apps_watch: Option<gio::AppInfoMonitor>,
 }
 
 pub fn run(cli: Cli) -> glib::ExitCode {
@@ -329,6 +330,44 @@ fn watch_config(
     Some(monitors)
 }
 
+/// How long an installation gets to finish.
+const INSTALL_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Has the installed applications read again whenever they change.
+fn watch_applications(services: &Rc<Services>) -> gio::AppInfoMonitor {
+    let read = {
+        let services = Rc::clone(services);
+        move || {
+            let services = Rc::clone(&services);
+            async move {
+                // After one change GIO reports no other until its own list
+                // has been read. Ours comes second, so that nothing is
+                // missed in between.
+                let _ = gio::spawn_blocking(|| drop(gio::AppInfo::all())).await;
+                services.apps.send(gniri_services::apps::Command::Refresh);
+            }
+        }
+    };
+    let monitor = gio::AppInfoMonitor::get();
+    let waiting: Rc<std::cell::Cell<bool>> = Rc::default();
+    monitor.connect_changed({
+        let read = read.clone();
+        move |_| {
+            if waiting.replace(true) {
+                return;
+            }
+            let (read, waiting) = (read.clone(), Rc::clone(&waiting));
+            glib::spawn_future_local(async move {
+                glib::timeout_future(INSTALL_SETTLE).await;
+                waiting.set(false);
+                read().await;
+            });
+        }
+    });
+    glib::spawn_future_local(read());
+    monitor
+}
+
 /// A config error on one line, for a notification: where it is and what it
 /// is, without the excerpt of the file a parse error comes with.
 fn error_summary(error: &str) -> String {
@@ -437,6 +476,7 @@ fn activate(
     let outputs = Outputs::start(app, &services, wallpaper_for, &ready);
     ready.arm();
     let config_watch = watch_config(app, cli, &services);
+    let apps_watch = (!services.sandboxed).then(|| watch_applications(&services));
 
     let dialogs = Rc::new(dialogs::host(app, &services));
     let ipc = ipc::serve(ipc::Role::Shell, {
@@ -474,8 +514,7 @@ fn activate(
     // process alive on every platform; hold the application explicitly.
     std::mem::forget(app.hold());
 
-    // Opening the overview closes any menu, as in GNOME. It is also when
-    // an application installed since is first wanted; and a closed
+    // Opening the overview closes any menu, as in GNOME, and a closed
     // overview forgets what it showed.
     let close_menus = services.niri.select(|niri| niri.overview_open, {
         let services = Rc::clone(&services);
@@ -483,7 +522,6 @@ fn activate(
             if *open {
                 services.menus.update(|menus| menus.close());
                 crate::quick_search::close(&services);
-                services.apps.send(gniri_services::apps::Command::Refresh);
             } else {
                 services
                     .overview
@@ -663,6 +701,7 @@ fn activate(
         _subscriptions: subscriptions,
         _polkit: polkit,
         _config_watch: config_watch,
+        _apps_watch: apps_watch,
     })
 }
 

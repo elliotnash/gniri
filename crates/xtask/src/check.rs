@@ -633,10 +633,11 @@ fn sharing_shows_in_the_panel(checker: &mut Checker) -> Result<()> {
 type Part = fn() -> Result<(usize, usize)>;
 
 /// The parts, by the names `cargo xtask check <part>` takes.
-const PARTS: [(&str, Part); 18] = [
+const PARTS: [(&str, Part); 19] = [
     ("panel", panel_and_overview),
     ("overview", overview),
     ("quick-search", quick_search),
+    ("installing", installing),
     ("folders", folders_and_dragging),
     ("app-menus", app_menus),
     ("tray", tray),
@@ -4947,6 +4948,88 @@ fn quick_search() -> Result<(usize, usize)> {
     checker.expect("(open)", is_open);
     checker.session.gniri_msg(&["debug", "locked"])?;
     checker.expect("locking the screen closes it", is_closed);
+
+    let Checker {
+        session,
+        passed,
+        failed,
+    } = checker;
+    session.quit()?;
+    Ok((passed, failed))
+}
+
+/// Applications installed, changed and removed while the quick search is
+/// open and the overview has not been.
+fn installing() -> Result<(usize, usize)> {
+    const SEARCH: &str = "gniri-quick-search";
+
+    println!("installing");
+    let config = session::visual_dir()?.join("logs/check-installing.toml");
+    fs::write(
+        &config,
+        r#"
+        [idle]
+        blank_after = 0
+        [lock]
+        automatic = false
+        on_suspend = false
+        [search]
+        providers = false
+        "#,
+    )?;
+    let session = Session::start(&SessionOptions {
+        name: "check-installing".to_owned(),
+        niri_config: None,
+        renderer: "vulkan".to_owned(),
+        gniri_args: vec!["--config".to_owned(), config.display().to_string()],
+    })?;
+    let data = session.data_dir();
+    let mut checker = Checker {
+        session,
+        passed: 0,
+        failed: 0,
+    };
+    // Written beside it and moved into place, as a package manager does.
+    let put = |path: &Path, contents: &str| -> Result<()> {
+        fs::create_dir_all(path.parent().context("a file is in a directory")?)?;
+        let partial = path.with_extension("partial");
+        fs::write(&partial, contents)?;
+        fs::rename(&partial, path).context("putting a file into place")
+    };
+    let entry = |id: &str| data.join(format!("applications/{id}.desktop"));
+    let install = |id: &str, name: &str| {
+        put(
+            &entry(id),
+            &format!("[Desktop Entry]\nType=Application\nName={name}\nExec=true\n"),
+        )
+    };
+    let finds = |session: &Session, name: &str| -> Result<bool> {
+        Ok(on_surface(session, SEARCH, ".quick-search-results")?
+            .is_some_and(|results| texts(&results).iter().any(|text| text == name)))
+    };
+
+    checker.session.gniri_msg(&["search"])?;
+    checker
+        .session
+        .gniri_msg(&["debug", "quick-search", "quokka"])?;
+    checker.expect(
+        "an application is not found before it is there",
+        |session| Ok(surface(session, SEARCH)?.is_some() && !finds(session, "Quokka One")?),
+    );
+    install("quokka-one", "Quokka One")?;
+    checker.expect("installed, it shows up in the open search", |session| {
+        finds(session, "Quokka One")
+    });
+    install("quokka-two", "Quokka Two")?;
+    checker.expect("so does the next", |session| finds(session, "Quokka Two"));
+    install("quokka-two", "Quokka Three")?;
+    checker.expect("a changed entry shows as it is now", |session| {
+        Ok(finds(session, "Quokka Three")? && !finds(session, "Quokka Two")?)
+    });
+    fs::remove_file(entry("quokka-two"))?;
+    checker.expect("and a removed one goes", |session| {
+        Ok(finds(session, "Quokka One")? && !finds(session, "Quokka Three")?)
+    });
 
     let Checker {
         session,

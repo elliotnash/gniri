@@ -11,6 +11,7 @@
 //! does leaks into the real session.
 
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
@@ -102,6 +103,22 @@ fn config_home() -> Result<PathBuf> {
     fs::create_dir_all(directory.join("gtk-4.0"))?;
     fs::write(directory.join("gtk-4.0/gtk.css"), USER_CSS)?;
     Ok(directory)
+}
+
+fn data_dir(runtime: &Path) -> PathBuf {
+    runtime.join("data")
+}
+
+/// The user's `XDG_DATA_DIRS`, after a directory of the session's own.
+fn data_dirs(runtime: &Path) -> Result<OsString> {
+    let own = data_dir(runtime);
+    fs::create_dir_all(own.join("applications"))?;
+    let users = std::env::var_os("XDG_DATA_DIRS")
+        .filter(|dirs| !dirs.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    Ok(std::env::join_paths(
+        std::iter::once(own).chain(std::env::split_paths(&users)),
+    )?)
 }
 
 /// The workspace root: two levels above this crate.
@@ -374,6 +391,7 @@ impl Session {
             // A shell without a fixture writes its state file: not the
             // user's. It goes with the session.
             .env("XDG_STATE_HOME", runtime.path().join("state"))
+            .env("XDG_DATA_DIRS", data_dirs(runtime.path())?)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(File::create(&niri_log)?)
@@ -523,6 +541,11 @@ impl Session {
             Ok(Self::ask(&self.gniri_socket, "Sync").is_ok())
         })
         .with_context(|| format!("see {}", log.display()))
+    }
+
+    /// The first of the session's `XDG_DATA_DIRS`, empty to begin with.
+    pub fn data_dir(&self) -> PathBuf {
+        data_dir(self.runtime.path())
     }
 
     /// The session's `XDG_RUNTIME_DIR`.

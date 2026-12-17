@@ -1300,6 +1300,16 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   covers the monitor. The window in view is its workspace's active one, or
   under a floating one the tiled one that had the focus last.
 
+## Applications installed while gniri runs
+
+- **GIO watches, the backend reads.** The shell sends `Refresh` when
+  `GAppInfoMonitor` reports a change; the services crate has no GLib.
+- **GIO's list is read too, and first.** After one change the monitor says
+  nothing until `g_app_info_get_all()` has been called again.
+- **A change is acted on a second later**, once for all that came with it.
+- **Subdirectories are only watched from above**, as in GNOME: a new entry
+  in an existing `applications/wine/` shows with the next other change.
+
 ## Standing rules
 
 - Nested niri: never `--session`; find the instance through the `NIRI_SOCKET`
