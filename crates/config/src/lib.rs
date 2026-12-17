@@ -23,6 +23,7 @@ pub struct Config {
     pub panel: Panel,
     pub date_menu: DateMenu,
     pub night_light: NightLight,
+    pub caffeine: Caffeine,
     pub idle: Idle,
     pub lock: Lock,
     pub dash: Dash,
@@ -187,6 +188,36 @@ impl Default for NightLight {
         Self { temperature: 2700 }
     }
 }
+
+/// The Caffeine toggle, which keeps the screen awake. The defaults are the
+/// GNOME extension's.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Caffeine {
+    /// The times its menu offers beside "Infinite", in minutes.
+    pub durations: Vec<u32>,
+    /// Stay awake while a window is fullscreen, too.
+    pub fullscreen: bool,
+    /// Show on the on-screen display when it is switched on or off.
+    pub popup: bool,
+    /// Switch it on again when gniri starts, if it was on when gniri last
+    /// ended.
+    pub restore: bool,
+}
+
+impl Default for Caffeine {
+    fn default() -> Self {
+        Self {
+            durations: vec![15, 30, 60],
+            fullscreen: true,
+            popup: true,
+            restore: false,
+        }
+    }
+}
+
+/// The longest time Caffeine can be set to, in minutes: a week.
+pub const CAFFEINE_LONGEST: u32 = 7 * 24 * 60;
 
 /// What happens when nobody touches the machine. GNOME Settings calls the
 /// delay "Blank Screen Delay".
@@ -424,6 +455,16 @@ impl Config {
                 config.night_light.temperature
             )));
         }
+        if let Some(minutes) = config
+            .caffeine
+            .durations
+            .iter()
+            .find(|minutes| !(1..=CAFFEINE_LONGEST).contains(*minutes))
+        {
+            return Err(Error::Invalid(format!(
+                "caffeine.durations: {minutes} is not between 1 and {CAFFEINE_LONGEST} minutes"
+            )));
+        }
         if let Some(outputs) = &config.panel.outputs
             && outputs.iter().any(String::is_empty)
         {
@@ -518,6 +559,10 @@ mod tests {
         assert_eq!(config.dash.favorites[2], "org.gnome.Nautilus");
         assert_eq!(config.dash.icon_size, None);
         assert!(config.search.providers && config.search.disabled.is_empty());
+        // The Caffeine extension's.
+        assert_eq!(config.caffeine.durations, [15, 30, 60]);
+        assert!(config.caffeine.fullscreen && config.caffeine.popup);
+        assert!(!config.caffeine.restore);
     }
 
     #[test]
@@ -548,6 +593,12 @@ mod tests {
 
             [night_light]
             temperature = 3500
+
+            [caffeine]
+            durations = [10, 120]
+            fullscreen = false
+            popup = false
+            restore = true
 
             [idle]
             blank_after = 600
@@ -608,6 +659,15 @@ mod tests {
         assert!(!config.panel.shows_on("HDMI-A-1"));
         assert_eq!(config.commands.settings, "my-settings");
         assert_eq!(config.night_light.temperature, 3500);
+        assert_eq!(
+            config.caffeine,
+            Caffeine {
+                durations: vec![10, 120],
+                fullscreen: false,
+                popup: false,
+                restore: true,
+            }
+        );
         assert_eq!(
             config.idle,
             Idle {
@@ -699,6 +759,10 @@ mod tests {
         ));
         assert!(matches!(
             parse("[night_light]\ntemperature = 9000"),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            parse("[caffeine]\ndurations = [15, 0]"),
             Err(Error::Invalid(_))
         ));
         assert!(matches!(

@@ -86,6 +86,19 @@ lists everything known to fall outside that, and why.
   on is kept in gniri's state file (see "Settings").
 - **Do Not Disturb** is kept in the state file too; GNOME keeps it in a
   setting.
+- **Caffeine** is not GNOME's but the extension's of that name. Its
+  toggle, menu, icons and indicator are ported, and its settings are in
+  the config file (`[caffeine]`). It differs in this:
+  - A click on the toggle always switches it on until it is switched off.
+    The extension starts the timer that was last chosen.
+  - A timer that runs out while a window is fullscreen leaves the screen
+    awake for the window. The extension lets it blank.
+  - The on-screen display shows what the user switched, over a fullscreen
+    window too, and nothing when such a window comes or goes.
+  - A fullscreen window does not count behind the lock screen.
+  - A timer's time includes the time the machine sleeps.
+  - Switching it on for chosen applications or while media plays, pausing
+    Night Light, and scrolling on the indicator are not there.
 - **Brightness** follows what gniri sets and what the kernel reports when
   the menu opens; a change made by another program while the menu is open is
   not shown until it is reopened.
@@ -568,7 +581,8 @@ protocols leave a choice.
   a program asks it to over the Wayland idle-inhibit protocol (video
   players, Firefox) or over D-Bus (`org.freedesktop.ScreenSaver`, whose
   name niri owns). Programs that only ask GNOME's session manager are not
-  heard. While something holds it off the screen neither dims, turns off
+  heard. The Caffeine toggle is such a request of gniri's own. While
+  something holds it off the screen neither dims, turns off
   nor locks by itself, and a locked screen stays on.
 - **Settings** are in gniri's config file (`[idle]`, `[lock]`), not in
   GNOME Settings.

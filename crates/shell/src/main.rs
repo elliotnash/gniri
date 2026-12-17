@@ -4,6 +4,7 @@
 
 mod app;
 mod app_menu;
+mod caffeine;
 mod date_menu;
 mod debug;
 mod dialogs;
@@ -116,6 +117,18 @@ enum Message {
     /// Change the screen brightness by one step and show the on-screen
     /// display. Bind this to the brightness keys.
     Brightness { step: ipc::Step },
+    /// Keep the screen awake (Caffeine), or stop doing so.
+    Caffeine {
+        #[arg(value_enum, default_value = "toggle")]
+        switch: ipc::Switch,
+        /// Switch it on for this long only.
+        #[arg(
+            long = "for",
+            value_name = "MINUTES",
+            value_parser = clap::value_parser!(u32).range(1..=i64::from(gniri_config::CAFFEINE_LONGEST))
+        )]
+        minutes: Option<u32>,
+    },
     /// Lock the screen.
     Lock,
     /// Ask whether to log out, and do it after a minute without an answer.
@@ -240,6 +253,10 @@ impl Message {
         match self.clone() {
             Self::Volume { key } => ipc::Request::Volume(key),
             Self::Brightness { step } => ipc::Request::Brightness(step),
+            Self::Caffeine { switch, minutes } => ipc::Request::Caffeine {
+                switch,
+                length: minutes.map(|minutes| minutes * 60),
+            },
             Self::Lock => ipc::Request::Lock,
             Self::LogOut => ipc::Request::EndSession(dialogs::end_session::Kind::LogOut),
             Self::Restart => ipc::Request::EndSession(dialogs::end_session::Kind::Restart),

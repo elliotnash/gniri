@@ -12,6 +12,13 @@
     <file preprocess="xml-stripblanks" alias="scalable/actions/cog-wheel-symbolic.svg">icons/scalable/actions/cog-wheel-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/actions/carousel-arrow-previous-symbolic.svg">icons/scalable/actions/carousel-arrow-previous-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/actions/carousel-arrow-next-symbolic.svg">icons/scalable/actions/carousel-arrow-next-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/my-caffeine-on-symbolic.svg">icons/scalable/actions/my-caffeine-on-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/my-caffeine-off-symbolic.svg">icons/scalable/actions/my-caffeine-off-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/stopwatch-symbolic.svg">icons/scalable/actions/stopwatch-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/caffeine-short-timer-symbolic.svg">icons/scalable/actions/caffeine-short-timer-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/caffeine-medium-timer-symbolic.svg">icons/scalable/actions/caffeine-medium-timer-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/caffeine-long-timer-symbolic.svg">icons/scalable/actions/caffeine-long-timer-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/actions/caffeine-infinite-timer-symbolic.svg">icons/scalable/actions/caffeine-infinite-timer-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/status/message-indicator-symbolic.svg">icons/scalable/status/message-indicator-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/status/no-notifications-symbolic.svg">icons/scalable/status/no-notifications-symbolic.svg</file>
   </gresource>

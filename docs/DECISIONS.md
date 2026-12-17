@@ -1278,6 +1278,23 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
 - **`GTK_THEME`** makes libadwaita leave out its own styles. The systemd
   unit unsets it; started any other way, gniri does not guard against it.
 
+## Caffeine: holding niri's idle time still
+
+- **Over D-Bus, not Wayland.** niri takes both `zwp_idle_inhibit` and
+  `org.freedesktop.ScreenSaver.Inhibit`. The first belongs to a surface and
+  counts only while that is on a screen; the bar is under fullscreen
+  windows and may be on no output at all. The second needs no surface, and
+  niri drops it when gniri leaves the bus, however it ends.
+- **The shell has the clock, the backend only the request.** A timer is the
+  time it ends at, read against the clock every second, so it is right
+  after the machine slept and can be saved as it is.
+- **Fullscreen windows are told by their size.** niri-ipc has no flag for
+  them, but a fullscreen window's tile is as large as its output, and one
+  that is only maximized, to the edges too, leaves the bar its room. On an
+  output without a bar the two look alike; GNOME counts any window that
+  covers the monitor. The window in view is its workspace's active one, or
+  under a floating one the tiled one that had the focus last.
+
 ## Standing rules
 
 - Nested niri: never `--session`; find the instance through the `NIRI_SOCKET`

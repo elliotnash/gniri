@@ -11,7 +11,7 @@ What it is:
 - the quick settings menu with its submenus, the volume and brightness
   display, and the services behind them: sound, Wi-Fi and wired networks,
   Bluetooth, battery and power mode, brightness, airplane mode, dark style
-  and night light;
+  and night light, and Caffeine, which keeps the screen awake;
 - notifications (gniri is the notification server: banners, sounds, do
   not disturb), and the date menu with the calendar and its events, world
   clocks, the notification list and media player controls;
@@ -194,7 +194,8 @@ gniri locks the screen itself (`gniri msg lock`, the lock button, `loginctl
 lock-session`), before the machine sleeps, and after five minutes without
 input, having dimmed the screen first and then faded it to black over ten
 seconds (any input before then brings everything back). The delays are in
-the config file. While it is locked, the lock screen lists who sent
+the config file, and the Caffeine toggle in the quick settings holds all of
+it off, until it is switched off or for a time. While it is locked, the lock screen lists who sent
 notifications, and a new one turns the screens on to show it.
 
 **Read "The real session" in `docs/TESTING.md` before you first lock**: it

@@ -13,7 +13,7 @@ use gniri_core::{tr, tr_in};
 use std::rc::Rc;
 
 use gniri_core::Subscription;
-use gniri_services::{audio, bluetooth, brightness, network, power, rfkill, toggles};
+use gniri_services::{audio, bluetooth, brightness, caffeine, network, power, rfkill, toggles};
 use gtk::prelude::*;
 
 use self::grid::QuickGrid;
@@ -160,6 +160,8 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
     grid.add(&do_not_disturb.root, 1, None);
 
     airplane_toggle(services, &grid, &mut subscriptions);
+    // Where an extension's toggle goes (`addExternalIndicator`).
+    caffeine_toggle(services, &grid, &mut subscriptions);
 
     // While a submenu is open everything else in the menu is dimmed
     // (`QuickSettingsMenu._setDimmed`).
@@ -597,4 +599,80 @@ fn airplane_toggle(
         }
     }));
     grid.add(&toggle.root, 1, None);
+}
+
+/// `CaffeineToggle` in the Caffeine extension's `extension.js`. A click
+/// switches it on until it is switched off; the menu has the times.
+fn caffeine_toggle(
+    services: &Rc<Services>,
+    grid: &QuickGrid,
+    subscriptions: &mut Vec<Subscription>,
+) {
+    let toggle = Toggle::with_menu("Caffeine", caffeine::icon_name(false));
+    toggle.connect_clicked({
+        let services = Rc::clone(services);
+        move || {
+            let command = services.caffeine.state.with(caffeine::State::toggled);
+            services.caffeine.send(command);
+        }
+    });
+    toggle.connect_menu_clicked(toggle_submenu(services, Submenu::Caffeine));
+
+    let menu = ToggleMenu::new("stopwatch-symbolic", "Caffeine Timer");
+    follow_submenu(services, Submenu::Caffeine, &menu, subscriptions);
+
+    let update = {
+        let (toggle, menu, services) = (toggle.clone(), menu.clone(), Rc::clone(services));
+        move || {
+            let state = services.caffeine.state.get();
+            toggle.set_visible(state.available);
+            toggle.set_checked(state.active());
+            toggle.set_icon(caffeine::icon_name(state.active()));
+            menu.set_active(state.active());
+
+            let entry = |label: &str, icon: &str, length: Option<u32>| {
+                let services = Rc::clone(&services);
+                Entry::new(label, move || {
+                    crate::caffeine::switch_on(&services, length);
+                    close_submenu(&services);
+                })
+                .icon(icon)
+                .checked(
+                    state
+                        .on
+                        .is_some_and(|on| on.timer.map(|timer| timer.length) == length),
+                )
+            };
+            let durations = services
+                .config
+                .with(|config| config.caffeine.durations.clone());
+            let mut entries: Vec<Entry> = durations
+                .iter()
+                .enumerate()
+                .map(|(index, minutes)| {
+                    let length = minutes * 60;
+                    entry(
+                        &caffeine::length_label(length),
+                        caffeine::timer_icon_name(index, durations.len()),
+                        Some(length),
+                    )
+                })
+                .collect();
+            entries.push(entry("Infinite", "caffeine-infinite-timer-symbolic", None));
+            menu.set_entries(&entries);
+        }
+    };
+    subscriptions.push(services.caffeine.state.observe({
+        let update = update.clone();
+        move |_| update()
+    }));
+    subscriptions.push(services.config.select(
+        |config| config.caffeine.durations.clone(),
+        move |_| update(),
+    ));
+    subscriptions.push(services.caffeine_left.observe({
+        let toggle = toggle.clone();
+        move |left| toggle.set_subtitle(left.map(caffeine::left_label).as_deref())
+    }));
+    grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }

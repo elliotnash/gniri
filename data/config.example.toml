@@ -62,6 +62,21 @@
 # is warmer. 1700 to 4700. Default: 2700.
 # temperature = 3500
 
+[caffeine]
+# The times the Caffeine toggle's menu offers beside "Infinite", in minutes.
+# Default: 15, 30 and 60.
+# durations = [30, 60, 120, 240]
+
+# Keep the screen awake while a window is fullscreen, too. Default: true.
+# fullscreen = false
+
+# Show on the on-screen display when it is switched on or off. Default: true.
+# popup = false
+
+# Switch it on again when gniri starts, if it was on when gniri last ended.
+# Default: false.
+# restore = true
+
 [idle]
 # Seconds without input after which the screens turn off (GNOME's "Blank
 # Screen Delay"). A video or a call that asks the compositor to stay awake

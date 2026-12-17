@@ -8,6 +8,7 @@
 use std::rc::Rc;
 
 use gniri_core::Subscription;
+use gniri_services::caffeine;
 use gtk::prelude::*;
 
 use super::{button, set_checked};
@@ -170,6 +171,24 @@ pub fn build(
         move |on| do_not_disturb.set_visible(*on)
     }));
 
+    // The Caffeine extension's indicator: a cup, and what is left of the
+    // timer.
+    let awake = flag(caffeine::icon_name(true));
+    awake.add_css_class("caffeine-status");
+    let left = gtk::Label::new(None);
+    awake.append(&left);
+    subscriptions.push(services.caffeine.state.select(
+        |state| state.available && state.active(),
+        {
+            let awake = awake.clone();
+            move |on| awake.set_visible(*on)
+        },
+    ));
+    subscriptions.push(services.caffeine_left.observe(move |seconds| {
+        left.set_visible(seconds.is_some());
+        left.set_label(&seconds.map(caffeine::left_label).unwrap_or_default());
+    }));
+
     // `InputIndicator` in `status/volume.js`: the microphone, while
     // something records.
     let (microphone, microphone_icon) = indicator();
@@ -188,8 +207,10 @@ pub fn build(
         },
     ));
 
-    // The order `QuickSettings._setupIndicators` adds them in.
+    // The order `QuickSettings._setupIndicators` adds them in, after the
+    // extension's, which puts itself first.
     for item in [
+        &awake,
         &microphone,
         &night_light,
         &network,
