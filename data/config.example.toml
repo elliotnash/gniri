@@ -117,6 +117,10 @@
 # Applications that are not asked, by desktop entry.
 # disabled = ["org.gnome.Software", "org.gnome.Boxes"]
 
+# Remember which application was opened for what was typed, and put it
+# first the next time. Off, what was remembered is forgotten. Default: true.
+# learn = false
+
 [quick_search]
 # What the quick search's last row opens to search the web, with {} where
 # the words go. Default: Google. Set to "" for no such row.
