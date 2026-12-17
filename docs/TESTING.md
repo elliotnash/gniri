@@ -246,6 +246,7 @@ part's name after `check` runs that one alone.
 | `panel` | Workspace dots, the overview's look, fullscreen, with real services |
 | `overview` | The dash, the app grid, the search and its keys |
 | `quick-settings` | The menu, its toggles and sliders, the on-screen display |
+| `caffeine` | The Caffeine toggle, its menu and timer, its command, fullscreen windows; then niri's own idle time held off, and a timer going on after a restart |
 | `notifications` | Banners, the list, do not disturb, sounds |
 | `calendar` | The date menu's events and world clocks |
 | `notifications-bus` | The same over D-Bus, with `notify-send` |
@@ -319,7 +320,12 @@ touches the user's. It is skipped where gnome-keyring is not installed.
 None of the checks sees an animation: a scene's shell shows the end of
 each at once. "Watching things move" above says how to look at them.
 
-Two of the others need saying more about.
+Three of the others need saying more about.
+
+**`caffeine`** ends in a session without a fixture, whose niri is told to
+take its names on the session's bus
+(`dbus-interfaces-in-non-session-instances`). The screen there fades after
+two seconds without input; with Caffeine on it must not.
 
 **`config`** writes a config file of its own and rewrites it step by
 step, moving each version into place as an editor does. With a fixture

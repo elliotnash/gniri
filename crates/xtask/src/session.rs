@@ -488,6 +488,43 @@ impl Session {
         self.gniri_pid
     }
 
+    /// Stops the shell, as systemd would, and starts it again with the same
+    /// options in the same session. Once for a session: the PID is that of
+    /// the first.
+    pub fn restart_shell(&self) -> Result<()> {
+        let status = Command::new("kill")
+            .args(["-TERM", &self.gniri_pid.to_string()])
+            .status()
+            .context("running kill")?;
+        if !status.success() {
+            bail!("cannot stop gniri");
+        }
+        wait_until("gniri to stop", || {
+            Ok(Self::ask(&self.gniri_socket, "Sync").is_err())
+        })?;
+        let gniri = self
+            .gniri
+            .to_str()
+            .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
+        let log = visual_dir()?
+            .join("logs")
+            .join(format!("{}-gniri-again.log", self.name));
+        let mut command = vec![
+            "sh".to_owned(),
+            "-c".to_owned(),
+            r#"log="$1"; shift; exec "$@" >"$log" 2>&1"#.to_owned(),
+            "sh".to_owned(),
+            log.display().to_string(),
+            gniri.to_owned(),
+        ];
+        command.extend(self.gniri_args.iter().cloned());
+        self.action(Action::Spawn { command })?;
+        wait_until_within("gniri to start again", READY_TIMEOUT, || {
+            Ok(Self::ask(&self.gniri_socket, "Sync").is_ok())
+        })
+        .with_context(|| format!("see {}", log.display()))
+    }
+
     /// The session's `XDG_RUNTIME_DIR`.
     pub fn runtime_dir(&self) -> &Path {
         self.runtime.path()
