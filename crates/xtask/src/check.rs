@@ -4694,6 +4694,63 @@ fn quick_search() -> Result<(usize, usize)> {
     });
     checker.expect("(closed)", is_closed);
 
+    println!("quick-search: paths");
+    let files = shots.join("a folder");
+    fs::create_dir_all(&files)?;
+    fs::write(files.join("notes.txt"), "")?;
+    let files = files.display().to_string();
+    let uri = format!("file://{}", files.replace(' ', "%20"));
+    let type_path = |session: &Session, path: &str| -> Result<()> {
+        session.gniri_msg(&["debug", "quick-search", path])?;
+        Ok(())
+    };
+    type_path(&checker.session, &format!("'{files}/'\n"))?;
+    checker.expect(
+        "a path that was copied with its quotes finds its folder, first of all",
+        |session| {
+            Ok(
+                selected(session)?.first().map(String::as_str) == Some("a folder")
+                    && on(session, ".quick-search-place.selected")?.is_some(),
+            )
+        },
+    );
+    checker.session.screenshot(&shots.join("path.png"))?;
+    key(&checker.session, "Return")?;
+    checker.expect("Enter opens it", |session| {
+        sent(session, &format!("launch: [\"gio\", \"open\", \"{uri}\"]"))
+    });
+    checker.expect("and closes the quick search", is_closed);
+    type_path(&checker.session, &format!("{uri}/notes.txt"))?;
+    checker.expect("so does the address of a file", |session| {
+        Ok(selected(session)?.first().map(String::as_str) == Some("notes.txt"))
+    });
+    key_with(&checker.session, "ctrl", "Return")?;
+    checker.expect("Ctrl+Enter shows it in Files", |session| {
+        let shown = format!("FileManager1.ShowItems\", \"['{uri}/notes.txt']\"");
+        Ok(commands(session)?
+            .iter()
+            .any(|command| command.contains(&shown)))
+    });
+    checker.expect("(closed)", is_closed);
+    type_path(&checker.session, &format!("{files}/old/notes.txt"))?;
+    checker.expect(
+        "what is not there leads to the nearest folder, and says so",
+        |session| {
+            Ok(selected(session)? == ["a folder", "“old/notes.txt” was not found in this folder"])
+        },
+    );
+    checker
+        .session
+        .screenshot(&shots.join("path-missing.png"))?;
+    type_path(&checker.session, "a folder/notes.txt")?;
+    checker.expect("a path from nowhere in particular is a search", |session| {
+        Ok(on(session, ".quick-search-web")?.is_some()
+            && on(session, ".quick-search-place")?.is_none())
+    });
+    key(&checker.session, "Escape")?;
+    key(&checker.session, "Escape")?;
+    checker.expect("(closed)", is_closed);
+
     println!("quick-search: the applications");
     checker.session.gniri_msg(&["search"])?;
     checker.expect("(open)", is_open);

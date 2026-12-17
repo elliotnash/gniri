@@ -586,6 +586,16 @@ fn activate(
     let quick_search = services
         .quick_search
         .select(|state| (state.is_open(), state.terms()), move |_| ask());
+    let look_up = services
+        .quick_search
+        .select(crate::quick_search::QuickSearch::path_to_find, {
+            let services = Rc::clone(&services);
+            move |path| {
+                if let Some(path) = path {
+                    crate::quick_search::path::look_up(&services, path);
+                }
+            }
+        });
     // The quick search's filter has all of its provider's results.
     let expand = services
         .quick_search
@@ -685,6 +695,7 @@ fn activate(
         close_for_lock,
         search,
         quick_search,
+        look_up,
         expand,
         hidden,
         forget,

@@ -128,6 +128,10 @@ The quick search finds applications, open windows and results from other apps,
 such as Files. It also does calculations, runs system actions such as "lock"
 or "restart", and searches the web.
 
+Paste a path to open the file or folder there. It has to start with `/`, `~`
+or `file://`. If it doesn't exist, you get the nearest folder that does.
+Ctrl+Enter shows it in Files.
+
 | Key | Action |
 |---|---|
 | Arrows | Choose a result |

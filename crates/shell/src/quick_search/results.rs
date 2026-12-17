@@ -4,7 +4,8 @@
 //! keys go through it: pure functions of the services' state.
 //!
 //! The order follows GNOME's design for its search (`os-mockups`,
-//! `shell-search.svg`): a row of applications, the answers of a
+//! `shell-search.svg`): a row of applications (or, for a path, the file or
+//! folder it leads to), the answers of a
 //! calculation, the system's actions, then a section for each kind of
 //! result under a header. A row to search the web comes last.
 
@@ -15,6 +16,7 @@ use gniri_services::session;
 
 use super::Section;
 use super::actions::{self, Action};
+use super::path::{Lookup, Place};
 
 /// The provider whose answers are calculations: shown as cards of their
 /// own, not in a section. Each calculation comes with a result to open
@@ -31,6 +33,17 @@ pub struct Sources<'a> {
     pub session: &'a session::State,
     /// Whether there is a row to search the web.
     pub web: bool,
+    /// What the path that is typed leads to.
+    pub lookup: &'a Lookup,
+}
+
+impl Sources<'_> {
+    fn place(&self) -> Option<&Place> {
+        match self.lookup {
+            Lookup::Done(place) => place.as_ref(),
+            Lookup::NotAPath | Lookup::Pending => None,
+        }
+    }
 }
 
 /// Whether a section's header offers to show all of it, or to go back.
@@ -59,6 +72,8 @@ pub enum Block {
         apps: Vec<String>,
         recent: bool,
     },
+    /// The file or folder that the path that is typed leads to.
+    Place(Place),
     /// A calculation's answer.
     Calculation {
         provider: String,
@@ -80,6 +95,7 @@ pub enum Block {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     App(String),
+    Place(Place),
     Calculation {
         provider: String,
         result: String,
@@ -125,12 +141,16 @@ struct Found<'a> {
 fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
     let words = apps::terms(query);
     let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
-    let apps = sources
-        .apps
-        .search_used(&words, sources.habits)
-        .into_iter()
-        .map(|app| app.id.clone())
-        .collect();
+    let apps = if sources.place().is_some() {
+        Vec::new()
+    } else {
+        sources
+            .apps
+            .search_used(&words, sources.habits)
+            .into_iter()
+            .map(|app| app.id.clone())
+            .collect()
+    };
     // The window used last first.
     let mut windows: Vec<&Window> = if words.is_empty() {
         Vec::new()
@@ -248,6 +268,10 @@ pub fn blocks(
             }]
         };
     }
+    if *sources.lookup == Lookup::Pending {
+        return vec![Block::Status(Status::Searching)];
+    }
+    let place = sources.place().cloned().map(Block::Place);
     let found = find(sources, query);
     let status = || {
         Block::Status(if sources.search.searching() {
@@ -276,6 +300,9 @@ pub fn blocks(
 
     // One section alone, with everything it has.
     if let Some(filter) = filter {
+        if let Some(place) = place {
+            return vec![place];
+        }
         let block = match filter {
             Section::Apps => (!found.apps.is_empty()).then_some(Block::Apps {
                 apps: found.apps,
@@ -293,7 +320,7 @@ pub fn blocks(
         return vec![block.unwrap_or_else(status)];
     }
 
-    let mut blocks = Vec::new();
+    let mut blocks = Vec::from_iter(place);
     if !found.apps.is_empty() {
         blocks.push(Block::Apps {
             apps: found.apps.into_iter().take(columns).collect(),
@@ -529,6 +556,7 @@ mod tests {
         search: search::State,
         windows: Vec<Window>,
         session: session::State,
+        lookup: Lookup,
     }
 
     impl World {
@@ -554,6 +582,7 @@ mod tests {
                     can_power_off: true,
                     locked: false,
                 },
+                lookup: Lookup::NotAPath,
             }
         }
 
@@ -569,6 +598,7 @@ mod tests {
                 windows: &self.windows,
                 session: &self.session,
                 web: true,
+                lookup: &self.lookup,
             }
         }
     }
@@ -584,6 +614,7 @@ mod tests {
                         apps.join(",")
                     )
                 }
+                Block::Place(place) => format!("place {}", place.path.display()),
                 Block::Calculation { result, .. } => format!("calculation {}", result.id),
                 Block::Action(action) => format!("action {action:?}"),
                 Block::Section {
@@ -666,6 +697,40 @@ mod tests {
         assert_eq!(
             kinds(&blocks(&world.sources(), "zzz", None, 6)),
             ["Searching", "web"]
+        );
+    }
+
+    #[test]
+    fn a_path_comes_first_whatever_the_filter_and_waits_to_be_found() {
+        let mut world = World::new();
+        world.search = searched(vec![]);
+        world.windows.clear();
+        world.lookup = Lookup::Pending;
+        assert_eq!(
+            kinds(&blocks(&world.sources(), "/srv/calc", None, 6)),
+            ["Searching"],
+            "Enter must not search the web meanwhile"
+        );
+        world.lookup = Lookup::Done(Some(Place {
+            path: "/srv/calc".into(),
+            missing: None,
+            icon: None,
+            opens: true,
+        }));
+        assert_eq!(
+            kinds(&blocks(&world.sources(), "/srv/calc", None, 6)),
+            ["place /srv/calc", "web"]
+        );
+        assert!(sections(&world.sources(), "/srv/calc").is_empty());
+        let filter = Some(&Section::Windows);
+        assert_eq!(
+            kinds(&blocks(&world.sources(), "/srv/calc", filter, 6)),
+            ["place /srv/calc"]
+        );
+        world.lookup = Lookup::Done(None);
+        assert_eq!(
+            kinds(&blocks(&world.sources(), "/srv", None, 6)),
+            ["NoResults", "web"]
         );
     }
 

@@ -11,6 +11,7 @@
 
 pub mod actions;
 pub mod menu;
+pub mod path;
 pub mod results;
 
 use std::rc::Rc;
@@ -20,6 +21,7 @@ use gniri_services::search;
 
 use crate::services::Services;
 use actions::Action;
+use path::{Lookup, Place};
 use results::Target;
 
 /// A kind of result the quick search can be filtered to.
@@ -43,6 +45,8 @@ pub struct QuickSearch {
     pub selected: Option<usize>,
     /// The kind of result it shows alone, with all there is of it.
     pub filter: Option<Section>,
+    /// What the path that is typed leads to, if it is one.
+    pub lookup: Lookup,
 }
 
 impl QuickSearch {
@@ -55,6 +59,7 @@ impl QuickSearch {
         *self = Self {
             output: Some(output.to_owned()),
             query: query.to_owned(),
+            lookup: Lookup::of(query),
             ..Self::default()
         };
     }
@@ -75,6 +80,19 @@ impl QuickSearch {
         if self.query != query {
             query.clone_into(&mut self.query);
             self.selected = None;
+            self.lookup = Lookup::of(query);
+        }
+    }
+
+    /// The path that is to be looked up.
+    pub fn path_to_find(&self) -> Option<String> {
+        (self.lookup == Lookup::Pending).then(|| self.query.clone())
+    }
+
+    /// What `query` leads to was found, or that it leads nowhere.
+    pub fn found(&mut self, query: &str, place: Option<Place>) {
+        if self.query == query && self.lookup == Lookup::Pending {
+            self.lookup = Lookup::Done(place);
         }
     }
 
@@ -167,6 +185,7 @@ pub fn activate(services: &Rc<Services>, target: &Target, second: bool) {
         Target::Calculation { provider, result } | Target::Result { provider, result } => {
             crate::overview::activate_result(services, provider, result, &terms);
         }
+        Target::Place(place) => place.open(services, second),
         Target::Action(action) => run(services, *action),
         Target::Window(id) => services.focus_window(*id),
         Target::Web => {
@@ -241,6 +260,29 @@ mod tests {
         assert_eq!(state.terms(), ["notes"]);
         state.set_filter(Some(Section::Apps));
         assert_eq!(state.expanded(), None);
+    }
+
+    #[test]
+    fn a_path_is_looked_up_until_something_else_is_typed() {
+        let place = |path: &str| Place {
+            path: path.into(),
+            missing: None,
+            icon: None,
+            opens: true,
+        };
+        let mut state = QuickSearch::default();
+        state.open("eDP-1", "/srv");
+        assert_eq!(state.path_to_find().as_deref(), Some("/srv"));
+        state.set_query("/srv/www");
+        state.found("/srv", Some(place("/srv")));
+        assert_eq!(state.path_to_find().as_deref(), Some("/srv/www"));
+        state.found("/srv/www", Some(place("/srv/www")));
+        assert_eq!(state.lookup, Lookup::Done(Some(place("/srv/www"))));
+        assert_eq!(state.path_to_find(), None);
+        state.open("HDMI-A-1", "/srv/www");
+        assert_eq!(state.path_to_find().as_deref(), Some("/srv/www"));
+        state.set_query("www");
+        assert_eq!(state.lookup, Lookup::NotAPath);
     }
 
     #[test]

@@ -261,7 +261,7 @@ part's name after `check` runs that one alone.
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
 | `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does, that their lines do not light up under the pointer |
 | `tray` | The applications' indicators in the bar: what shows where, what each click asks of an application, their menus and the overflow's, tooltips |
-| `quick-search` | The quick search: what it finds, its keys, what Enter does, its filters and menus, the overview's text carried over |
+| `quick-search` | The quick search: what it finds, its keys, what Enter does, the paths it opens, its filters and menus, the overview's text carried over |
 | `installing` | Applications installed, changed and removed while gniri runs, without the overview having been opened; an icon that arrives after its application |
 | `language` | gniri in German: GNOME's translations, dates, sentences with numbers |
 
@@ -298,8 +298,8 @@ private bus by `crates/services/tests/tray_bus.rs`, with stand-ins for
 an Electron application, a libappindicator one and another watcher.
 
 `quick-search` types with `wtype` and is skipped without it; its clicks
-need `wlrctl`. It leaves `section-menu.png` and `help.png` under
-`target/visual/quick-search/`. A search's menu opens on the stage over
+need `wlrctl`. It leaves `section-menu.png`, `help.png`, `path.png` and
+`path-missing.png` under `target/visual/quick-search/`. A search's menu opens on the stage over
 the quick search, and niri gives the keyboard to the older of two
 exclusive surfaces, so the quick search lets go of the keyboard while the
 menu is open; the part checks, by the dump's `keyboard`, that the menu

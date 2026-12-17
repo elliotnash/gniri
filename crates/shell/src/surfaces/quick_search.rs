@@ -29,6 +29,8 @@
 //!             grid.quick-search-apps
 //!               button.quick-search-app
 //!                 label.search-number          while Ctrl is held
+//!             button.quick-search-card.quick-search-place
+//!               button.quick-search-card-button   shows it in Files
 //!             box.quick-search-card.quick-search-calculation
 //!               label.quick-search-expression
 //!               label.quick-search-answer
@@ -120,13 +122,16 @@ fn with_sources<R>(services: &Services, read: impl FnOnce(&Sources<'_>) -> R) ->
             services.search.state.with(|search| {
                 services.niri.with(|niri| {
                     services.session.state.with(|session| {
-                        read(&Sources {
-                            apps,
-                            habits,
-                            search,
-                            windows: &niri.windows,
-                            session,
-                            web,
+                        services.quick_search.with(|state| {
+                            read(&Sources {
+                                apps,
+                                habits,
+                                search,
+                                windows: &niri.windows,
+                                session,
+                                web,
+                                lookup: &state.lookup,
+                            })
                         })
                     })
                 })
@@ -169,14 +174,8 @@ fn result_icon(icon: Option<&gniri_services::search::Image>) -> gtk::Widget {
     image.upcast()
 }
 
-/// A line of a list, or a card: an icon, a title and maybe a line under
-/// it in markup.
-fn row(
-    icon: &gtk::Widget,
-    title: &str,
-    description: Option<&str>,
-    classes: &[&str],
-) -> gtk::Button {
+/// An icon, a title and maybe a line under it in markup.
+fn line(icon: &gtk::Widget, title: &str, description: Option<&str>) -> gtk::Box {
     let text = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .valign(gtk::Align::Center)
@@ -191,9 +190,19 @@ fn row(
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     content.append(icon);
     content.append(&text);
+    content
+}
+
+/// A line of a list, or a card.
+fn row(
+    icon: &gtk::Widget,
+    title: &str,
+    description: Option<&str>,
+    classes: &[&str],
+) -> gtk::Button {
     gtk::Button::builder()
         .css_classes(classes)
-        .child(&content)
+        .child(&line(icon, title, description))
         .focusable(false)
         .build()
 }
@@ -442,12 +451,19 @@ impl View {
         };
         let services = &self.services;
         let subscriptions = vec![
-            services
-                .quick_search
-                .select(|state| (state.query.clone(), state.filter.clone()), {
+            services.quick_search.select(
+                |state| {
+                    (
+                        state.query.clone(),
+                        state.filter.clone(),
+                        state.lookup.clone(),
+                    )
+                },
+                {
                     let rebuild = rebuild.clone();
                     move |_| rebuild()
-                }),
+                },
+            ),
             services.quick_search.select(|state| state.query.clone(), {
                 let view = Rc::downgrade(self);
                 move |query: &String| {
@@ -682,6 +698,35 @@ impl View {
                 content.append(&open);
                 let card = gtk::Button::builder()
                     .css_classes(["quick-search-card", "quick-search-calculation"])
+                    .child(&content)
+                    .focusable(false)
+                    .build();
+                self.on_click(&card, target.clone(), false);
+                targets.push((target, card.clone().upcast()));
+                card.upcast()
+            }
+            Block::Place(place) => {
+                let image = app_icon::image(ROW_ICON_SIZE);
+                match place.icon.as_deref().map(gio::Icon::for_string) {
+                    Some(Ok(icon)) => image.set_from_gicon(&icon),
+                    _ => image.set_icon_name(Some("text-x-generic")),
+                }
+                let description = place
+                    .description(&glib::home_dir())
+                    .map(|text| glib::markup_escape_text(&text));
+                let content = line(image.upcast_ref(), &place.name(), description.as_deref());
+                let show = gtk::Button::builder()
+                    .css_classes(["quick-search-card-button"])
+                    .icon_name("folder-open-symbolic")
+                    .valign(gtk::Align::Center)
+                    .focusable(false)
+                    .build();
+                show.update_property(&[gtk::accessible::Property::Label("Show in Files")]);
+                let target = Target::Place(place.clone());
+                self.on_click(&show, target.clone(), true);
+                content.append(&show);
+                let card = gtk::Button::builder()
+                    .css_classes(["quick-search-card", "quick-search-place"])
                     .child(&content)
                     .focusable(false)
                     .build();
