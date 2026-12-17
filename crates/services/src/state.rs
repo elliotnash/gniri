@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::apps::{Layout, Usage};
+use crate::caffeine;
 use crate::tray::Arrangement;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -23,6 +24,9 @@ pub struct Saved {
     pub do_not_disturb: bool,
     /// Night Light is on (GNOME: `night-light-enabled`).
     pub night_light: bool,
+    /// Caffeine is on, where the config file has it come back on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caffeine: Option<caffeine::On>,
     /// The arrangement of the app grid and the dash, once anything in it
     /// has been dragged. Absent, it is GNOME's own.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,6 +118,12 @@ mod tests {
         let saved = Saved {
             do_not_disturb: true,
             night_light: false,
+            caffeine: Some(caffeine::On {
+                timer: Some(caffeine::Timer {
+                    length: 900,
+                    ends: 1_766_000_900,
+                }),
+            }),
             apps: Some(Layout {
                 favorites: None,
                 grid: vec![
@@ -142,11 +152,18 @@ mod tests {
         };
         save(&path, &saved).unwrap();
         assert_eq!(load(&path), saved);
+        // On until it is switched off: a table with nothing in it.
+        let saved = Saved {
+            caffeine: Some(caffeine::On::default()),
+            ..Saved::default()
+        };
+        save(&path, &saved).unwrap();
+        assert_eq!(load(&path), saved);
         // Nothing arranged: nothing written about it, and GNOME's own
         // arrangement stays the default as it changes between releases.
         save(&path, &Saved::default()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        for absent in ["apps", "search_hidden", "usage", "tray"] {
+        for absent in ["caffeine", "apps", "search_hidden", "usage", "tray"] {
             assert!(!text.contains(absent), "{absent} in {text}");
         }
         // A file from before these were kept reads as it did.

@@ -7,7 +7,7 @@
 //! ```
 //!
 //! Services: power, network, bluetooth, brightness, audio, rfkill, mpris,
-//! session, idle, apps, search, events, tray.
+//! session, idle, apps, search, events, tray, caffeine.
 //!
 //! It only listens; it never sends a command. `session` shows what logind
 //! would let this session do and never locks: a request to lock is only
@@ -31,8 +31,8 @@ use std::time::Duration;
 use gniri_services::session::locker::{Locker, Report};
 use gniri_services::{Bus, Link, Model};
 use gniri_services::{
-    apps, audio, bluetooth, brightness, events, idle, logind, mpris, network, power, rfkill,
-    search, session, tray,
+    apps, audio, bluetooth, brightness, caffeine, events, idle, logind, mpris, network, power,
+    rfkill, search, session, tray,
 };
 
 /// A locker that locks nothing.
@@ -75,6 +75,12 @@ fn main() {
         "tray" => {
             let mut bus = Bus::session();
             let link = bus.add::<tray::State, _, _>("tray", tray::backend::run);
+            bus.start();
+            print(link);
+        }
+        "caffeine" => {
+            let mut bus = Bus::session();
+            let link = bus.add::<caffeine::State, _, _>("caffeine", caffeine::backend::run);
             bus.start();
             print(link);
         }
@@ -146,7 +152,7 @@ fn main() {
         }
         _ => eprintln!(
             "usage: watch power|network|bluetooth|brightness|audio|rfkill|mpris|session|idle|\
-             apps|events|search <words>"
+             apps|events|tray|caffeine|search <words>"
         ),
     }
 }

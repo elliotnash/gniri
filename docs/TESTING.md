@@ -86,6 +86,10 @@ skips each of these with a note when its tools are not installed:
   in a directory of the test's own
   (`crates/services/tests/search_bus.rs`).
 
+- **Caffeine**: the test itself owns `org.freedesktop.ScreenSaver`, as niri
+  does, and reads what it is asked to hold off
+  (`crates/services/tests/caffeine_bus.rs`). Needs only `dbus-daemon`.
+
 - **App indicators**: gniri's own StatusNotifierWatcher on a private bus,
   with items the test itself serves as Electron and libappindicator would,
   a DBusMenu, and another program's watcher that gniri follows and then
@@ -98,7 +102,7 @@ runs on request: `cargo test -p gniri-services -- --ignored real_pam`.
 To see what a backend reports from the real system, without changing
 anything: `cargo run -p gniri-services --example watch -- power` (or
 `network`, `bluetooth`, `brightness`, `audio`, `rfkill`, `mpris`,
-`session`, `idle`, `apps`, `events`, `tray`). `tray` is the watcher while it
+`session`, `idle`, `apps`, `events`, `tray`, `caffeine`). `tray` is the watcher while it
 runs, where nothing else is: the indicators of running applications register
 with it. `events` asks the calendar server
 for the next thirty days, which starts it and Evolution Data Server. `-- search calc` asks the installed search
