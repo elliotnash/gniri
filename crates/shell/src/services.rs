@@ -12,8 +12,8 @@ use gniri_services::desktop_entry::DesktopEntry;
 use gniri_services::keyboard::LayoutNames;
 use gniri_services::user::User;
 use gniri_services::{
-    Bus, Fixture, Link, Model, app_actions, apps, audio, bluetooth, brightness, events, idle,
-    logind, mpris, network, night_light, niri, notifications, power, rfkill, search, session,
+    Bus, Fixture, Link, Model, app_actions, apps, audio, bluetooth, brightness, caffeine, events,
+    idle, logind, mpris, network, night_light, niri, notifications, power, rfkill, search, session,
     state, toggles, tray,
 };
 use gtk::glib;
@@ -246,6 +246,11 @@ pub struct Services {
     pub dark_style: Service<toggles::State>,
     pub night_light: Service<toggles::State>,
     pub do_not_disturb: Service<toggles::State>,
+    /// What keeps the screen awake.
+    pub caffeine: Service<caffeine::State>,
+    /// The seconds left of Caffeine's timer, while one runs
+    /// ([`crate::caffeine`]).
+    pub caffeine_left: Store<Option<u32>>,
     pub notifications: Service<notifications::State>,
     pub mpris: Service<mpris::State>,
     pub idle: Service<idle::State>,
@@ -421,6 +426,8 @@ impl Services {
                         log_ref,
                     ),
                     do_not_disturb,
+                    caffeine: Service::fake("caffeine", fixture.caffeine, scheduler, log_ref),
+                    caffeine_left: Store::new(None, Rc::clone(scheduler)),
                     notifications,
                     mpris: Service::fake("mpris", fixture.mpris, scheduler, log_ref),
                     idle: Service::fake("idle", fixture.idle, scheduler, log_ref),
@@ -494,6 +501,7 @@ impl Services {
                 let search = Service::live("search", search, scheduler, log_ref);
                 let app_actions = session_bus.add("app actions", app_actions::backend::run);
                 let tray = session_bus.add("tray", tray::backend::run);
+                let caffeine = session_bus.add("caffeine", caffeine::backend::run);
                 let (night_light, night_light_tuner) =
                     night_light::backend::spawn(config.night_light.temperature);
                 session_bus.start();
@@ -517,6 +525,17 @@ impl Services {
                 let night_light = Service::live("night-light", night_light, scheduler, log_ref);
                 if saved.night_light {
                     night_light.send(toggles::Command::Set(true));
+                }
+                let caffeine = Service::live("caffeine", caffeine, scheduler, log_ref);
+                // A timer goes on from where it was, unless it has run out
+                // since.
+                if let Some(on) = saved.caffeine.filter(|on| {
+                    config.caffeine.restore
+                        && on
+                            .timer
+                            .is_none_or(|timer| timer.left(unix_now()).is_some())
+                }) {
+                    caffeine.send(caffeine::Command::Switch(Some(on)));
                 }
                 Self {
                     apps,
@@ -557,6 +576,8 @@ impl Services {
                     night_light,
                     night_light_tuner,
                     do_not_disturb,
+                    caffeine,
+                    caffeine_left: Store::new(None, Rc::clone(scheduler)),
                     notifications,
                     mpris: Service::live("mpris", mpris, scheduler, log_ref),
                     idle: Service::live(
@@ -614,6 +635,11 @@ impl Services {
                 {
                     saved.night_light = on;
                 }
+                saved.caffeine = services
+                    .caffeine
+                    .state
+                    .with(|state| state.on)
+                    .filter(|_| services.config.with(|config| config.caffeine.restore));
                 saved.apps = (layout != apps::Layout::default()).then_some(layout);
                 saved.search_hidden = services.search_hidden.get();
                 saved.usage = services.usage.get();
@@ -640,6 +666,14 @@ impl Services {
                 move |_| save()
             }),
             self.do_not_disturb.state.select(|state| state.on, {
+                let save = after_first(Rc::clone(&save));
+                move |_| save()
+            }),
+            self.caffeine.state.select(|state| state.on, {
+                let save = after_first(Rc::clone(&save));
+                move |_| save()
+            }),
+            self.config.select(|config| config.caffeine.restore, {
                 let save = after_first(Rc::clone(&save));
                 move |_| save()
             }),
@@ -891,6 +925,16 @@ impl Services {
         SystemClock::unix_of(&self.time.get())
     }
 
+    /// The same to the second, which [`Services::time`] only is while the
+    /// clock shows seconds.
+    pub fn unix_now(&self) -> i64 {
+        if self.sandboxed {
+            self.now()
+        } else {
+            unix_now()
+        }
+    }
+
     /// Counts a use of an application, for the recent applications and
     /// the order of a search's matches.
     pub fn note_used(&self, id: &str) {
@@ -967,6 +1011,11 @@ impl Services {
     pub fn power_on_monitors(&self) {
         self.drastic_niri_action(niri_ipc::Action::PowerOnMonitors {});
     }
+}
+
+/// The system's time, in seconds since the epoch.
+fn unix_now() -> i64 {
+    glib::DateTime::now_utc().map_or(0, |now| now.to_unix())
 }
 
 /// The settings application to start: the configured one, if it is

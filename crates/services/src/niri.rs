@@ -37,6 +37,19 @@ pub struct State {
     pub screencast_sessions: Vec<u64>,
     /// Every open window, oldest first as far as niri's ids tell.
     pub windows: Vec<Window>,
+    /// The window each output shows in front, where it shows one.
+    pub front: Vec<Front>,
+}
+
+/// The size of the window an output shows in front, with what niri draws
+/// around it, in logical pixels.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Front {
+    /// Connector name of the output.
+    pub output: String,
+    pub width: f64,
+    pub height: f64,
 }
 
 /// An application's window.
@@ -76,6 +89,20 @@ impl State {
         self.workspaces
             .iter()
             .filter(move |workspace| workspace.output.as_deref() == Some(output))
+    }
+
+    /// Whether a window covers all of `output`, which is `width` by
+    /// `height` logical pixels.
+    ///
+    /// niri does not say which windows are fullscreen, but how large each
+    /// is: as large as the output, for one that is. Any other window leaves
+    /// room for the panel.
+    pub fn covers(&self, output: &str, width: f64, height: f64) -> bool {
+        // With a fractional scale one of the two may be rounded.
+        let same = |a: f64, b: f64| (a - b).abs() <= 1.0;
+        self.front.iter().any(|front| {
+            front.output == output && same(front.width, width) && same(front.height, height)
+        })
     }
 }
 
@@ -157,6 +184,24 @@ impl Tracker {
             .collect();
         windows.sort_by_key(|window| window.id);
 
+        let mut front: Vec<Front> = self
+            .raw
+            .workspaces
+            .workspaces
+            .values()
+            .filter(|workspace| workspace.is_active)
+            .filter_map(|workspace| {
+                let window = self.window_in_front(workspace)?;
+                let (width, height) = window.layout.tile_size;
+                Some(Front {
+                    output: workspace.output.clone()?,
+                    width,
+                    height,
+                })
+            })
+            .collect();
+        front.sort_by(|a, b| a.output.cmp(&b.output));
+
         State {
             connected: true,
             workspaces,
@@ -166,7 +211,22 @@ impl Tracker {
             keyboard_layout,
             screencast_sessions,
             windows,
+            front,
         }
+    }
+
+    /// The window `workspace` has in view: its active one, or under a
+    /// floating one (a dialog, say) the tiled one that was active last.
+    fn window_in_front(&self, workspace: &niri_ipc::Workspace) -> Option<&niri_ipc::Window> {
+        let windows = &self.raw.windows.windows;
+        let active = windows.get(&workspace.active_window_id?)?;
+        if !active.is_floating {
+            return Some(active);
+        }
+        windows
+            .values()
+            .filter(|window| window.workspace_id == Some(workspace.id) && !window.is_floating)
+            .max_by_key(|window| window.focus_timestamp.map(|time| (time.secs, time.nanos)))
     }
 }
 
@@ -601,6 +661,59 @@ mod tests {
         assert_eq!(state.windows.len(), 2);
         let state = tracker.apply(Event::WindowFocusChanged { id: Some(6) });
         assert!(state.windows[0].focused && !state.windows[1].focused);
+    }
+
+    #[test]
+    fn a_window_as_large_as_its_output_covers_it() {
+        let window = |id, workspace, size, focused_at, is_floating| niri_ipc::Window {
+            id,
+            title: None,
+            app_id: None,
+            pid: None,
+            workspace_id: Some(workspace),
+            is_focused: false,
+            is_floating,
+            is_urgent: false,
+            layout: niri_ipc::WindowLayout {
+                pos_in_scrolling_layout: None,
+                tile_size: size,
+                window_size: (0, 0),
+                tile_pos_in_workspace_view: None,
+                window_offset_in_tile: (0.0, 0.0),
+            },
+            focus_timestamp: Some(niri_ipc::Timestamp {
+                secs: focused_at,
+                nanos: 0,
+            }),
+        };
+        let showing = |shown: u64, active_window: u64| {
+            let mut tracker = Tracker::default();
+            tracker.apply(Event::WindowsChanged {
+                windows: vec![
+                    window(1, 3, (1645.71, 1028.57), 20, false),
+                    window(2, 3, (800.0, 980.0), 10, false),
+                    window(5, 3, (400.0, 300.0), 30, true),
+                    window(8, 7, (800.0, 980.0), 40, false),
+                ],
+            });
+            tracker.apply(Event::WorkspacesChanged {
+                workspaces: [3, 7]
+                    .map(|id| niri_ipc::Workspace {
+                        active_window_id: Some(if id == 7 { 8 } else { active_window }),
+                        ..workspace(id, 1, "eDP-1", id == shown)
+                    })
+                    .to_vec(),
+            })
+        };
+        let covers = |state: &State| state.covers("eDP-1", 1646.0, 1029.0);
+        assert!(covers(&showing(3, 1)));
+        assert!(!showing(3, 1).covers("DP-1", 1646.0, 1029.0));
+        // The window beside it, and a dialog over it.
+        assert!(!covers(&showing(3, 2)));
+        assert!(covers(&showing(3, 5)));
+        // Another workspace is shown.
+        assert!(!covers(&showing(7, 1)));
+        assert!(!covers(&State::default()));
     }
 
     #[test]

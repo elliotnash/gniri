@@ -73,6 +73,11 @@ pub enum Request {
     CloseMenu,
     Volume(VolumeKey),
     Brightness(Step),
+    /// Switch Caffeine, with `length` for that many seconds.
+    Caffeine {
+        switch: Switch,
+        length: Option<u32>,
+    },
     /// Lock the screen.
     Lock,
     /// Open the dialog that asks before ending the session.
@@ -261,6 +266,13 @@ pub enum VolumeKey {
 pub enum Step {
     Up,
     Down,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
+    Toggle,
 }
 
 /// What the shell answers: the result, or why it could not be produced.

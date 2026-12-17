@@ -11,6 +11,7 @@ use gniri_services::Fixture;
 use gtk::{gdk, gio, glib};
 
 use crate::Cli;
+use crate::caffeine;
 use crate::debug;
 use crate::dialogs;
 use crate::idle;
@@ -639,6 +640,7 @@ fn activate(
     ];
     subscriptions.extend(track_apps);
     subscriptions.extend(idle::start(&services, app));
+    subscriptions.extend(caffeine::start(&services, &outputs));
 
     Some(Running {
         _outputs: outputs,
@@ -756,6 +758,9 @@ fn handle(
                 outputs.show_osd(&content);
             }
             Ok(Value::Null)
+        }
+        ipc::Request::Caffeine { switch, length } => {
+            caffeine::request(services, switch, length).map(|()| Value::Null)
         }
         ipc::Request::Osd { icon, label, level } => {
             outputs.show_osd(&crate::surfaces::osd::Content {

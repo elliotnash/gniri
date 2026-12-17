@@ -105,6 +105,22 @@ The menu under the clock.
 Night Light is on while its toggle in the quick settings is; there is no
 schedule.
 
+### `[caffeine]`
+
+The Caffeine toggle in the quick settings, which keeps the screen awake:
+it neither dims, turns off nor locks by itself.
+
+| Key | Default | |
+|---|---|---|
+| `durations` | `[15, 30, 60]` | The times its menu offers beside "Infinite", in minutes, up to a week. |
+| `fullscreen` | `true` | Stay awake while a fullscreen window is in view, too. |
+| `popup` | `true` | Show "Caffeine enabled" or "Caffeine disabled" on the on-screen display when it is switched, or when its time is up. |
+| `restore` | `false` | Switch it on again when gniri starts, if it was on when gniri last ended. A timer goes on with what is left of it. |
+
+A click on the toggle switches it on until it is switched off. `gniri msg
+caffeine` does the same, for a key: `gniri msg caffeine on`, `off`, and
+`--for 45` for that many minutes.
+
 ### `[idle]`
 
 What happens when nobody touches the machine. A video or a call that asks
@@ -169,7 +185,7 @@ and device managers put in the bar.
 `~/.local/state/gniri/state.toml` (`$XDG_STATE_HOME/gniri/`) is the
 shell's own: the arrangement of the app grid and its folders, the dash's
 favourites once something has been dragged to or from it, whether Do Not
-Disturb and Night Light are on, how much each application is used (for
+Disturb and Night Light are on (and Caffeine, with `restore`), how much each application is used (for
 the quick search's recent applications and the order of a search's), the
 search sections hidden from their ⋮ menu, and where the applications'
 indicators were dragged. Delete it to start again

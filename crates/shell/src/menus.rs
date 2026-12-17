@@ -85,6 +85,7 @@ pub enum Submenu {
     Wifi,
     Bluetooth,
     PowerMode,
+    Caffeine,
     /// The output device list beside the volume slider.
     SoundOutput,
     SoundInput,

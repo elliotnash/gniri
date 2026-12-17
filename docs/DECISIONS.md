@@ -1255,6 +1255,9 @@ has an `XDG_RUNTIME_DIR` of its own (`crates/xtask/src/runtime.rs`).
 - **Removing it never goes into a mount.** Behind the document portal's
   are the user's real files, so it is not `fs::remove_dir_all`: what is
   still mounted is unmounted first.
+- **The state file is in there too** (`XDG_STATE_HOME`). A shell without a
+  fixture writes it whenever something in it changes, and that was the
+  user's.
 
 ## The user's GTK styling stays out
 
@@ -1279,6 +1282,23 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   its own. Until then the sessions read the user's.
 - **`GTK_THEME`** makes libadwaita leave out its own styles. The systemd
   unit unsets it; started any other way, gniri does not guard against it.
+
+## Caffeine: holding niri's idle time still
+
+- **Over D-Bus, not Wayland.** niri takes both `zwp_idle_inhibit` and
+  `org.freedesktop.ScreenSaver.Inhibit`. The first belongs to a surface and
+  counts only while that is on a screen; the bar is under fullscreen
+  windows and may be on no output at all. The second needs no surface, and
+  niri drops it when gniri leaves the bus, however it ends.
+- **The shell has the clock, the backend only the request.** A timer is the
+  time it ends at, read against the clock every second, so it is right
+  after the machine slept and can be saved as it is.
+- **Fullscreen windows are told by their size.** niri-ipc has no flag for
+  them, but a fullscreen window's tile is as large as its output, and one
+  that is only maximized, to the edges too, leaves the bar its room. On an
+  output without a bar the two look alike; GNOME counts any window that
+  covers the monitor. The window in view is its workspace's active one, or
+  under a floating one the tiled one that had the focus last.
 
 ## Standing rules
 

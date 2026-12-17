@@ -77,10 +77,12 @@ $panel_button_hpadding: $base_padding * 2;
             margin: 0 $base_margin;
         }
 
-        // The battery percentage is centred beside its icon, which Pango's
-        // line does by itself. Lifted to where St draws it, its digits sat
-        // a pixel and a half above the icon's middle and looked too high.
-        .power-status label {
+        // The battery percentage, like the time left on Caffeine's timer, is
+        // centred beside its icon, which Pango's line does by itself. Lifted
+        // to where St draws it, its digits sat a pixel and a half above the
+        // icon's middle and looked too high.
+        .power-status label,
+        .caffeine-status label {
             padding-bottom: 0;
         }
 
@@ -179,7 +181,9 @@ $panel_button_hpadding: $base_padding * 2;
         border-spacing: 2px;
     }
 
-    // spacing between power icon and (optional) percentage label
+    // spacing between power icon and (optional) percentage label, and
+    // between Caffeine's cup and the time left
+    .caffeine-status.panel-status-indicators-box,
     .power-status.panel-status-indicators-box {
         border-spacing: 0;
     }

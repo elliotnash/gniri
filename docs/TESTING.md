@@ -34,7 +34,8 @@ Every session also has an `XDG_RUNTIME_DIR` of its own,
 `gniri-test-<pid>-<n>` inside yours, so that the portals started on its bus
 leave yours, and with them your Flatpak applications, alone. It is removed
 when the session ends; one left by a run that was killed goes with the next
-run. Your sound server stays within the session's reach. To run something
+run. Its state file (`XDG_STATE_HOME`) is in there too: a shell without a
+fixture writes one. Your sound server stays within the session's reach. To run something
 in a session by hand, give it both the `XDG_RUNTIME_DIR` and the
 `WAYLAND_DISPLAY` that `cargo xtask nest` prints.
 
@@ -85,6 +86,10 @@ skips each of these with a note when its tools are not installed:
   in a directory of the test's own
   (`crates/services/tests/search_bus.rs`).
 
+- **Caffeine**: the test itself owns `org.freedesktop.ScreenSaver`, as niri
+  does, and reads what it is asked to hold off
+  (`crates/services/tests/caffeine_bus.rs`). Needs only `dbus-daemon`.
+
 - **App indicators**: gniri's own StatusNotifierWatcher on a private bus,
   with items the test itself serves as Electron and libappindicator would,
   a DBusMenu, and another program's watcher that gniri follows and then
@@ -97,7 +102,7 @@ runs on request: `cargo test -p gniri-services -- --ignored real_pam`.
 To see what a backend reports from the real system, without changing
 anything: `cargo run -p gniri-services --example watch -- power` (or
 `network`, `bluetooth`, `brightness`, `audio`, `rfkill`, `mpris`,
-`session`, `idle`, `apps`, `events`, `tray`). `tray` is the watcher while it
+`session`, `idle`, `apps`, `events`, `tray`, `caffeine`). `tray` is the watcher while it
 runs, where nothing else is: the indicators of running applications register
 with it. `events` asks the calendar server
 for the next thirty days, which starts it and Evolution Data Server. `-- search calc` asks the installed search
@@ -241,6 +246,7 @@ part's name after `check` runs that one alone.
 | `panel` | Workspace dots, the overview's look, fullscreen, with real services |
 | `overview` | The dash, the app grid, the search and its keys |
 | `quick-settings` | The menu, its toggles and sliders, the on-screen display |
+| `caffeine` | The Caffeine toggle, its menu and timer, its command, fullscreen windows; then niri's own idle time held off, and a timer going on after a restart |
 | `notifications` | Banners, the list, do not disturb, sounds |
 | `calendar` | The date menu's events and world clocks |
 | `notifications-bus` | The same over D-Bus, with `notify-send` |
@@ -314,7 +320,12 @@ touches the user's. It is skipped where gnome-keyring is not installed.
 None of the checks sees an animation: a scene's shell shows the end of
 each at once. "Watching things move" above says how to look at them.
 
-Two of the others need saying more about.
+Three of the others need saying more about.
+
+**`caffeine`** ends in a session without a fixture, whose niri is told to
+take its names on the session's bus
+(`dbus-interfaces-in-non-session-instances`). The screen there fades after
+two seconds without input; with Caffeine on it must not.
 
 **`config`** writes a config file of its own and rewrites it step by
 step, moving each version into place as an editor does. With a fixture
