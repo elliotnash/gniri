@@ -188,8 +188,7 @@ BlueZ's agent all the time.
   appears under the pointer opens at once;
   GNOME waits for the pointer to leave and come back.
 - **Fullscreen.** GNOME holds back all but critical banners while a
-  fullscreen window is shown. niri does not say when one is, so gniri shows
-  them.
+  fullscreen window is shown; gniri shows them.
 - **Which screen.** Banners appear on the output with the focused
   workspace; GNOME uses its primary monitor, which niri does not have.
 - **Sound.** A notification's sound plays when its banner shows, as in
