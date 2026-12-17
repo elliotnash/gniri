@@ -262,7 +262,7 @@ part's name after `check` runs that one alone.
 | `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does, that their lines do not light up under the pointer |
 | `tray` | The applications' indicators in the bar: what shows where, what each click asks of an application, their menus and the overflow's, tooltips |
 | `quick-search` | The quick search: what it finds, its keys, what Enter does, its filters and menus, the overview's text carried over |
-| `installing` | Applications installed, changed and removed while gniri runs, without the overview having been opened |
+| `installing` | Applications installed, changed and removed while gniri runs, without the overview having been opened; an icon that arrives after its application |
 | `language` | gniri in German: GNOME's translations, dates, sentences with numbers |
 
 `language` asks gettext what each text should read and compares, so it

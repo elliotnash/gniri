@@ -390,6 +390,13 @@ impl Inner {
         }
     }
 
+    fn refresh_icons(&self) {
+        for item in self.items.borrow().iter() {
+            let (_, _, icon) = &item.shown;
+            icon::set_app_icon(&item.button.image, icon.as_deref());
+        }
+    }
+
     fn build_item(self: &Rc<Self>, item: &DashItem) -> Item {
         let button = DashButton::new("overview-tile", self.icon_size.get());
         icon::set_app_icon(&button.image, item.icon.as_deref());
@@ -769,6 +776,15 @@ pub fn build(services: &Rc<Services>) -> Dash {
                 }
             }),
     ];
+
+    icon::on_theme_changed(&widget, {
+        let inner = Rc::downgrade(&inner);
+        move || {
+            if let Some(inner) = inner.upgrade() {
+                inner.refresh_icons();
+            }
+        }
+    });
 
     Dash {
         widget,

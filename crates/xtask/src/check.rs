@@ -4962,6 +4962,8 @@ fn quick_search() -> Result<(usize, usize)> {
 /// open and the overview has not been.
 fn installing() -> Result<(usize, usize)> {
     const SEARCH: &str = "gniri-quick-search";
+    const OVERVIEW: &str = "gniri-overview";
+    const ICON: &str = "gniri-check-quokka";
 
     println!("installing");
     let config = session::visual_dir()?.join("logs/check-installing.toml");
@@ -4975,6 +4977,8 @@ fn installing() -> Result<(usize, usize)> {
         on_suspend = false
         [search]
         providers = false
+        [dash]
+        favorites = ["quokka-one"]
         "#,
     )?;
     let session = Session::start(&SessionOptions {
@@ -5000,7 +5004,7 @@ fn installing() -> Result<(usize, usize)> {
     let install = |id: &str, name: &str| {
         put(
             &entry(id),
-            &format!("[Desktop Entry]\nType=Application\nName={name}\nExec=true\n"),
+            &format!("[Desktop Entry]\nType=Application\nName={name}\nExec=true\nIcon={ICON}\n"),
         )
     };
     let finds = |session: &Session, name: &str| -> Result<bool> {
@@ -5029,6 +5033,37 @@ fn installing() -> Result<(usize, usize)> {
     fs::remove_file(entry("quokka-two"))?;
     checker.expect("and a removed one goes", |session| {
         Ok(finds(session, "Quokka One")? && !finds(session, "Quokka Three")?)
+    });
+
+    let dash_icon = |session: &Session| -> Result<Option<String>> {
+        let Some(dash) = on_surface(session, OVERVIEW, "#dash")? else {
+            return Ok(None);
+        };
+        let mut icon = None;
+        tree::walk(&dash, &mut |node| {
+            if node["name"] == "Quokka One" {
+                tree::walk(node, &mut |node| {
+                    icon = icon
+                        .take()
+                        .or_else(|| node["icon"].as_str().map(str::to_owned));
+                });
+            }
+        });
+        Ok(icon)
+    };
+    checker.session.action(Action::OpenOverview {})?;
+    checker.expect(
+        "a favorite is in the dash, with the icon of those without one",
+        |session| Ok(dash_icon(session)?.as_deref() == Some("application-x-executable")),
+    );
+    put(
+        &data.join(format!("icons/hicolor/scalable/apps/{ICON}.svg")),
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#f0f"/></svg>"##,
+    )?;
+    // What `update-desktop-database` writes at the end of an installation.
+    put(&data.join("applications/mimeinfo.cache"), "[MIME Cache]\n")?;
+    checker.expect("and with its own once that is installed", |session| {
+        Ok(dash_icon(session)?.as_deref() == Some(ICON))
     });
 
     let Checker {

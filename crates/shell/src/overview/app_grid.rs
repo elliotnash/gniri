@@ -641,6 +641,16 @@ impl Inner {
         self.hide_open_folder();
     }
 
+    fn refresh_icons(&self) {
+        let shown = self.shown.borrow();
+        for (tile, item) in self.grid.imp().tiles.borrow().iter().zip(shown.iter()) {
+            match item {
+                Shown::App { name, icon, .. } => tile.set(name, icon.as_deref()),
+                Shown::Folder { name, icons, .. } => tile.set_folder(name, icons),
+            }
+        }
+    }
+
     /// A folder's icon is not there while its dialog is open
     /// (`FolderIcon._ensureFolderDialog`).
     fn hide_open_folder(&self) {
@@ -1118,6 +1128,15 @@ pub fn build(services: &Rc<Services>, view: View) -> AppView {
             }
         }),
     ];
+
+    super::icon::on_theme_changed(&widget, {
+        let inner = Rc::downgrade(&inner);
+        move || {
+            if let Some(inner) = inner.upgrade() {
+                inner.refresh_icons();
+            }
+        }
+    });
 
     AppView {
         widget,

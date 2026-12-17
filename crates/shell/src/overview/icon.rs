@@ -32,7 +32,7 @@
 //! ```
 
 use gtk::prelude::*;
-use gtk::{gdk, pango};
+use gtk::{gdk, glib, pango};
 
 use crate::widgets::square::SquareBin;
 
@@ -52,6 +52,31 @@ pub fn set_app_icon(image: &gtk::Image, icon: Option<&str>) {
         }
         _ => image.set_icon_name(Some(FALLBACK_ICON)),
     }
+}
+
+/// Has the icon theme read again. By itself GTK notices new icons only when
+/// asked for one, and not more than every few seconds.
+pub fn reload_theme() {
+    if let Some(display) = gdk::Display::default() {
+        let theme = gtk::IconTheme::for_display(&display);
+        let path = theme.search_path();
+        let path: Vec<&std::path::Path> = path.iter().map(AsRef::as_ref).collect();
+        theme.set_search_path(&path);
+    }
+}
+
+/// Runs `update` whenever the icon theme has changed, while `widget` lives.
+pub fn on_theme_changed(widget: &impl IsA<gtk::Widget>, update: impl Fn() + 'static) {
+    let widget = widget.upcast_ref::<gtk::Widget>();
+    gtk::IconTheme::for_display(&widget.display()).connect_closure(
+        "changed",
+        false,
+        glib::closure_local!(
+            #[watch(rename_to = _widget)]
+            widget,
+            move |_: gtk::IconTheme| update()
+        ),
+    );
 }
 
 /// An image `size` logical pixels wide and tall.

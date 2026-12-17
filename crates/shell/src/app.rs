@@ -330,7 +330,7 @@ fn watch_config(
     Some(monitors)
 }
 
-/// How long an installation gets to finish.
+/// How long an installation gets to write its other files, such as icons.
 const INSTALL_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Has the installed applications read again whenever they change.
@@ -360,6 +360,7 @@ fn watch_applications(services: &Rc<Services>) -> gio::AppInfoMonitor {
             glib::spawn_future_local(async move {
                 glib::timeout_future(INSTALL_SETTLE).await;
                 waiting.set(false);
+                crate::overview::icon::reload_theme();
                 read().await;
             });
         }

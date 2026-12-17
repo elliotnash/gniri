@@ -1307,6 +1307,10 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
 - **GIO's list is read too, and first.** After one change the monitor says
   nothing until `g_app_info_get_all()` has been called again.
 - **A change is acted on a second later**, once for all that came with it.
+- **The icon theme is reloaded with it.** An application can be there before
+  its icon: dnf updates the icon cache at the end of a transaction. The dash
+  and the app grid keep their widgets, so they look their icons up again
+  when the theme changes.
 - **Subdirectories are only watched from above**, as in GNOME: a new entry
   in an existing `applications/wine/` shows with the next other change.
 
