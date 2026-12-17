@@ -4490,6 +4490,25 @@ fn key_with(session: &Session, modifier: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Stops gniri while `during` runs, as a busy machine does: what happened
+/// meanwhile reaches it all at once.
+fn while_stopped(session: &Session, during: impl FnOnce() -> Result<()>) -> Result<()> {
+    let signal = |name: &str| -> Result<()> {
+        let status = Command::new("kill")
+            .args([name, &session.gniri_pid().to_string()])
+            .status()
+            .context("running kill")?;
+        if !status.success() {
+            bail!("gniri could not be signalled");
+        }
+        Ok(())
+    };
+    signal("-STOP")?;
+    let done = during();
+    signal("-CONT")?;
+    done
+}
+
 /// Holds Ctrl for a while, in which `during` is to see what it wants.
 /// Only its own key: what Ctrl does to others is `key_with`'s.
 fn holding_ctrl(session: &Session, during: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -4883,6 +4902,31 @@ fn quick_search() -> Result<(usize, usize)> {
     key(&checker.session, "Escape")?;
     key(&checker.session, "Escape")?;
     checker.expect("(closed)", is_closed);
+
+    println!("quick-search: keys that come all at once");
+    checker.session.gniri_msg(&["search"])?;
+    checker.expect("(open, on what was used last)", |session| {
+        Ok(
+            surface(session, SURFACE)?.is_some_and(|found| found["keyboard"] == true)
+                && selected(session)? == ["Files"],
+        )
+    });
+    while_stopped(&checker.session, || {
+        let status = checker
+            .session
+            .client_command("wtype")
+            .args(["c", "-k", "Return"])
+            .status()
+            .context("running wtype")?;
+        if !status.success() {
+            bail!("wtype failed");
+        }
+        Ok(())
+    })?;
+    checker.expect("(closed)", is_closed);
+    checker.expect("Enter opens what was typed just before it", |session| {
+        sent(session, "launch-app: \"org.gnome.Calculator\"")
+    });
 
     println!("quick-search: menus");
     open_with(&checker.session, "set")?;

@@ -405,6 +405,9 @@ impl View {
                 let Some(view) = view.upgrade() else {
                     return glib::Propagation::Proceed;
                 };
+                // A key can come before the main loop is idle, and is for
+                // what was typed before it.
+                view.rebuild_if_pending();
                 view.numbers.pressed(key, modifiers);
                 match search_keys::numbered(keys, key, keycode, modifiers) {
                     Some(index) => view.open_app(index),
@@ -558,10 +561,16 @@ impl View {
             let view = Rc::downgrade(self);
             move || {
                 if let Some(view) = view.upgrade() {
-                    view.rebuild();
+                    view.rebuild_if_pending();
                 }
             }
         });
+    }
+
+    fn rebuild_if_pending(self: &Rc<Self>) {
+        if self.pending.get() {
+            self.rebuild();
+        }
     }
 
     fn rebuild(self: &Rc<Self>) {
