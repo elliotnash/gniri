@@ -4557,6 +4557,9 @@ fn quick_search() -> Result<(usize, usize)> {
         Ok((centred && (top - y - height - 6.0).abs() <= 1.0).then(|| texts(&label).concat()))
     };
     let no_tip = |session: &Session| Ok(on(session, ".dash-label.shown")?.is_none());
+    let has_keyboard = |session: &Session, namespace: &str| -> Result<bool> {
+        Ok(surface(session, namespace)?.is_some_and(|found| found["keyboard"] == true))
+    };
     // What the keys are on: the texts of the result that is marked.
     let selected = |session: &Session| -> Result<Vec<String>> {
         Ok(on(session, ".quick-search-results .selected")?
@@ -4743,7 +4746,11 @@ fn quick_search() -> Result<(usize, usize)> {
     let uri = format!("file://{}", files.replace(' ', "%20"));
     let type_path = |session: &Session, path: &str| -> Result<()> {
         session.gniri_msg(&["debug", "quick-search", path])?;
-        Ok(())
+        wait_until_within(
+            "the quick search to have the keyboard",
+            std::time::Duration::from_secs(5),
+            || has_keyboard(session, SURFACE),
+        )
     };
     type_path(&checker.session, &format!("'{files}/'\n"))?;
     checker.expect(
@@ -4906,10 +4913,7 @@ fn quick_search() -> Result<(usize, usize)> {
     println!("quick-search: keys that come all at once");
     checker.session.gniri_msg(&["search"])?;
     checker.expect("(open, on what was used last)", |session| {
-        Ok(
-            surface(session, SURFACE)?.is_some_and(|found| found["keyboard"] == true)
-                && selected(session)? == ["Files"],
-        )
+        Ok(has_keyboard(session, SURFACE)? && selected(session)? == ["Files"])
     });
     while_stopped(&checker.session, || {
         let status = checker
@@ -4936,9 +4940,6 @@ fn quick_search() -> Result<(usize, usize)> {
         Ok(selected(session)? == ["Settings"])
     });
     key(&checker.session, "Return")?;
-    let has_keyboard = |session: &Session, namespace: &str| -> Result<bool> {
-        Ok(surface(session, namespace)?.is_some_and(|found| found["keyboard"] == true))
-    };
     checker.expect(
         "Enter on a header that cannot show more opens its menu",
         |session| {
