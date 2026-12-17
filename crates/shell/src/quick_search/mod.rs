@@ -190,6 +190,11 @@ pub fn activate(services: &Rc<Services>, target: &Target, second: bool) {
                 terms,
             });
         }
+        Target::Result { provider, result }
+            if second && provider == results::FILES && result.starts_with("file://") =>
+        {
+            path::show_in_files(services, result);
+        }
         Target::Calculation { provider, result } | Target::Result { provider, result } => {
             crate::overview::activate_result(services, provider, result, &terms);
         }

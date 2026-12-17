@@ -100,23 +100,29 @@ impl Place {
             // Not xdg-open: outside the desktops it knows it gives a file
             // without an application to the web browser.
             services.launch(&["gio", "open", &uri]);
-            return;
+        } else {
+            show_in_files(services, &uri);
         }
-        let uris = [uri.as_str()].to_variant().print(false);
-        services.launch(&[
-            "gdbus",
-            "call",
-            "--session",
-            "--dest",
-            "org.freedesktop.FileManager1",
-            "--object-path",
-            "/org/freedesktop/FileManager1",
-            "--method",
-            "org.freedesktop.FileManager1.ShowItems",
-            &uris,
-            "''",
-        ]);
     }
+}
+
+/// Opens the folder that the file or folder at `uri` is in, with it
+/// selected.
+pub fn show_in_files(services: &Services, uri: &str) {
+    let uris = [uri].to_variant().print(false);
+    services.launch(&[
+        "gdbus",
+        "call",
+        "--session",
+        "--dest",
+        "org.freedesktop.FileManager1",
+        "--object-path",
+        "/org/freedesktop/FileManager1",
+        "--method",
+        "org.freedesktop.FileManager1.ShowItems",
+        &uris,
+        "''",
+    ]);
 }
 
 /// The paths `query` may mean: as it is written, then as a shell reads it,

@@ -41,9 +41,6 @@
 //!                 button.quick-search-show-all
 //!                 button.quick-search-section-menu     ⋮
 //!               button.quick-search-row
-//!               overlay                             a path's
-//!                 button.quick-search-row
-//!                 button.quick-search-card-button   shows it in Files
 //!             label.quick-search-status          "Searching", "No results"
 //!             button.quick-search-card.quick-search-web
 //! ```
@@ -92,11 +89,10 @@ const APP_SPACING: i32 = 6;
 const APP_ICON_SIZE: i32 = 64;
 /// A result's picture, and the symbolic icon in a round badge instead.
 const ROW_ICON_SIZE: i32 = 32;
-/// `.quick-search-card-button { min-width }`, and the padding beside it of
-/// the rows and cards that have one.
-const SECOND_BUTTON_SIZE: i32 = 36;
-const SECOND_BUTTON_MARGIN: i32 = 14;
 const SYMBOL_SIZE: i32 = 16;
+/// `.quick-search-card-button { min-width }`, and its card's padding.
+const CARD_BUTTON_SIZE: i32 = 36;
+const CARD_BUTTON_MARGIN: i32 = 14;
 /// What a result without a picture of its own shows.
 const FALLBACK_ICON: &str = "application-x-executable";
 
@@ -180,8 +176,14 @@ fn result_icon(icon: Option<&gniri_services::search::Image>) -> gtk::Widget {
     image.upcast()
 }
 
-/// An icon, a title and maybe a line under it in markup.
-fn line(icon: &gtk::Widget, title: &str, description: Option<&str>) -> gtk::Box {
+/// A line of a list, or a card: an icon, a title and maybe a line under
+/// it in markup.
+fn row(
+    icon: &gtk::Widget,
+    title: &str,
+    description: Option<&str>,
+    classes: &[&str],
+) -> gtk::Button {
     let text = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .valign(gtk::Align::Center)
@@ -196,26 +198,9 @@ fn line(icon: &gtk::Widget, title: &str, description: Option<&str>) -> gtk::Box 
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     content.append(icon);
     content.append(&text);
-    content
-}
-
-/// Room in a line for the button that [`View::with_second`] puts there.
-fn second_button_room() -> gtk::Box {
-    gtk::Box::builder()
-        .width_request(SECOND_BUTTON_SIZE)
-        .build()
-}
-
-/// A line of a list, or a card.
-fn row(
-    icon: &gtk::Widget,
-    title: &str,
-    description: Option<&str>,
-    classes: &[&str],
-) -> gtk::Button {
     gtk::Button::builder()
         .css_classes(classes)
-        .child(&line(icon, title, description))
+        .child(&content)
         .focusable(false)
         .build()
 }
@@ -645,30 +630,6 @@ impl View {
         button.connect_clicked(move |_| quick_search::activate(&services, &target, second));
     }
 
-    /// `button` with a button for `target`'s second action over its end.
-    /// Not inside it: a GTK button takes the clicks on any button it holds.
-    fn with_second(
-        &self,
-        button: &gtk::Button,
-        target: &Target,
-        icon: &str,
-        name: &str,
-    ) -> gtk::Widget {
-        let second = gtk::Button::builder()
-            .css_classes(["quick-search-card-button"])
-            .icon_name(icon)
-            .halign(gtk::Align::End)
-            .valign(gtk::Align::Center)
-            .margin_end(SECOND_BUTTON_MARGIN)
-            .focusable(false)
-            .build();
-        second.update_property(&[gtk::accessible::Property::Label(name)]);
-        self.on_click(&second, target.clone(), true);
-        let overlay = gtk::Overlay::builder().child(button).build();
-        overlay.add_overlay(&second);
-        overlay.upcast()
-    }
-
     fn block(
         self: &Rc<Self>,
         block: &Block,
@@ -716,24 +677,33 @@ impl View {
                     text.append(line);
                 }
                 let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                let room = || gtk::Box::builder().width_request(CARD_BUTTON_SIZE).build();
                 // On both sides, so the answer is in the middle.
-                content.append(&second_button_room());
+                content.append(&room());
                 content.append(&text);
-                content.append(&second_button_room());
+                content.append(&room());
                 let card = gtk::Button::builder()
                     .css_classes(["quick-search-card", "quick-search-calculation"])
                     .child(&content)
                     .focusable(false)
                     .build();
                 self.on_click(&card, target.clone(), false);
-                let widget = self.with_second(
-                    &card,
-                    &target,
-                    "accessories-calculator-symbolic",
-                    "Open in Calculator",
-                );
+                let open = gtk::Button::builder()
+                    .css_classes(["quick-search-card-button"])
+                    .icon_name("accessories-calculator-symbolic")
+                    .halign(gtk::Align::End)
+                    .valign(gtk::Align::Center)
+                    .margin_end(CARD_BUTTON_MARGIN)
+                    .focusable(false)
+                    .build();
+                open.update_property(&[gtk::accessible::Property::Label("Open in Calculator")]);
+                self.on_click(&open, target.clone(), true);
+                // Not inside the card: a GTK button takes the clicks on any
+                // button it holds.
+                let overlay = gtk::Overlay::builder().child(&card).build();
+                overlay.add_overlay(&open);
                 targets.push((target, card.upcast()));
-                widget
+                overlay.upcast()
             }
             Block::Action(action) => {
                 let card = row(
@@ -880,12 +850,7 @@ impl View {
                 continue;
             };
             self.on_click(&row, target.clone(), false);
-            if matches!(target, Target::Place(_)) {
-                let icon = "folder-open-symbolic";
-                widget.append(&self.with_second(&row, target, icon, "Show in Files"));
-            } else {
-                widget.append(&row);
-            }
+            widget.append(&row);
             targets.push((target.clone(), row.upcast()));
         }
         widget.upcast()
@@ -930,15 +895,12 @@ impl View {
                 let description = place
                     .description()
                     .map(|text| glib::markup_escape_text(&text));
-                let content = line(image.upcast_ref(), &place.name(), description.as_deref());
-                content.append(&second_button_room());
-                Some(
-                    gtk::Button::builder()
-                        .css_classes(classes)
-                        .child(&content)
-                        .focusable(false)
-                        .build(),
-                )
+                Some(row(
+                    image.upcast_ref(),
+                    &place.name(),
+                    description.as_deref(),
+                    &classes,
+                ))
             }
             Target::Result { provider, result } => {
                 let item = self.services.search.state.with(|search| {

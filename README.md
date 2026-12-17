@@ -130,12 +130,12 @@ or "restart", and searches the web.
 
 Paste a path to open the file or folder there. It has to start with `/`, `~`
 or `file://`. If it doesn't exist, you get the nearest folder that does.
-Ctrl+Enter shows it in Files.
 
 | Key | Action |
 |---|---|
 | Arrows | Choose a result |
 | Enter | Open it |
+| Ctrl+Enter | Show a file or folder in Files, or open a calculation in Calculator |
 | Ctrl+1 to Ctrl+9 | Open an application by number |
 | Ctrl+Up, Ctrl+Down | Move between sections |
 | Tab | Show one section at a time |

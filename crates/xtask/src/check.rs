@@ -4725,38 +4725,30 @@ fn quick_search() -> Result<(usize, usize)> {
         Ok(selected(session)?.first().map(String::as_str) == Some("notes.txt"))
     });
     key_with(&checker.session, "ctrl", "Return")?;
-    let shown_in_files = |session: &Session| -> Result<usize> {
-        let shown = format!("FileManager1.ShowItems\", \"['{uri}/notes.txt']\"");
+    let shown_in_files = |session: &Session, uri: &str| -> Result<bool> {
+        let shown = format!("FileManager1.ShowItems\", \"['{uri}']\"");
         Ok(commands(session)?
             .iter()
-            .filter(|command| command.contains(&shown))
-            .count())
+            .any(|command| command.contains(&shown)))
     };
     checker.expect("Ctrl+Enter shows it in Files", |session| {
-        Ok(shown_in_files(session)? == 1)
+        shown_in_files(session, &format!("{uri}/notes.txt"))
     });
     checker.expect("(closed)", is_closed);
-    if on_path("wlrctl") {
-        type_path(&checker.session, &format!("{files}/notes.txt"))?;
-        click_on(&checker.session, SURFACE, ".quick-search-card-button")?;
-        checker.expect("and so does its button, without opening it", |session| {
-            Ok(shown_in_files(session)? == 2
-                && !sent(
-                    session,
-                    &format!("launch: [\"gio\", \"open\", \"{uri}/notes.txt"),
-                )?)
-        });
-        checker.expect("(closed)", is_closed);
-        type_path(&checker.session, &format!("{files}/notes.txt"))?;
-        click_on(&checker.session, SURFACE, ".quick-search-title")?;
-        checker.expect("a click beside the button opens it", |session| {
-            sent(
-                session,
-                &format!("launch: [\"gio\", \"open\", \"{uri}/notes.txt"),
-            )
-        });
-        checker.expect("(closed)", is_closed);
-    }
+    type_path(&checker.session, &files)?;
+    checker.expect("(the folder is found)", |session| {
+        Ok(selected(session)?.first().map(String::as_str) == Some("a folder"))
+    });
+    key(&checker.session, "Down")?;
+    checker.expect("(on what Files found)", |session| {
+        Ok(selected(session)? == ["settings.toml", "~/Projects/shell"])
+    });
+    key_with(&checker.session, "ctrl", "Return")?;
+    checker.expect("as it does what Files itself found", |session| {
+        Ok(shown_in_files(session, "file:///home/user/settings.toml")?
+            && !sent(session, "search: Activate")?)
+    });
+    checker.expect("(closed)", is_closed);
     type_path(&checker.session, &format!("{files}/old/notes.txt"))?;
     checker.expect(
         "what is not there leads to the nearest folder, and says so",
