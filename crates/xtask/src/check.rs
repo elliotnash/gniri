@@ -3587,6 +3587,55 @@ fn config_reload() -> Result<(usize, usize)> {
         sent(session, "search: Configure(Options { enabled: false")
     });
 
+    if on_path("wtype") {
+        println!("config file: what a search remembers");
+        let finds = |session: &Session, names: &[&str]| -> Result<bool> {
+            Ok(
+                on_surface(session, "gniri-quick-search", ".quick-search-apps")?
+                    .is_some_and(|row| texts(&row) == names),
+            )
+        };
+        // "e" starts a word of the one, and is only inside the other's: no
+        // use of that puts it first by itself.
+        checker.session.gniri_msg(&["search"])?;
+        checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
+        checker.expect("(a search finds two applications)", |session| {
+            finds(session, &["Text Editor", "Files"])
+        });
+        key_until(&checker.session, "Right", |session| {
+            Ok(
+                on_surface(session, "gniri-quick-search", ".quick-search-app.selected")?
+                    .is_some_and(|tile| texts(&tile) == ["Files"]),
+            )
+        })?;
+        key(&checker.session, "Return")?;
+        checker.expect("(the second is opened)", |session| {
+            sent(session, "launch-app: \"org.gnome.Nautilus\"")
+        });
+        checker.session.gniri_msg(&["search"])?;
+        checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
+        checker.expect("it is first the next time", |session| {
+            finds(session, &["Files", "Text Editor"])
+        });
+        checker.session.gniri_msg(&["search"])?;
+        write(&format!("{START}\n[search]\nlearn = false"))?;
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        checker.session.gniri_msg(&["search"])?;
+        checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
+        checker.expect("without search.learn it is not", |session| {
+            finds(session, &["Text Editor", "Files"])
+        });
+        checker.session.gniri_msg(&["search"])?;
+        write(START)?;
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        checker.session.gniri_msg(&["search"])?;
+        checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
+        checker.expect("nor once it is back: it was forgotten", |session| {
+            finds(session, &["Text Editor", "Files"])
+        });
+        checker.session.gniri_msg(&["search"])?;
+    }
+
     println!("config file: mistakes");
     let before = commands(&checker.session)?.len();
     write("[clock]\nformat = \"13h\"\n[dash]\nfavorites = []")?;
@@ -4084,7 +4133,7 @@ fn overview() -> Result<(usize, usize)> {
 
         checker.session.action(Action::OpenOverview {})?;
         checker.expect("(the overview is open)", is_open);
-        type_search(&checker.session, "calc")?;
+        type_search(&checker.session, "calcu")?;
         checker.expect("(the search is back)", |session| {
             Ok(selected(session)?.as_deref() == Some("Calculator"))
         });
@@ -4096,6 +4145,11 @@ fn overview() -> Result<(usize, usize)> {
 
         checker.session.action(Action::OpenOverview {})?;
         checker.expect("(the overview is open)", is_open);
+        type_search(&checker.session, "calcu")?;
+        checker.expect("which is the first the next time", |session| {
+            Ok(selected(session)?.as_deref() == Some("KiCad PCB Calculator"))
+        });
+        key(&checker.session, "Escape")?;
         type_search(&checker.session, "pocket")?;
         checker.expect("(a search with only a provider's results)", |session| {
             Ok(selected(session)?.as_deref() == Some("Pocket Calculator"))
@@ -4705,11 +4759,22 @@ fn quick_search() -> Result<(usize, usize)> {
     checker.expect("a number that none of them has does nothing", |session| {
         Ok(is_open(session)? && entry_text(session)?.as_deref() == Some("s"))
     });
-    key_with(&checker.session, "ctrl", "2")?;
-    checker.expect("Ctrl+2 opens the second", |session| {
-        sent(session, "launch-app: \"org.gnome.Software\"")
+    // The worst match of them: no use puts it before the others by itself.
+    key_with(&checker.session, "ctrl", "3")?;
+    checker.expect("Ctrl+3 opens the third", |session| {
+        sent(session, "launch-app: \"org.gnome.Nautilus\"")
     });
     checker.expect("and closes the quick search", is_closed);
+    open_with(&checker.session, "s")?;
+    checker.expect("which is the first the next time", |session| {
+        Ok(
+            all(session, "quick-search-app")? == ["Files", "Settings", "Software"]
+                && selected(session)? == ["Files"],
+        )
+    });
+    key(&checker.session, "Escape")?;
+    key(&checker.session, "Escape")?;
+    checker.expect("(closed)", is_closed);
 
     println!("quick-search: menus");
     open_with(&checker.session, "set")?;
@@ -4837,6 +4902,16 @@ fn quick_search() -> Result<(usize, usize)> {
     checker.expect("(the overview is open)", |session| {
         session.overview_is_open()
     });
+    checker.session.gniri_msg(&["debug", "search", "s"])?;
+    checker.expect(
+        "what was opened from the quick search is first there too",
+        |session| {
+            Ok(
+                on_surface(session, "gniri-overview", ".grid-search-results")?
+                    .is_some_and(|row| texts(&row) == ["Files", "Settings", "Software"]),
+            )
+        },
+    );
     checker.session.gniri_msg(&["debug", "search", "calc"])?;
     checker.session.gniri_msg(&["search"])?;
     checker.expect(
