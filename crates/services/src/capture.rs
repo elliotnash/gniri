@@ -20,7 +20,8 @@ use std::os::unix::fs::FileExt;
 use std::sync::{Arc, Mutex};
 
 use async_channel::{Receiver, Sender};
-use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
+use wayland_client::protocol::wl_output::{self, Transform};
+use wayland_client::protocol::{wl_buffer, wl_registry, wl_shm, wl_shm_pool};
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
@@ -106,6 +107,7 @@ struct Output {
     output: wl_output::WlOutput,
     /// Its connector, such as `eDP-1`, once the compositor said.
     name: Option<String>,
+    transform: Transform,
 }
 
 #[derive(Default)]
@@ -122,6 +124,8 @@ struct Pending {
     buffer: Option<(wl_buffer::WlBuffer, File, Picture)>,
     /// The compositor's rows run from the bottom up.
     upside_down: bool,
+    /// The output's.
+    transform: Transform,
 }
 
 /// What the event thread dispatches into.
@@ -201,6 +205,7 @@ impl Capturer {
                 reply,
                 buffer: None,
                 upside_down: false,
+                transform: found.transform,
             }),
         );
         drop(shared);
@@ -233,6 +238,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                         global: name,
                         output,
                         name: None,
+                        transform: Transform::Normal,
                     });
                 }
                 // Version 1 has one kind of buffer, which is all that is
@@ -264,15 +270,21 @@ impl Dispatch<wl_output::WlOutput, u32> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Name { name } = event {
-            let mut shared = client.shared.lock().expect("no thread panics holding it");
-            if let Some(output) = shared
-                .outputs
-                .iter_mut()
-                .find(|output| output.global == *global)
-            {
-                output.name = Some(name);
-            }
+        let mut shared = client.shared.lock().expect("no thread panics holding it");
+        let Some(output) = shared
+            .outputs
+            .iter_mut()
+            .find(|output| output.global == *global)
+        else {
+            return;
+        };
+        match event {
+            wl_output::Event::Name { name } => output.name = Some(name),
+            wl_output::Event::Geometry {
+                transform: WEnum::Value(transform),
+                ..
+            } => output.transform = transform,
+            _ => {}
         }
     }
 }
@@ -308,6 +320,52 @@ fn flipped(pixels: &[u8], stride: usize) -> Vec<u8> {
         .flatten()
         .copied()
         .collect()
+}
+
+/// `picture` as it is seen. A picture comes as the output scans it out,
+/// which is turned by `transform` where the output itself is.
+fn upright(picture: &Picture, transform: Transform) -> Picture {
+    if transform == Transform::Normal {
+        return picture.clone();
+    }
+    let (across, down) = (picture.width as usize, picture.height as usize);
+    let on_its_side = matches!(
+        transform,
+        Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+    );
+    let (width, height) = if on_its_side {
+        (down, across)
+    } else {
+        (across, down)
+    };
+    let source = |x: usize, y: usize| {
+        let (from_right, from_bottom) = (width - 1 - x, height - 1 - y);
+        match transform {
+            Transform::_90 => (y, from_right),
+            Transform::_180 => (from_right, from_bottom),
+            Transform::_270 => (from_bottom, x),
+            Transform::Flipped => (from_right, y),
+            Transform::Flipped90 => (y, x),
+            Transform::Flipped180 => (x, from_bottom),
+            Transform::Flipped270 => (from_bottom, from_right),
+            _ => (x, y),
+        }
+    };
+    let mut pixels = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let (column, row) = source(x, y);
+            let start = row * picture.stride as usize + column * 4;
+            pixels.extend_from_slice(&picture.pixels[start..start + 4]);
+        }
+    }
+    Picture {
+        width: width as u32,
+        height: height as u32,
+        stride: width as u32 * 4,
+        format: picture.format,
+        pixels,
+    }
 }
 
 impl Dispatch<ZwlrScreencopyFrameV1, Mutex<Pending>> for Client {
@@ -395,7 +453,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, Mutex<Pending>> for Client {
                 pending.upside_down = flags.contains(zwlr_screencopy_frame_v1::Flags::YInvert);
             }
             zwlr_screencopy_frame_v1::Event::Ready { .. } => {
-                let upside_down = pending.upside_down;
+                let (upside_down, transform) = (pending.upside_down, pending.transform);
                 let picture = pending.buffer.as_mut().and_then(|(_, file, picture)| {
                     let mut pixels = vec![0; picture.stride as usize * picture.height as usize];
                     file.read_exact_at(&mut pixels, 0).ok()?;
@@ -403,7 +461,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, Mutex<Pending>> for Client {
                         pixels = flipped(&pixels, picture.stride as usize);
                     }
                     picture.pixels = pixels;
-                    Some(picture.clone())
+                    Some(upright(picture, transform))
                 });
                 finish(&mut pending, picture);
             }
@@ -518,5 +576,39 @@ mod tests {
             },
         );
         assert_eq!(answer.try_recv(), Ok(None));
+    }
+
+    #[test]
+    fn a_picture_of_a_turned_output_is_turned_back() {
+        // `rows` with four bytes to a letter, and two of padding to a row.
+        let picture = |rows: &[&str], padding: usize| Picture {
+            width: rows[0].len() as u32,
+            height: rows.len() as u32,
+            stride: (rows[0].len() * 4 + padding) as u32,
+            format: Format::Bgrx,
+            pixels: rows
+                .iter()
+                .flat_map(|row| {
+                    row.bytes()
+                        .flat_map(|letter| [letter; 4])
+                        .chain(std::iter::repeat_n(0, padding))
+                })
+                .collect(),
+        };
+        for (transform, rows) in [
+            (Transform::_90, &["cf", "be", "ad"][..]),
+            (Transform::_180, &["fed", "cba"]),
+            (Transform::_270, &["da", "eb", "fc"]),
+            (Transform::Flipped, &["cba", "fed"]),
+            (Transform::Flipped90, &["ad", "be", "cf"]),
+            (Transform::Flipped180, &["def", "abc"]),
+            (Transform::Flipped270, &["fc", "eb", "da"]),
+        ] {
+            assert_eq!(
+                upright(&picture(rows, 2), transform),
+                picture(&["abc", "def"], 0),
+                "{transform:?}"
+            );
+        }
     }
 }

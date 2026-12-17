@@ -1013,6 +1013,8 @@ The picture was chosen, for menus, banners, the OSD and dialogs.
   corner, are multiples of four. niri rounds a surface's corner and the
   rectangle's to device pixels the same way, so the picture lands on the
   pixels it was taken from.
+- **It comes as the output scans it out**, turned where the output is
+  (`wl_output`'s transform), and is turned back.
 - **Where a surface is on its output has to be worked out.** The stage
   and a dialog cover it. A banner's and the OSD's are centred, at
   `width / 2 - surface / 2` with each half rounded down (smithay's
