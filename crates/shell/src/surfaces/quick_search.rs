@@ -13,36 +13,38 @@
 //!
 //! ```text
 //! window.gniri-quick-search-window
-//!   box.quick-search-stage                  the output; a click closes
-//!     box.quick-search (Frosted)              the card
-//!       box.quick-search-content
-//!         box.quick-search-bar
-//!           box.quick-search-entry
-//!             image                             edit-find-symbolic
-//!             text
-//!             image.quick-search-clear          edit-clear-symbolic
-//!           button.quick-search-help          ⓘ: the keys, the hidden
-//!         box.quick-search-filters
-//!           button.quick-search-filter        one a section (.selected)
-//!         scrolledwindow.quick-search-scroll
-//!           box.quick-search-results
-//!             grid.quick-search-apps
-//!               button.quick-search-app
-//!                 label.search-number          while Ctrl is held
-//!             overlay
-//!               button.quick-search-card.quick-search-calculation
-//!                 label.quick-search-expression
-//!                 label.quick-search-answer
-//!               button.quick-search-card-button   opens Calculator
-//!             button.quick-search-card.quick-search-action
-//!             box.quick-search-section
-//!               box.quick-search-section-header
-//!                 label.quick-search-section-title
-//!                 button.quick-search-show-all
-//!                 button.quick-search-section-menu     ⋮
-//!               button.quick-search-row
-//!             label.quick-search-status          "Searching", "No results"
-//!             button.quick-search-card.quick-search-web
+//!   overlay (Tips)
+//!     box.quick-search-stage                  the output; a click closes
+//!       box.quick-search (Frosted)              the card
+//!         box.quick-search-content
+//!           box.quick-search-bar
+//!             box.quick-search-entry
+//!               image                             edit-find-symbolic
+//!               text
+//!               image.quick-search-clear          edit-clear-symbolic
+//!             button.quick-search-help          ⓘ: the keys, the hidden
+//!           box.quick-search-filters
+//!             button.quick-search-filter        one a section (.selected)
+//!           scrolledwindow.quick-search-scroll
+//!             box.quick-search-results
+//!               grid.quick-search-apps
+//!                 button.quick-search-app
+//!                   label.search-number          while Ctrl is held
+//!               overlay
+//!                 button.quick-search-card.quick-search-calculation
+//!                   label.quick-search-expression
+//!                   label.quick-search-answer
+//!                 button.quick-search-card-button   opens Calculator
+//!               button.quick-search-card.quick-search-action
+//!               box.quick-search-section
+//!                 box.quick-search-section-header
+//!                   label.quick-search-section-title
+//!                   button.quick-search-show-all
+//!                   button.quick-search-section-menu     ⋮
+//!                 button.quick-search-row
+//!               label.quick-search-status          "Searching", "No results"
+//!               button.quick-search-card.quick-search-web
+//!     label.dash-label                        what an icon's button does
 //! ```
 //!
 //! What the keys are on has the `selected` class.
@@ -68,6 +70,7 @@ use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted};
 use crate::widgets::picture;
+use crate::widgets::tips::Tips;
 
 /// How long the card takes to fade in and out: a popup's
 /// (`$popup_animation_time`).
@@ -212,6 +215,7 @@ struct View {
     card: Frosted,
     text: gtk::Text,
     clear: gtk::Image,
+    tips: Rc<Tips>,
     filters: gtk::Box,
     scroll: gtk::ScrolledWindow,
     results: gtk::Box,
@@ -276,7 +280,6 @@ impl View {
             .focusable(false)
             .valign(gtk::Align::Center)
             .build();
-        help.update_property(&[gtk::accessible::Property::Label("Search help")]);
         let bar = gtk::Box::builder()
             .css_classes(["quick-search-bar"])
             .build();
@@ -320,7 +323,10 @@ impl View {
             .build();
         card.set_margin_top(top);
         stage.append(&card);
-        window.set_child(Some(&stage));
+        let tips = Tips::new(&stage);
+        tips.name(&clear, "Clear");
+        tips.name(&help, "Search help");
+        window.set_child(Some(&tips.widget));
         frosted::prepare();
 
         let view = Rc::new(Self {
@@ -329,6 +335,7 @@ impl View {
             card,
             text: text.clone(),
             clear: clear.clone(),
+            tips,
             filters,
             scroll,
             results: results_box,
@@ -696,7 +703,7 @@ impl View {
                     .margin_end(CARD_BUTTON_MARGIN)
                     .focusable(false)
                     .build();
-                open.update_property(&[gtk::accessible::Property::Label("Open in Calculator")]);
+                self.tips.name(&open, "Open in Calculator");
                 self.on_click(&open, target.clone(), true);
                 // Not inside the card: a GTK button takes the clicks on any
                 // button it holds.
@@ -820,7 +827,7 @@ impl View {
                     .valign(gtk::Align::Center)
                     .focusable(false)
                     .build();
-                menu.update_property(&[gtk::accessible::Property::Label("Section menu")]);
+                self.tips.name(&menu, "More options");
                 menu.connect_clicked({
                     let (view, provider) = (Rc::downgrade(self), provider.clone());
                     move |menu| {
@@ -1110,6 +1117,7 @@ impl View {
         let Some(bounds) = button.compute_bounds(&self.window) else {
             return;
         };
+        self.tips.hide();
         // Both surfaces cover the output from its corner: a place on this
         // one is the same place on the stage. Whole pixels outward.
         let (x, y) = (bounds.x().floor(), bounds.y().floor());
@@ -1155,6 +1163,7 @@ impl View {
             return;
         }
         self.subscriptions.take();
+        self.tips.hide();
         self.window.set_keyboard_mode(KeyboardMode::None);
         if let Some(surface) = self.window.surface() {
             surface.set_input_region(Some(&cairo::Region::create()));

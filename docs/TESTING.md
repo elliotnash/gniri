@@ -298,8 +298,9 @@ private bus by `crates/services/tests/tray_bus.rs`, with stand-ins for
 an Electron application, a libappindicator one and another watcher.
 
 `quick-search` types with `wtype` and is skipped without it; its clicks
-need `wlrctl`. It leaves `section-menu.png`, `help.png`, `path.png` and
-`path-missing.png` under `target/visual/quick-search/`. A search's menu opens on the stage over
+need `wlrctl`. It leaves `section-menu.png`, `help.png`, `path.png`,
+`path-missing.png`, `tooltip-help.png` and `tooltip.png` under
+`target/visual/quick-search/`. A search's menu opens on the stage over
 the quick search, and niri gives the keyboard to the older of two
 exclusive surfaces, so the quick search lets go of the keyboard while the
 menu is open; the part checks, by the dump's `keyboard`, that the menu

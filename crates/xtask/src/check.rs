@@ -208,6 +208,13 @@ fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> {
 /// `wlrctl` call is a client of its own, whose requests the compositor may
 /// handle a moment later, and the surface may only just have been mapped.
 fn click_on(session: &Session, namespace: &str, selector: &str) -> Result<()> {
+    hover_on(session, namespace, selector)?;
+    pointer(session, &["click", "left"])
+}
+
+/// Moves the pointer to the middle of a widget, and waits until it shows
+/// the pointer over it.
+fn hover_on(session: &Session, namespace: &str, selector: &str) -> Result<()> {
     let target = || -> Result<(i32, i32)> {
         // A banner or a menu that was just asked for slides into place;
         // where its widgets are is only settled once it has been drawn
@@ -239,7 +246,7 @@ fn click_on(session: &Session, namespace: &str, selector: &str) -> Result<()> {
             Err(_) => (x, y) = target()?,
         }
     }
-    pointer(session, &["click", "left"])
+    Ok(())
 }
 
 /// Moves the pointer to a place and waits until `hovered` says the widget
@@ -4505,6 +4512,8 @@ fn holding_ctrl(session: &Session, during: impl FnOnce() -> Result<()>) -> Resul
 fn quick_search() -> Result<(usize, usize)> {
     const SURFACE: &str = "gniri-quick-search";
     const ENTRY: &str = ".quick-search-entry GtkText";
+    /// `.dash-label.shown { transition-duration }`, and some.
+    const TIP_FADE: std::time::Duration = std::time::Duration::from_millis(300);
     if !on_path("wtype") {
         println!("quick-search: skipped, wtype is not installed");
         return Ok((0, 0));
@@ -4516,6 +4525,19 @@ fn quick_search() -> Result<(usize, usize)> {
     let entry_text = |session: &Session| -> Result<Option<String>> {
         Ok(on(session, ENTRY)?.and_then(|entry| entry["text"].as_str().map(str::to_owned)))
     };
+    // What is said under the button `selector` picks, once it is there.
+    let tip_under = |session: &Session, selector: &str| -> Result<Option<String>> {
+        let (Some(button), Some(label)) =
+            (on(session, selector)?, on(session, ".dash-label.shown")?)
+        else {
+            return Ok(None);
+        };
+        let [x, y, width, height] = tree::rect(&button, "box")?;
+        let [left, top, label_width, _] = tree::rect(&label, "box")?;
+        let centred = (left + label_width / 2.0 - x - width / 2.0).abs() <= 1.0;
+        Ok((centred && (top - y - height - 6.0).abs() <= 1.0).then(|| texts(&label).concat()))
+    };
+    let no_tip = |session: &Session| Ok(on(session, ".dash-label.shown")?.is_none());
     // What the keys are on: the texts of the result that is marked.
     let selected = |session: &Session| -> Result<Vec<String>> {
         Ok(on(session, ".quick-search-results .selected")?
@@ -4908,7 +4930,22 @@ fn quick_search() -> Result<(usize, usize)> {
     });
     key(&checker.session, "BackSpace")?;
     if on_path("wlrctl") {
+        for (button, does) in [
+            (".quick-search-section-menu", "More options"),
+            (".quick-search-clear", "Clear"),
+            (".quick-search-help", "Search help"),
+        ] {
+            hover_on(&checker.session, SURFACE, button)?;
+            checker.expect(&format!("resting on {button} says {does:?}"), |session| {
+                Ok(tip_under(session, button)?.as_deref() == Some(does))
+            });
+        }
+        std::thread::sleep(TIP_FADE);
+        checker
+            .session
+            .screenshot(&shots.join("tooltip-help.png"))?;
         click_on(&checker.session, SURFACE, ".quick-search-help")?;
+        checker.expect("a click takes that away", no_tip);
         checker.expect(
             "the help lists the keys and the hidden categories",
             |session| {
@@ -5035,6 +5072,19 @@ fn quick_search() -> Result<(usize, usize)> {
         gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
     })?;
     if on_path("wlrctl") {
+        type_path(&checker.session, "(708-32)/4")?;
+        hover_on(&checker.session, SURFACE, ".quick-search-card-button")?;
+        checker.expect("resting on its button says what it does", |session| {
+            Ok(tip_under(session, ".quick-search-card-button")?.as_deref()
+                == Some("Open in Calculator"))
+        });
+        std::thread::sleep(TIP_FADE);
+        checker.session.screenshot(&shots.join("tooltip.png"))?;
+        checker
+            .session
+            .gniri_msg(&["debug", "quick-search", "(708-32)/8"])?;
+        hover_on(&checker.session, SURFACE, ".quick-search-expression")?;
+        checker.expect("and leaving it takes that away", no_tip);
         type_path(&checker.session, "(708-32)/4")?;
         click_on(&checker.session, SURFACE, ".quick-search-card-button")?;
         checker.expect("its button opens Calculator on it", |session| {

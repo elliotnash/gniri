@@ -542,6 +542,8 @@ otherwise ("Show All", "Hide Search Category", "Search the web for").
   leads to is the first row of the Files section, which then comes first.
   A file that no application opens is shown in Files.
 - **Windows** are niri's, last focused first.
+- **Tooltips.** Resting on a button that is only an icon shows what it does,
+  in the dash's label.
 - **The card's blur** is of what is behind it, as the menus' is; the
   desktop around it is neither blurred nor dimmed.
 

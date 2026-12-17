@@ -13,3 +13,4 @@ pub mod popup_menu;
 pub mod scale_bin;
 pub mod slider;
 pub mod square;
+pub mod tips;
