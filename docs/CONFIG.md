@@ -108,7 +108,8 @@ schedule.
 ### `[caffeine]`
 
 The Caffeine toggle in the quick settings, which keeps the screen awake:
-it neither dims, turns off nor locks by itself.
+it neither dims, turns off nor locks by itself. It rests on the lock
+screen, which turns off as usual, and goes on once you unlock.
 
 | Key | Default | |
 |---|---|---|

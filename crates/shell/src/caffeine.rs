@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What Caffeine does beside its toggle: it counts its timer down, stays on
-//! while a window is fullscreen, and shows on the on-screen display when it
-//! is switched on or off. Port of the `Caffeine` and `InhibitorManager`
-//! classes in the GNOME extension's `extension.js`.
+//! while a window is fullscreen, rests while the screen is locked, and shows
+//! on the on-screen display when it is switched on or off. Port of the
+//! `Caffeine` and `InhibitorManager` classes in the GNOME extension's
+//! `extension.js`.
 //!
 //! The service keeps the screen awake; this tells it when.
 
@@ -23,6 +24,7 @@ use crate::surfaces::osd::Content;
 
 pub fn start(services: &Rc<Services>, outputs: &Rc<Outputs>) -> Vec<Subscription> {
     let mut subscriptions = follow_fullscreen(services);
+    subscriptions.push(follow_lock(services));
     subscriptions.push(count_down(services));
     subscriptions.push(show_changes(services, outputs));
     subscriptions
@@ -71,8 +73,7 @@ fn any_fullscreen(services: &Services) -> bool {
 }
 
 /// Tells the service when a window covers a screen, where the settings have
-/// that keep the screen awake. Not while the screen is locked: nobody is
-/// watching then.
+/// that keep the screen awake.
 fn follow_fullscreen(services: &Rc<Services>) -> Vec<Subscription> {
     let update: Rc<dyn Fn()> = Rc::new({
         let services = Rc::downgrade(services);
@@ -81,7 +82,6 @@ fn follow_fullscreen(services: &Rc<Services>) -> Vec<Subscription> {
                 return;
             };
             let fullscreen = services.config.with(|config| config.caffeine.fullscreen)
-                && !services.session.state.with(|session| session.locked)
                 && any_fullscreen(&services);
             if services
                 .caffeine
@@ -124,14 +124,25 @@ fn follow_fullscreen(services: &Rc<Services>) -> Vec<Subscription> {
             let update = Rc::clone(&update);
             move |_| update()
         }),
-        services.session.state.select(|session| session.locked, {
-            let update = Rc::clone(&update);
-            move |_| update()
-        }),
         services
             .config
             .select(|config| config.caffeine.fullscreen, move |_| update()),
     ]
+}
+
+/// Tells the service when the screen is locked.
+fn follow_lock(services: &Rc<Services>) -> Subscription {
+    let services_then = Rc::downgrade(services);
+    services.session.state.select(
+        |session| session.locked,
+        move |&locked| {
+            if let Some(services) = services_then.upgrade()
+                && services.caffeine.state.with(|state| state.locked != locked)
+            {
+                services.caffeine.send(Command::Locked(locked));
+            }
+        },
+    )
 }
 
 /// Keeps `Services::caffeine_left` at what is left of the timer, and

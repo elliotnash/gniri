@@ -124,7 +124,7 @@ pub async fn run(
                 }
                 Work::Command(command) => state.predict(&command),
             }
-            let wanted = state.available && state.active();
+            let wanted = state.available && state.inhibits();
             let done = match cookie {
                 None if wanted => inhibit(&connection).await.map(Some),
                 Some(held) if !wanted => uninhibit(&connection, held).await.map(|()| None),

@@ -9,9 +9,10 @@
 //! screen neither dims, turns off nor locks by itself ([`crate::idle`]).
 //!
 //! There are two reasons to stay awake: the user said so ([`State::on`]),
-//! or a window covers a whole screen ([`State::fullscreen`]). The backend
-//! knows nothing of time or windows: the shell tells it when a timer has
-//! run out and when a window covers a screen.
+//! or a window covers a whole screen ([`State::fullscreen`]). Neither counts
+//! behind the lock screen ([`State::locked`]). The backend knows nothing of
+//! time, windows or locks: the shell tells it when a timer has run out, when
+//! a window covers a screen and when the session is locked.
 
 pub mod backend;
 
@@ -65,12 +66,20 @@ pub struct State {
     /// The user switched it off while one did: that is no reason to stay
     /// awake until no window does (the extension's `_ignoredReasons`).
     pub fullscreen_ignored: bool,
+    /// The lock screen shows.
+    pub locked: bool,
 }
 
 impl State {
-    /// Whether the screen is to stay awake.
+    /// Whether the screen is to stay awake while it is not locked: what the
+    /// toggle shows.
     pub fn active(&self) -> bool {
         self.on.is_some() || (self.fullscreen && !self.fullscreen_ignored)
+    }
+
+    /// Whether the idle time is to be held still now.
+    pub fn inhibits(&self) -> bool {
+        self.active() && !self.locked
     }
 
     /// The timer that is running.
@@ -98,6 +107,8 @@ pub enum Command {
     TimerEnded,
     /// A window covers a whole screen, or none does any more.
     Fullscreen(bool),
+    /// The session was locked or unlocked.
+    Locked(bool),
 }
 
 impl Model for State {
@@ -128,6 +139,7 @@ impl Model for State {
                 self.fullscreen = *fullscreen;
                 self.fullscreen_ignored &= *fullscreen;
             }
+            Command::Locked(locked) => self.locked = *locked,
         }
     }
 }
@@ -248,6 +260,21 @@ mod tests {
         assert!(after(&[COVERED, TIMED, Command::TimerEnded]).active());
         assert!(after(&[COVERED, ON, UNCOVERED]).active());
         assert!(!after(&[COVERED, UNCOVERED]).active());
+    }
+
+    #[test]
+    fn it_holds_nothing_behind_the_lock_screen_and_goes_on_after() {
+        const LOCKED: Command = Command::Locked(true);
+        const UNLOCKED: Command = Command::Locked(false);
+        for reason in [ON, TIMED, Command::Fullscreen(true)] {
+            assert!(after(std::slice::from_ref(&reason)).inhibits());
+            let locked = after(&[reason.clone(), LOCKED]);
+            assert!(locked.active() && !locked.inhibits());
+            assert!(after(&[reason, LOCKED, UNLOCKED]).inhibits());
+        }
+        assert!(!after(&[TIMED, LOCKED, Command::TimerEnded, UNLOCKED]).inhibits());
+        assert!(!after(&[LOCKED, ON]).inhibits());
+        assert!(!after(&[LOCKED, UNLOCKED]).inhibits());
     }
 
     #[test]

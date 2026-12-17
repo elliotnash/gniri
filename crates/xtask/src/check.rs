@@ -2117,7 +2117,7 @@ fn caffeine() -> Result<(usize, usize)> {
     });
     checker.session.gniri_msg(&["debug", "locked"])?;
     checker.expect("but not behind the lock screen", |session| {
-        Ok(last_sent(session)?.as_deref() == Some("Fullscreen(false)"))
+        Ok(last_sent(session)?.as_deref() == Some("Locked(true)"))
     });
 
     let Checker {
@@ -2215,6 +2215,17 @@ fn caffeine_for_real() -> Result<(usize, usize)> {
     std::thread::sleep(IDLE * 2);
     checker.expect("with the screen held again", |session| {
         Ok(!fading(session)?)
+    });
+
+    // Last: nothing here turns the nested screen on again.
+    checker.session.gniri_msg(&["debug", "locked"])?;
+    checker.expect_within(
+        "behind the lock screen it turns off all the same",
+        IDLE * 3,
+        |session| sent(session, "niri: PowerOffMonitors"),
+    );
+    checker.expect("and the timer goes on", |session| {
+        Ok(left(session)?.is_some())
     });
 
     let Checker {

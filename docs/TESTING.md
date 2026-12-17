@@ -325,7 +325,8 @@ Three of the others need saying more about.
 **`caffeine`** ends in a session without a fixture, whose niri is told to
 take its names on the session's bus
 (`dbus-interfaces-in-non-session-instances`). The screen there fades after
-two seconds without input; with Caffeine on it must not.
+two seconds without input; with Caffeine on it must not, unless the
+session is locked.
 
 **`config`** writes a config file of its own and rewrites it step by
 step, moving each version into place as an editor does. With a fixture

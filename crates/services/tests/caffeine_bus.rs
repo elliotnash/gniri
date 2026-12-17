@@ -98,9 +98,15 @@ fn niri_is_asked_to_stay_awake_while_it_is_on() {
     assert_eq!(next(&asks), Some(Asked::UnInhibit(12)));
     assert_eq!(next(&asks), None);
 
-    // niri goes while it is on, and another comes: that one is asked too.
+    // Given back for as long as the screen is locked.
     caffeine.send(Command::Switch(Some(On::default())));
     assert_eq!(next(&asks), Some(Asked::Inhibit(13)));
+    caffeine.send(Command::Locked(true));
+    assert_eq!(next(&asks), Some(Asked::UnInhibit(13)));
+    caffeine.send(Command::Locked(false));
+    assert_eq!(next(&asks), Some(Asked::Inhibit(14)));
+
+    // niri goes while it is on, and another comes: that one is asked too.
     block_on(first.release_name(NAME)).unwrap();
     caffeine.wait("niri to be gone", |state| !state.available);
     let (_second, asks) = niri(&bus, 20);

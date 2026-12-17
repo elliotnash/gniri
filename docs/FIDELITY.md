@@ -95,7 +95,9 @@ lists everything known to fall outside that, and why.
     awake for the window. The extension lets it blank.
   - The on-screen display shows what the user switched, over a fullscreen
     window too, and nothing when such a window comes or goes.
-  - A fullscreen window does not count behind the lock screen.
+  - Behind the lock screen it rests: the screen turns off as it does
+    without Caffeine. The toggle and a timer go on, and it holds again
+    after unlocking. The extension stays on there.
   - A timer's time includes the time the machine sleeps.
   - Switching it on for chosen applications or while media plays, pausing
     Night Light, and scrolling on the indicator are not there.
@@ -591,9 +593,9 @@ protocols leave a choice.
   a program asks it to over the Wayland idle-inhibit protocol (video
   players, Firefox) or over D-Bus (`org.freedesktop.ScreenSaver`, whose
   name niri owns). Programs that only ask GNOME's session manager are not
-  heard. The Caffeine toggle is such a request of gniri's own. While
-  something holds it off the screen neither dims, turns off
-  nor locks by itself, and a locked screen stays on.
+  heard. While something holds it off the screen neither dims, turns off
+  nor locks by itself, and a locked screen stays on. The Caffeine toggle
+  is such a request of gniri's own, given back while the screen is locked.
 - **Settings** are in gniri's config file (`[idle]`, `[lock]`), not in
   GNOME Settings.
 
