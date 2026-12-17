@@ -4706,11 +4706,11 @@ fn quick_search() -> Result<(usize, usize)> {
     };
     type_path(&checker.session, &format!("'{files}/'\n"))?;
     checker.expect(
-        "a path that was copied with its quotes finds its folder, first of all",
+        "a path that was copied with its quotes finds its folder, first of the files",
         |session| {
             Ok(
                 selected(session)?.first().map(String::as_str) == Some("a folder")
-                    && on(session, ".quick-search-place.selected")?.is_some(),
+                    && titles(session)? == ["Files", "Settings"],
             )
         },
     );
@@ -4744,8 +4744,8 @@ fn quick_search() -> Result<(usize, usize)> {
         .screenshot(&shots.join("path-missing.png"))?;
     type_path(&checker.session, "a folder/notes.txt")?;
     checker.expect("a path from nowhere in particular is a search", |session| {
-        Ok(on(session, ".quick-search-web")?.is_some()
-            && on(session, ".quick-search-place")?.is_none())
+        Ok(titles(session)? == ["Settings", "Files"]
+            && selected(session)?.first().map(String::as_str) == Some("Bluetooth"))
     });
     key(&checker.session, "Escape")?;
     key(&checker.session, "Escape")?;

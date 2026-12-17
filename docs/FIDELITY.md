@@ -538,8 +538,9 @@ otherwise ("Show All", "Hide Search Category", "Search the web for").
   Calculator") are left out, since Ctrl+Enter does that.
 - **Paths** are read as in GNOME's run dialog, quotes, backslashes and
   `file://` addresses besides, except that one that starts with neither `/`
-  nor `~` is a search. GNOME takes it from the home folder. A file that no
-  application opens is shown in Files.
+  nor `~` is a search. GNOME takes it from the home folder. What a path
+  leads to is the first row of the Files section, which then comes first.
+  A file that no application opens is shown in Files.
 - **Windows** are niri's, last focused first.
 - **The card's blur** is of what is behind it, as the menus' is; the
   desktop around it is neither blurred nor dimmed.

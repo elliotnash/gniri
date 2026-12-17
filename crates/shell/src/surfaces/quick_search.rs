@@ -29,8 +29,6 @@
 //!             grid.quick-search-apps
 //!               button.quick-search-app
 //!                 label.search-number          while Ctrl is held
-//!             button.quick-search-card.quick-search-place
-//!               button.quick-search-card-button   shows it in Files
 //!             box.quick-search-card.quick-search-calculation
 //!               label.quick-search-expression
 //!               label.quick-search-answer
@@ -42,6 +40,7 @@
 //!                 button.quick-search-show-all
 //!                 button.quick-search-section-menu     ⋮
 //!               button.quick-search-row
+//!                 button.quick-search-card-button   a path's: shows it in Files
 //!             label.quick-search-status          "Searching", "No results"
 //!             button.quick-search-card.quick-search-web
 //! ```
@@ -705,35 +704,6 @@ impl View {
                 targets.push((target, card.clone().upcast()));
                 card.upcast()
             }
-            Block::Place(place) => {
-                let image = app_icon::image(ROW_ICON_SIZE);
-                match place.icon.as_deref().map(gio::Icon::for_string) {
-                    Some(Ok(icon)) => image.set_from_gicon(&icon),
-                    _ => image.set_icon_name(Some("text-x-generic")),
-                }
-                let description = place
-                    .description(&glib::home_dir())
-                    .map(|text| glib::markup_escape_text(&text));
-                let content = line(image.upcast_ref(), &place.name(), description.as_deref());
-                let show = gtk::Button::builder()
-                    .css_classes(["quick-search-card-button"])
-                    .icon_name("folder-open-symbolic")
-                    .valign(gtk::Align::Center)
-                    .focusable(false)
-                    .build();
-                show.update_property(&[gtk::accessible::Property::Label("Show in Files")]);
-                let target = Target::Place(place.clone());
-                self.on_click(&show, target.clone(), true);
-                content.append(&show);
-                let card = gtk::Button::builder()
-                    .css_classes(["quick-search-card", "quick-search-place"])
-                    .child(&content)
-                    .focusable(false)
-                    .build();
-                self.on_click(&card, target.clone(), false);
-                targets.push((target, card.clone().upcast()));
-                card.upcast()
-            }
             Block::Action(action) => {
                 let card = row(
                     &symbol(action.icon()),
@@ -834,8 +804,15 @@ impl View {
             header.append(&button);
         }
         // A provider's section has a menu: its application, and hiding it.
+        // Files has a path that was typed even if it is no provider.
+        let asked = |id: &String| {
+            self.services
+                .search
+                .state
+                .with(|search| search.providers.iter().any(|provider| provider.id == *id))
+        };
         let menu = match section {
-            Section::Provider(provider) => {
+            Section::Provider(provider) if asked(provider) => {
                 let menu = gtk::Button::builder()
                     .css_classes(["quick-search-section-menu"])
                     .icon_name("view-more-symbolic")
@@ -855,7 +832,7 @@ impl View {
                 header.append(&menu);
                 Some(menu)
             }
-            Section::Apps | Section::Windows => None,
+            _ => None,
         };
         self.headers
             .borrow_mut()
@@ -878,7 +855,8 @@ impl View {
         widget.upcast()
     }
 
-    /// A line of a section: a window or a provider's result.
+    /// A line of a section: a window, a path's file or folder, or a
+    /// provider's result.
     fn section_row(&self, target: &Target, terms: &[String]) -> Option<gtk::Button> {
         let classes = ["quick-search-row"];
         match target {
@@ -906,6 +884,33 @@ impl View {
                     Some(&highlight(&app_name, terms)),
                     &classes,
                 ))
+            }
+            Target::Place(place) => {
+                let image = app_icon::image(ROW_ICON_SIZE);
+                match place.icon.as_deref().map(gio::Icon::for_string) {
+                    Some(Ok(icon)) => image.set_from_gicon(&icon),
+                    _ => image.set_icon_name(Some("text-x-generic")),
+                }
+                let description = place
+                    .description()
+                    .map(|text| glib::markup_escape_text(&text));
+                let content = line(image.upcast_ref(), &place.name(), description.as_deref());
+                let show = gtk::Button::builder()
+                    .css_classes(["quick-search-card-button"])
+                    .icon_name("folder-open-symbolic")
+                    .valign(gtk::Align::Center)
+                    .focusable(false)
+                    .build();
+                show.update_property(&[gtk::accessible::Property::Label("Show in Files")]);
+                self.on_click(&show, target.clone(), true);
+                content.append(&show);
+                Some(
+                    gtk::Button::builder()
+                        .css_classes(classes)
+                        .child(&content)
+                        .focusable(false)
+                        .build(),
+                )
             }
             Target::Result { provider, result } => {
                 let item = self.services.search.state.with(|search| {

@@ -77,12 +77,19 @@ impl Place {
         )
     }
 
-    /// Where it is, or what is missing from it.
-    pub fn description(&self, home: &Path) -> Option<String> {
+    /// Where it is, as Files writes it, or what is missing from it.
+    pub fn description(&self) -> Option<String> {
         match &self.missing {
             Some(missing) => Some(format!("“{missing}” was not found in this folder")),
-            None => self.path.parent().map(|folder| shown(folder, home)),
+            None => self
+                .path
+                .parent()
+                .map(|folder| folder.display().to_string()),
         }
+    }
+
+    pub fn is_at(&self, uri: &str) -> bool {
+        glib::filename_from_uri(uri).is_ok_and(|(path, _)| path == self.path)
     }
 
     /// Opens it with its application. What no application opens is shown in
@@ -110,18 +117,6 @@ impl Place {
             "''",
         ]);
     }
-}
-
-/// A path as it is written for people, with `~` for the home folder.
-fn shown(path: &Path, home: &Path) -> String {
-    match path.strip_prefix(home) {
-        Ok(rest) => Path::new("~").join(rest),
-        Err(_) => path.to_owned(),
-    }
-    .components()
-    .collect::<PathBuf>()
-    .display()
-    .to_string()
 }
 
 /// The paths `query` may mean: as it is written, then as a shell reads it,
@@ -260,24 +255,20 @@ mod tests {
             icon: None,
             opens: true,
         };
-        let home = Path::new("/home/user");
-        let described = |place: Place| (place.name(), place.description(home));
+        let described = |place: Place| (place.name(), place.description());
         assert_eq!(
-            described(place("/home/user/Code/shell", None)),
-            ("shell".to_owned(), Some("~/Code".to_owned()))
-        );
-        assert_eq!(
-            described(place("/home/user/Code", None)).1.as_deref(),
-            Some("~")
-        );
-        assert_eq!(
-            described(place("/home/user", None)),
-            ("user".to_owned(), Some("/home".to_owned()))
+            described(place("/home/user/Code", None)),
+            ("Code".to_owned(), Some("/home/user".to_owned()))
         );
         assert_eq!(described(place("/", None)), ("/".to_owned(), None));
         assert_eq!(
             described(place("/srv", Some("a/b"))).1.as_deref(),
             Some("“a/b” was not found in this folder")
         );
+        let folder = place("/srv/a b", None);
+        assert!(folder.is_at("file:///srv/a%20b"));
+        assert!(folder.is_at("file:///srv/a%20b/"));
+        assert!(!folder.is_at("file:///srv/a%20b/c"));
+        assert!(!folder.is_at("/srv/a b"));
     }
 }

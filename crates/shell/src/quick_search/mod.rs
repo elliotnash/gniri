@@ -137,7 +137,15 @@ pub fn section_name(services: &Services, section: &Section) -> String {
                 .providers
                 .iter()
                 .find(|provider| provider.id == *id)
-                .map_or_else(|| id.clone(), |provider| provider.name.clone())
+                .map(|provider| provider.name.clone())
+                .unwrap_or_else(|| {
+                    // It has a path that was typed even if it is not asked.
+                    if id == results::FILES {
+                        "Files".to_owned()
+                    } else {
+                        id.clone()
+                    }
+                })
         }),
     }
 }

@@ -4,8 +4,7 @@
 //! keys go through it: pure functions of the services' state.
 //!
 //! The order follows GNOME's design for its search (`os-mockups`,
-//! `shell-search.svg`): a row of applications (or, for a path, the file or
-//! folder it leads to), the answers of a
+//! `shell-search.svg`): a row of applications, the answers of a
 //! calculation, the system's actions, then a section for each kind of
 //! result under a header. A row to search the web comes last.
 
@@ -22,6 +21,9 @@ use super::path::{Lookup, Place};
 /// own, not in a section. Each calculation comes with a result to open
 /// Calculator on it, which the card's own button stands for.
 pub const CALCULATOR: &str = "org.gnome.Calculator";
+
+/// The provider whose section has the file or folder that a path leads to.
+pub const FILES: &str = "org.gnome.Nautilus";
 
 /// What the quick search draws from.
 pub struct Sources<'a> {
@@ -72,8 +74,6 @@ pub enum Block {
         apps: Vec<String>,
         recent: bool,
     },
-    /// The file or folder that the path that is typed leads to.
-    Place(Place),
     /// A calculation's answer.
     Calculation {
         provider: String,
@@ -95,7 +95,6 @@ pub enum Block {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     App(String),
-    Place(Place),
     Calculation {
         provider: String,
         result: String,
@@ -104,6 +103,8 @@ pub enum Target {
     /// A section's header: only Ctrl and the arrow keys go there.
     Header(Section),
     Window(u64),
+    /// The file or folder that the path that is typed leads to.
+    Place(Place),
     Result {
         provider: String,
         result: String,
@@ -131,6 +132,9 @@ fn window_matches(apps: &apps::State, window: &Window, terms: &[String]) -> bool
 
 /// What each kind of result found.
 struct Found<'a> {
+    /// What Files has for a path: the file or folder itself, then the
+    /// rest.
+    files: Option<(ShowAll, Vec<Target>)>,
     apps: Vec<String>,
     windows: Vec<u64>,
     calculations: Vec<(&'a str, &'a ResultItem)>,
@@ -138,10 +142,34 @@ struct Found<'a> {
     providers: Vec<&'a search::Provider>,
 }
 
+/// A provider's results, without the one that is `place`.
+fn rows<'a>(
+    provider: &'a search::Provider,
+    place: Option<&'a Place>,
+) -> impl Iterator<Item = Target> + 'a {
+    provider
+        .results
+        .iter()
+        .filter(move |result| !place.is_some_and(|place| place.is_at(&result.id)))
+        .map(|result| Target::Result {
+            provider: provider.id.clone(),
+            result: result.id.clone(),
+        })
+}
+
+fn show_all(provider: &search::Provider) -> ShowAll {
+    if provider.more() > 0 {
+        ShowAll::Show
+    } else {
+        ShowAll::None
+    }
+}
+
 fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
     let words = apps::terms(query);
     let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
-    let apps = if sources.place().is_some() {
+    let place = sources.place();
+    let apps = if place.is_some() {
         Vec::new()
     } else {
         sources
@@ -181,12 +209,23 @@ fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
         Action::PowerOff => session.can_power_off,
         _ => true,
     });
-    let providers = sources
+    let (files, providers): (Vec<_>, Vec<_>) = sources
         .search
         .shown()
         .filter(|provider| provider.id != CALCULATOR)
-        .collect();
+        .partition(|provider| place.is_some() && provider.id == FILES);
+    let files = place.map(|place| {
+        let files = files.first();
+        let rest = files.into_iter().flat_map(|files| rows(files, Some(place)));
+        (
+            files.map_or(ShowAll::None, |files| show_all(files)),
+            std::iter::once(Target::Place(place.clone()))
+                .chain(rest)
+                .collect(),
+        )
+    });
     Found {
+        files,
         apps,
         windows: windows.into_iter().map(|window| window.id).collect(),
         calculations,
@@ -195,14 +234,17 @@ fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
     }
 }
 
-/// The sections that found something, which the filter pills name: the
-/// applications, the windows, then each provider.
+/// The sections that found something, which the filter pills name: Files
+/// for a path, the applications, the windows, then each provider.
 pub fn sections(sources: &Sources<'_>, query: &str) -> Vec<Section> {
     if query.trim().is_empty() {
         return Vec::new();
     }
     let found = find(sources, query);
     let mut sections = Vec::new();
+    if found.files.is_some() {
+        sections.push(Section::Provider(FILES.to_owned()));
+    }
     if !found.apps.is_empty() {
         sections.push(Section::Apps);
     }
@@ -271,7 +313,6 @@ pub fn blocks(
     if *sources.lookup == Lookup::Pending {
         return vec![Block::Status(Status::Searching)];
     }
-    let place = sources.place().cloned().map(Block::Place);
     let found = find(sources, query);
     let status = || {
         Block::Status(if sources.search.searching() {
@@ -288,21 +329,16 @@ pub fn blocks(
     let provider_section = |provider: &search::Provider, show_all| Block::Section {
         section: Section::Provider(provider.id.clone()),
         show_all,
-        rows: provider
-            .results
-            .iter()
-            .map(|result| Target::Result {
-                provider: provider.id.clone(),
-                result: result.id.clone(),
-            })
-            .collect(),
+        rows: rows(provider, None).collect(),
+    };
+    let files_section = |rows, show_all| Block::Section {
+        section: Section::Provider(FILES.to_owned()),
+        show_all,
+        rows,
     };
 
     // One section alone, with everything it has.
     if let Some(filter) = filter {
-        if let Some(place) = place {
-            return vec![place];
-        }
         let block = match filter {
             Section::Apps => (!found.apps.is_empty()).then_some(Block::Apps {
                 apps: found.apps,
@@ -311,6 +347,9 @@ pub fn blocks(
             Section::Windows => {
                 (!found.windows.is_empty()).then(|| windows_section(found.windows, ShowAll::Hide))
             }
+            Section::Provider(id) if id == FILES && found.files.is_some() => found
+                .files
+                .map(|(_, rows)| files_section(rows, ShowAll::Hide)),
             Section::Provider(id) => found
                 .providers
                 .iter()
@@ -320,7 +359,10 @@ pub fn blocks(
         return vec![block.unwrap_or_else(status)];
     }
 
-    let mut blocks = Vec::from_iter(place);
+    let mut blocks = Vec::new();
+    if let Some((show_all, rows)) = found.files {
+        blocks.push(files_section(rows, show_all));
+    }
     if !found.apps.is_empty() {
         blocks.push(Block::Apps {
             apps: found.apps.into_iter().take(columns).collect(),
@@ -348,12 +390,7 @@ pub fn blocks(
         blocks.push(windows_section(shown, show_all));
     }
     for provider in &found.providers {
-        let show_all = if provider.more() > 0 {
-            ShowAll::Show
-        } else {
-            ShowAll::None
-        };
-        blocks.push(provider_section(provider, show_all));
+        blocks.push(provider_section(provider, show_all(provider)));
     }
     if blocks.is_empty() {
         blocks.push(status());
@@ -451,7 +488,7 @@ pub fn section_of(targets: &[Target], index: usize) -> Option<Section> {
     {
         match target {
             Target::Header(section) => return Some(section.clone()),
-            Target::Window(_) | Target::Result { .. } => {}
+            Target::Window(_) | Target::Place(_) | Target::Result { .. } => {}
             _ => return None,
         }
     }
@@ -614,7 +651,6 @@ mod tests {
                         apps.join(",")
                     )
                 }
-                Block::Place(place) => format!("place {}", place.path.display()),
                 Block::Calculation { result, .. } => format!("calculation {}", result.id),
                 Block::Action(action) => format!("action {action:?}"),
                 Block::Section {
@@ -701,31 +737,91 @@ mod tests {
     }
 
     #[test]
-    fn a_path_comes_first_whatever_the_filter_and_waits_to_be_found() {
+    fn a_path_is_the_first_of_the_files_which_come_first() {
         let mut world = World::new();
-        world.search = searched(vec![]);
-        world.windows.clear();
+        let place = Place {
+            path: "/srv/calc".into(),
+            missing: None,
+            icon: None,
+            opens: true,
+        };
+        let files = Section::Provider(FILES.to_owned());
+        let mut nautilus = provider(FILES, 3, 8);
+        nautilus.results[1].id = "file:///srv/calc".to_owned();
+        world.search = searched(vec![provider("org.gnome.Settings", 2, 2), nautilus]);
+
         world.lookup = Lookup::Pending;
         assert_eq!(
             kinds(&blocks(&world.sources(), "/srv/calc", None, 6)),
             ["Searching"],
             "Enter must not search the web meanwhile"
         );
+
+        world.lookup = Lookup::Done(Some(place.clone()));
+        let found = blocks(&world.sources(), "calc", None, 6);
+        assert_eq!(
+            kinds(&found),
+            [
+                "Provider(\"org.gnome.Nautilus\") Show 3",
+                "Windows None 2",
+                "Provider(\"org.gnome.Settings\") None 2",
+                "web",
+            ]
+        );
+        let result = |id: &str| Target::Result {
+            provider: FILES.to_owned(),
+            result: id.to_owned(),
+        };
+        let expected = [
+            Target::Place(place.clone()),
+            result("org.gnome.Nautilus-0"),
+            result("org.gnome.Nautilus-2"),
+        ];
+        let Block::Section { rows, .. } = &found[0] else {
+            panic!("files");
+        };
+        assert_eq!(rows, &expected, "once, though Files found it too");
+        assert_eq!(
+            sections(&world.sources(), "calc"),
+            [
+                files.clone(),
+                Section::Windows,
+                Section::Provider("org.gnome.Settings".to_owned())
+            ]
+        );
+        assert_eq!(
+            blocks(&world.sources(), "calc", Some(&files), 6),
+            [Block::Section {
+                section: files.clone(),
+                show_all: ShowAll::Hide,
+                rows: expected.to_vec(),
+            }]
+        );
+        assert_eq!(
+            kinds(&blocks(
+                &world.sources(),
+                "calc",
+                Some(&Section::Windows),
+                6
+            )),
+            ["Windows Hide 2"]
+        );
+    }
+
+    #[test]
+    fn a_path_is_found_without_files() {
+        let mut world = World::new();
+        world.search = searched(vec![]);
+        world.windows.clear();
         world.lookup = Lookup::Done(Some(Place {
-            path: "/srv/calc".into(),
+            path: "/srv".into(),
             missing: None,
             icon: None,
             opens: true,
         }));
         assert_eq!(
-            kinds(&blocks(&world.sources(), "/srv/calc", None, 6)),
-            ["place /srv/calc", "web"]
-        );
-        assert!(sections(&world.sources(), "/srv/calc").is_empty());
-        let filter = Some(&Section::Windows);
-        assert_eq!(
-            kinds(&blocks(&world.sources(), "/srv/calc", filter, 6)),
-            ["place /srv/calc"]
+            kinds(&blocks(&world.sources(), "/srv", None, 6)),
+            ["Provider(\"org.gnome.Nautilus\") None 1", "web"]
         );
         world.lookup = Lookup::Done(None);
         assert_eq!(
