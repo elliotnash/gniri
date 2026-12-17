@@ -34,7 +34,8 @@ Every session also has an `XDG_RUNTIME_DIR` of its own,
 `gniri-test-<pid>-<n>` inside yours, so that the portals started on its bus
 leave yours, and with them your Flatpak applications, alone. It is removed
 when the session ends; one left by a run that was killed goes with the next
-run. Your sound server stays within the session's reach. To run something
+run. Its state file (`XDG_STATE_HOME`) is in there too: a shell without a
+fixture writes one. Your sound server stays within the session's reach. To run something
 in a session by hand, give it both the `XDG_RUNTIME_DIR` and the
 `WAYLAND_DISPLAY` that `cargo xtask nest` prints.
 

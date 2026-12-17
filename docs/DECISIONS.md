@@ -1250,6 +1250,9 @@ has an `XDG_RUNTIME_DIR` of its own (`crates/xtask/src/runtime.rs`).
 - **Removing it never goes into a mount.** Behind the document portal's
   are the user's real files, so it is not `fs::remove_dir_all`: what is
   still mounted is unmounted first.
+- **The state file is in there too** (`XDG_STATE_HOME`). A shell without a
+  fixture writes it whenever something in it changes, and that was the
+  user's.
 
 ## The user's GTK styling stays out
 

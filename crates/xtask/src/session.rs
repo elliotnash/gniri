@@ -371,6 +371,9 @@ impl Session {
             // Keep the user's real settings out of test runs.
             .env("GSETTINGS_BACKEND", "memory")
             .env("XDG_CONFIG_HOME", config_home()?)
+            // A shell without a fixture writes its state file: not the
+            // user's. It goes with the session.
+            .env("XDG_STATE_HOME", runtime.path().join("state"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(File::create(&niri_log)?)
