@@ -5,11 +5,13 @@
 
 use gniri_core::tr;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gniri_core::Subscription;
+use gniri_services::claude::Attention;
 
 use super::{button, set_checked};
 use crate::services::Services;
@@ -29,6 +31,9 @@ const SCROLL_INTERVAL: Duration = Duration::from_millis(150);
 /// `WorkspaceDot.scaleIn` and `scaleOutAndDestroy`: a dot grows in and
 /// shrinks away this fast.
 const SCALE_DURATION_MS: u32 = 500;
+/// The least opacity of the dot of a workspace with a finished turn
+/// nobody has seen.
+const FINISHED_OPACITY: f64 = 0.85;
 
 /// How much wider than a dot the active workspace's pill is
 /// (`WorkspaceIndicators._updateExpansion`).
@@ -58,6 +63,8 @@ struct Dot {
     /// The whole dot's scale, 1 but while it grows in or shrinks away. Its
     /// slot keeps its size, as an actor's allocation does under a scale.
     scale: Eased,
+    /// What Claude Code's sessions on the workspace want of the user.
+    attention: Cell<Attention>,
 }
 
 impl Dot {
@@ -81,6 +88,7 @@ impl Dot {
                 }
             }),
             widget,
+            attention: Cell::new(Attention::None),
         });
         dot.apply();
         if grow {
@@ -119,8 +127,32 @@ impl Dot {
         self.widget.set_size_request(width, height);
         self.widget.set_margin_start(before);
         self.widget.set_margin_end(slot - width - before);
-        self.widget
-            .set_opacity(lerp(INACTIVE_OPACITY, 1.0, expansion));
+        let least = match self.attention.get() {
+            Attention::Waiting => 1.0,
+            Attention::Finished => FINISHED_OPACITY,
+            Attention::None => INACTIVE_OPACITY,
+        };
+        self.widget.set_opacity(lerp(least, 1.0, expansion));
+    }
+
+    /// Marks the dot orange while a session on its workspace waits for the
+    /// user, and tints it while one has a turn nobody has seen. It bounces
+    /// as it turns orange (`.claude-waiting`).
+    fn set_attention(&self, attention: Attention) {
+        if self.attention.replace(attention) == attention {
+            return;
+        }
+        for (class, wanted) in [
+            ("claude-waiting", Attention::Waiting),
+            ("claude-finished", Attention::Finished),
+        ] {
+            if attention == wanted {
+                self.widget.add_css_class(class);
+            } else {
+                self.widget.remove_css_class(class);
+            }
+        }
+        self.apply();
     }
 
     fn set_multiplier(&self, multiplier: f64) {
@@ -230,13 +262,78 @@ pub fn build(
     }));
 
     // One dot per workspace on this output.
-    let dots: RefCell<Vec<Rc<Dot>>> = RefCell::new(Vec::new());
+    let dots: Rc<RefCell<Vec<Rc<Dot>>>> = Rc::default();
+    let attention: Rc<RefCell<HashMap<u64, Attention>>> = Rc::default();
+    let mark = {
+        let (dots, attention) = (Rc::clone(&dots), Rc::clone(&attention));
+        move || {
+            let attention = attention.borrow();
+            for dot in dots.borrow().iter() {
+                dot.set_attention(
+                    attention
+                        .get(&dot.workspace)
+                        .copied()
+                        .unwrap_or(Attention::None),
+                );
+            }
+        }
+    };
     subscriptions.push(services.niri.select(
         {
             let output = output.map(str::to_owned);
             move |niri| workspaces_on(niri, output.as_deref())
         },
-        move |workspaces| sync_dots(&indicators, &mut dots.borrow_mut(), workspaces),
+        {
+            let (dots, mark) = (Rc::clone(&dots), mark.clone());
+            move |workspaces| {
+                sync_dots(&indicators, &mut dots.borrow_mut(), workspaces);
+                mark();
+            }
+        },
+    ));
+    let look = {
+        let services = Rc::downgrade(services);
+        move || {
+            let Some(services) = services.upgrade() else {
+                return;
+            };
+            let found = if services.config.with(|config| config.claude.enabled) {
+                let learned = services.claude_windows.get();
+                services.claude.state.with(|state| {
+                    services.niri.with(|niri| {
+                        crate::claude::window::attention_by_workspace(state, niri, &learned)
+                    })
+                })
+            } else {
+                HashMap::new()
+            };
+            if *attention.borrow() != found {
+                attention.replace(found);
+                mark();
+            }
+        }
+    };
+    look();
+    subscriptions.push(services.claude.state.subscribe({
+        let look = look.clone();
+        move |_| look()
+    }));
+    subscriptions.push(services.claude_windows.subscribe({
+        let look = look.clone();
+        move |_| look()
+    }));
+    subscriptions.push(services.config.select(|config| config.claude.enabled, {
+        let look = look.clone();
+        move |_| look()
+    }));
+    subscriptions.push(services.niri.select(
+        |niri| {
+            niri.windows
+                .iter()
+                .map(|window| (window.id, window.workspace_id, window.title.clone()))
+                .collect::<Vec<_>>()
+        },
+        move |_| look(),
     ));
 
     button

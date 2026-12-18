@@ -111,6 +111,8 @@ enum Command {
         /// "org.gnome.Settings".
         #[arg(long)]
         app_id: Option<String>,
+        #[arg(long, default_value = "gniri debug window")]
+        title: String,
     },
 }
 
@@ -330,9 +332,11 @@ fn main() -> glib::ExitCode {
             let with_shell = *with_shell;
             polkit::run(cli, with_shell)
         }
-        Some(Command::DebugWindow { color, app_id }) => {
-            debug::window::run(color, app_id.as_deref())
-        }
+        Some(Command::DebugWindow {
+            color,
+            app_id,
+            title,
+        }) => debug::window::run(color, app_id.as_deref(), title),
         Some(Command::Claude(command)) => {
             use gniri_services::claude::{client, socket_path};
             let Some(socket) = socket_path() else {

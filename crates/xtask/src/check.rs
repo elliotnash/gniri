@@ -5990,6 +5990,45 @@ fn claude() -> Result<(usize, usize)> {
         },
     );
 
+    println!("claude: the workspace dots");
+    // Stand-ins for the terminals, which open without the focus: another
+    // window on each workspace keeps it (the `claude` scene).
+    for (workspace, title) in ["✳ Board bring-up notes", "✳ Microscope camera"]
+        .into_iter()
+        .enumerate()
+    {
+        if workspace > 0 {
+            checker.session.action(Action::FocusWorkspaceDown {})?;
+        }
+        checker.session.spawn_window(WINDOW)?;
+        checker
+            .session
+            .spawn_debug_window("#3d3846", None, Some(title))?;
+    }
+    checker.session.action(Action::FocusWorkspaceUp {})?;
+    let marks = |session: &Session| -> Result<Vec<&'static str>> {
+        let mut found = Vec::new();
+        tree::walk(&panel(session)?, &mut |node| {
+            let classes = tree::classes(node);
+            if classes.contains(&"workspace-dot") {
+                found.push(if classes.contains(&"claude-waiting") {
+                    "waiting"
+                } else if classes.contains(&"claude-finished") {
+                    "finished"
+                } else {
+                    ""
+                });
+            }
+        });
+        Ok(found)
+    };
+    checker.expect(
+        "the dot of a workspace where a session waits turns orange, and where one finished takes the accent",
+        |session| Ok(marks(session)? == ["waiting", "finished", ""]),
+    );
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.screenshot(&shots.join("dots.png"))?;
+
     println!("claude: the card");
     checker.expect(
         "the oldest ask pops up on a card, which leaves the keyboard alone",

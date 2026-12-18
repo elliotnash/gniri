@@ -617,6 +617,16 @@ impl Session {
 
     /// The same, as a window of the application called `app_id`.
     pub fn spawn_app_window(&self, colour: &str, app_id: Option<&str>) -> Result<()> {
+        self.spawn_debug_window(colour, app_id, None)
+    }
+
+    /// The same, with `title` if given.
+    pub fn spawn_debug_window(
+        &self,
+        colour: &str,
+        app_id: Option<&str>,
+        title: Option<&str>,
+    ) -> Result<()> {
         let before = self.window_count()?;
         let gniri = self
             .gniri
@@ -630,6 +640,9 @@ impl Session {
         ];
         if let Some(app_id) = app_id {
             command.extend(["--app-id".to_owned(), app_id.to_owned()]);
+        }
+        if let Some(title) = title {
+            command.extend(["--title".to_owned(), title.to_owned()]);
         }
         self.action(Action::Spawn { command })?;
         wait_until("the debug window to open", || {

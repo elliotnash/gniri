@@ -17,6 +17,9 @@
 //! [[steps]]                      # the same, as a window of an application
 //! window = { color = "#f6f5f4", app-id = "org.gnome.Settings" }
 //!
+//! [[steps]]                      # or with a title
+//! window = { color = "#f6f5f4", title = "✳ Board bring-up notes" }
+//!
 //! [[steps]]
 //! action = { FocusWorkspaceDown = {} }   # any niri action
 //!
@@ -56,7 +59,7 @@ pub enum Step {
 }
 
 /// A debug window: its colour alone, or with the application it claims
-/// to be a window of.
+/// to be a window of, or its title.
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Window {
@@ -68,7 +71,8 @@ pub enum Window {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct AppWindow {
     color: String,
-    app_id: String,
+    app_id: Option<String>,
+    title: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -191,7 +195,11 @@ impl Scene {
             match step {
                 Step::Window(Window::Colour(colour)) => session.spawn_window(colour)?,
                 Step::Window(Window::OfApp(window)) => {
-                    session.spawn_app_window(&window.color, Some(&window.app_id))?;
+                    session.spawn_debug_window(
+                        &window.color,
+                        window.app_id.as_deref(),
+                        window.title.as_deref(),
+                    )?;
                 }
                 Step::Action(action) => session.action(action.clone())?,
                 Step::Gniri(arguments) => {

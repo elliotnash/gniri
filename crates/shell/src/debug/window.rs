@@ -14,7 +14,7 @@ const APP_ID: &str = "dev.gniri.DebugWindow";
 
 /// `app_id` is the application the window says it belongs to: a test's
 /// stand-in for a running application.
-pub fn run(colour: &str, app_id: Option<&str>) -> glib::ExitCode {
+pub fn run(colour: &str, app_id: Option<&str>, title: &str) -> glib::ExitCode {
     let Ok(colour) = gdk::RGBA::parse(colour) else {
         eprintln!("gniri: {colour:?} is not a colour");
         return glib::ExitCode::FAILURE;
@@ -23,6 +23,7 @@ pub fn run(colour: &str, app_id: Option<&str>) -> glib::ExitCode {
         .application_id(app_id.unwrap_or(APP_ID))
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
+    let title = title.to_owned();
     app.connect_activate(move |app| {
         let provider = gtk::CssProvider::new();
         provider.load_from_string(&format!(
@@ -35,7 +36,7 @@ pub fn run(colour: &str, app_id: Option<&str>) -> glib::ExitCode {
         );
         gtk::ApplicationWindow::builder()
             .application(app)
-            .title("gniri debug window")
+            .title(&title)
             .css_classes(["gniri-debug-window"])
             .decorated(false)
             .build()

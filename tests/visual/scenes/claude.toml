@@ -7,6 +7,12 @@
 # idles and one was stopped. The plugin runs in three of them, and the
 # plan's limits are known. The card shows the older ask. `claude-menu`
 # opens the menu over it.
+#
+# Two windows stand in for terminals, by their titles: the waiting board
+# notes' on the first workspace, the unseen microscope's on the second.
+# Neither has the focus, which would mark it seen: the test niri config
+# opens them without it, and each workspace has another window that keeps
+# it.
 
 [fixture]
 time = "2026-11-14T08:28:00"
@@ -96,3 +102,21 @@ cwd = "/home/you/Code/Scratch/ex90"
 status = "idle"
 detached = true
 since = 1794583680000
+
+[[steps]]
+window = "#f6f5f4"
+
+[[steps]]
+window = { color = "#3d3846", title = "✳ Board bring-up notes" }
+
+[[steps]]
+action = { FocusWorkspaceDown = {} }
+
+[[steps]]
+window = "#f6f5f4"
+
+[[steps]]
+window = { color = "#3d3846", title = "✳ Microscope camera" }
+
+[[steps]]
+action = { FocusWorkspaceUp = {} }
