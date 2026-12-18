@@ -63,6 +63,18 @@ pub fn build(
             }),
     );
 
+    // `_vpnIndicator` in `status/network.js`.
+    let (vpn, vpn_icon) = indicator();
+    subscriptions.push(
+        services
+            .network
+            .state
+            .select(|state| state.vpn_panel_icon_name(), {
+                let vpn = vpn.clone();
+                move |name| show(&vpn, &vpn_icon, *name)
+            }),
+    );
+
     let (volume, volume_icon) = indicator();
     subscriptions.push(services.audio.state.select(
         |state| state.output.as_ref().map(|output| output.icon_name()),
@@ -214,6 +226,7 @@ pub fn build(
         &microphone,
         &night_light,
         &network,
+        &vpn,
         &do_not_disturb,
         &bluetooth,
         &airplane,
