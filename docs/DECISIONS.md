@@ -1316,6 +1316,58 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
 - **Subdirectories are only watched from above**, as in GNOME: a new entry
   in an existing `applications/wine/` shows with the next other change.
 
+## Claude Code
+
+### Structure
+
+- **The registry is the ground truth.** Every running session writes
+  `~/.claude/sessions/<pid>.json` with its name, folder, status (`busy`,
+  `idle`, `waiting`) and what it waits for, and rewrites it the moment a
+  question shows. A record outlives its process when Claude Code is
+  killed, so a session counts only while its pid lives with the start time
+  the record gives. Without the plugin, this alone lights the bar and the
+  dots.
+- **Questions are answered by racing the terminal.** The plugin's
+  `PermissionRequest` hook hands each question, plan and permission prompt
+  to gniri and waits. Claude Code shows its own dialog at the same time,
+  and whichever answers first counts. When the record leaves `waiting`,
+  the terminal answered: gniri closes the hook's connection without a
+  decision and the card goes. A question's answers go back as
+  `updatedInput.answers`, by question text, with the labels of a
+  multiple choice joined by ", "; a plan is allowed with no
+  `updatedInput`, and kept with a `deny` whose message is the feedback.
+- **Replies go through a mod, not a hook.** No hook can start a turn. The
+  plugin's module keeps `gniri claude bridge` open beside each session
+  (`$.process.open`), sends it finished turns (`turn.complete`) and the
+  plan's limits (`session.measure`), and turns its lines into
+  `$.prompt.submit` (a reply) or `$.prompt.fill` (to finish in the
+  terminal). The bridge reconnects while gniri restarts.
+- **A session's window is found by its title, then by asking Ghostty.**
+  Ghostty runs every window in one process, so the process tree names no
+  window. Claude Code titles its terminal with its session's name. Where
+  that doesn't tell, gniri asks Ghostty to present the session's surface
+  (`GHOSTTY_SURFACE_ID`, from the session's environment) with an
+  activation token made without an input event: niri marks the window
+  urgent instead of focusing it, which names the window without moving
+  the user. The surface's window is kept until it closes.
+- **The card never takes the keyboard on its own.** It is `None` until
+  Super+G or a click, then exclusive, and gives the keyboard up while a
+  menu, a dialog or the quick search is open. Looking at a session's
+  terminal puts its card away.
+- **niri reports no focused window while a layer surface has the
+  keyboard**, then the same window again when it is given back. Only a
+  change to another window counts as the user going to a terminal, or
+  answering in the card and getting the keyboard back would put it away.
+
+### Harness
+
+- **Nested runs read their own Claude Code directory**
+  (`GNIRI_CLAUDE_DIR`), or the sessions of whoever runs the tests would
+  show in every check.
+- **Windows titled like the sessions stand in for their terminals.** A
+  window opened on an empty workspace takes the focus, which marks its
+  session seen; the test niri config opens them without it.
+
 ## Standing rules
 
 - Nested niri: never `--session`; find the instance through the `NIRI_SOCKET`
