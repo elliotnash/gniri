@@ -497,7 +497,8 @@ Then, in the session:
   mistake in: a banner says where, and nothing changes.
 - With a second monitor: plug it in and out while a menu, the overview
   and a dialog are open in turn, on either screen. Each output has its
-  bar and wallpaper again when it returns; nothing is left behind on the
+  bar and wallpaper again when it returns, and its bar's workspace dots
+  are of its own workspaces only; nothing is left behind on the
   one that stayed, and gniri keeps running. Close the lid with the
   external monitor attached, and open it again.
 - `journalctl --user -b | grep gniri` afterwards: nothing unexpected.

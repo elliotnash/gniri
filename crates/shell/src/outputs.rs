@@ -129,6 +129,14 @@ impl Changes {
     }
 }
 
+/// Whether the compositor has said what `monitor` is. GTK lists an output
+/// that is plugged in before that, and an output's connector name comes
+/// before its geometry.
+fn described(monitor: &gdk::Monitor) -> bool {
+    let geometry = monitor.geometry();
+    geometry.width() > 0 && geometry.height() > 0
+}
+
 /// Says which wallpaper a set of settings asks for.
 type WallpaperFor = Box<dyn Fn(&Config) -> Option<WallpaperSource>>;
 
@@ -190,10 +198,21 @@ impl Outputs {
 
         monitors.connect_items_changed({
             let outputs = Rc::downgrade(&outputs);
-            move |monitors, _, _, _| {
-                if let Some(outputs) = outputs.upgrade() {
-                    outputs.sync(monitors);
+            move |monitors, position, _, added| {
+                let Some(outputs) = outputs.upgrade() else {
+                    return;
+                };
+                for index in position..position + added {
+                    if let Some(monitor) = monitors.item(index).and_downcast::<gdk::Monitor>() {
+                        let outputs = Rc::downgrade(&outputs);
+                        monitor.connect_geometry_notify(move |monitor| {
+                            if let Some(outputs) = outputs.upgrade() {
+                                outputs.sync(&monitor.display().monitors());
+                            }
+                        });
+                    }
                 }
+                outputs.sync(monitors);
             }
         });
         outputs.config.replace(Some(services.config.subscribe({
@@ -214,6 +233,7 @@ impl Outputs {
             monitors
                 .iter::<gdk::Monitor>()
                 .filter_map(Result::ok)
+                .filter(described)
                 .collect()
         };
 
