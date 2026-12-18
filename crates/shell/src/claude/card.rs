@@ -151,6 +151,9 @@ struct Inner {
     outputs: std::rc::Weak<Outputs>,
     /// Every ask seen so far, to tell the new ones.
     known: RefCell<HashSet<u64>>,
+    /// The window that last had the focus. A surface such as the card
+    /// takes it away from every window for a while, and gives it back.
+    focused: Cell<Option<u64>>,
     surface: RefCell<Option<Rc<Surface>>>,
 }
 
@@ -167,6 +170,7 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
         services: Rc::clone(services),
         outputs: Rc::downgrade(outputs),
         known: RefCell::default(),
+        focused: Cell::new(None),
         surface: RefCell::default(),
     });
     let weak = || {
@@ -191,8 +195,11 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
             },
             {
                 let inner = weak();
-                move |_| {
-                    if let Some(inner) = inner() {
+                move |focused| {
+                    if let Some(inner) = inner()
+                        && let Some((window, _)) = focused
+                        && inner.focused.replace(Some(*window)) != Some(*window)
+                    {
                         inner.leave_for_terminal();
                     }
                 }
