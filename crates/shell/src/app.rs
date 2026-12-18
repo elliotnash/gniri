@@ -89,6 +89,7 @@ struct Running {
     _apps_watch: Option<gio::AppInfoMonitor>,
     _claude: crate::claude::Watch,
     _claude_cards: crate::claude::card::Cards,
+    _claude_peeks: crate::claude::peek::Peeks,
 }
 
 pub fn run(cli: Cli) -> glib::ExitCode {
@@ -708,6 +709,7 @@ fn activate(
     subscriptions.extend(caffeine::start(&services, &outputs));
     let claude = crate::claude::start(&services);
     let claude_cards = crate::claude::card::start(app, &services, &outputs);
+    let claude_peeks = crate::claude::peek::start(app, &services, &outputs);
 
     Some(Running {
         _outputs: outputs,
@@ -720,6 +722,7 @@ fn activate(
         _apps_watch: apps_watch,
         _claude: claude,
         _claude_cards: claude_cards,
+        _claude_peeks: claude_peeks,
     })
 }
 
@@ -868,6 +871,26 @@ fn handle(
                 .inject(gniri_services::session::Event::Locked(locked));
             Ok(Value::Null)
         }
+        ipc::Request::ClaudeTurn { session, answer } => {
+            use gniri_services::claude::{Event, Status};
+            let mut sessions = services.claude.state.with(|state| state.sessions.clone());
+            let Some(turn) = sessions.iter_mut().find(|other| other.id == session) else {
+                return Err(format!("there is no session {session}"));
+            };
+            turn.status = Status::Working;
+            turn.unread = false;
+            services.claude.inject(Event::Sessions(sessions.clone()));
+            if let Some(turn) = sessions.iter_mut().find(|other| other.id == session) {
+                turn.status = Status::Idle;
+                turn.unread = true;
+                turn.since = services.unix_now() * 1000;
+                if answer.is_some() {
+                    turn.answer = answer;
+                }
+            }
+            services.claude.inject(Event::Sessions(sessions));
+            Ok(Value::Null)
+        }
         ipc::Request::Idle { timer, resumed } => {
             use gniri_services::idle::Event;
             let timer = timer.timer();
@@ -913,6 +936,7 @@ fn handle(
                 let menu = crate::menus::ClaudeMenu {
                     source: spot.indicator,
                     keyboard: true,
+                    unfold: None,
                 };
                 services
                     .menus

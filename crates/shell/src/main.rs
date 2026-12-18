@@ -272,6 +272,13 @@ enum DebugRequest {
         #[arg(long)]
         resumed: bool,
     },
+    /// Have a Claude Code session work and finish a turn, by its id.
+    ClaudeTurn {
+        session: String,
+        /// What it says at the end of the turn.
+        #[arg(long)]
+        answer: Option<String>,
+    },
 }
 
 impl Message {
@@ -318,6 +325,9 @@ impl Message {
                 DebugRequest::CloseFolder => ipc::Request::Folder(None),
                 DebugRequest::Pairing(pairing) => ipc::Request::Pairing(pairing),
                 DebugRequest::Unplug { back } => ipc::Request::Outputs(back),
+                DebugRequest::ClaudeTurn { session, answer } => {
+                    ipc::Request::ClaudeTurn { session, answer }
+                }
             },
         }
     }

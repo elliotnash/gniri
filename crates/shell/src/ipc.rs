@@ -86,6 +86,11 @@ pub enum Request {
     CloseDialog,
     /// Report the session as locked or not, as logind would.
     Locked(bool),
+    /// Have a Claude Code session work and finish a turn.
+    ClaudeTurn {
+        session: String,
+        answer: Option<String>,
+    },
     /// Report an idle timer as passed, or as over, as the compositor would.
     Idle {
         timer: IdleTimer,

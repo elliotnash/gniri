@@ -45,6 +45,7 @@ pub fn build(
                 let menu = ClaudeMenu {
                     source,
                     keyboard: false,
+                    unfold: None,
                 };
                 services
                     .menus

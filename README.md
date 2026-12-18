@@ -220,6 +220,15 @@ The card leaves the keyboard alone until you ask, and doesn't pop up for a
 session whose terminal you're in. Whatever you answer first, there or in the
 terminal, counts.
 
+When a session finishes a turn while you're elsewhere, its name, folder and
+the start of its answer pop up under the asterisk for six seconds, or for as
+long as the pointer rests on them. Turns that finish meanwhile stack on top,
+up to four. Click the answer to open the menu with that session unfolded,
+ready for a reply. They stay away during Do Not Disturb, and while the screen
+is shared they show no answer. Claude Code's own "waiting for your input"
+notification then says less, a minute later: turn it off in Claude Code's
+`/config` by setting its notifications to `notifications_disabled`.
+
 While a session drives the desktop through `niri-computer-use`, an orange
 pill beside the system indicators says what it is doing; it is outlined
 while it waits for you to allow it. Its menu names the session,

@@ -140,6 +140,10 @@
 # the bar, to answer there. Needs gniri's plugin. Default: true.
 # cards = false
 
+# Pop a turn that finishes while its terminal is not in front up under the
+# bar for six seconds. Default: true.
+# finished = false
+
 # What opens a new terminal window running a command, the command after
 # it: for resuming and attaching to sessions. Default: the first terminal
 # found, as for applications that run in one.

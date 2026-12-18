@@ -206,7 +206,7 @@ impl Inner {
                 let claude = self.services.menus.with(|menus| menus.claude());
                 claude.map(|claude| {
                     self.take_beside();
-                    let (widget, live) = crate::claude::menu::build(&self.services);
+                    let (widget, live) = crate::claude::menu::build(&self.services, claude.unfold);
                     self.claude_live.replace(Some(live));
                     (
                         claude.keyboard,

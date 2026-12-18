@@ -197,7 +197,7 @@ impl Drop for Live {
     }
 }
 
-pub fn build(services: &Rc<Services>) -> (Frosted, Live) {
+pub fn build(services: &Rc<Services>, unfold: Option<u32>) -> (Frosted, Live) {
     let items = gtk::Box::builder()
         .css_classes(["claude-menu-items"])
         .orientation(gtk::Orientation::Vertical)
@@ -225,6 +225,9 @@ pub fn build(services: &Rc<Services>) -> (Frosted, Live) {
         desktop,
     });
     view.refresh();
+    if let Some(pid) = unfold {
+        view.unfold(pid);
+    }
 
     let subscriptions = vec![services.claude.state.subscribe({
         let view = Rc::downgrade(&view);
@@ -412,6 +415,28 @@ impl View {
             (None, false) => "Holds the desktop".to_owned(),
         };
         self.desktop.doing.set_label(&doing);
+    }
+
+    /// Unfolds the row of the session with `pid`, if it can be replied
+    /// to, and puts the keyboard in its reply field.
+    fn unfold(&self, pid: u32) {
+        let id = self
+            .services
+            .claude
+            .state
+            .with(|state| state.session_by_pid(pid).map(|session| session.id.clone()));
+        let rows = self.rows.borrow();
+        let Some(row) = id.and_then(|id| rows.get(&id)) else {
+            return;
+        };
+        if row.expand.is_visible() {
+            row.revealer.set_reveal_child(true);
+            row.expand.add_css_class("open");
+            let entry = row.entry.clone();
+            glib::idle_add_local_once(move || {
+                entry.grab_focus();
+            });
+        }
     }
 
     fn focused_entry(&self) -> Option<gtk::Text> {

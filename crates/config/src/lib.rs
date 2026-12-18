@@ -388,6 +388,9 @@ pub struct Claude {
     pub enabled: bool,
     /// Pop Claude's questions up on a card under the bar.
     pub cards: bool,
+    /// Pop a turn that finishes while its terminal is not in front up
+    /// under the bar for a few seconds.
+    pub finished: bool,
     /// What runs a command in a new terminal window, the command after it,
     /// such as `["ghostty", "-e"]`. Empty: the first terminal found, as for
     /// applications that run in one.
@@ -399,6 +402,7 @@ impl Default for Claude {
         Self {
             enabled: true,
             cards: true,
+            finished: true,
             terminal: Vec::new(),
         }
     }

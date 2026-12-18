@@ -321,6 +321,21 @@ $claude_card_gap: $popup_arrow_rise;
     }
 }
 
+// Finished turns (crates/shell/src/claude/peek.rs) are cards too, in the
+// colour of a turn nobody has seen.
+.claude-peek {
+    min-width: em_at_most(340px);
+
+    .claude-card-icon { color: $accent_color; }
+}
+
+.claude-peek-answer {
+    all: unset;
+    margin: 0 $base_padding $base_padding;
+    padding: $base_padding ($base_padding * 1.5);
+    border-radius: $menuitem_border_radius;
+}
+
 :root {
     --gniri-claude-card-room: #{$claude_card_room};
     --gniri-claude-card-gap: #{$claude_card_gap};

@@ -75,6 +75,9 @@ pub struct ClaudeMenu {
     pub source: Rect,
     /// It was opened from the keyboard, which is then on its first item.
     pub keyboard: bool,
+    /// The session, by its process, whose row opens unfolded with the
+    /// keyboard in its reply field.
+    pub unfold: Option<u32>,
 }
 
 /// The menu of an application's icon: whose it is and where it points.

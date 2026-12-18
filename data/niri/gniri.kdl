@@ -32,7 +32,7 @@ blur {
 // Without this rule niri blurs only the wallpaper ("xray"), which is what
 // the panel wants and is also much cheaper.
 layer-rule {
-    match namespace="^gniri-(stage|banner|claude-card|osd|dialog|overview|quick-search|tooltip)$"
+    match namespace="^gniri-(stage|banner|claude-card|claude-peek|osd|dialog|overview|quick-search|tooltip)$"
 
     background-effect {
         xray false

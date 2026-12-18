@@ -614,6 +614,11 @@ $tooltip_backdrop: 0.75;
 
     .claude-card-detail { background-color: bms-ink(0.06); }
 
+    .claude-peek-answer {
+        @include bms-button(0, 0.06, 0.12);
+        @include bms-focus-ring;
+    }
+
     .claude-card-option {
         @include bms-button(0.06, 0.12, 0.2);
         @include bms-focus-ring;

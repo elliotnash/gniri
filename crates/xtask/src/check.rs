@@ -191,8 +191,9 @@ fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> {
     if surface["namespace"] == "gniri-overview" {
         return Ok((0.0, panel_height()?));
     }
-    // Claude's card is under the panel, at its margin from the left.
-    if surface["namespace"] == "gniri-claude-card" {
+    // Claude's card and finished turns are under the panel, at their
+    // margin from the left.
+    if surface["namespace"] == "gniri-claude-card" || surface["namespace"] == "gniri-claude-peek" {
         let left = surface["margins"][0].as_f64().unwrap_or(0.0);
         return Ok((left, panel_height()?));
     }
@@ -6429,6 +6430,61 @@ fn claude() -> Result<(usize, usize)> {
             &["/home/you/Code/Scratch/microscope", "claude", prompt],
         )
     });
+
+    println!("claude: finished turns");
+    const PEEK: &str = "gniri-claude-peek";
+    let peeks = |session: &Session| -> Result<Vec<String>> {
+        let mut titles = Vec::new();
+        if let Some(surface) = surface(session, PEEK)? {
+            tree::walk(&surface["tree"], &mut |node| {
+                if tree::classes(node).contains(&"claude-card-title") {
+                    titles.extend(texts(node));
+                }
+            });
+        }
+        Ok(titles)
+    };
+    const BILLS: &str = "11111111-0000-0000-0000-000000000005";
+    checker
+        .session
+        .gniri_msg(&["debug", "claude-turn", BILLS])?;
+    checker.expect(
+        "a turn that finishes elsewhere pops up under the indicator",
+        |session| Ok(peeks(session)? == ["Utility bills"]),
+    );
+    checker.session.gniri_msg(&[
+        "debug",
+        "claude-turn",
+        ARROWS,
+        "--answer",
+        "Up and Down now move through the results, and Enter opens the one picked.",
+    ])?;
+    checker.expect(
+        "another stacks on top of it, with the start of its answer",
+        |session| {
+            Ok(
+                peeks(session)? == ["Quick search arrow keys", "Utility bills"]
+                    && on_surface(session, PEEK, ".claude-peek-answer")?
+                        .is_some_and(|answer| texts(&answer).concat().starts_with("Up and Down")),
+            )
+        },
+    );
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.screenshot(&shots.join("peeks.png"))?;
+    press(&mut pointer, &checker.session, PEEK, ".claude-peek-answer")?;
+    checker.expect(
+        "its answer opens the menu with its session unfolded, and the turns go",
+        |session| {
+            let Some(menu) = on_stage(session, MENU)? else {
+                return Ok(false);
+            };
+            let arrows = row(session, "Quick search arrow keys")?;
+            let unfolded = tree::select(&menu, &format!("{arrows} .claude-session-expand"))
+                .is_ok_and(|expand| tree::classes(expand).contains(&"open"));
+            Ok(unfolded && surface(session, PEEK)?.is_none())
+        },
+    );
+    key(&checker.session, "Escape")?;
 
     let Checker {
         session,

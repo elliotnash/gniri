@@ -407,6 +407,7 @@ gniri msg power-off              # the end-session dialog
 gniri msg debug close-dialog
 gniri msg debug idle dim         # as if nobody had touched anything for that long
 gniri msg debug idle dim --resumed
+gniri msg debug claude-turn <session id> --answer "Done."   # a turn that finishes, in the claude scene
 gniri msg apps                   # the overview, on the app grid
 gniri msg debug show-apps --off  # back to the windows
 gniri msg debug search calc      # as if typed into the overview
