@@ -36,8 +36,10 @@ leave yours, and with them your Flatpak applications, alone. It is removed
 when the session ends; one left by a run that was killed goes with the next
 run. Its state file (`XDG_STATE_HOME`) is in there too: a shell without a
 fixture writes one. So is the first of its `XDG_DATA_DIRS`, an empty
-directory for a check to install applications in; yours come after it. Your
-sound server stays within the session's reach. To run something
+directory for a check to install applications in; yours come after it. So
+is the Claude Code directory gniri reads (`GNIRI_CLAUDE_DIR`), empty, so the
+sessions you have running don't show; set `GNIRI_CLAUDE_DIR` yourself to
+show some. Your sound server stays within the session's reach. To run something
 in a session by hand, give it both the `XDG_RUNTIME_DIR` and the
 `WAYLAND_DISPLAY` that `cargo xtask nest` prints.
 

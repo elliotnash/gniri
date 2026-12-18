@@ -392,6 +392,13 @@ impl Session {
             // user's. It goes with the session.
             .env("XDG_STATE_HOME", runtime.path().join("state"))
             .env("XDG_DATA_DIRS", data_dirs(runtime.path())?)
+            // Nor do the Claude Code sessions running on this computer show,
+            // unless the caller points to some.
+            .env(
+                "GNIRI_CLAUDE_DIR",
+                std::env::var_os("GNIRI_CLAUDE_DIR")
+                    .unwrap_or_else(|| runtime.path().join("claude").into()),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(File::create(&niri_log)?)
