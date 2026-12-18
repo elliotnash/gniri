@@ -131,7 +131,27 @@ $claude_waiting_color: $privacy_indicator_color;
 .claude-menu {
     .claude-menu-items { min-width: em_at_most(320px); }
 
-    .claude-session-row { border-spacing: 0; }
+    // The row lights up as one item, its arrow too, and once open has an
+    // open submenu's look (.popup-submenu-menu-item in _tray.scss).
+    .claude-session-row {
+        border-spacing: 0;
+        border-radius: $menuitem_border_radius;
+        transition: background-color 100ms $st_transition_easing;
+
+        &:dir(ltr) { padding-right: $base_padding; }
+        &:dir(rtl) { padding-left: $base_padding; }
+
+        &.open {
+            border-radius: $menuitem_border_radius $menuitem_border_radius 0 0;
+
+            .claude-session-expand image { -gtk-icon-transform: rotate(180deg); }
+        }
+    }
+
+    .claude-session-go {
+        &:dir(ltr) { padding-right: $base_padding; }
+        &:dir(rtl) { padding-left: $base_padding; }
+    }
 
     .claude-session-go .popup-menu-box,
     .claude-desktop-session .popup-menu-box { border-spacing: $base_padding * 2; }
@@ -149,22 +169,22 @@ $claude_waiting_color: $privacy_indicator_color;
     .claude-session-expand {
         all: unset;
         padding: $base_padding;
-        margin: 0 $base_padding;
         border-radius: $forced_circular_radius;
         -gtk-icon-size: $scalable_icon_size;
 
         image { transition: -gtk-icon-transform 250ms $ease_out_expo; }
-        &.open image { -gtk-icon-transform: rotate(180deg); }
     }
 
     .claude-session-more {
-        padding: 0 ($base_padding * 2) ($base_padding * 2);
-        border-spacing: $base_padding;
-    }
+        padding: $base_padding $base_padding ($base_padding * 2) ($base_padding * 2);
+        margin-bottom: $base_padding;
+        border-radius: 0 0 $menuitem_border_radius $menuitem_border_radius;
+        border-spacing: $base_padding * 1.5;
 
-    .claude-answer {
-        padding: $base_padding ($base_padding * 1.5);
-        border-radius: $base_border_radius;
+        &:dir(rtl) {
+            padding-left: $base_padding;
+            padding-right: $base_padding * 2;
+        }
     }
 
     // A scrolled window is never shorter than its scrollbar, which would

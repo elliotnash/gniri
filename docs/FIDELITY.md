@@ -691,8 +691,9 @@ has waited longest for you, and on to the next each time.
   as a pill like the screen-sharing one while sessions wait. It
   bounces once as another session starts waiting.
 - **Its menu** opens below it like an application's indicator menu. Its
-  rows go to the session's terminal, and an arrow beside a row unfolds a
-  reply field, which no GNOME menu has.
+  rows go to the session's terminal. The arrow at a row's end unfolds the
+  last answer and a reply field under it, drawn as an open submenu; no
+  GNOME menu has a reply field.
 - **Workspace dots** turn orange and bounce while a session on their
   workspace waits for you, and take the accent colour, bounce once and
   then breathe while one has a turn you haven't seen. GNOME's dots only

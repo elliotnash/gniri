@@ -6488,8 +6488,8 @@ fn claude() -> Result<(usize, usize)> {
                 return Ok(false);
             };
             let arrows = row(session, "Quick search arrow keys")?;
-            let unfolded = tree::select(&menu, &format!("{arrows} .claude-session-expand"))
-                .is_ok_and(|expand| tree::classes(expand).contains(&"open"));
+            let unfolded = tree::select(&menu, &format!("{arrows} .claude-session-row"))
+                .is_ok_and(|line| tree::classes(line).contains(&"open"));
             Ok(unfolded && surface(session, PEEK)?.is_none())
         },
     );

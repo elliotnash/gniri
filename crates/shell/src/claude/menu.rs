@@ -10,7 +10,7 @@
 //!     box.claude-menu-items
 //!       box.popup-separator-menu-item          a section's heading
 //!       box.claude-session(.waiting|.finished|.working|.idle)
-//!         box.claude-session-row
+//!         box.claude-session-row(.open)          lights up as one item
 //!           button.claude-session-go             goes to the terminal
 //!             box.claude-status                    its dot
 //!             box
@@ -18,7 +18,7 @@
 //!               label.claude-session-detail
 //!           button.claude-session-expand         where it can be replied to
 //!         revealer
-//!           box.claude-session-more
+//!           box.claude-session-more              as an open submenu's box
 //!             scrolledwindow.claude-answer-scroll > label.claude-answer
 //!             box.claude-reply
 //!               box.st-entry.claude-reply-entry > text
@@ -154,6 +154,7 @@ struct Row {
     widget: gtk::Box,
     name: gtk::Label,
     detail: gtk::Label,
+    line: gtk::Box,
     expand: gtk::Button,
     revealer: gtk::Revealer,
     answer: gtk::Label,
@@ -430,8 +431,7 @@ impl View {
             return;
         };
         if row.expand.is_visible() {
-            row.revealer.set_reveal_child(true);
-            row.expand.add_css_class("open");
+            unfolded(&row.line, &row.revealer, true);
             let entry = row.entry.clone();
             glib::idle_add_local_once(move || {
                 entry.grab_focus();
@@ -561,15 +561,12 @@ impl View {
             }
         });
         expand.connect_clicked({
-            let (revealer, entry) = (revealer.clone(), entry.clone());
-            move |button| {
+            let (line, revealer, entry) = (line.clone(), revealer.clone(), entry.clone());
+            move |_| {
                 let open = !revealer.reveals_child();
-                revealer.set_reveal_child(open);
+                unfolded(&line, &revealer, open);
                 if open {
-                    button.add_css_class("open");
                     entry.grab_focus();
-                } else {
-                    button.remove_css_class("open");
                 }
             }
         });
@@ -623,6 +620,7 @@ impl View {
             widget,
             name,
             detail,
+            line,
             expand,
             revealer,
             answer,
@@ -692,11 +690,20 @@ impl Row {
         self.detail.set_label(&detail(section, session, now));
         self.expand.set_visible(session.bridged);
         if !session.bridged {
-            self.revealer.set_reveal_child(false);
+            unfolded(&self.line, &self.revealer, false);
         }
         let answer = session.answer.as_deref().unwrap_or("");
         self.answer.set_label(answer.trim());
         self.answer_box.set_visible(!answer.trim().is_empty());
+    }
+}
+
+fn unfolded(line: &gtk::Box, revealer: &gtk::Revealer, open: bool) {
+    revealer.set_reveal_child(open);
+    if open {
+        line.add_css_class("open");
+    } else {
+        line.remove_css_class("open");
     }
 }
 
