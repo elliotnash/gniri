@@ -36,14 +36,18 @@
 //   box.tray-drag-ghost                          a row dragged out of the
 //     image.system-status-icon                   overflow's menu, on the stage
 
+// The gap to what follows stays as wide as it was with AppIndicator's
+// padding.
+.gniri-panel .tray-box {
+    &:dir(ltr) { margin-right: 4px; }
+    &:dir(rtl) { margin-left: 4px; }
+}
+
 .gniri-panel .panel-button {
-    // indicatorStatusIcon.js: compact, `-natural-hpadding: 10px`, less the
-    // border St counts inside it; and the icon without its margins.
+    // indicatorStatusIcon.js has `-natural-hpadding: 10px`; these are closer.
     &.tray-button,
     &.tray-overflow {
-        padding: 0 (10px - $panel_button_border);
-
-        .system-status-icon { margin: 0; }
+        @include compact_panel_button;
     }
 
     // A text an indicator shows beside its icon (`XAyatanaLabel`).

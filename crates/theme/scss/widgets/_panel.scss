@@ -33,6 +33,17 @@ $panel_transition_duration: 250ms; // same as the overview transition duration
 $panel_button_border: 3px;
 $panel_button_hpadding: $base_padding * 2;
 
+// An indicator with a button of its own (the tray's, Claude's) at GNOME's
+// -minimum-hpadding: 28px wide, the pitch of the system status icons, with
+// a round highlight.
+@mixin compact_panel_button {
+    border-left-width: 1px;
+    border-right-width: 1px;
+    padding: 0 ($base_padding - 1px);
+
+    .system-status-icon { margin: 0; }
+}
+
 .gniri-panel {
     background-color: $panel_bg_color;
     color: $panel_fg_color;

@@ -565,6 +565,10 @@ protocols leave a choice.
   layout and the system status, on every output's bar. The extension
   puts them in the same box and lets the user pick a place; gniri does
   not.
+- **Spacing.** Each indicator's button is 28px wide, the pitch of the
+  system status icons, with a round highlight; the extension pads its
+  buttons by 10px, 36px apart. The gap before the keyboard layout and
+  system status stays as wide as the extension leaves it.
 - **How many.** At most `[tray] max_icons` (four unless the config says
   otherwise) are in the bar; the others are in the menu of a "⋯" button,
   which the extension does not have. That menu has a row for each, which
