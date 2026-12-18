@@ -167,6 +167,15 @@ $claude_waiting_color: $privacy_indicator_color;
         border-radius: $base_border_radius;
     }
 
+    // A scrolled window is never shorter than its scrollbar, which would
+    // leave two empty lines under a one-line answer.
+    .claude-answer-scroll scrollbar.vertical > range > trough {
+        margin-top: 0;
+        margin-bottom: 0;
+
+        > slider { min-height: 16px; }
+    }
+
     .claude-reply { border-spacing: $base_padding; }
 
     .claude-continue {
