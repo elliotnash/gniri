@@ -6296,6 +6296,91 @@ fn claude() -> Result<(usize, usize)> {
         |session| Ok(sent(session, &format!("claude: Seen(\"{ARROWS}\")"))? && closed(session)?),
     );
 
+    println!("claude: the quick search");
+    const SEARCH: &str = "gniri-quick-search";
+    // The titles of the rows of the first section: Claude Code's.
+    let titles = |session: &Session| -> Result<Vec<String>> {
+        let Some(search) = surface(session, SEARCH)? else {
+            return Ok(Vec::new());
+        };
+        let Ok(section) = tree::select(&search["tree"], ".quick-search-section") else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        tree::walk(section, &mut |node| {
+            if tree::classes(node).contains(&"quick-search-title") {
+                found.extend(texts(node));
+            }
+        });
+        Ok(found)
+    };
+    let launched = |session: &Session, words: &[&str]| -> Result<bool> {
+        Ok(commands(session)?.iter().any(|command| {
+            command.starts_with("launch: ")
+                && words
+                    .iter()
+                    .all(|word| command.contains(&format!("\"{word}\"")))
+        }))
+    };
+    checker.session.gniri_msg(&["search"])?;
+    checker
+        .session
+        .gniri_msg(&["debug", "quick-search", "tray"])?;
+    checker.expect(
+        "the quick search finds the sessions that run, then those that ran",
+        |session| {
+            Ok(titles(session)? == ["Fix the tray's submenu labels", "Tray icons blurry at 1.25"])
+        },
+    );
+    press(
+        &mut pointer,
+        &checker.session,
+        SEARCH,
+        ".quick-search-row:1",
+    )?;
+    checker.expect(
+        "one that ran is resumed in a terminal, in its folder",
+        |session| {
+            Ok(launched(
+                session,
+                &[
+                    "/home/you/Code/gniri",
+                    "claude",
+                    "--resume",
+                    "22222222-0000-0000-0000-000000000001",
+                ],
+            )? && surface(session, SEARCH)?.is_none())
+        },
+    );
+    let prompt = "make the microscope overlay sharper";
+    checker.session.gniri_msg(&["search"])?;
+    checker
+        .session
+        .gniri_msg(&["debug", "quick-search", prompt])?;
+    checker.expect(
+        "a prompt is offered as a new session in the projects used last, the one it names first",
+        |session| {
+            Ok(titles(session)?
+                == [
+                    "New Session in microscope",
+                    "New Session in gniri",
+                    "New Session in bat-c02",
+                ])
+        },
+    );
+    press(
+        &mut pointer,
+        &checker.session,
+        SEARCH,
+        ".quick-search-row:0",
+    )?;
+    checker.expect("which starts Claude Code there on it", |session| {
+        launched(
+            session,
+            &["/home/you/Code/Scratch/microscope", "claude", prompt],
+        )
+    });
+
     let Checker {
         session,
         passed,

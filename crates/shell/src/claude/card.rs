@@ -256,13 +256,14 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
                 }
             }
         }),
+        // So does the quick search, which finds the same sessions.
         services
             .quick_search
             .select(crate::quick_search::QuickSearch::is_open, {
                 let inner = weak();
                 move |_| {
                     if let Some(inner) = inner() {
-                        inner.keyboard();
+                        inner.render();
                     }
                 }
             }),
@@ -333,6 +334,9 @@ impl Inner {
             .with(|config| config.claude.enabled && config.claude.cards)
             && !services.session.state.with(|session| session.locked)
             && services.menus.with(|menus| menus.claude().is_none())
+            && !services
+                .quick_search
+                .with(crate::quick_search::QuickSearch::is_open)
     }
 
     /// Brings the surface in line with the card.

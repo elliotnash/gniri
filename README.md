@@ -145,6 +145,12 @@ or "restart", and searches the web.
 Paste a path to open the file or folder there. It has to start with `/`, `~`
 or `file://`. If it doesn't exist, you get the nearest folder that does.
 
+It also finds Claude Code sessions by name or folder: a running one takes you
+to its terminal, and an old one resumes in a new terminal. Type a sentence of
+three words or more to start a new session on it, in one of the last three
+folders you used Claude Code in. If your sentence names one of them, that one
+comes first.
+
 | Key | Action |
 |---|---|
 | Arrows | Choose a result |

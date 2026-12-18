@@ -52,6 +52,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gniri_core::{Subscription, tr};
+use gniri_services::claude::{self, Attention};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
@@ -117,23 +118,29 @@ fn app_columns(width: i32) -> usize {
 
 /// Reads everything the quick search draws from.
 fn with_sources<R>(services: &Services, read: impl FnOnce(&Sources<'_>) -> R) -> R {
-    let web = services
-        .config
-        .with(|config| !config.quick_search.web_search.is_empty());
-    services.apps.state.with(|apps| {
-        services.with_habits(|habits| {
-            services.search.state.with(|search| {
-                services.niri.with(|niri| {
-                    services.session.state.with(|session| {
-                        services.quick_search.with(|state| {
-                            read(&Sources {
-                                apps,
-                                habits,
-                                search,
-                                windows: &niri.windows,
-                                session,
-                                web,
-                                lookup: &state.lookup,
+    let (web, claude) = services.config.with(|config| {
+        (
+            !config.quick_search.web_search.is_empty(),
+            config.claude.enabled,
+        )
+    });
+    services.claude.state.with(|claude_state| {
+        services.apps.state.with(|apps| {
+            services.with_habits(|habits| {
+                services.search.state.with(|search| {
+                    services.niri.with(|niri| {
+                        services.session.state.with(|session| {
+                            services.quick_search.with(|state| {
+                                read(&Sources {
+                                    apps,
+                                    habits,
+                                    search,
+                                    windows: &niri.windows,
+                                    session,
+                                    web,
+                                    lookup: &state.lookup,
+                                    claude: claude.then_some(claude_state),
+                                })
                             })
                         })
                     })
@@ -514,8 +521,33 @@ impl View {
                     move |_| rebuild()
                 },
             ),
+            services.claude.state.select(
+                |claude| {
+                    let sessions: Vec<_> = claude
+                        .sessions
+                        .iter()
+                        .map(|session| {
+                            (
+                                session.id.clone(),
+                                session.name.clone(),
+                                session.attention(),
+                            )
+                        })
+                        .collect();
+                    (sessions, claude.history.clone(), claude.projects.clone())
+                },
+                {
+                    let rebuild = rebuild.clone();
+                    move |_| rebuild()
+                },
+            ),
             services.config.select(
-                |config| config.quick_search.web_search.clone(),
+                |config| {
+                    (
+                        config.quick_search.web_search.clone(),
+                        config.claude.enabled,
+                    )
+                },
                 move |_| rebuild(),
             ),
             services.menus.select(|menus| menus.search().is_some(), {
@@ -897,6 +929,65 @@ impl View {
                     image.upcast_ref(),
                     &title,
                     Some(&highlight(&app_name, terms)),
+                    &classes,
+                ))
+            }
+            Target::Session(id) => {
+                let session = self
+                    .services
+                    .claude
+                    .state
+                    .with(|state| state.session(id).cloned())?;
+                let now = self.services.unix_now();
+                let what = match session.attention() {
+                    Attention::Waiting => session
+                        .waiting_for
+                        .clone()
+                        .unwrap_or_else(|| "waiting".to_owned()),
+                    Attention::Finished => "finished".to_owned(),
+                    Attention::None if session.status == claude::Status::Working => {
+                        "working".to_owned()
+                    }
+                    Attention::None => crate::claude::menu::age(session.since, now),
+                };
+                let description = format!(
+                    "{} · {}",
+                    highlight(&session.folder(), terms),
+                    glib::markup_escape_text(&what)
+                );
+                Some(row(
+                    &symbol("claude-symbolic"),
+                    &session.name,
+                    Some(&description),
+                    &classes,
+                ))
+            }
+            Target::Resume(id) => {
+                let past = self
+                    .services
+                    .claude
+                    .state
+                    .with(|state| state.history.iter().find(|past| past.id == *id).cloned())?;
+                let now = self.services.unix_now();
+                let description = format!(
+                    "Resume · {} · {}",
+                    highlight(&claude::folder_name(&past.cwd), terms),
+                    crate::claude::menu::age(past.modified * 1000, now)
+                );
+                Some(row(
+                    &symbol("document-open-recent-symbolic"),
+                    &past.title,
+                    Some(&description),
+                    &classes,
+                ))
+            }
+            Target::NewSession { project, prompt } => {
+                let title = format!("New Session in {}", claude::folder_name(project));
+                let description = glib::markup_escape_text(prompt);
+                Some(row(
+                    &symbol("list-add-symbolic"),
+                    &title,
+                    Some(&description),
                     &classes,
                 ))
             }

@@ -26,6 +26,16 @@ usage = [
     { kind = "five_hour", percent = 23.0, resets = 1794681480 },
     { kind = "seven_day", percent = 84.0, resets = 1794850080 },
 ]
+projects = [
+    "/home/you/Code/gniri",
+    "/home/you/Nova/hardware/bat-c02",
+    "/home/you/Code/Scratch/microscope",
+]
+history = [
+    { id = "11111111-0000-0000-0000-000000000001", title = "Fix the tray's submenu labels", cwd = "/home/you/Code/gniri", modified = 1794673500 },
+    { id = "22222222-0000-0000-0000-000000000001", title = "Tray icons blurry at 1.25", cwd = "/home/you/Code/gniri", modified = 1794414480 },
+    { id = "22222222-0000-0000-0000-000000000002", title = "Charger thermal budget", cwd = "/home/you/Nova/hardware/bat-c02", modified = 1794241680 },
+]
 
 [[fixture.claude.sessions]]
 pid = 4101

@@ -31,3 +31,8 @@ blank_after = 0
 [lock]
 automatic = false
 on_suspend = false
+
+# What starts Claude Code in a terminal. Under a fixture nothing is started;
+# the command log says what would have been.
+[claude]
+terminal = ["ghostty", "-e"]

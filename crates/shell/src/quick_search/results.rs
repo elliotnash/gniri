@@ -8,7 +8,10 @@
 //! calculation, the system's actions, then a section for each kind of
 //! result under a header. A row to search the web comes last.
 
+use std::path::PathBuf;
+
 use gniri_services::apps;
+use gniri_services::claude;
 use gniri_services::niri::Window;
 use gniri_services::search::{self, ResultItem};
 use gniri_services::session;
@@ -25,6 +28,11 @@ pub const CALCULATOR: &str = "org.gnome.Calculator";
 /// The provider whose section has the file or folder that a path leads to.
 pub const FILES: &str = "org.gnome.Nautilus";
 
+/// How many projects a new Claude Code session is offered in.
+const NEW_SESSIONS: usize = 3;
+/// How many words a prompt for a new session has at least.
+const PROMPT_WORDS: usize = 3;
+
 /// What the quick search draws from.
 pub struct Sources<'a> {
     pub apps: &'a apps::State,
@@ -37,6 +45,9 @@ pub struct Sources<'a> {
     pub web: bool,
     /// What the path that is typed leads to.
     pub lookup: &'a Lookup,
+    /// Claude Code's sessions, those that run and those that ran, while
+    /// gniri follows them.
+    pub claude: Option<&'a claude::State>,
 }
 
 impl Sources<'_> {
@@ -105,6 +116,15 @@ pub enum Target {
     Window(u64),
     /// The file or folder that the path that is typed leads to.
     Place(Place),
+    /// A Claude Code session that runs, by its id.
+    Session(String),
+    /// One that ran, to resume.
+    Resume(String),
+    /// A new one in `project`, which starts on what is typed.
+    NewSession {
+        project: PathBuf,
+        prompt: String,
+    },
     Result {
         provider: String,
         result: String,
@@ -130,6 +150,70 @@ fn window_matches(apps: &apps::State, window: &Window, terms: &[String]) -> bool
     terms.iter().all(|term| text.contains(term.as_str()))
 }
 
+/// The Claude Code sessions every term is in the name or folder of: those
+/// that run, the ones that want the user first, then those that ran, the
+/// last first.
+fn claude_rows(state: &claude::State, terms: &[String]) -> Vec<Target> {
+    let matches = |name: &str, folder: &str| {
+        let text = format!("{name} {folder}").to_lowercase();
+        terms.iter().all(|term| text.contains(term.as_str()))
+    };
+    let mut open: Vec<&claude::Session> = state
+        .sessions
+        .iter()
+        .filter(|session| matches(&session.name, &session.folder()))
+        .collect();
+    open.sort_by_key(|session| {
+        (
+            std::cmp::Reverse(session.attention()),
+            std::cmp::Reverse(session.since),
+        )
+    });
+    let past = state
+        .history
+        .iter()
+        .filter(|past| !state.sessions.iter().any(|session| session.id == past.id))
+        .filter(|past| matches(&past.title, &claude::folder_name(&past.cwd)));
+    open.into_iter()
+        .map(|session| Target::Session(session.id.clone()))
+        .chain(past.map(|past| Target::Resume(past.id.clone())))
+        .collect()
+}
+
+/// New sessions that start on what is typed, once it reads as a prompt:
+/// in the projects used last, one whose folder it names first.
+fn new_sessions(state: &claude::State, query: &str) -> Vec<Target> {
+    let prompt = query.trim();
+    let words = prompt
+        .split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphabetic))
+        .count();
+    if words < PROMPT_WORDS {
+        return Vec::new();
+    }
+    let lower = prompt.to_lowercase();
+    let named = state.projects.iter().find(|project| {
+        let name = claude::folder_name(project).to_lowercase();
+        name.chars().count() >= 3 && lower.contains(&name)
+    });
+    let mut projects: Vec<&PathBuf> = named.into_iter().collect();
+    for project in &state.projects {
+        if projects.len() == NEW_SESSIONS {
+            break;
+        }
+        if !projects.contains(&project) {
+            projects.push(project);
+        }
+    }
+    projects
+        .into_iter()
+        .map(|project| Target::NewSession {
+            project: project.clone(),
+            prompt: prompt.to_owned(),
+        })
+        .collect()
+}
+
 /// What each kind of result found.
 struct Found<'a> {
     /// What Files has for a path: the file or folder itself, then the
@@ -137,6 +221,9 @@ struct Found<'a> {
     files: Option<(ShowAll, Vec<Target>)>,
     apps: Vec<String>,
     windows: Vec<u64>,
+    /// Claude Code's sessions, and new ones to start.
+    claude: Vec<Target>,
+    new_sessions: Vec<Target>,
     calculations: Vec<(&'a str, &'a ResultItem)>,
     actions: Vec<Action>,
     providers: Vec<&'a search::Provider>,
@@ -224,10 +311,18 @@ fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
                 .collect(),
         )
     });
+    let (claude, new_sessions) = match sources.claude {
+        Some(state) if !words.is_empty() && place.is_none() => {
+            (claude_rows(state, &words), new_sessions(state, query))
+        }
+        _ => (Vec::new(), Vec::new()),
+    };
     Found {
         files,
         apps,
         windows: windows.into_iter().map(|window| window.id).collect(),
+        claude,
+        new_sessions,
         calculations,
         actions,
         providers,
@@ -250,6 +345,9 @@ pub fn sections(sources: &Sources<'_>, query: &str) -> Vec<Section> {
     }
     if !found.windows.is_empty() {
         sections.push(Section::Windows);
+    }
+    if !found.claude.is_empty() || !found.new_sessions.is_empty() {
+        sections.push(Section::Claude);
     }
     sections.extend(
         found
@@ -326,6 +424,11 @@ pub fn blocks(
         show_all,
         rows: rows.into_iter().map(Target::Window).collect(),
     };
+    let claude_section = |rows: Vec<Target>, new: Vec<Target>, show_all| Block::Section {
+        section: Section::Claude,
+        show_all,
+        rows: rows.into_iter().chain(new).collect(),
+    };
     let provider_section = |provider: &search::Provider, show_all| Block::Section {
         section: Section::Provider(provider.id.clone()),
         show_all,
@@ -347,6 +450,8 @@ pub fn blocks(
             Section::Windows => {
                 (!found.windows.is_empty()).then(|| windows_section(found.windows, ShowAll::Hide))
             }
+            Section::Claude => (!found.claude.is_empty() || !found.new_sessions.is_empty())
+                .then(|| claude_section(found.claude, found.new_sessions, ShowAll::Hide)),
             Section::Provider(id) if id == FILES && found.files.is_some() => found
                 .files
                 .map(|(_, rows)| files_section(rows, ShowAll::Hide)),
@@ -388,6 +493,12 @@ pub fn blocks(
             .collect();
         let show_all = if more { ShowAll::Show } else { ShowAll::None };
         blocks.push(windows_section(shown, show_all));
+    }
+    if !found.claude.is_empty() || !found.new_sessions.is_empty() {
+        let more = found.claude.len() > search::MAX_RESULTS;
+        let shown = found.claude.into_iter().take(search::MAX_RESULTS).collect();
+        let show_all = if more { ShowAll::Show } else { ShowAll::None };
+        blocks.push(claude_section(shown, found.new_sessions, show_all));
     }
     for provider in &found.providers {
         blocks.push(provider_section(provider, show_all(provider)));
@@ -488,7 +599,12 @@ pub fn section_of(targets: &[Target], index: usize) -> Option<Section> {
     {
         match target {
             Target::Header(section) => return Some(section.clone()),
-            Target::Window(_) | Target::Place(_) | Target::Result { .. } => {}
+            Target::Window(_)
+            | Target::Place(_)
+            | Target::Result { .. }
+            | Target::Session(_)
+            | Target::Resume(_)
+            | Target::NewSession { .. } => {}
             _ => return None,
         }
     }
@@ -594,6 +710,38 @@ mod tests {
         windows: Vec<Window>,
         session: session::State,
         lookup: Lookup,
+        claude: claude::State,
+    }
+
+    fn claude() -> claude::State {
+        let past = |id: &str, title: &str, cwd: &str, modified| claude::Past {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            cwd: cwd.into(),
+            modified,
+        };
+        claude::State {
+            sessions: vec![claude::Session {
+                id: "open".to_owned(),
+                name: "Fix the tray".to_owned(),
+                cwd: "/home/you/Code/gniri".into(),
+                ..claude::Session::default()
+            }],
+            history: vec![
+                past("open", "Fix the tray", "/home/you/Code/gniri", 30),
+                past("old", "Tray icon sizes", "/home/you/Code/gniri", 20),
+                past("board", "Board bring-up", "/home/you/Nova/bat-c02", 10),
+            ],
+            projects: [
+                "/home/you/Scratch",
+                "/home/you/Nova/bat-c02",
+                "/home/you/Notes",
+                "/home/you/Code/gniri",
+            ]
+            .map(PathBuf::from)
+            .to_vec(),
+            ..claude::State::default()
+        }
     }
 
     impl World {
@@ -620,6 +768,7 @@ mod tests {
                     locked: false,
                 },
                 lookup: Lookup::NotAPath,
+                claude: claude(),
             }
         }
 
@@ -636,8 +785,53 @@ mod tests {
                 session: &self.session,
                 web: true,
                 lookup: &self.lookup,
+                claude: Some(&self.claude),
             }
         }
+    }
+
+    fn claude_rows_of(blocks: &[Block]) -> Vec<Target> {
+        blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Section {
+                    section: Section::Claude,
+                    rows,
+                    ..
+                } => Some(rows.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn claude_sessions_are_found_and_new_ones_offered_for_a_prompt() {
+        let world = World::new();
+        let sources = world.sources();
+        assert_eq!(
+            claude_rows_of(&blocks(&sources, "tray", None, 6)),
+            [
+                Target::Session("open".to_owned()),
+                Target::Resume("old".to_owned()),
+            ]
+        );
+        assert!(sections(&sources, "board").contains(&Section::Claude));
+
+        let prompt = "make the gniri tray icons crisp";
+        let new = |project: &str| Target::NewSession {
+            project: project.into(),
+            prompt: prompt.to_owned(),
+        };
+        assert_eq!(
+            claude_rows_of(&blocks(&sources, prompt, Some(&Section::Claude), 6)),
+            [
+                new("/home/you/Code/gniri"),
+                new("/home/you/Scratch"),
+                new("/home/you/Nova/bat-c02"),
+            ]
+        );
+        assert!(new_sessions(&world.claude, "2 + 2").is_empty());
+        assert!(new_sessions(&world.claude, "fix tray").is_empty());
     }
 
     fn kinds(blocks: &[Block]) -> Vec<String> {

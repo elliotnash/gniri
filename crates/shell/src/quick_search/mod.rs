@@ -29,6 +29,8 @@ use results::Target;
 pub enum Section {
     Apps,
     Windows,
+    /// Claude Code's sessions.
+    Claude,
     /// A search provider's results, by its desktop entry id.
     Provider(String),
 }
@@ -132,6 +134,7 @@ pub fn section_name(services: &Services, section: &Section) -> String {
     match section {
         Section::Apps => tr("Apps"),
         Section::Windows => tr("Windows"),
+        Section::Claude => "Claude Code".to_owned(),
         Section::Provider(id) => services.search.state.with(|search| {
             search
                 .providers
@@ -201,6 +204,30 @@ pub fn activate(services: &Rc<Services>, target: &Target, second: bool) {
         Target::Place(place) => place.open(services, second),
         Target::Action(action) => run(services, *action),
         Target::Window(id) => services.focus_window(*id),
+        Target::Session(id) => {
+            let session = services
+                .claude
+                .state
+                .with(|state| state.session(id).cloned());
+            if let Some(session) = session {
+                crate::claude::window::jump(services, &session);
+            }
+        }
+        Target::Resume(id) => {
+            let cwd = services.claude.state.with(|state| {
+                state
+                    .history
+                    .iter()
+                    .find(|past| past.id == *id)
+                    .map(|past| past.cwd.clone())
+            });
+            if let Some(cwd) = cwd {
+                services.run_in_terminal(&cwd, &["claude", "--resume", id]);
+            }
+        }
+        Target::NewSession { project, prompt } => {
+            services.run_in_terminal(project, &["claude", prompt]);
+        }
         Target::Web => {
             let url = services
                 .config
