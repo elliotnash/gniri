@@ -76,11 +76,16 @@ $claude_waiting_color: $privacy_indicator_color;
 
 // A workspace dot (panel/activities.rs) turns orange while a session there
 // waits for the user: it bounces once, then glows. One with a finished turn
-// nobody has seen takes the accent colour.
+// nobody has seen takes the accent colour, and bounces every few seconds.
+// A bounce runs again under its other name.
 .gniri-panel .panel-button#panelActivities .workspace-dot {
     transition: background-color 300ms $ease_out_quad;
 
     &.claude-finished { background-color: $accent_color; }
+
+    &.claude-hop { animation: claude-bounce 700ms $ease_out_expo; }
+
+    &.claude-hop-again { animation: claude-bounce-again 700ms $ease_out_expo; }
 
     &.claude-waiting {
         background-color: $claude_waiting_color;
@@ -94,12 +99,14 @@ $claude_waiting_color: $privacy_indicator_color;
     50% { box-shadow: 0 0 4px 2px transparentize($claude_waiting_color, 0.6); }
 }
 
-@keyframes claude-bounce {
-    0% { transform: translateY(0); }
-    25% { transform: translateY(-4px); }
-    55% { transform: translateY(0); }
-    75% { transform: translateY(-1px); }
-    100% { transform: translateY(0); }
+@each $name in claude-bounce, claude-bounce-again {
+    @keyframes #{$name} {
+        0% { transform: translateY(0); }
+        25% { transform: translateY(-4px); }
+        55% { transform: translateY(0); }
+        75% { transform: translateY(-1px); }
+        100% { transform: translateY(0); }
+    }
 }
 
 .claude-menu {

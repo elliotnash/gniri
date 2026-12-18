@@ -6026,6 +6026,15 @@ fn claude() -> Result<(usize, usize)> {
         "the dot of a workspace where a session waits turns orange, and where one finished takes the accent",
         |session| Ok(marks(session)? == ["waiting", "finished", ""]),
     );
+    checker.expect("the finished one bounces until it is seen", |session| {
+        let mut hops = false;
+        tree::walk(&panel(session)?, &mut |node| {
+            let classes = tree::classes(node);
+            hops |= classes.contains(&"claude-finished")
+                && (classes.contains(&"claude-hop") || classes.contains(&"claude-hop-again"));
+        });
+        Ok(hops)
+    });
     checker.session.gniri_msg(&["debug", "sync"])?;
     checker.session.screenshot(&shots.join("dots.png"))?;
 

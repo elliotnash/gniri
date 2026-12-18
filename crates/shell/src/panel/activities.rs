@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use gniri_core::Subscription;
 use gniri_services::claude::Attention;
+use gtk::glib;
 
 use super::{button, set_checked};
 use crate::services::Services;
@@ -34,6 +35,8 @@ const SCALE_DURATION_MS: u32 = 500;
 /// The least opacity of the dot of a workspace with a finished turn
 /// nobody has seen.
 const FINISHED_OPACITY: f64 = 0.85;
+/// How often that dot bounces.
+const HOP_INTERVAL: Duration = Duration::from_secs(3);
 
 /// How much wider than a dot the active workspace's pill is
 /// (`WorkspaceIndicators._updateExpansion`).
@@ -65,6 +68,7 @@ struct Dot {
     scale: Eased,
     /// What Claude Code's sessions on the workspace want of the user.
     attention: Cell<Attention>,
+    hop: RefCell<Option<glib::SourceId>>,
 }
 
 impl Dot {
@@ -89,6 +93,7 @@ impl Dot {
             }),
             widget,
             attention: Cell::new(Attention::None),
+            hop: RefCell::new(None),
         });
         dot.apply();
         if grow {
@@ -137,8 +142,9 @@ impl Dot {
 
     /// Marks the dot orange while a session on its workspace waits for the
     /// user, and tints it while one has a turn nobody has seen. It bounces
-    /// as it turns orange (`.claude-waiting`).
-    fn set_attention(&self, attention: Attention) {
+    /// as it turns orange (`.claude-waiting`), and keeps bouncing while
+    /// tinted.
+    fn set_attention(self: &Rc<Self>, attention: Attention) {
         if self.attention.replace(attention) == attention {
             return;
         }
@@ -152,7 +158,38 @@ impl Dot {
                 self.widget.remove_css_class(class);
             }
         }
+        self.hop(attention == Attention::Finished);
         self.apply();
+    }
+
+    /// Bounces the dot now and every [`HOP_INTERVAL`] while `on`. A CSS
+    /// animation runs again only under another name, so two classes take
+    /// turns.
+    fn hop(self: &Rc<Self>, on: bool) {
+        if let Some(source) = self.hop.take() {
+            source.remove();
+        }
+        self.widget.remove_css_class("claude-hop");
+        self.widget.remove_css_class("claude-hop-again");
+        if !on {
+            return;
+        }
+        self.widget.add_css_class("claude-hop");
+        let dot = Rc::downgrade(self);
+        let source = glib::timeout_add_local(HOP_INTERVAL, move || {
+            let Some(dot) = dot.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let (from, to) = if dot.widget.has_css_class("claude-hop") {
+                ("claude-hop", "claude-hop-again")
+            } else {
+                ("claude-hop-again", "claude-hop")
+            };
+            dot.widget.remove_css_class(from);
+            dot.widget.add_css_class(to);
+            glib::ControlFlow::Continue
+        });
+        self.hop.replace(Some(source));
     }
 
     fn set_multiplier(&self, multiplier: f64) {

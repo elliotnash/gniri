@@ -695,7 +695,7 @@ has waited longest for you, and on to the next each time.
   reply field, which no GNOME menu has.
 - **Workspace dots** turn orange, bounce once and then glow while a
   session on their workspace waits for you, and take the accent colour
-  while one has a turn you haven't seen. GNOME's dots only show which
+  and bounce every few seconds while one has a turn you haven't seen. GNOME's dots only show which
   workspace is active.
 - **The card** for Claude's questions looks and moves like a menu, but
   opens by itself, like a notification banner. Unlike either, it never
