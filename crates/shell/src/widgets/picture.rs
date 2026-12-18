@@ -32,7 +32,13 @@ struct Addresses {
     /// Each picture lives as long as an image shows it.
     loaded: HashMap<String, glib::WeakRef<gdk::Texture>>,
     loading: HashSet<String>,
-    waiting: Vec<(glib::WeakRef<gtk::Image>, String)>,
+    waiting: Vec<Waiting>,
+}
+
+struct Waiting {
+    image: glib::WeakRef<gtk::Image>,
+    uri: String,
+    fallback: String,
 }
 
 thread_local! {
@@ -40,16 +46,20 @@ thread_local! {
 }
 
 /// Shows the picture at `uri` in `image` once it is read, keeping what
-/// `image` shows until then, as `StIcon` does. One that cannot be read
-/// leaves `image` empty.
-fn show_uri(image: &gtk::Image, uri: &str) {
+/// `image` shows until then, as `StIcon` does, or the icon called
+/// `fallback` if it cannot be read.
+fn show_uri(image: &gtk::Image, uri: &str, fallback: &str) {
     let loaded = ADDRESSES.with_borrow(|addresses| addresses.loaded.get(uri)?.upgrade());
     if let Some(texture) = loaded {
         image.set_paintable(Some(&texture));
         return;
     }
     let start = ADDRESSES.with_borrow_mut(|addresses| {
-        addresses.waiting.push((image.downgrade(), uri.to_owned()));
+        addresses.waiting.push(Waiting {
+            image: image.downgrade(),
+            uri: uri.to_owned(),
+            fallback: fallback.to_owned(),
+        });
         addresses.loading.insert(uri.to_owned())
     });
     if !start {
@@ -76,24 +86,31 @@ fn show_uri(image: &gtk::Image, uri: &str) {
             }
             let (waiting, others): (Vec<_>, Vec<_>) = std::mem::take(&mut addresses.waiting)
                 .into_iter()
-                .partition(|(_, wanted)| *wanted == uri);
+                .partition(|waiting| waiting.uri == uri);
             addresses.waiting = others;
             waiting
         });
-        for image in waiting.iter().filter_map(|(image, _)| image.upgrade()) {
-            image.set_paintable(texture.as_ref());
+        for waiting in waiting {
+            let Some(image) = waiting.image.upgrade() else {
+                continue;
+            };
+            match &texture {
+                Some(texture) => image.set_paintable(Some(texture)),
+                None => image.set_icon_name(Some(&waiting.fallback)),
+            }
         }
     });
 }
 
 /// Shows `picture` in `image`, or the icon called `fallback` if there is
 /// none or it cannot be loaded. Returns whether what is shown is a symbolic
-/// icon, which GNOME styles differently from a picture.
+/// icon, which GNOME styles differently from a picture. A picture at an
+/// address is shown once it is read, so what `image` shows can change later.
 pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool {
     ADDRESSES.with_borrow_mut(|addresses| {
         addresses
             .waiting
-            .retain(|(waiting, _)| waiting.upgrade().is_some_and(|other| other != *image));
+            .retain(|waiting| waiting.image.upgrade().is_some_and(|other| other != *image));
     });
     match picture {
         Some(Image::Name(name)) => {
@@ -113,8 +130,10 @@ pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool
             }
         },
         Some(Image::Uri(uri)) => {
-            show_uri(image, uri);
-            false
+            show_uri(image, uri, fallback);
+            image
+                .icon_name()
+                .is_some_and(|name| name.ends_with("-symbolic"))
         }
         Some(Image::Pixels(pixels)) => {
             image.set_paintable(Some(&texture(pixels)));

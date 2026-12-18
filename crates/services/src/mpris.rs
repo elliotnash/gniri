@@ -13,6 +13,9 @@ pub use crate::notifications::Image;
 /// The bus names media players take start with this.
 pub const PREFIX: &str = "org.mpris.MediaPlayer2.";
 
+/// The icon a card shows without a cover.
+pub const NO_COVER: &str = "audio-x-generic-symbolic";
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
@@ -77,7 +80,7 @@ impl Player {
     pub fn picture(&self) -> Image {
         self.cover
             .clone()
-            .unwrap_or_else(|| Image::Name("audio-x-generic-symbolic".to_owned()))
+            .unwrap_or_else(|| Image::Name(NO_COVER.to_owned()))
     }
 }
 

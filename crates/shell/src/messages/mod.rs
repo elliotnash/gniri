@@ -73,7 +73,7 @@ pub fn show_notification(
     message.set_time(Some(&age(notification, now)));
     message.set_title(&notification.title);
     message.set_body(&notification.body);
-    message.set_icon(notification.image.as_ref());
+    message.set_icon(notification.image.as_ref(), "image-missing-symbolic");
     message.set_actions(&notification.actions);
 }
 

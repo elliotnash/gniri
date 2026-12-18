@@ -243,8 +243,8 @@ BlueZ's agent all the time.
   so the media card is built from GNOME's stylesheet and source alone and
   has not been measured against GNOME.
 - **Cover art** is read through GIO, as in GNOME, so a cover on the web
-  needs GVfs. One that cannot be read leaves the space empty, where GNOME
-  goes on showing the cover before it.
+  needs GVfs. One that cannot be read shows the music note of a player
+  without a cover, where GNOME goes on showing the cover before it.
 - **Raising the player.** As in GNOME, a click starts the player's
   application again, which normally brings its window up; whether it gets
   the focus is niri's decision.

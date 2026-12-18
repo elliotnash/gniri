@@ -58,7 +58,8 @@ impl MediaCard {
         self.message.set_source(&player.name, player.icon.as_ref());
         self.message.set_title(&player.title);
         self.message.set_body(&player.artists_text());
-        self.message.set_icon(Some(&player.picture()));
+        self.message
+            .set_icon(Some(&player.picture()), mpris::NO_COVER);
         if let Some(image) = self
             .play_pause
             .child()

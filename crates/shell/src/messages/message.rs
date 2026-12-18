@@ -134,6 +134,17 @@ impl Message {
             .overflow(gtk::Overflow::Hidden)
             .visible(false)
             .build();
+        // A picture read in the background can give way to its fallback.
+        icon.connect_icon_name_notify(|icon| {
+            if icon
+                .icon_name()
+                .is_some_and(|name| name.ends_with("-symbolic"))
+            {
+                icon.add_css_class("message-themed-icon");
+            } else {
+                icon.remove_css_class("message-themed-icon");
+            }
+        });
 
         let title = text_label("message-title");
         title.set_valign(gtk::Align::End);
@@ -324,16 +335,12 @@ impl Message {
         self.update_expand_button_later();
     }
 
-    /// The picture beside the text, if any.
-    pub fn set_icon(&self, picture: Option<&Image>) {
+    /// The picture beside the text, if any, or the icon called `fallback`
+    /// if it cannot be loaded.
+    pub fn set_icon(&self, picture: Option<&Image>, fallback: &str) {
         self.icon.set_visible(picture.is_some());
         if picture.is_some() {
-            let symbolic = picture::show(&self.icon, picture, "image-missing-symbolic");
-            if symbolic {
-                self.icon.add_css_class("message-themed-icon");
-            } else {
-                self.icon.remove_css_class("message-themed-icon");
-            }
+            picture::show(&self.icon, picture, fallback);
         }
     }
 
