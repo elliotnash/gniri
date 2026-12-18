@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Network connections: what the panel icon shows, Wi-Fi and wired.
+//! Network connections: what the panel icon shows, Wi-Fi, wired and VPNs.
 //!
 //! The state and what widgets derive from it, ported from GNOME Shell's
 //! `js/ui/status/network.js`. [`backend`] fills it in from NetworkManager.
@@ -10,7 +10,7 @@ pub mod backend;
 mod security;
 mod system;
 
-use gniri_core::{fill, tr};
+use gniri_core::{fill, tr, tr_n};
 use std::cmp::Ordering;
 use std::time::Duration;
 
@@ -18,8 +18,9 @@ use serde::Deserialize;
 
 use crate::model::Model;
 
-/// How many networks the Wi-Fi menu lists (`MAX_VISIBLE_NETWORKS`). The
-/// state keeps them all; see [`Wifi::visible_networks`].
+/// How many networks the Wi-Fi menu lists (`MAX_VISIBLE_NETWORKS`), and how
+/// many VPNs the VPN menu does. The state keeps them all; see
+/// [`Wifi::visible_networks`] and [`State::visible_vpns`].
 pub const MAX_VISIBLE_NETWORKS: usize = 8;
 
 /// How often GNOME asks for a scan while the Wi-Fi menu is open
@@ -37,6 +38,8 @@ pub struct State {
     /// The wired adapter, while a cable is plugged in: GNOME hides the
     /// toggle otherwise.
     pub wired: Option<Wired>,
+    /// The saved VPN and WireGuard connections, in name order.
+    pub vpns: Vec<Vpn>,
 }
 
 /// A connection as the panel shows it.
@@ -127,7 +130,7 @@ pub struct Network {
     pub status: Status,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
     #[default]
@@ -142,6 +145,17 @@ pub struct Wired {
     pub status: Status,
     /// It is up, but the internet cannot be reached through it.
     pub limited: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Vpn {
+    /// The saved connection's UUID, which commands go by.
+    pub uuid: String,
+    pub name: String,
+    pub status: Status,
+    /// When it was last in use, in seconds since 1970; 0 for never.
+    pub last_used: u64,
 }
 
 /// What the backend reports.
@@ -163,6 +177,9 @@ pub enum Command {
     /// Ask for a fresh list of networks in range.
     ScanWifi,
     SetWiredConnected(bool),
+    /// Bring up the VPN with this UUID.
+    ConnectVpn(String),
+    DisconnectVpn(String),
 }
 
 /// Port of `signalToIcon` in `status/network.js`.
@@ -351,10 +368,106 @@ impl Wired {
     }
 }
 
+impl Vpn {
+    /// Port of `NMVpnConnectionItem.icon_name`.
+    pub fn icon_name(&self) -> &'static str {
+        match self.status {
+            Status::Connecting => "network-vpn-acquiring-symbolic",
+            Status::Connected => "network-vpn-symbolic",
+            Status::Idle => "network-vpn-disabled-symbolic",
+        }
+    }
+
+    /// Port of `NMMenuItem.is_active`.
+    pub fn is_active(&self) -> bool {
+        self.status != Status::Idle
+    }
+
+    /// What a click on its row in the menu asks for. Port of
+    /// `NMConnectionItem.activate`.
+    pub fn toggled(&self) -> Command {
+        if self.is_active() {
+            Command::DisconnectVpn(self.uuid.clone())
+        } else {
+            Command::ConnectVpn(self.uuid.clone())
+        }
+    }
+}
+
 impl State {
     /// The panel icon, or `None` to show no network indicator.
     pub fn panel_icon_name(&self) -> Option<&'static str> {
         self.primary.as_ref().map(Connection::icon_name)
+    }
+
+    /// The VPNs the menu lists: the [`MAX_VISIBLE_NETWORKS`] used last, in
+    /// name order. Port of `NMToggle._updateItemsVisibility`.
+    pub fn visible_vpns(&self) -> Vec<&Vpn> {
+        let mut recent: Vec<usize> = (0..self.vpns.len()).collect();
+        recent.sort_by_key(|&index| std::cmp::Reverse(self.vpns[index].last_used));
+        recent.truncate(MAX_VISIBLE_NETWORKS);
+        recent.sort_unstable();
+        recent.into_iter().map(|index| &self.vpns[index]).collect()
+    }
+
+    fn active_vpns(&self) -> impl Iterator<Item = &Vpn> {
+        self.vpns.iter().filter(|vpn| vpn.is_active())
+    }
+
+    /// The VPN the toggle stands for. Port of `NMToggle._getPrimaryItem`:
+    /// the first that is on, else the one used last, else the first listed.
+    pub fn vpn_primary(&self) -> Option<&Vpn> {
+        self.active_vpns()
+            .next()
+            .or_else(|| {
+                self.vpns
+                    .iter()
+                    .filter(|vpn| vpn.last_used > 0)
+                    .reduce(|last, vpn| {
+                        if vpn.last_used > last.last_used {
+                            vpn
+                        } else {
+                            last
+                        }
+                    })
+            })
+            .or_else(|| self.visible_vpns().first().copied())
+    }
+
+    /// The VPN toggle is checked: a VPN is on or coming up.
+    pub fn vpn_checked(&self) -> bool {
+        self.active_vpns().next().is_some()
+    }
+
+    pub fn vpn_icon_name(&self) -> &'static str {
+        self.vpn_primary()
+            .map_or("network-vpn-disabled-symbolic", Vpn::icon_name)
+    }
+
+    /// The VPN toggle's second line. Port of `NMToggle._transformSubtitle`.
+    pub fn vpn_subtitle(&self) -> Option<String> {
+        let active = self.active_vpns().count();
+        if active > 1 {
+            let template = tr_n("%d connected", "%d connected", active as u64);
+            return Some(fill(&template, &[&active]));
+        }
+        self.vpn_primary().map(|vpn| vpn.name.clone())
+    }
+
+    /// What a click on the VPN toggle asks for. Port of `NMToggle.activate`:
+    /// every VPN that is on goes off, or else the toggle's own comes up.
+    pub fn vpn_toggled(&self) -> Vec<Command> {
+        let active: Vec<Command> = self.active_vpns().map(Vpn::toggled).collect();
+        if !active.is_empty() {
+            return active;
+        }
+        self.vpn_primary().map(Vpn::toggled).into_iter().collect()
+    }
+
+    /// The VPN indicator beside the network one, shown while the toggle is
+    /// checked.
+    pub fn vpn_panel_icon_name(&self) -> Option<&'static str> {
+        self.vpn_checked().then(|| self.vpn_icon_name())
     }
 }
 
@@ -441,6 +554,18 @@ impl Model for State {
                     if matches!(self.primary, Some(Connection::Wired { .. })) {
                         self.primary = None;
                     }
+                }
+            }
+            Command::ConnectVpn(uuid) => {
+                if let Some(vpn) = self.vpns.iter_mut().find(|vpn| vpn.uuid == *uuid)
+                    && !vpn.is_active()
+                {
+                    vpn.status = Status::Connecting;
+                }
+            }
+            Command::DisconnectVpn(uuid) => {
+                if let Some(vpn) = self.vpns.iter_mut().find(|vpn| vpn.uuid == *uuid) {
+                    vpn.status = Status::Idle;
                 }
             }
         }
@@ -754,6 +879,7 @@ mod tests {
                 },
             ])),
             wired: None,
+            vpns: Vec::new(),
         }
     }
 
@@ -871,9 +997,152 @@ mod tests {
             Command::DisconnectWifi,
             Command::ScanWifi,
             Command::SetWiredConnected(true),
+            Command::ConnectVpn("office".to_owned()),
+            Command::DisconnectVpn("office".to_owned()),
         ] {
             state.predict(&command);
         }
         assert_eq!(state, State::default());
+    }
+
+    fn vpn(name: &str, status: Status, last_used: u64) -> Vpn {
+        Vpn {
+            uuid: name.to_lowercase(),
+            name: name.to_owned(),
+            status,
+            last_used,
+        }
+    }
+
+    fn vpns(vpns: Vec<Vpn>) -> State {
+        State {
+            vpns,
+            ..State::default()
+        }
+    }
+
+    #[test]
+    fn the_vpn_toggle_stands_for_the_one_used_last() {
+        let mut state = vpns(vec![
+            vpn("Home", Status::Idle, 1_700_000_000),
+            vpn("Office", Status::Idle, 1_800_000_000),
+            vpn("Travel", Status::Idle, 0),
+        ]);
+        assert_eq!(state.vpn_primary().unwrap().name, "Office");
+        assert_eq!(state.vpn_subtitle(), Some("Office".to_owned()));
+        assert_eq!(state.vpn_icon_name(), "network-vpn-disabled-symbolic");
+        assert!(!state.vpn_checked());
+        assert_eq!(state.vpn_panel_icon_name(), None);
+
+        // One that is on comes first, used last or not.
+        state.vpns[2].status = Status::Connecting;
+        assert_eq!(state.vpn_primary().unwrap().name, "Travel");
+        assert_eq!(state.vpn_icon_name(), "network-vpn-acquiring-symbolic");
+        assert!(state.vpn_checked());
+        assert_eq!(
+            state.vpn_panel_icon_name(),
+            Some("network-vpn-acquiring-symbolic")
+        );
+        state.vpns[2].status = Status::Connected;
+        assert_eq!(state.vpn_icon_name(), "network-vpn-symbolic");
+
+        // None ever used: the first by name.
+        let state = vpns(vec![
+            vpn("Alpha", Status::Idle, 0),
+            vpn("beta", Status::Idle, 0),
+        ]);
+        assert_eq!(state.vpn_primary().unwrap().name, "Alpha");
+        assert_eq!(vpns(Vec::new()).vpn_primary(), None);
+        assert_eq!(vpns(Vec::new()).vpn_subtitle(), None);
+    }
+
+    #[test]
+    fn a_click_on_the_vpn_toggle() {
+        let mut state = vpns(vec![
+            vpn("Home", Status::Idle, 1_700_000_000),
+            vpn("Office", Status::Idle, 1_800_000_000),
+            vpn("Travel", Status::Idle, 0),
+        ]);
+        assert_eq!(
+            state.vpn_toggled(),
+            [Command::ConnectVpn("office".to_owned())]
+        );
+        state.vpns[0].status = Status::Connected;
+        state.vpns[2].status = Status::Connecting;
+        assert_eq!(
+            state.vpn_toggled(),
+            [
+                Command::DisconnectVpn("home".to_owned()),
+                Command::DisconnectVpn("travel".to_owned()),
+            ]
+        );
+        assert_eq!(state.vpn_subtitle(), Some("2 connected".to_owned()));
+        assert!(vpns(Vec::new()).vpn_toggled().is_empty());
+
+        assert_eq!(
+            state.vpns[1].toggled(),
+            Command::ConnectVpn("office".to_owned())
+        );
+        assert_eq!(
+            state.vpns[2].toggled(),
+            Command::DisconnectVpn("travel".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_vpn_menu_lists_the_eight_used_last_by_name() {
+        let state = vpns(
+            (0..10)
+                .map(|index| vpn(&format!("vpn {index}"), Status::Idle, index))
+                .collect(),
+        );
+        let names: Vec<&str> = state
+            .visible_vpns()
+            .iter()
+            .map(|vpn| vpn.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "vpn 2", "vpn 3", "vpn 4", "vpn 5", "vpn 6", "vpn 7", "vpn 8", "vpn 9"
+            ]
+        );
+        let state = vpns(vec![vpn("b", Status::Idle, 0), vpn("a", Status::Idle, 0)]);
+        assert_eq!(state.visible_vpns().len(), 2);
+    }
+
+    #[test]
+    fn vpns_are_predicted() {
+        let mut state = vpns(vec![
+            vpn("Home", Status::Connected, 0),
+            vpn("Office", Status::Idle, 0),
+        ]);
+        state.predict(&Command::ConnectVpn("office".to_owned()));
+        assert_eq!(state.vpns[1].status, Status::Connecting);
+        // Already up: it stays as it is.
+        state.predict(&Command::ConnectVpn("home".to_owned()));
+        assert_eq!(state.vpns[0].status, Status::Connected);
+        state.predict(&Command::DisconnectVpn("home".to_owned()));
+        assert_eq!(state.vpns[0].status, Status::Idle);
+        let before = state.clone();
+        state.predict(&Command::ConnectVpn("elsewhere".to_owned()));
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn scenes_list_vpns() {
+        let state: State = toml::from_str(
+            "vpns = [{ uuid = \"1\", name = \"Office\", status = \"connected\", last_used = 5 }, \
+             { name = \"Home\" }]",
+        )
+        .unwrap();
+        assert_eq!(state.vpns[0].status, Status::Connected);
+        assert_eq!(
+            state.vpns[1],
+            Vpn {
+                name: "Home".to_owned(),
+                ..Vpn::default()
+            }
+        );
     }
 }

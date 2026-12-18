@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use zbus::{OwnedVariant, Variant};
 
 use super::security::{Flags, MODE_ADHOC, Security};
-use super::{Command, Connection, Network, State, Status, Wifi, Wired, arrange, collate};
+use super::{Command, Connection, Network, State, Status, Vpn, Wifi, Wired, arrange, collate};
 
 pub const MANAGER: &str = "org.freedesktop.NetworkManager";
 pub const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
@@ -34,6 +34,10 @@ const ACTIVATING: u32 = 1;
 const ACTIVATED: u32 = 2;
 const DEACTIVATING: u32 = 3;
 
+/// The connection types the VPN toggle lists (`NM_SETTING_VPN_SETTING_NAME`
+/// and `NM_SETTING_WIREGUARD_SETTING_NAME`).
+const VPN_KINDS: [&str; 2] = ["vpn", "wireguard"];
+
 /// `NM_CONNECTIVITY_FULL`.
 const FULL: u32 = 4;
 
@@ -52,7 +56,10 @@ pub struct System {
     pub devices: HashMap<String, Device>,
     pub access_points: HashMap<String, AccessPoint>,
     pub active: HashMap<String, Active>,
-    /// The saved connections [`System::wanted_profiles`] asks for.
+    /// Every saved connection.
+    pub saved: BTreeSet<String>,
+    /// The settings of the saved connections [`System::wanted_profiles`]
+    /// asks for.
     pub profiles: HashMap<String, Profile>,
     /// The adapter the shell asked to scan and its `LastScan` at the time:
     /// the scan is over once that moves.
@@ -108,8 +115,12 @@ pub struct Active {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
     pub id: String,
+    pub uuid: String,
     /// `connection.type`.
     pub kind: String,
+    /// It is a port of another connection: it has a `connection.controller`
+    /// (`connection.master`, as it was called).
+    pub controlled: bool,
     /// When it was last used, in seconds; 0 for never.
     pub timestamp: u64,
     pub ssid: Vec<u8>,
@@ -128,6 +139,7 @@ pub enum Request {
     SetWirelessEnabled(bool),
     Activate {
         profile: String,
+        /// `/` leaves the choice to NetworkManager, as for a VPN.
         device: String,
     },
     /// Join a network that has no profile yet. NetworkManager makes one,
@@ -331,9 +343,16 @@ impl Profile {
     /// Reads the reply of `Settings.Connection.GetSettings`.
     pub fn from_settings(settings: &HashMap<String, HashMap<String, OwnedVariant>>) -> Self {
         let get = |group: &str, key: &str| settings.get(group)?.get(key).map(|value| &**value);
+        let set = |group: &str, key: &str| {
+            get(group, key)
+                .and_then(text)
+                .is_some_and(|text| !text.is_empty())
+        };
         Self {
             id: get("connection", "id").and_then(text).unwrap_or_default(),
+            uuid: get("connection", "uuid").and_then(text).unwrap_or_default(),
             kind: get("connection", "type").and_then(text).unwrap_or_default(),
+            controlled: set("connection", "controller") || set("connection", "master"),
             timestamp: get("connection", "timestamp")
                 .and_then(integer)
                 .and_then(|timestamp| timestamp.try_into().ok())
@@ -349,6 +368,11 @@ impl Profile {
                 .unwrap_or_default(),
             shared: get("ipv4", "method").and_then(text).as_deref() == Some("shared"),
         }
+    }
+
+    /// The VPN toggle lists it. Port of `NMVpnToggle._shouldHandleConnection`.
+    fn is_vpn(&self) -> bool {
+        VPN_KINDS.contains(&self.kind.as_str()) && !self.controlled
     }
 
     /// The profile is for this access point. Port of libnm's
@@ -420,7 +444,16 @@ impl System {
                 .or_default()
                 .set_wireless(name, value),
             ACCESS_POINT => self.access_points.entry(path).or_default().set(name, value),
-            ACTIVE => self.active.entry(path).or_default().set(name, value),
+            ACTIVE => {
+                let active = self.active.entry(path).or_default();
+                let changed = active.set(name, value);
+                if changed && matches!(name, "State" | "Connection") && active.state == ACTIVATED {
+                    let profile = active.profile.clone();
+                    self.forget_settings(&profile);
+                }
+                changed
+            }
+            PROFILE => self.saved.insert(path),
             _ => false,
         }
     }
@@ -430,17 +463,36 @@ impl System {
         match interface {
             DEVICE => self.devices.remove(path).is_some(),
             ACCESS_POINT => self.access_points.remove(path).is_some(),
-            ACTIVE => self.active.remove(path).is_some(),
-            PROFILE => self.profiles.remove(path).is_some(),
+            ACTIVE => match self.active.remove(path) {
+                Some(active) => {
+                    self.forget_settings(&active.profile);
+                    true
+                }
+                None => false,
+            },
+            PROFILE => {
+                let known = self.profiles.remove(path).is_some();
+                self.saved.remove(path) || known
+            }
             _ => false,
         }
     }
 
+    /// Drops what was read of a saved connection's settings, so that the
+    /// next report reads them again; says whether there was anything.
+    ///
+    /// Besides when they change, this is done as a connection comes up and
+    /// goes: NetworkManager moves its timestamp then without saying so
+    /// (`GetSettings` has the new one, but `Updated` is not sent).
+    pub fn forget_settings(&mut self, path: &str) -> bool {
+        self.profiles.remove(path).is_some()
+    }
+
     /// The saved connections whose settings [`System::state`] and
-    /// [`System::plan`] read: those the two adapters could use, and those
-    /// they are using.
+    /// [`System::plan`] read: all of them, since only the settings say
+    /// which are VPNs, and those the two adapters could use or are using.
     pub fn wanted_profiles(&self) -> BTreeSet<String> {
-        let mut wanted = BTreeSet::new();
+        let mut wanted = self.saved.clone();
         for (_, device) in [self.toggle_device(WIFI), self.toggle_device(ETHERNET)]
             .into_iter()
             .flatten()
@@ -468,6 +520,7 @@ impl System {
                     limited: link.limited,
                 }
             }),
+            vpns: self.vpns(),
         }
     }
 
@@ -556,6 +609,26 @@ impl System {
                         },
                     }),
                 })
+            }
+            Command::ConnectVpn(uuid) => {
+                let profile = self.vpn_profile(uuid)?;
+                Ok(
+                    (self.vpn_status(profile) == Status::Idle).then(|| Request::Activate {
+                        profile: profile.to_owned(),
+                        device: "/".to_owned(),
+                    }),
+                )
+            }
+            // Port of `NMVpnToggle.deactivateConnection`.
+            Command::DisconnectVpn(uuid) => {
+                let profile = self.vpn_profile(uuid)?;
+                Ok(self
+                    .active
+                    .iter()
+                    .find(|(_, active)| active.profile == profile && active.state <= ACTIVATED)
+                    .map(|(active, _)| Request::Deactivate {
+                        active: active.clone(),
+                    }))
             }
         }
     }
@@ -768,6 +841,52 @@ impl System {
             .collect();
         arrange(&mut rows, |(network, _)| network);
         rows
+    }
+
+    /// The rows of the VPN menu, in name order.
+    fn vpns(&self) -> Vec<Vpn> {
+        if !self.manager.networking_enabled {
+            return Vec::new();
+        }
+        let mut vpns: Vec<Vpn> = self
+            .profiles
+            .iter()
+            .filter(|(_, profile)| profile.is_vpn())
+            .map(|(path, profile)| Vpn {
+                uuid: profile.uuid.clone(),
+                name: profile.id.clone(),
+                status: self.vpn_status(path),
+                last_used: profile.timestamp,
+            })
+            .collect();
+        vpns.sort_by(|one, two| {
+            collate(&one.name, &two.name).then_with(|| one.uuid.cmp(&two.uuid))
+        });
+        vpns
+    }
+
+    /// How far the saved connection at `profile` is up. One active
+    /// connection of it can be going down while another comes up.
+    fn vpn_status(&self, profile: &str) -> Status {
+        self.active
+            .values()
+            .filter(|active| active.profile == profile)
+            .map(|active| match active.state {
+                ACTIVATING => Status::Connecting,
+                ACTIVATED => Status::Connected,
+                _ => Status::Idle,
+            })
+            .max()
+            .unwrap_or(Status::Idle)
+    }
+
+    /// The path of the VPN with this UUID.
+    fn vpn_profile(&self, uuid: &str) -> Result<&str, String> {
+        self.profiles
+            .iter()
+            .find(|(_, profile)| profile.is_vpn() && profile.uuid == uuid)
+            .map(|(path, _)| path.as_str())
+            .ok_or_else(|| format!("there is no VPN {uuid:?}"))
     }
 
     /// The profile the wired toggle brings up. Port of
@@ -1505,8 +1624,10 @@ mod tests {
                 text("connection"),
                 group(vec![
                     ("id", Variant::from("Home")),
+                    ("uuid", Variant::from("0b5e…")),
                     ("type", Variant::from("802-11-wireless")),
                     ("timestamp", Variant::from(1_700_000_000u64)),
+                    ("master", Variant::from("")),
                 ]),
             ),
             (
@@ -1526,7 +1647,9 @@ mod tests {
             Profile::from_settings(&settings),
             Profile {
                 id: text("Home"),
+                uuid: text("0b5e…"),
                 kind: text("802-11-wireless"),
+                controlled: false,
                 timestamp: 1_700_000_000,
                 ssid: b"home".to_vec(),
                 mode: text("infrastructure"),
@@ -1535,6 +1658,188 @@ mod tests {
             }
         );
         assert_eq!(Profile::from_settings(&HashMap::new()), Profile::default());
+
+        let port = |key: &str| {
+            let settings = HashMap::from([(
+                text("connection"),
+                group(vec![(key, Variant::from("bond0"))]),
+            )]);
+            Profile::from_settings(&settings).controlled
+        };
+        assert!(port("controller"));
+        assert!(port("master"));
+        assert!(!port("interface-name"));
+    }
+
+    fn add_vpn(system: &mut System, path: &str, name: &str, kind: &str) {
+        system.saved.insert(text(path));
+        system.profiles.insert(
+            text(path),
+            Profile {
+                id: text(name),
+                uuid: name.to_lowercase(),
+                kind: text(kind),
+                ..Profile::default()
+            },
+        );
+    }
+
+    /// Three VPNs and a wired connection, none of them in use.
+    fn tunnels() -> System {
+        let mut system = system();
+        add_vpn(&mut system, "/profile/office", "Office", "wireguard");
+        add_vpn(&mut system, "/profile/home", "home", "vpn");
+        add_vpn(&mut system, "/profile/travel", "Travel", "wireguard");
+        add_vpn(&mut system, "/profile/wire", "Wire", "802-3-ethernet");
+        system
+    }
+
+    fn vpn_names(system: &System) -> Vec<String> {
+        system
+            .state()
+            .vpns
+            .into_iter()
+            .map(|vpn| vpn.name)
+            .collect()
+    }
+
+    #[test]
+    fn the_vpns_are_the_saved_vpn_and_wireguard_connections() {
+        let mut system = tunnels();
+        assert_eq!(vpn_names(&system), ["home", "Office", "Travel"]);
+        let office = &system.state().vpns[1];
+        assert_eq!(
+            *office,
+            Vpn {
+                uuid: text("office"),
+                name: text("Office"),
+                status: Status::Idle,
+                last_used: 0,
+            }
+        );
+
+        // A port of another connection is not listed on its own.
+        system
+            .profiles
+            .get_mut("/profile/travel")
+            .unwrap()
+            .controlled = true;
+        assert_eq!(vpn_names(&system), ["home", "Office"]);
+
+        // Nor is anything while networking is off.
+        system.manager.networking_enabled = false;
+        assert!(system.state().vpns.is_empty());
+    }
+
+    #[test]
+    fn a_vpn_is_as_far_up_as_its_active_connection() {
+        let mut system = tunnels();
+        let status = |system: &System| {
+            let vpns = system.state().vpns;
+            vpns.into_iter()
+                .find(|vpn| vpn.name == "Office")
+                .unwrap()
+                .status
+        };
+        let active = |state| Active {
+            state,
+            profile: text("/profile/office"),
+            devices: Vec::new(),
+        };
+        system.active.insert(text("/active/1"), active(ACTIVATING));
+        assert_eq!(status(&system), Status::Connecting);
+        system.active.insert(text("/active/1"), active(ACTIVATED));
+        assert_eq!(status(&system), Status::Connected);
+        system
+            .active
+            .insert(text("/active/1"), active(DEACTIVATING));
+        assert_eq!(status(&system), Status::Idle);
+        // Coming up again while the old one goes.
+        system.active.insert(text("/active/2"), active(ACTIVATING));
+        assert_eq!(status(&system), Status::Connecting);
+    }
+
+    #[test]
+    fn connecting_and_disconnecting_a_vpn() {
+        let mut system = tunnels();
+        let connect = Command::ConnectVpn(text("office"));
+        let disconnect = Command::DisconnectVpn(text("office"));
+        assert_eq!(
+            system.plan(&connect),
+            Ok(Some(Request::Activate {
+                profile: text("/profile/office"),
+                device: text("/"),
+            }))
+        );
+        assert_eq!(system.plan(&disconnect), Ok(None));
+
+        system.active.insert(
+            text("/active/1"),
+            Active {
+                state: ACTIVATED,
+                profile: text("/profile/office"),
+                devices: vec![text("/device/wg0")],
+            },
+        );
+        assert_eq!(system.plan(&connect), Ok(None));
+        assert_eq!(
+            system.plan(&disconnect),
+            Ok(Some(Request::Deactivate {
+                active: text("/active/1"),
+            }))
+        );
+
+        let unknown = system.plan(&Command::ConnectVpn(text("wire")));
+        assert!(unknown.unwrap_err().contains("no VPN"));
+        let unknown = system.plan(&Command::DisconnectVpn(text("elsewhere")));
+        assert!(unknown.unwrap_err().contains("no VPN"));
+    }
+
+    #[test]
+    fn every_saved_connection_is_followed() {
+        let mut system = system();
+        let saved = "/org/freedesktop/NetworkManager/Settings/1";
+        assert!(system.set(saved, PROFILE, "Unsaved", &Variant::from(false)));
+        assert!(!system.set(saved, PROFILE, "Flags", &Variant::from(0u32)));
+        assert_eq!(system.wanted_profiles(), BTreeSet::from([text(saved)]));
+
+        // Changed settings are read again; the connection stays wanted.
+        system.profiles.insert(text(saved), Profile::default());
+        assert!(system.forget_settings(saved));
+        assert!(!system.forget_settings(saved));
+        assert_eq!(system.wanted_profiles(), BTreeSet::from([text(saved)]));
+
+        system.profiles.insert(text(saved), Profile::default());
+        assert!(system.remove(saved, PROFILE));
+        assert!(!system.remove(saved, PROFILE));
+        assert!(system.profiles.is_empty());
+        assert!(system.wanted_profiles().is_empty());
+    }
+
+    #[test]
+    fn settings_are_read_again_as_a_connection_comes_and_goes() {
+        let path = |path: &'static str| Variant::from(ObjectPath::from_static_str_unchecked(path));
+        let mut system = tunnels();
+        let read = |system: &System| system.profiles.contains_key("/profile/office");
+
+        system.set("/active/1", ACTIVE, "Connection", &path("/profile/office"));
+        system.set("/active/1", ACTIVE, "State", &Variant::from(ACTIVATING));
+        assert!(read(&system));
+        system.set("/active/1", ACTIVE, "State", &Variant::from(ACTIVATED));
+        assert!(!read(&system));
+
+        add_vpn(&mut system, "/profile/office", "Office", "wireguard");
+        system.set("/active/1", ACTIVE, "State", &Variant::from(ACTIVATED));
+        assert!(read(&system));
+        system.remove("/active/1", ACTIVE);
+        assert!(!read(&system));
+
+        // Up already when it is first seen, its state before its profile.
+        add_vpn(&mut system, "/profile/office", "Office", "wireguard");
+        system.set("/active/2", ACTIVE, "State", &Variant::from(ACTIVATED));
+        assert!(read(&system));
+        system.set("/active/2", ACTIVE, "Connection", &path("/profile/office"));
+        assert!(!read(&system));
     }
 
     #[test]

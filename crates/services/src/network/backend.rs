@@ -116,6 +116,8 @@ fn describe(command: &Command) -> &'static str {
         Command::ScanWifi => "scan for networks",
         Command::SetWiredConnected(true) => "bring the wired connection up",
         Command::SetWiredConnected(false) => "take the wired connection down",
+        Command::ConnectVpn(_) => "connect the VPN",
+        Command::DisconnectVpn(_) => "disconnect the VPN",
     }
 }
 
@@ -224,8 +226,7 @@ impl Backend {
                 }
                 dirty
             }
-            // The settings are read again for the next report.
-            (PROFILE, "Updated") => self.system.remove(path, PROFILE),
+            (PROFILE, "Updated") => self.system.forget_settings(path),
             _ => false,
         }
     }
@@ -299,6 +300,8 @@ impl Backend {
             eprintln!("gniri: network: cannot {what}: NetworkManager is not running");
             return false;
         }
+        // Settings forgotten since the last report are read again first.
+        self.load_profiles().await;
         let request = match self.system.plan(command) {
             Ok(Some(request)) => request,
             Ok(None) => return false,
