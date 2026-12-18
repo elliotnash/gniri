@@ -5,8 +5,10 @@
 //! One agent at a time holds its lease. The server names the holder in
 //! `lease.json` (`{pid, label, since, pending}`, empty while nobody holds
 //! it) and the action under way in `live.json`, both in
-//! `$XDG_RUNTIME_DIR/niri-computer-use/<niri's socket's name>/`. The pid is
-//! the server's, which the session started: its parent is the session.
+//! `$XDG_RUNTIME_DIR/niri-computer-use/<niri's socket's name>/`. The label
+//! ends with the pid of the server the session started, whose parent is the
+//! session; the lease's own pid is that server's, or the engine's when the
+//! servers share one.
 
 use std::path::{Path, PathBuf};
 
@@ -44,7 +46,13 @@ pub fn dir() -> Option<PathBuf> {
 pub fn read(dir: &Path, proc: &Proc) -> Option<Lease> {
     let text = std::fs::read_to_string(dir.join("lease.json")).ok()?;
     let holder: Holder = serde_json::from_str(&text).ok()?;
-    let server = proc.process(holder.pid)?;
+    let holder_process = proc.process(holder.pid)?;
+    let server = holder
+        .label
+        .rsplit_once('/')
+        .and_then(|(_, pid)| pid.parse().ok())
+        .and_then(|pid| proc.process(pid))
+        .unwrap_or(holder_process);
     let live = std::fs::read_to_string(dir.join("live.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<Live>(&text).ok())
@@ -94,6 +102,16 @@ mod tests {
         .unwrap();
         let lease = read(&dir, &fake.proc()).unwrap();
         assert_eq!(lease.tool, None);
+
+        // A shared engine holds the lease for the server the label names.
+        fake.process(90, "exe", 'S', 1);
+        fake.process(78, "niri-computer-use", 'S', 101);
+        std::fs::write(
+            dir.join("lease.json"),
+            r#"{"pid":90,"label":"claude-code/78","since":"2026-12-17T10:00:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(read(&dir, &fake.proc()).unwrap().session, Some(101));
 
         // Empty while nobody holds it; a dead holder holds nothing.
         std::fs::write(dir.join("lease.json"), "").unwrap();
