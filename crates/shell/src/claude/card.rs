@@ -50,9 +50,9 @@ use crate::surfaces::layer;
 use crate::widgets::frosted::{self, Frosted, Place};
 
 /// As long as a notification banner's.
-const ANIMATION_TIME: Duration = Duration::from_millis(200);
+pub(super) const ANIMATION_TIME: Duration = Duration::from_millis(200);
 /// The widest the card gets.
-const MAX_WIDTH: i32 = 440;
+pub(super) const MAX_WIDTH: i32 = 440;
 /// How tall a plan or a command gets before it scrolls.
 const DETAIL_HEIGHT: i32 = 240;
 
@@ -400,45 +400,7 @@ impl Inner {
             })?
             .1;
 
-        let token = |name: &str| {
-            gniri_theme::token(name)
-                .and_then(|value| value.strip_suffix("px"))
-                .and_then(|value| value.parse::<i32>().ok())
-                .unwrap_or(0)
-        };
-        let room = token("claude-card-room");
-        let gap = token("claude-card-gap");
-
-        let window = gtk::ApplicationWindow::builder()
-            .application(&self.app)
-            .css_classes(["gniri-layer", "gniri-claude-card-window"])
-            .build();
-        window.init_layer_shell();
-        window.set_namespace(Some("gniri-claude-card"));
-        window.set_layer(Layer::Overlay);
-        window.set_monitor(Some(&spot.monitor));
-        window.set_anchor(Edge::Top, true);
-        window.set_anchor(Edge::Left, true);
-        let left = (spot.indicator.x - room).max(0);
-        window.set_margin(Edge::Left, left);
-        window.set_keyboard_mode(KeyboardMode::None);
-        window.connect_realize(move |window| {
-            let Some(surface) = window.surface() else {
-                return;
-            };
-            surface.connect_layout(move |surface, width, height| {
-                let region = cairo::Region::create();
-                if !layer::pointer_ignored() {
-                    let _ = region.union_rectangle(&cairo::RectangleInt::new(
-                        room,
-                        gap,
-                        (width - 2 * room).max(0),
-                        (height - room - gap).max(0),
-                    ));
-                }
-                surface.set_input_region(Some(&region));
-            });
-        });
+        let (window, corner) = under_indicator(&self.app, &spot, "gniri-claude-card");
 
         let icon = gtk::Image::builder()
             .icon_name("claude-symbolic")
@@ -569,7 +531,7 @@ impl Inner {
             subtitle,
             count,
             next,
-            corner: (left, spot.panel_height),
+            corner,
             view: RefCell::new(view),
         });
         self.surface.replace(Some(Rc::clone(&surface)));
@@ -586,18 +548,8 @@ impl Inner {
             return;
         };
         surface.window.set_keyboard_mode(KeyboardMode::None);
-        let (x, y) = surface.corner;
         let frosted = surface.frosted.clone();
-        frosted.shoot(Place::At { x, y }, ANIMATION_TIME, move |shot| {
-            surface.frosted.close(shot);
-            let finish = move || surface.window.destroy();
-            if gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
-            {
-                glib::timeout_add_local_once(ANIMATION_TIME, finish);
-            } else {
-                finish();
-            }
-        });
+        fade_out(&frosted, surface.corner, move || surface.window.destroy());
     }
 
     /// Gives the card the keyboard while it is engaged and nothing else
@@ -711,6 +663,72 @@ impl Inner {
     fn answer(&self, ask: u64, answer: Answer) {
         self.services.claude.send(Command::Answer { ask, answer });
     }
+}
+
+/// A surface under the Claude indicator of `spot`, as the card's and the
+/// finished turns' are: on the overlay layer at the indicator's left, with
+/// room for a shadow around what it shows and input only there. Also gives
+/// where its corner is on the output.
+pub(super) fn under_indicator(
+    app: &adw::Application,
+    spot: &ClaudeSpot,
+    namespace: &str,
+) -> (gtk::ApplicationWindow, (i32, i32)) {
+    let token = |name: &str| {
+        gniri_theme::token(name)
+            .and_then(|value| value.strip_suffix("px"))
+            .and_then(|value| value.parse::<i32>().ok())
+            .unwrap_or(0)
+    };
+    let room = token("claude-card-room");
+    let gap = token("claude-card-gap");
+
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .css_classes(["gniri-layer", &format!("{namespace}-window")])
+        .build();
+    window.init_layer_shell();
+    window.set_namespace(Some(namespace));
+    window.set_layer(Layer::Overlay);
+    window.set_monitor(Some(&spot.monitor));
+    window.set_anchor(Edge::Top, true);
+    window.set_anchor(Edge::Left, true);
+    let left = (spot.indicator.x - room).max(0);
+    window.set_margin(Edge::Left, left);
+    window.set_keyboard_mode(KeyboardMode::None);
+    window.connect_realize(move |window| {
+        let Some(surface) = window.surface() else {
+            return;
+        };
+        surface.connect_layout(move |surface, width, height| {
+            let region = cairo::Region::create();
+            if !layer::pointer_ignored() {
+                let _ = region.union_rectangle(&cairo::RectangleInt::new(
+                    room,
+                    gap,
+                    (width - 2 * room).max(0),
+                    (height - room - gap).max(0),
+                ));
+            }
+            surface.set_input_region(Some(&region));
+        });
+    });
+    (window, (left, spot.panel_height))
+}
+
+/// Fades `frosted`, on a surface with its corner at `corner`, out as a
+/// picture of itself, then calls `done`.
+pub(super) fn fade_out(frosted: &Frosted, corner: (i32, i32), done: impl FnOnce() + 'static) {
+    let (x, y) = corner;
+    let closing = frosted.clone();
+    frosted.shoot(Place::At { x, y }, ANIMATION_TIME, move |shot| {
+        closing.close(shot);
+        if gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations()) {
+            glib::timeout_add_local_once(ANIMATION_TIME, done);
+        } else {
+            done();
+        }
+    });
 }
 
 fn subtitle(session: &Session, ask: &Ask, now: i64) -> String {
