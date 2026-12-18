@@ -193,7 +193,8 @@ at: `cargo xtask shot look --scene date-menu-media --wallpaper '#808080'`
 asks before powering off), `wifi-password` (the one that asks for a
 network's password), `bluetooth-pairing` (a number to compare),
 `app-grid-folders` and `app-folder` (a folder's dialog open),
-`date-menu-events` (a calendar with events, and world clocks), `tray`
+`date-menu-events` (a calendar with events, and world clocks),
+`search-long` (the overview's search with more than fits), `tray`
 (applications' indicators, some in the overflow), `claude` (Claude Code's
 sessions in every state, and the card for a question), `claude-menu` (the
 same with the menu open), `claude-search` (the quick search finding

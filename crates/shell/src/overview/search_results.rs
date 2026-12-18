@@ -53,6 +53,7 @@ use super::{Found, layout};
 use crate::search_keys::Numbers;
 use crate::services::Services;
 use crate::widgets::picture;
+use crate::widgets::scroll_fade::{Curve, ScrollFade};
 
 /// `#searchResultsContent { max-width }`
 const MAX_WIDTH: i32 = 1044;
@@ -455,10 +456,10 @@ pub fn build(services: &Rc<Services>) -> SearchResults {
     let scroll = gtk::ScrolledWindow::builder()
         .css_classes(["search-display"])
         .hscrollbar_policy(gtk::PolicyType::Never)
-        .child(&clamp)
         .hexpand(true)
         .vexpand(true)
         .build();
+    ScrollFade::wrap(&scroll, &clamp, Curve::Linear);
     let status_text = gtk::Label::builder()
         .css_classes(["search-statustext"])
         .build();

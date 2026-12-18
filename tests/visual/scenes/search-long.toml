@@ -1,0 +1,50 @@
+# The `search` scene's search with Files and Settings answering too, more
+# than fits: the results scroll, and fade where there is more. For looking
+# at: GNOME was not captured with so many.
+
+extends = "search"
+
+[[fixture.search.providers]]
+id = "org.gnome.Characters"
+name = "Characters"
+icon = "org.gnome.Characters"
+total = 1
+results = [
+    { id = "pocket-calculator", name = "Pocket Calculator", description = "U+1F5A9", icon = { name = "accessories-character-map" } },
+]
+
+[[fixture.search.providers]]
+id = "org.gnome.Software"
+name = "Software"
+icon = "org.gnome.Software"
+total = 20
+results = [
+    { id = "a", name = "Calculator", description = "A feature rich calculator", icon = { name = "accessories-calculator" } },
+    { id = "b", name = "awesome calculator", description = "AWESOME calculator program", icon = { name = "accessories-calculator" } },
+    { id = "c", name = "BMI Calculator", description = "Calculate your BMI", icon = { name = "accessories-calculator" } },
+    { id = "d", name = "Curo Calculator", description = "Financial calculations simplified", icon = { name = "accessories-calculator" } },
+    { id = "e", name = "Uno Calculator", description = "Linux port of the Microsoft Windows calculator app", icon = { name = "accessories-calculator" } },
+]
+
+[[fixture.search.providers]]
+id = "org.gnome.Nautilus"
+name = "Files"
+icon = "org.gnome.Nautilus"
+total = 9
+results = [
+    { id = "file:///home/user/calculator.py", name = "calculator.py", description = "~/Projects/school", icon = { name = "text-x-script" } },
+    { id = "file:///home/user/calculations.ods", name = "calculations.ods", description = "~/Documents", icon = { name = "x-office-spreadsheet" } },
+    { id = "file:///home/user/calculator-notes.md", name = "calculator-notes.md", description = "~/Documents", icon = { name = "text-x-generic" } },
+    { id = "file:///home/user/calculator", name = "calculator", description = "~/Projects", icon = { name = "folder" } },
+    { id = "file:///home/user/calculator.png", name = "calculator.png", description = "~/Pictures", icon = { name = "image-x-generic" } },
+]
+
+[[fixture.search.providers]]
+id = "org.gnome.Settings"
+name = "Settings"
+icon = "org.gnome.Settings"
+total = 2
+results = [
+    { id = "region", name = "Region & Language", description = "Choose how numbers and dates are written", icon = { name = "preferences-desktop-locale-symbolic" } },
+    { id = "keyboard", name = "Keyboard", description = "Turn on the calculator key", icon = { name = "input-keyboard-symbolic" } },
+]
