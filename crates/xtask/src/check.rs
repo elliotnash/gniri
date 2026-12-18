@@ -4608,6 +4608,24 @@ fn quick_search() -> Result<(usize, usize)> {
         });
         Ok(found_texts)
     };
+    // Whether what the keys are on is out of the fade at an edge the
+    // results scroll past (`RESULTS_FADE`).
+    let clear_of_fade = |session: &Session| -> Result<bool> {
+        const FADE: f64 = 68.0;
+        let (Some(scroll), Some(results), Some(chosen)) = (
+            on(session, ".quick-search-scroll")?,
+            on(session, ".quick-search-results")?,
+            on(session, ".quick-search-results .selected")?,
+        ) else {
+            return Ok(false);
+        };
+        let [_, top, _, height] = tree::rect(&scroll, "box")?;
+        let [_, content_top, _, content_height] = tree::rect(&results, "box")?;
+        let [_, y, _, chosen_height] = tree::rect(&chosen, "box")?;
+        let above = FADE.min(top - content_top);
+        let below = FADE.min(content_top + content_height - top - height);
+        Ok(y >= top + above - 0.5 && y + chosen_height <= top + height - below + 0.5)
+    };
     let titles = |session: &Session| all(session, "quick-search-section-title");
     let filter = |session: &Session| -> Result<Option<String>> {
         Ok(on(session, ".quick-search-filter.selected")?
@@ -4697,6 +4715,12 @@ fn quick_search() -> Result<(usize, usize)> {
     checker.expect("and on to the one after", |session| {
         Ok(selected(session)? == ["Files", "Show All"])
     });
+    checker.expect(
+        "and scrolls it clear of the fade at the results' edge",
+        clear_of_fade,
+    );
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.screenshot(&shots.join("scrolled.png"))?;
     key(&checker.session, "Return")?;
     checker.expect(
         "Enter on Show All shows the section alone, with its filter chosen",

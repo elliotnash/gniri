@@ -317,7 +317,8 @@ The service is checked against stand-ins for the hook and the plugin by
 the tests of `crates/services/src/claude/backend.rs`.
 
 `quick-search` types with `wtype` and is skipped without it; its clicks
-need `wlrctl`. It leaves `section-menu.png`, `help.png`, `path.png`,
+need `wlrctl`. It leaves `scrolled.png` (the results faded where they
+scroll on), `section-menu.png`, `help.png`, `path.png`,
 `path-missing.png`, `tooltip-help.png` and `tooltip.png` under
 `target/visual/quick-search/`. A search's menu opens on the stage over
 the quick search, and niri gives the keyboard to the older of two
