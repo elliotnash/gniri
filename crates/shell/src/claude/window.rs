@@ -67,6 +67,18 @@ pub fn in_front(session: &Session, window: &niri::Window) -> bool {
         .is_some_and(|title| titled(title) == session.name)
 }
 
+/// Whether the session is in front in the window that has the focus.
+pub fn has_focus(services: &Services, session: &Session) -> bool {
+    let learned = services.claude_windows.get();
+    services.niri.with(|niri| {
+        let Some(focused) = niri.windows.iter().find(|window| window.focused) else {
+            return false;
+        };
+        find(session, niri, &learned) == Some(focused.id)
+            && (focused.app_id.as_deref() != Some(GHOSTTY) || in_front(session, focused))
+    })
+}
+
 fn named<'a>(windows: &[&'a niri::Window], name: &str) -> Vec<&'a niri::Window> {
     windows
         .iter()

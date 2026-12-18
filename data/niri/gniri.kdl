@@ -24,15 +24,15 @@ blur {
     saturation 1
 }
 
-// Menus, dialogs, banners, the OSD, tooltips and the quick search blur what
-// is really behind them, as blur-my-shell's popups do. So do the overview's
-// search entry and dash, over the workspaces and windows that pass behind
-// them; behind the app grid and a search they lie on gniri's own cover,
-// which hides that blur.
+// Menus, dialogs, banners, Claude's card, the OSD, tooltips and the quick
+// search blur what is really behind them, as blur-my-shell's popups do. So
+// do the overview's search entry and dash, over the workspaces and windows
+// that pass behind them; behind the app grid and a search they lie on
+// gniri's own cover, which hides that blur.
 // Without this rule niri blurs only the wallpaper ("xray"), which is what
 // the panel wants and is also much cheaper.
 layer-rule {
-    match namespace="^gniri-(stage|banner|osd|dialog|overview|quick-search|tooltip)$"
+    match namespace="^gniri-(stage|banner|claude-card|osd|dialog|overview|quick-search|tooltip)$"
 
     background-effect {
         xray false
@@ -74,9 +74,10 @@ overview {
 // closes it. (GNOME has Super+Space for the next keyboard layout; niri's
 // default config suggests the same, commented out.)
 //
-// Super+G goes to the Claude Code session that has waited longest for you,
-// and on to the next each time it is pressed again. Super+Shift+G opens the
-// Claude menu.
+// Super+G gives Claude's card the keyboard while it shows a question;
+// otherwise it goes to the Claude Code session that has waited longest for
+// you, and on to the next each time it is pressed again. Super+Shift+G
+// opens the Claude menu.
 binds {
     Super+A { spawn "gniri" "msg" "apps"; }
     Super+Space { spawn "gniri" "msg" "search"; }

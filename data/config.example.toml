@@ -136,6 +136,10 @@
 # Follow Claude Code's sessions and show them. Default: true.
 # enabled = false
 
+# Pop Claude's questions, plans and permission prompts up on a card under
+# the bar, to answer there. Needs gniri's plugin. Default: true.
+# cards = false
+
 # What opens a new terminal window running a command, the command after
 # it: for resuming and attaching to sessions. Default: the first terminal
 # found, as for applications that run in one.

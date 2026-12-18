@@ -278,6 +278,8 @@ pub struct Services {
     /// Which window each Ghostty surface was found in, by surface
     /// ([`crate::claude::window`]).
     pub claude_windows: Store<crate::claude::window::Learned>,
+    /// What the card Claude's questions pop up on shows.
+    pub claude_card: Store<crate::claude::card::Card>,
     /// The applications' indicators.
     pub tray: Service<tray::State>,
     /// Where indicators were dragged to.
@@ -396,6 +398,7 @@ impl Services {
                     _world_clocks_watch: Vec::new(),
                     claude: Service::fake("claude", fixture.claude, scheduler, log_ref),
                     claude_windows: Store::new(Default::default(), Rc::clone(scheduler)),
+                    claude_card: Store::new(Default::default(), Rc::clone(scheduler)),
                     tray: Service::fake("tray", fixture.tray, scheduler, log_ref),
                     tray_arrangement: Store::new(fixture.tray_arrangement, Rc::clone(scheduler)),
                     search: Service::live(
@@ -556,6 +559,7 @@ impl Services {
                     _world_clocks_watch: world_clocks_watch,
                     claude: Service::live("claude", claude::backend::spawn(), scheduler, log_ref),
                     claude_windows: Store::new(Default::default(), Rc::clone(scheduler)),
+                    claude_card: Store::new(Default::default(), Rc::clone(scheduler)),
                     tray: Service::live("tray", tray, scheduler, log_ref),
                     tray_arrangement: Store::new(saved.tray.clone(), Rc::clone(scheduler)),
                     search,

@@ -162,9 +162,10 @@ enum Message {
     /// Open the quick search on the focused output, or close it. Bind this
     /// to Super+Space.
     Search,
-    /// Go to the Claude Code session that has waited longest for you, or
-    /// from one of those to the next; open the Claude menu; or list the
-    /// sessions. Bind `jump` to Super+G and `menu` to Super+Shift+G.
+    /// Give Claude's card the keyboard, or go to the Claude Code session
+    /// that has waited longest for you, or from one of those to the next;
+    /// open the Claude menu; or list the sessions. Bind `jump` to Super+G
+    /// and `menu` to Super+Shift+G.
     Claude { request: ipc::ClaudeRequest },
     /// Inspect or drive the running shell (for tests).
     Debug {

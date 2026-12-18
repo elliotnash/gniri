@@ -272,8 +272,9 @@ pub enum Step {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 pub enum ClaudeRequest {
-    /// Go to the session that has waited longest, or from one of those to
-    /// the next.
+    /// Give Claude's card the keyboard while it shows without it; else go
+    /// to the session that has waited longest, or from one of those to the
+    /// next.
     Jump,
     /// Open the Claude menu, or close it.
     Menu,

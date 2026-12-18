@@ -1,0 +1,7 @@
+# The Claude menu, opened from the keyboard as Super+Shift+G opens it, over
+# the sessions of the `claude` scene.
+
+extends = "claude"
+
+[[steps]]
+gniri = ["claude", "menu"]

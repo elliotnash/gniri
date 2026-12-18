@@ -682,6 +682,9 @@ has waited longest for you, and on to the next each time.
 - **Its menu** opens below it like an application's indicator menu. Its
   rows go to the session's terminal, and an arrow beside a row unfolds a
   reply field, which no GNOME menu has.
+- **The card** for Claude's questions looks and moves like a menu, but
+  opens by itself, like a notification banner. Unlike either, it never
+  takes the keyboard on its own.
 
 ## Compositor-owned
 

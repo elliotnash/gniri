@@ -5,6 +5,7 @@
 //! something changed; this tells it, and says when the user has seen a
 //! session.
 
+pub mod card;
 pub mod menu;
 pub mod window;
 

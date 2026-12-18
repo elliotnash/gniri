@@ -592,15 +592,6 @@ $tooltip_backdrop: 0.75;
 
     .claude-answer { background-color: bms-ink(0.06); }
 
-    .st-entry {
-        background-color: bms-ink(0.1);
-        color: $bms_popup_fg_color;
-
-        &:focus-within { box-shadow: inset 0 0 0 2px $bms_focus_ring_color; }
-
-        > text > placeholder { color: $bms_disabled_fg_color; }
-    }
-
     .claude-menu-empty,
     .claude-menu-note,
     .claude-limit-value { color: $bms_dim_fg_color; }
@@ -610,5 +601,60 @@ $tooltip_backdrop: 0.75;
         block.filled { background-color: $bms_popup_fg_color; }
         block.empty { background-color: transparent; }
         &.high block.filled { background-color: $warning_color; }
+    }
+}
+
+// Claude's card (widgets/_claude.scss).
+.claude-card {
+    .claude-card-subtitle,
+    .claude-card-count,
+    .claude-card-option-description { color: $bms_dim_fg_color; }
+
+    .claude-card-button {
+        @include bms-button(0, 0.15, 0.3);
+        @include bms-focus-ring;
+    }
+
+    .claude-card-chip { background-color: bms-ink(0.1); }
+
+    .claude-card-detail { background-color: bms-ink(0.06); }
+
+    .claude-card-option {
+        @include bms-button(0.06, 0.12, 0.2);
+        @include bms-focus-ring;
+
+        &.checked { background-color: bms-ink(0.16); }
+    }
+
+    .claude-card-key { background-color: bms-ink(0.12); }
+
+    .claude-card-step {
+        background-color: bms-ink(0.25);
+
+        &.done { background-color: bms-ink(0.55); }
+        &.current { background-color: $bms_popup_fg_color; }
+    }
+
+    .claude-card-send {
+        @include bms-button(0.1, 0.15, 0.3);
+        @include bms-focus-ring;
+
+        &:disabled {
+            color: bms-ink(0.35);
+            background-color: bms-ink(0.05);
+        }
+    }
+}
+
+// The fields Claude's menu and card have.
+.claude-menu,
+.claude-card {
+    .st-entry {
+        background-color: bms-ink(0.1);
+        color: $bms_popup_fg_color;
+
+        &:focus-within { box-shadow: inset 0 0 0 2px $bms_focus_ring_color; }
+
+        > text > placeholder { color: $bms_disabled_fg_color; }
     }
 }

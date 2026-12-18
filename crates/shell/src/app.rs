@@ -88,6 +88,7 @@ struct Running {
     _config_watch: Option<Vec<gio::FileMonitor>>,
     _apps_watch: Option<gio::AppInfoMonitor>,
     _claude: crate::claude::Watch,
+    _claude_cards: crate::claude::card::Cards,
 }
 
 pub fn run(cli: Cli) -> glib::ExitCode {
@@ -706,6 +707,7 @@ fn activate(
     subscriptions.extend(idle::start(&services, app));
     subscriptions.extend(caffeine::start(&services, &outputs));
     let claude = crate::claude::start(&services);
+    let claude_cards = crate::claude::card::start(app, &services, &outputs);
 
     Some(Running {
         _outputs: outputs,
@@ -717,6 +719,7 @@ fn activate(
         _config_watch: config_watch,
         _apps_watch: apps_watch,
         _claude: claude,
+        _claude_cards: claude_cards,
     })
 }
 
@@ -900,18 +903,20 @@ fn handle(
             Ok(Value::Null)
         }
         ipc::Request::Claude(ipc::ClaudeRequest::Jump) => {
-            crate::claude::window::jump_next(services);
+            if !crate::claude::card::engage(services) {
+                crate::claude::window::jump_next(services);
+            }
             Ok(Value::Null)
         }
         ipc::Request::Claude(ipc::ClaudeRequest::Menu) => {
-            if let Some((output, source)) = outputs.claude_indicator() {
+            if let Some(spot) = outputs.claude_indicator() {
                 let menu = crate::menus::ClaudeMenu {
-                    source,
+                    source: spot.indicator,
                     keyboard: true,
                 };
                 services
                     .menus
-                    .update(|menus| menus.toggle_claude(menu, output.as_deref()));
+                    .update(|menus| menus.toggle_claude(menu, spot.output.as_deref()));
             }
             Ok(Value::Null)
         }

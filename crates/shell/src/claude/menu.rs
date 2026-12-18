@@ -37,7 +37,7 @@ use gniri_core::Subscription;
 use gniri_services::claude::{Command, Limit, Session, State, Status};
 use gtk::{gdk, glib};
 
-use super::window;
+use super::{card, window};
 use crate::services::Services;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
@@ -425,7 +425,11 @@ impl View {
             move |_| {
                 if let (Some(services), Some(session)) = (services.upgrade(), session()) {
                     services.menus.update(|menus| menus.close());
-                    window::jump(&services, &session);
+                    let cards = services.config.with(|config| config.claude.cards);
+                    match session.open_ask().filter(|_| cards) {
+                        Some(ask) => card::show(&services, ask.id, false),
+                        None => window::jump(&services, &session),
+                    }
                 }
             }
         });

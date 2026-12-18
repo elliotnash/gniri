@@ -191,6 +191,11 @@ fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> {
     if surface["namespace"] == "gniri-overview" {
         return Ok((0.0, panel_height()?));
     }
+    // Claude's card is under the panel, at its margin from the left.
+    if surface["namespace"] == "gniri-claude-card" {
+        let left = surface["margins"][0].as_f64().unwrap_or(0.0);
+        return Ok((left, panel_height()?));
+    }
     if surface["namespace"] != "gniri-banner" {
         return Ok((0.0, 0.0));
     }
@@ -5872,7 +5877,8 @@ fn claude() -> Result<(usize, usize)> {
     const MENU: &str = ".claude-menu";
     const INDICATOR: &str = ".claude-indicator";
     const MICROSCOPE: &str = "11111111-0000-0000-0000-000000000003";
-    const BOARD: &str = "11111111-0000-0000-0000-000000000002";
+    const ARROWS: &str = "11111111-0000-0000-0000-000000000004";
+    const CARD: &str = "gniri-claude-card";
 
     if !on_path("wtype") {
         println!("claude: skipped, wtype is not installed");
@@ -5965,6 +5971,15 @@ fn claude() -> Result<(usize, usize)> {
     };
     let closed = |session: &Session| -> Result<bool> { Ok(on_stage(session, MENU)?.is_none()) };
 
+    let card = |session: &Session| surface(session, CARD);
+    let on_card = |session: &Session, selector: &str| -> Result<Option<String>> {
+        Ok(card(session)?.and_then(|card| text_of(&card["tree"], selector)))
+    };
+    let question = |session: &Session| on_card(session, ".claude-card-question");
+    let card_keyboard = |session: &Session| -> Result<bool> {
+        Ok(card(session)?.is_some_and(|card| card["keyboard"] == true))
+    };
+
     println!("claude: the indicator");
     checker.expect(
         "the indicator is orange and counts the two sessions waiting",
@@ -5974,6 +5989,76 @@ fn claude() -> Result<(usize, usize)> {
                 && text_of(&indicator, ".claude-count").as_deref() == Some("2"))
         },
     );
+
+    println!("claude: the card");
+    checker.expect(
+        "the oldest ask pops up on a card, which leaves the keyboard alone",
+        |session| {
+            Ok(
+                question(session)?.as_deref() == Some("Which style should the submenu labels use?")
+                    && !card_keyboard(session)?,
+            )
+        },
+    );
+    checker.expect(
+        "it says whose ask it is, and how many there are",
+        |session| {
+            Ok(on_card(session, ".claude-card-title")?.as_deref()
+                == Some("Fix the tray's submenu labels")
+                && on_card(session, ".claude-card-count")?.as_deref() == Some("1 of 2"))
+        },
+    );
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.screenshot(&shots.join("card.png"))?;
+    checker.session.gniri_msg(&["claude", "jump"])?;
+    checker.expect("Super+G gives it the keyboard", card_keyboard);
+    key_until(&checker.session, "2", |session| {
+        Ok(question(session)?.as_deref() == Some("Which menus should get it?"))
+    })?;
+    checker.expect(
+        "a number answers the question, and the next one shows",
+        |session| Ok(question(session)?.as_deref() == Some("Which menus should get it?")),
+    );
+    key(&checker.session, "1")?;
+    key(&checker.session, "3")?;
+    checker.expect(
+        "numbers mark the choices of a question that takes several",
+        |session| {
+            let Some(card) = card(session)? else {
+                return Ok(false);
+            };
+            let mut checked = Vec::new();
+            tree::walk(&card["tree"], &mut |node| {
+                let classes = tree::classes(node);
+                if classes.contains(&"claude-card-option") && classes.contains(&"checked") {
+                    checked.extend(texts(node).into_iter().nth(1));
+                }
+            });
+            Ok(checked == ["Tray menus", "Quick settings"])
+        },
+    );
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    checker
+        .session
+        .screenshot(&shots.join("card-several.png"))?;
+    key(&checker.session, "Return")?;
+    checker.expect("Enter sends the answers", |session| {
+        sent(
+            session,
+            "claude: Answer { ask: 7, answer: Questions([\"Bold\", \"Tray menus, Quick settings\"]) }",
+        )
+    });
+    checker.expect(
+        "the next ask takes its place, and keeps the keyboard",
+        |session| {
+            Ok(question(session)?.as_deref() == Some("Allow Bash?") && card_keyboard(session)?)
+        },
+    );
+    key(&checker.session, "Escape")?;
+    checker.expect("Escape gives the keyboard back", |session| {
+        Ok(question(session)?.is_some() && !card_keyboard(session)?)
+    });
 
     println!("claude: the menu");
     checker.session.gniri_msg(&["claude", "menu"])?;
@@ -5985,6 +6070,9 @@ fn claude() -> Result<(usize, usize)> {
                 && has_state(&indicator(session)?, "checked"))
         },
     );
+    checker.expect("the card makes way for it", |session| {
+        Ok(card(session)?.is_none())
+    });
     checker.expect("the sessions are listed by what they need", |session| {
         Ok(listing(session)?
             == [
@@ -6038,7 +6126,59 @@ fn claude() -> Result<(usize, usize)> {
         },
     );
     key(&checker.session, "Escape")?;
-    checker.expect("Escape closes it", closed);
+    checker.expect("Escape closes it, and the card comes back", |session| {
+        Ok(closed(session)? && question(session)?.as_deref() == Some("Allow Bash?"))
+    });
+
+    println!("claude: putting an ask away");
+    press(&mut pointer, &checker.session, CARD, ".claude-card-close")?;
+    checker.expect("the card's close button puts it away", |session| {
+        Ok(card(session)?.is_none())
+    });
+    checker.session.gniri_msg(&["claude", "menu"])?;
+    checker.expect("the menu opens", |session| {
+        Ok(on_stage(session, MENU)?.is_some())
+    });
+    let board = row(&checker.session, "Board bring-up notes")?;
+    press(
+        &mut pointer,
+        &checker.session,
+        "gniri-stage",
+        &format!("{board} .claude-session-go"),
+    )?;
+    checker.expect(
+        "a click on a session that asks brings its card back",
+        |session| Ok(closed(session)? && question(session)?.as_deref() == Some("Allow Bash?")),
+    );
+    checker.expect("a permission prompt shows what it is about", |session| {
+        Ok(on_card(session, ".claude-card-detail")?.as_deref()
+            == Some("make flash PORT=/dev/ttyACM0"))
+    });
+    press(
+        &mut pointer,
+        &checker.session,
+        CARD,
+        ".claude-card-option:1",
+    )?;
+    checker.expect(
+        "No… opens a field for what to do instead, and takes the keyboard",
+        |session| {
+            Ok(card(session)?
+                .is_some_and(|card| tree::select(&card["tree"], ".claude-card-entry").is_ok())
+                && card_keyboard(session)?)
+        },
+    );
+    type_text(&checker.session, "use the other port")?;
+    key(&checker.session, "Return")?;
+    checker.expect("Enter refuses, and says why", |session| {
+        sent(
+            session,
+            "claude: Answer { ask: 8, answer: Deny(Some(\"use the other port\")) }",
+        )
+    });
+    checker.expect("with nothing left to answer, the card goes", |session| {
+        Ok(card(session)?.is_none())
+    });
 
     println!("claude: replying");
     press(&mut pointer, &checker.session, "gniri-panel", INDICATOR)?;
@@ -6105,16 +6245,16 @@ fn claude() -> Result<(usize, usize)> {
     checker.expect("the menu opens again", |session| {
         Ok(on_stage(session, MENU)?.is_some())
     });
-    let board = row(&checker.session, "Board bring-up notes")?;
+    let arrows = row(&checker.session, "Quick search arrow keys")?;
     press(
         &mut pointer,
         &checker.session,
         "gniri-stage",
-        &format!("{board} .claude-session-go"),
+        &format!("{arrows} .claude-session-go"),
     )?;
     checker.expect(
         "a click on a session goes to it and closes the menu",
-        |session| Ok(sent(session, &format!("claude: Seen(\"{BOARD}\")"))? && closed(session)?),
+        |session| Ok(sent(session, &format!("claude: Seen(\"{ARROWS}\")"))? && closed(session)?),
     );
 
     let Checker {

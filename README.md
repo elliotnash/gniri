@@ -120,7 +120,7 @@ old settings and shows a notification.
 |---|---|
 | Super+Space | Quick search |
 | Super+A | All applications |
-| Super+G | The Claude Code session that has waited longest for you; again for the next |
+| Super+G | Claude's question, to answer with the keyboard; else the Claude Code session that has waited longest for you, and again for the next |
 | Super+Shift+G | The Claude menu |
 | Super+Alt+L | Lock screen |
 | Ctrl+Alt+Delete | Power-off dialog |
@@ -201,6 +201,14 @@ plugin (set-up step 5), the arrow beside a session shows its last answer and
 takes a short reply: Enter sends it, Ctrl+Enter puts it in the session's
 prompt and takes you there to finish it. The menu also shows how much of your
 plan's limits you have used.
+
+When Claude asks a question, wants to go ahead with a plan or asks
+permission, a card pops up under the asterisk. Click an answer, or press
+Super+G and then its number. "Other…" and "No…" let you type instead, Escape
+gives the keyboard back, and the terminal button takes you to the session.
+The card leaves the keyboard alone until you ask, and doesn't pop up for a
+session whose terminal you're in. Whatever you answer first, there or in the
+terminal, counts.
 
 ### More than one screen
 

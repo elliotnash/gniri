@@ -386,6 +386,8 @@ fn url_encode(text: &str) -> String {
 pub struct Claude {
     /// Follow the sessions that run, and show them.
     pub enabled: bool,
+    /// Pop Claude's questions up on a card under the bar.
+    pub cards: bool,
     /// What runs a command in a new terminal window, the command after it,
     /// such as `["ghostty", "-e"]`. Empty: the first terminal found, as for
     /// applications that run in one.
@@ -396,6 +398,7 @@ impl Default for Claude {
     fn default() -> Self {
         Self {
             enabled: true,
+            cards: true,
             terminal: Vec::new(),
         }
     }

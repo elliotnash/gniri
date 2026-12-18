@@ -21,6 +21,15 @@ use crate::surfaces::stage::{self, Stage};
 use crate::surfaces::wallpaper::{self, Wallpaper, WallpaperSource};
 use crate::widgets::boxpointer::Rect;
 
+/// Where the Claude indicator is: on which output, and where on its
+/// panel, which starts at the output's corner.
+pub struct ClaudeSpot {
+    pub output: Option<String>,
+    pub monitor: gdk::Monitor,
+    pub indicator: Rect,
+    pub panel_height: i32,
+}
+
 /// What gniri shows on one output.
 struct Output {
     monitor: gdk::Monitor,
@@ -408,11 +417,10 @@ impl Outputs {
         Some(output.banner.clone())
     }
 
-    /// The output the user is looking at that has a panel, and where its
-    /// Claude indicator is on it: what the Claude menu and its cards open
-    /// under. The output with niri's focused workspace, else the first
-    /// with a panel.
-    pub fn claude_indicator(&self) -> Option<(Option<String>, Rect)> {
+    /// The Claude indicator of the output the user is looking at that has
+    /// a panel: what the Claude menu and its cards open under. The output
+    /// with niri's focused workspace, else the first with a panel.
+    pub fn claude_indicator(&self) -> Option<ClaudeSpot> {
         let focused = self.services.niri.with(|niri| niri.focused_output.clone());
         let outputs = self.outputs.borrow();
         let with_panel = |output: &&Output| output.panel.is_some();
@@ -421,8 +429,13 @@ impl Outputs {
             .filter(with_panel)
             .find(|output| focused.is_some() && output.name() == focused)
             .or_else(|| outputs.iter().find(with_panel))?;
-        let source = output.panel.as_ref()?.claude_source()?;
-        Some((output.name(), source))
+        let panel = output.panel.as_ref()?;
+        Some(ClaudeSpot {
+            output: output.name(),
+            monitor: output.monitor.clone(),
+            indicator: panel.claude_source()?,
+            panel_height: panel.window.height(),
+        })
     }
 
     /// Connector name of the first output that has a panel: where a menu

@@ -119,3 +119,123 @@ $claude_waiting_color: $privacy_indicator_color;
 @keyframes claude-pulse {
     50% { opacity: 0.35; }
 }
+
+// Claude's card (crates/shell/src/claude/card.rs): a question, plan or
+// permission prompt, under the indicator. Its look and its way in and out
+// are a menu's (`.popup-menu-content`).
+
+// How far the surface reaches past the card at the sides and below, so its
+// shadow is not cut off; and how far under the bar the card starts.
+$claude_card_room: 12px;
+$claude_card_gap: $popup_arrow_rise;
+
+.claude-card-area { padding: 0 $claude_card_room $claude_card_room; }
+
+.claude-card {
+    margin-top: $claude_card_gap;
+    padding: 0;
+
+    .claude-card-header {
+        padding: $base_padding $base_padding $base_padding ($base_padding * 2);
+        border-spacing: $base_padding;
+    }
+
+    .claude-card-icon {
+        color: $claude_waiting_color;
+        margin-right: $base_padding;
+    }
+
+    .claude-card-title { font-weight: bold; }
+
+    .claude-card-subtitle,
+    .claude-card-count { @include caption; }
+
+    .claude-card-count { font-feature-settings: "tnum"; }
+
+    .claude-card-button {
+        all: unset;
+        padding: $base_padding;
+        border-radius: $forced_circular_radius;
+        -gtk-icon-size: $scalable_icon_size;
+    }
+
+    .claude-card-body {
+        min-width: em_at_most(340px);
+        padding: 0 ($base_padding * 2) ($base_padding * 2);
+    }
+
+    .claude-card-page { border-spacing: $base_padding * 1.5; }
+
+    .claude-card-chip {
+        @include caption_heading;
+        padding: 1px $base_padding * 1.5;
+        border-radius: $forced_circular_radius;
+    }
+
+    .claude-card-question { font-weight: bold; }
+
+    .claude-card-detail {
+        padding: $base_padding ($base_padding * 1.5);
+        border-radius: $base_border_radius;
+
+        &.command { font-family: monospace; }
+    }
+
+    .claude-card-options { border-spacing: 2px; }
+
+    .claude-card-option {
+        all: unset;
+        padding: $base_padding ($base_padding * 1.5);
+        border-radius: $base_border_radius;
+        transition: background-color 150ms $st_transition_easing;
+    }
+
+    .claude-card-key {
+        @include caption_heading;
+        min-width: 10px;
+        padding: 1px $base_padding;
+        margin-right: $base_padding * 1.5;
+        border-radius: $base_border_radius;
+        font-feature-settings: "tnum";
+    }
+
+    .claude-card-option-description { @include caption; }
+
+    .claude-card-check {
+        margin-left: $base_padding;
+        opacity: 0;
+        transition: opacity 150ms $st_transition_easing;
+    }
+
+    .claude-card-option.checked .claude-card-check { opacity: 1; }
+
+    .claude-card-entry { margin-top: $base_padding; }
+
+    .claude-card-footer {
+        margin-top: $base_padding * 1.5;
+        border-spacing: $base_padding;
+    }
+
+    .claude-card-steps { border-spacing: $base_padding; }
+
+    .claude-card-step {
+        min-width: 6px;
+        min-height: 6px;
+        border-radius: $forced_circular_radius;
+        transition: min-width 200ms $ease_out_quad, background-color 200ms $ease_out_quad;
+
+        &.current { min-width: 16px; }
+    }
+
+    .claude-card-send {
+        all: unset;
+        padding: $base_padding ($base_padding * 3);
+        border-radius: $forced_circular_radius;
+        font-weight: bold;
+    }
+}
+
+:root {
+    --gniri-claude-card-room: #{$claude_card_room};
+    --gniri-claude-card-gap: #{$claude_card_gap};
+}

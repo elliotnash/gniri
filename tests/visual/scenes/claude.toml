@@ -2,10 +2,11 @@
 # at them: `cargo xtask nest --scene claude`. GNOME has nothing to compare
 # with.
 #
-# Two sessions wait (one for a question, one for a permission), one has
-# finished a turn nobody has seen, one works, one idles and one was
-# stopped. The plugin runs in three of them, and the plan's limits are
-# known. The menu opens from the keyboard, as Super+Shift+G opens it.
+# Two sessions wait (one for answers to two questions, one for a
+# permission), one has finished a turn nobody has seen, one works, one
+# idles and one was stopped. The plugin runs in three of them, and the
+# plan's limits are known. The card shows the older ask. `claude-menu`
+# opens the menu over it.
 
 [fixture]
 time = "2026-11-14T08:28:00"
@@ -29,7 +30,21 @@ status = "waiting"
 waiting_for = "input needed"
 since = 1794673500000
 bridged = true
-asks = [{ id = 7, since = 1794673500000, kind = { questions = [{ question = "Which style should the labels use?", header = "Style", options = [{ label = "Like GNOME", description = "Upright, as GNOME Shell 51 draws them" }, { label = "Bold", description = "Easier to tell apart" }] }] } }]
+
+[[fixture.claude.sessions.asks]]
+id = 7
+since = 1794673500000
+kind = { questions = [
+    { question = "Which style should the submenu labels use?", header = "Style", options = [
+        { label = "Like GNOME", description = "Upright, as GNOME Shell 51 draws them" },
+        { label = "Bold", description = "Easier to tell apart from the items" },
+    ] },
+    { question = "Which menus should get it?", header = "Menus", multiple = true, options = [
+        { label = "Tray menus" },
+        { label = "Application menus" },
+        { label = "Quick settings" },
+    ] },
+] }
 
 [[fixture.claude.sessions]]
 pid = 4102
@@ -39,6 +54,11 @@ cwd = "/home/you/Nova/hardware/bat-c02"
 status = "waiting"
 waiting_for = "permission prompt"
 since = 1794673620000
+
+[[fixture.claude.sessions.asks]]
+id = 8
+since = 1794673620000
+kind = { permission = { tool = "Bash", summary = "make flash PORT=/dev/ttyACM0" } }
 
 [[fixture.claude.sessions]]
 pid = 4103
@@ -76,6 +96,3 @@ cwd = "/home/you/Code/Scratch/ex90"
 status = "idle"
 detached = true
 since = 1794583680000
-
-[[steps]]
-gniri = ["claude", "menu"]
