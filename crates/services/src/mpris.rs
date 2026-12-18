@@ -48,7 +48,7 @@ pub struct Player {
     pub status: Status,
     pub title: String,
     pub artists: Vec<String>,
-    /// The cover, if the player gave one gniri can read: a local file.
+    /// The cover: a local file, or any other address GIO reads.
     pub cover: Option<Image>,
     /// Only a player that can play is shown.
     pub can_play: bool,

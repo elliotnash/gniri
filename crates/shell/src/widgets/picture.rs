@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Showing the pictures notifications and media players come with: an icon
-//! name, an image file, or raw pixels.
+//! name, an image file, an address GIO reads, or raw pixels.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use gniri_services::notifications::{Image, Pixels};
 use gtk::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 
 fn texture(pixels: &Pixels) -> gdk::Texture {
     let format = if pixels.has_alpha {
@@ -23,10 +26,75 @@ fn texture(pixels: &Pixels) -> gdk::Texture {
     .upcast()
 }
 
+/// Pictures read from addresses, as St's texture cache keeps them.
+#[derive(Default)]
+struct Addresses {
+    /// Each picture lives as long as an image shows it.
+    loaded: HashMap<String, glib::WeakRef<gdk::Texture>>,
+    loading: HashSet<String>,
+    waiting: Vec<(glib::WeakRef<gtk::Image>, String)>,
+}
+
+thread_local! {
+    static ADDRESSES: RefCell<Addresses> = RefCell::default();
+}
+
+/// Shows the picture at `uri` in `image` once it is read, keeping what
+/// `image` shows until then, as `StIcon` does. One that cannot be read
+/// leaves `image` empty.
+fn show_uri(image: &gtk::Image, uri: &str) {
+    let loaded = ADDRESSES.with_borrow(|addresses| addresses.loaded.get(uri)?.upgrade());
+    if let Some(texture) = loaded {
+        image.set_paintable(Some(&texture));
+        return;
+    }
+    let start = ADDRESSES.with_borrow_mut(|addresses| {
+        addresses.waiting.push((image.downgrade(), uri.to_owned()));
+        addresses.loading.insert(uri.to_owned())
+    });
+    if !start {
+        return;
+    }
+    let uri = uri.to_owned();
+    glib::spawn_future_local(async move {
+        let file = gio::File::for_uri(&uri);
+        let texture = match gio::spawn_blocking(move || gdk::Texture::from_file(&file)).await {
+            Ok(Ok(texture)) => Some(texture),
+            Ok(Err(error)) => {
+                eprintln!("gniri: cannot read {uri}: {error}");
+                None
+            }
+            Err(_) => None,
+        };
+        let waiting = ADDRESSES.with_borrow_mut(|addresses| {
+            addresses.loading.remove(&uri);
+            addresses
+                .loaded
+                .retain(|_, texture| texture.upgrade().is_some());
+            if let Some(texture) = &texture {
+                addresses.loaded.insert(uri.clone(), texture.downgrade());
+            }
+            let (waiting, others): (Vec<_>, Vec<_>) = std::mem::take(&mut addresses.waiting)
+                .into_iter()
+                .partition(|(_, wanted)| *wanted == uri);
+            addresses.waiting = others;
+            waiting
+        });
+        for image in waiting.iter().filter_map(|(image, _)| image.upgrade()) {
+            image.set_paintable(texture.as_ref());
+        }
+    });
+}
+
 /// Shows `picture` in `image`, or the icon called `fallback` if there is
 /// none or it cannot be loaded. Returns whether what is shown is a symbolic
 /// icon, which GNOME styles differently from a picture.
 pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool {
+    ADDRESSES.with_borrow_mut(|addresses| {
+        addresses
+            .waiting
+            .retain(|(waiting, _)| waiting.upgrade().is_some_and(|other| other != *image));
+    });
     match picture {
         Some(Image::Name(name)) => {
             let known = gtk::IconTheme::for_display(&image.display()).has_icon(name);
@@ -44,6 +112,10 @@ pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool
                 fallback.ends_with("-symbolic")
             }
         },
+        Some(Image::Uri(uri)) => {
+            show_uri(image, uri);
+            false
+        }
         Some(Image::Pixels(pixels)) => {
             image.set_paintable(Some(&texture(pixels)));
             false

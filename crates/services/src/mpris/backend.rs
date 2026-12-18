@@ -66,10 +66,15 @@ pub fn player(
         .and_then(|value| Vec::<String>::try_from(value).ok())
         .unwrap_or_else(|| vec![tr("Unknown artist")]);
     let title = text(&metadata, "xesam:title").unwrap_or_else(|| tr("Unknown title"));
-    // Only a local file: gniri fetches nothing from the network.
     let cover = text(&metadata, "mpris:artUrl")
-        .filter(|url| url.starts_with("file://"))
-        .and_then(|url| Image::from_hint(&url));
+        .filter(|url| !url.is_empty())
+        .and_then(|url| {
+            if url.starts_with("file://") {
+                Image::from_hint(&url)
+            } else {
+                Some(Image::Uri(url))
+            }
+        });
 
     let app = text(root, "DesktopEntry")
         .filter(|id| !id.is_empty())
@@ -358,17 +363,27 @@ mod tests {
         let metadata: HashMap<&str, Value<'_>> = HashMap::from([
             ("xesam:title", Value::U32(7)),
             ("xesam:artist", Value::from("not a list")),
-            ("mpris:artUrl", Value::from("https://example.org/cover.png")),
+            ("mpris:artUrl", Value::U32(3)),
         ]);
         let playback = properties(vec![("Metadata", Value::from(metadata))]);
         let player = player("x", &Properties::new(), &playback, no_apps);
         assert_eq!(player.title, "Unknown title");
         assert_eq!(player.artists, ["Unknown artist"]);
-        assert_eq!(player.cover, None, "nothing is fetched from the network");
+        assert_eq!(player.cover, None);
         assert_eq!(player.status, Status::Stopped);
         assert!(!player.can_play);
 
         let empty = super::player("x", &Properties::new(), &Properties::new(), no_apps);
         assert_eq!(empty.title, "Unknown title");
+    }
+
+    #[test]
+    fn a_cover_on_the_web_is_kept_for_gio() {
+        let url = "https://i.scdn.co/image/ab67616d0000b273";
+        let metadata: HashMap<&str, Value<'_>> =
+            HashMap::from([("mpris:artUrl", Value::from(url))]);
+        let playback = properties(vec![("Metadata", Value::from(metadata))]);
+        let player = player("x", &Properties::new(), &playback, no_apps);
+        assert_eq!(player.cover, Some(Image::Uri(url.to_owned())));
     }
 }

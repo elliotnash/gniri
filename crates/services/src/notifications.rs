@@ -65,6 +65,8 @@ pub enum Image {
     /// An icon of the icon theme.
     Name(String),
     File(PathBuf),
+    /// Any other address GIO can read, such as a web one.
+    Uri(String),
     /// Shared, since the state is copied on every change.
     #[serde(skip)]
     Pixels(Arc<Pixels>),
