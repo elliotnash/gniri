@@ -20,6 +20,12 @@
 $claude_waiting_color: $privacy_indicator_color;
 
 .gniri-panel .panel-button.claude-indicator {
+    @include compact_panel_button;
+
+    // Drawn in to the workspace dots, whose sessions it counts.
+    &:dir(ltr) { margin-left: -2px; }
+    &:dir(rtl) { margin-right: -2px; }
+
     > box { border-spacing: $scaled_padding; }
 
     .claude-count { font-feature-settings: "tnum"; }
@@ -36,6 +42,15 @@ $claude_waiting_color: $privacy_indicator_color;
 
     &.waiting {
         @include panel_button($bg: $claude_waiting_color, $fg: $_base_color_light, $style: filled);
+        // The mixin's border again, but as narrow at the sides as above, so
+        // the icon stays where it was.
+        border-left-width: 1px;
+        border-right-width: 1px;
+
+        .claude-count {
+            &:dir(ltr) { margin-right: 2px; }
+            &:dir(rtl) { margin-left: 2px; }
+        }
     }
 
     // One bounce as another session starts to wait.
