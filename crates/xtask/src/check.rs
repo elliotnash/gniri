@@ -6124,8 +6124,6 @@ fn claude() -> Result<(usize, usize)> {
                 "Quick search arrow keys",
                 "Idle",
                 "Utility bills",
-                "No Terminal",
-                "Volvo tow hitch",
             ])
     });
     checker.expect(

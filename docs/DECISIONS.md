@@ -1327,6 +1327,10 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   killed, so a session counts only while its pid lives with the start time
   the record gives. Without the plugin, this alone lights the bar and the
   dots.
+- **A session with no terminal is left out.** One that was stopped
+  (Ctrl+Z), or whose terminal closed while it was stopped, lives on with
+  its record but can't be gone back to. The quick search offers it as a
+  past session to resume.
 - **Questions are answered by racing the terminal.** The plugin's
   `PermissionRequest` hook hands each question, plan and permission prompt
   to gniri and waits. Claude Code shows its own dialog at the same time,

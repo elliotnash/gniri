@@ -9,7 +9,7 @@
 //!   clamp
 //!     box.claude-menu-items
 //!       box.popup-separator-menu-item          a section's heading
-//!       box.claude-session(.waiting|.finished|.working|.idle|.detached)
+//!       box.claude-session(.waiting|.finished|.working|.idle)
 //!         box.claude-session-row
 //!           button.claude-session-go             goes to the terminal
 //!             box.claude-status                    its dot
@@ -56,14 +56,11 @@ enum Section {
     Finished,
     Working,
     Idle,
-    Detached,
 }
 
 impl Section {
     fn of(session: &Session) -> Self {
-        if session.detached {
-            Self::Detached
-        } else if session.status == Status::Waiting {
+        if session.status == Status::Waiting {
             Self::NeedsYou
         } else if session.unread {
             Self::Finished
@@ -80,7 +77,6 @@ impl Section {
             Self::Finished => "Finished",
             Self::Working => "Working",
             Self::Idle => "Idle",
-            Self::Detached => "No Terminal",
         }
     }
 
@@ -90,7 +86,6 @@ impl Section {
             Self::Finished => "finished",
             Self::Working => "working",
             Self::Idle => "idle",
-            Self::Detached => "detached",
         }
     }
 }
@@ -151,7 +146,6 @@ fn detail(section: Section, session: &Session, now: i64) -> String {
             format!("{folder} · {what} · {age}")
         }
         Section::Working => format!("{folder} · working · {age}"),
-        Section::Detached => format!("{folder} · stopped, or its terminal closed"),
         Section::Finished | Section::Idle => format!("{folder} · {age}"),
     }
 }
@@ -704,10 +698,6 @@ mod tests {
                 session("waiting-late", Status::Waiting, false, 9),
                 session("finished", Status::Idle, true, 3),
                 session("waiting-early", Status::Waiting, false, 2),
-                Session {
-                    detached: true,
-                    ..session("stopped", Status::Waiting, false, 0)
-                },
             ],
             ..State::default()
         };
@@ -723,7 +713,6 @@ mod tests {
                 ("finished", Section::Finished),
                 ("working", Section::Working),
                 ("idle", Section::Idle),
-                ("stopped", Section::Detached),
             ]
         );
     }

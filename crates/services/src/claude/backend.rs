@@ -433,6 +433,7 @@ impl Worker {
         let sessions: Vec<Session> = self
             .records
             .iter()
+            .filter(|record| !record.detached)
             .map(|record| {
                 let mut session = record.clone();
                 session.unread = self.unread.contains(&record.id);
@@ -492,6 +493,26 @@ mod tests {
             .send_blocking(Command::Seen("a".to_owned()))
             .unwrap();
         assert!(!sessions(&link)[0].unread);
+    }
+
+    #[test]
+    fn a_session_with_no_terminal_to_go_back_to_is_left_out() {
+        let fake = Fake::new("left-out");
+        fake.claude(100, "a", "idle");
+        fake.claude(200, "stopped", "idle");
+        fake.process(200, "claude", 'T', 101);
+        let link = spawn_with(Places {
+            claude_dir: Some(fake.root.clone()),
+            proc: fake.proc(),
+            ..Places::default()
+        });
+        let sessions = loop {
+            if let Event::Sessions(sessions) = link.events.recv_blocking().unwrap() {
+                break sessions;
+            }
+        };
+        let ids: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
+        assert_eq!(ids, ["a"]);
     }
 
     struct Bench {

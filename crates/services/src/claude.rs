@@ -63,7 +63,8 @@ pub struct Session {
     pub surface: Option<u64>,
     /// The process of the terminal it runs in.
     pub terminal: Option<u32>,
-    /// Its terminal is gone, or it was stopped (Ctrl+Z).
+    /// Its terminal is gone, or it was stopped (Ctrl+Z). The backend leaves
+    /// such sessions out: there is nothing to go back to.
     pub detached: bool,
     /// It finished a turn that nobody has looked at since.
     pub unread: bool,

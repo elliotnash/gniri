@@ -3,10 +3,10 @@
 # with.
 #
 # Two sessions wait (one for answers to two questions, one for a
-# permission), one has finished a turn nobody has seen, one works, one
-# idles and one was stopped. The plugin runs in three of them, and the
-# plan's limits are known. The card shows the older ask. `claude-menu`
-# opens the menu over it.
+# permission), one has finished a turn nobody has seen, one works and one
+# idles. The plugin runs in three of them, and the plan's limits are
+# known. The card shows the older ask. `claude-menu` opens the menu over
+# it.
 #
 # Two windows stand in for terminals, by their titles: the waiting board
 # notes' on the first workspace, the unseen microscope's on the second.
@@ -103,15 +103,6 @@ name = "Utility bills"
 cwd = "/home/you/Code/Scratch"
 status = "idle"
 since = 1794666380000
-
-[[fixture.claude.sessions]]
-pid = 4106
-id = "11111111-0000-0000-0000-000000000006"
-name = "Volvo tow hitch"
-cwd = "/home/you/Code/Scratch/ex90"
-status = "idle"
-detached = true
-since = 1794583680000
 
 [[steps]]
 window = "#f6f5f4"
