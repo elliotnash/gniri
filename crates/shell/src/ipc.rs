@@ -275,6 +275,8 @@ pub enum ClaudeRequest {
     /// Go to the session that has waited longest, or from one of those to
     /// the next.
     Jump,
+    /// Open the Claude menu, or close it.
+    Menu,
     /// List the sessions.
     List,
 }

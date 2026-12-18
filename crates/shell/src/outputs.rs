@@ -19,6 +19,7 @@ use crate::surfaces::overview::{self, Overview};
 use crate::surfaces::panel::{self, Panel};
 use crate::surfaces::stage::{self, Stage};
 use crate::surfaces::wallpaper::{self, Wallpaper, WallpaperSource};
+use crate::widgets::boxpointer::Rect;
 
 /// What gniri shows on one output.
 struct Output {
@@ -405,6 +406,23 @@ impl Outputs {
             .or_else(|| outputs.iter().find(|output| output.panel.is_some()))
             .or(outputs.first())?;
         Some(output.banner.clone())
+    }
+
+    /// The output the user is looking at that has a panel, and where its
+    /// Claude indicator is on it: what the Claude menu and its cards open
+    /// under. The output with niri's focused workspace, else the first
+    /// with a panel.
+    pub fn claude_indicator(&self) -> Option<(Option<String>, Rect)> {
+        let focused = self.services.niri.with(|niri| niri.focused_output.clone());
+        let outputs = self.outputs.borrow();
+        let with_panel = |output: &&Output| output.panel.is_some();
+        let output = outputs
+            .iter()
+            .filter(with_panel)
+            .find(|output| focused.is_some() && output.name() == focused)
+            .or_else(|| outputs.iter().find(with_panel))?;
+        let source = output.panel.as_ref()?.claude_source()?;
+        Some((output.name(), source))
     }
 
     /// Connector name of the first output that has a panel: where a menu

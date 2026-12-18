@@ -21,6 +21,7 @@
     <file preprocess="xml-stripblanks" alias="scalable/actions/caffeine-infinite-timer-symbolic.svg">icons/scalable/actions/caffeine-infinite-timer-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/status/message-indicator-symbolic.svg">icons/scalable/status/message-indicator-symbolic.svg</file>
     <file preprocess="xml-stripblanks" alias="scalable/status/no-notifications-symbolic.svg">icons/scalable/status/no-notifications-symbolic.svg</file>
+    <file preprocess="xml-stripblanks" alias="scalable/status/claude-symbolic.svg">icons/scalable/status/claude-symbolic.svg</file>
   </gresource>
   <!-- Pictures the theme draws with, copied unchanged from gnome-shell's
        data/theme. -->

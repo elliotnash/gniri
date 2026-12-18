@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Claude Code's sessions: the indicator in the bar
+// (crates/shell/src/panel/claude.rs) and its menu
+// (crates/shell/src/claude/menu.rs). GNOME has neither. Their colours on
+// the blurred menu are in _bms-popup.scss.
+//
+//   .gniri-panel
+//     button.panel-button.claude-indicator   (.waiting .unread .working .attention)
+//       box
+//         image.system-status-icon
+//         label.claude-count
+//         box.claude-unread-dot
+
+$claude_waiting_color: $privacy_indicator_color;
+
+.gniri-panel .panel-button.claude-indicator {
+    > box { border-spacing: $scaled_padding; }
+
+    .claude-count { font-feature-settings: "tnum"; }
+
+    .claude-unread-dot {
+        min-width: 6px;
+        min-height: 6px;
+        border-radius: $forced_circular_radius;
+        background-color: $accent_color;
+    }
+
+    // Sessions that only idle make it quieter.
+    &:not(.working):not(.waiting):not(.unread) .system-status-icon { opacity: 0.6; }
+
+    &.waiting {
+        @include panel_button($bg: $claude_waiting_color, $fg: $_base_color_light, $style: filled);
+    }
+
+    // One bounce as another session starts to wait.
+    &.attention { animation: claude-bounce 700ms $ease_out_expo; }
+}
+
+@keyframes claude-bounce {
+    0% { transform: translateY(0); }
+    25% { transform: translateY(-4px); }
+    55% { transform: translateY(0); }
+    75% { transform: translateY(-1px); }
+    100% { transform: translateY(0); }
+}
+
+.claude-menu {
+    .claude-menu-items { min-width: em_at_most(320px); }
+
+    .claude-session-row { border-spacing: 0; }
+
+    .claude-session-go .popup-menu-box { border-spacing: $base_padding * 2; }
+
+    .claude-status {
+        min-width: 8px;
+        min-height: 8px;
+        border-radius: $forced_circular_radius;
+    }
+
+    .claude-session-detail { @include caption; }
+
+    .claude-session-expand {
+        all: unset;
+        padding: $base_padding;
+        margin: 0 $base_padding;
+        border-radius: $forced_circular_radius;
+        -gtk-icon-size: $scalable_icon_size;
+
+        image { transition: -gtk-icon-transform 250ms $ease_out_expo; }
+        &.open image { -gtk-icon-transform: rotate(180deg); }
+    }
+
+    .claude-session-more {
+        padding: 0 ($base_padding * 2) ($base_padding * 2);
+        border-spacing: $base_padding;
+    }
+
+    .claude-answer {
+        padding: $base_padding ($base_padding * 1.5);
+        border-radius: $base_border_radius;
+    }
+
+    .claude-reply { border-spacing: $base_padding; }
+
+    .claude-continue {
+        all: unset;
+        padding: $base_padding;
+        border-radius: $forced_circular_radius;
+        -gtk-icon-size: $scalable_icon_size;
+    }
+
+    .claude-menu-empty,
+    .claude-menu-note {
+        @include caption;
+        padding: $base_padding ($base_padding * 2);
+    }
+
+    .claude-usage {
+        @include caption;
+        padding: $base_padding ($base_padding * 2) ($base_padding * 2);
+        border-spacing: $base_padding ($base_padding * 1.5);
+    }
+
+    .claude-limit-level {
+        min-width: 60px;
+
+        trough {
+            min-height: 6px;
+            border-radius: 3px;
+        }
+
+        block.filled { border-radius: 3px; }
+    }
+
+    .working .claude-status { animation: claude-pulse 1.6s ease-in-out infinite; }
+}
+
+@keyframes claude-pulse {
+    50% { opacity: 0.35; }
+}

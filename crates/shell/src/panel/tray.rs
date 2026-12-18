@@ -43,7 +43,6 @@ use crate::menus::{Menu, TrayMenu};
 use crate::services::Services;
 use crate::surfaces::tooltip::Tooltip;
 use crate::tray::{self, activation_token, point_under, show_icon};
-use crate::widgets::boxpointer::Rect;
 
 /// dash.js `DASH_ITEM_HOVER_TIMEOUT`: how long the pointer rests on an
 /// indicator before what it says shows, and how long after leaving one the
@@ -202,25 +201,10 @@ impl Inner {
             .with(|state| state.item(key).cloned())
     }
 
-    /// The button on the panel's surface, which starts at the output's
-    /// corner, as the stage takes it.
-    fn source(widget: &impl IsA<gtk::Widget>) -> Option<Rect> {
-        let widget = widget.as_ref();
-        let native = widget.native()?;
-        let bounds = widget.compute_bounds(&native)?;
-        let (x, y) = (bounds.x().floor(), bounds.y().floor());
-        Some(Rect {
-            x: x as i32,
-            y: y as i32,
-            width: (bounds.x() + bounds.width() - x).ceil() as i32,
-            height: (bounds.y() + bounds.height() - y).ceil() as i32,
-        })
-    }
-
     /// Opens the menu of the indicator `key` (or the overflow's) under
     /// `widget`, or closes it if it is the one showing.
     fn toggle_menu(&self, key: Option<String>, widget: &impl IsA<gtk::Widget>) {
-        let Some(source) = Self::source(widget) else {
+        let Some(source) = super::source(widget) else {
             return;
         };
         let menu = TrayMenu { item: key, source };
@@ -335,7 +319,7 @@ impl Inner {
         let (Some(button), Some(tooltip)) = (button, self.tooltip()) else {
             return;
         };
-        let Some(source) = Self::source(&button) else {
+        let Some(source) = super::source(&button) else {
             return;
         };
         self.label_generation.set(self.label_generation.get() + 1);

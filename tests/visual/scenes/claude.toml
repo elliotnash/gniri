@@ -1,0 +1,81 @@
+# Claude Code's sessions, for `cargo xtask check claude` and for looking
+# at them: `cargo xtask nest --scene claude`. GNOME has nothing to compare
+# with.
+#
+# Two sessions wait (one for a question, one for a permission), one has
+# finished a turn nobody has seen, one works, one idles and one was
+# stopped. The plugin runs in three of them, and the plan's limits are
+# known. The menu opens from the keyboard, as Super+Shift+G opens it.
+
+[fixture]
+time = "2026-11-14T08:28:00"
+power = { profile = "performance", battery = { percentage = 91 } }
+audio = { output = { volume = 0.3 } }
+network = { primary = { kind = "wifi", strength = 70 } }
+
+[fixture.claude]
+available = true
+usage = [
+    { kind = "five_hour", percent = 23.0, resets = 1794681480 },
+    { kind = "seven_day", percent = 84.0, resets = 1794850080 },
+]
+
+[[fixture.claude.sessions]]
+pid = 4101
+id = "11111111-0000-0000-0000-000000000001"
+name = "Fix the tray's submenu labels"
+cwd = "/home/you/Code/gniri"
+status = "waiting"
+waiting_for = "input needed"
+since = 1794673500000
+bridged = true
+asks = [{ id = 7, since = 1794673500000, kind = { questions = [{ question = "Which style should the labels use?", header = "Style", options = [{ label = "Like GNOME", description = "Upright, as GNOME Shell 51 draws them" }, { label = "Bold", description = "Easier to tell apart" }] }] } }]
+
+[[fixture.claude.sessions]]
+pid = 4102
+id = "11111111-0000-0000-0000-000000000002"
+name = "Board bring-up notes"
+cwd = "/home/you/Nova/hardware/bat-c02"
+status = "waiting"
+waiting_for = "permission prompt"
+since = 1794673620000
+
+[[fixture.claude.sessions]]
+pid = 4103
+id = "11111111-0000-0000-0000-000000000003"
+name = "Microscope camera"
+cwd = "/home/you/Code/Scratch/microscope"
+status = "idle"
+unread = true
+since = 1794673260000
+bridged = true
+answer = "The Omnibook's sensor is 1/1.8\", so at 4K it resolves about 1.4 µm per pixel at 10x. That is enough to read 0201 markings.\n\nWant me to compare the two monitors next?"
+
+[[fixture.claude.sessions]]
+pid = 4104
+id = "11111111-0000-0000-0000-000000000004"
+name = "Quick search arrow keys"
+cwd = "/home/you/Code/gniri"
+status = "working"
+since = 1794673585000
+bridged = true
+
+[[fixture.claude.sessions]]
+pid = 4105
+id = "11111111-0000-0000-0000-000000000005"
+name = "Utility bills"
+cwd = "/home/you/Code/Scratch"
+status = "idle"
+since = 1794666380000
+
+[[fixture.claude.sessions]]
+pid = 4106
+id = "11111111-0000-0000-0000-000000000006"
+name = "Volvo tow hitch"
+cwd = "/home/you/Code/Scratch/ex90"
+status = "idle"
+detached = true
+since = 1794583680000
+
+[[steps]]
+gniri = ["claude", "menu"]

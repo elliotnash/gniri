@@ -903,6 +903,18 @@ fn handle(
             crate::claude::window::jump_next(services);
             Ok(Value::Null)
         }
+        ipc::Request::Claude(ipc::ClaudeRequest::Menu) => {
+            if let Some((output, source)) = outputs.claude_indicator() {
+                let menu = crate::menus::ClaudeMenu {
+                    source,
+                    keyboard: true,
+                };
+                services
+                    .menus
+                    .update(|menus| menus.toggle_claude(menu, output.as_deref()));
+            }
+            Ok(Value::Null)
+        }
         ipc::Request::Claude(ipc::ClaudeRequest::List) => services
             .claude
             .state

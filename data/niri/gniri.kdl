@@ -75,13 +75,15 @@ overview {
 // default config suggests the same, commented out.)
 //
 // Super+G goes to the Claude Code session that has waited longest for you,
-// and on to the next each time it is pressed again.
+// and on to the next each time it is pressed again. Super+Shift+G opens the
+// Claude menu.
 binds {
     Super+A { spawn "gniri" "msg" "apps"; }
     Super+Space { spawn "gniri" "msg" "search"; }
     Super+Alt+L { spawn "gniri" "msg" "lock"; }
     Ctrl+Alt+Delete { spawn "gniri" "msg" "power-off"; }
     Super+G { spawn "gniri" "msg" "claude" "jump"; }
+    Super+Shift+G { spawn "gniri" "msg" "claude" "menu"; }
     XF86AudioRaiseVolume allow-when-locked=true { spawn "gniri" "msg" "volume" "up"; }
     XF86AudioLowerVolume allow-when-locked=true { spawn "gniri" "msg" "volume" "down"; }
     XF86AudioMute allow-when-locked=true { spawn "gniri" "msg" "volume" "mute"; }

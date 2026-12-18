@@ -642,7 +642,7 @@ fn sharing_shows_in_the_panel(checker: &mut Checker) -> Result<()> {
 type Part = fn() -> Result<(usize, usize)>;
 
 /// The parts, by the names `cargo xtask check <part>` takes.
-const PARTS: [(&str, Part); 19] = [
+const PARTS: [(&str, Part); 20] = [
     ("panel", panel_and_overview),
     ("overview", overview),
     ("quick-search", quick_search),
@@ -650,6 +650,7 @@ const PARTS: [(&str, Part); 19] = [
     ("folders", folders_and_dragging),
     ("app-menus", app_menus),
     ("tray", tray),
+    ("claude", claude),
     ("quick-settings", quick_settings),
     ("caffeine", caffeine),
     ("notifications", notifications),
@@ -5861,6 +5862,267 @@ fn tray() -> Result<(usize, usize)> {
         passed,
         failed,
     } = checker;
+    session.quit()?;
+    Ok((passed, failed))
+}
+
+/// The Claude indicator and its menu, over the sessions of the `claude`
+/// scene.
+fn claude() -> Result<(usize, usize)> {
+    const MENU: &str = ".claude-menu";
+    const INDICATOR: &str = ".claude-indicator";
+    const MICROSCOPE: &str = "11111111-0000-0000-0000-000000000003";
+    const BOARD: &str = "11111111-0000-0000-0000-000000000002";
+
+    if !on_path("wtype") {
+        println!("claude: skipped, wtype is not installed");
+        return Ok((0, 0));
+    }
+
+    let fixture = Scene::load("claude")?.write_fixture("check-claude", None)?;
+    let session = Session::start(&SessionOptions {
+        name: "check-claude".to_owned(),
+        niri_config: None,
+        renderer: "vulkan".to_owned(),
+        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
+    })?;
+    let shots = session::visual_dir()?.join("claude");
+    fs::create_dir_all(&shots)?;
+    let (width, height) = output_size(&session)?;
+    let mut pointer =
+        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
+    let mut checker = Checker {
+        session,
+        passed: 0,
+        failed: 0,
+    };
+
+    // Clicks the widget `selector` picks on the surface `namespace`, once
+    // it has the pointer: until the compositor has the surface under the
+    // pointer a click goes to what is behind.
+    let press = |pointer: &mut crate::pointer::Pointer,
+                 session: &Session,
+                 namespace: &str,
+                 selector: &str|
+     -> Result<()> {
+        let spot = || -> Result<(f64, f64)> {
+            session.gniri_msg(&["debug", "sync"])?;
+            let found =
+                surface(session, namespace)?.ok_or_else(|| anyhow!("{namespace} is not mapped"))?;
+            let (left, top) = surface_origin(session, &found)?;
+            let [x, y, width, height] = tree::rect(tree::select(&found["tree"], selector)?, "box")?;
+            Ok((left + x + width / 2.0, top + y + height / 2.0))
+        };
+        let at = spot()?;
+        wait_until_within(
+            "the pointer to reach the widget",
+            std::time::Duration::from_secs(3),
+            || {
+                pointer.move_to((at.0 + 1.0, at.1))?;
+                pointer.move_to(at)?;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                Ok(on_surface(session, namespace, selector)?
+                    .is_some_and(|widget| has_state(&widget, "hover")))
+            },
+        )?;
+        pointer.click(at)
+    };
+
+    let indicator = |session: &Session| -> Result<Value> {
+        on_surface(session, "gniri-panel", INDICATOR)?
+            .ok_or_else(|| anyhow!("the bar has no Claude indicator"))
+    };
+    // The menu's headings and the sessions' names, top to bottom.
+    let listing = |session: &Session| -> Result<Vec<String>> {
+        let Some(menu) = on_stage(session, MENU)? else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        tree::walk(&menu, &mut |node| {
+            let classes = tree::classes(node);
+            if classes.contains(&"popup-separator-menu-item")
+                || classes.contains(&"claude-session-name")
+            {
+                found.extend(texts(node));
+            }
+        });
+        Ok(found)
+    };
+    // The selector of the row of the session called `name`.
+    let row = |session: &Session, name: &str| -> Result<String> {
+        let menu = on_stage(session, MENU)?.ok_or_else(|| anyhow!("no menu is open"))?;
+        let mut rows = Vec::new();
+        tree::walk(&menu, &mut |node| {
+            if tree::classes(node).contains(&"claude-session") {
+                rows.push(texts(node).first().cloned().unwrap_or_default());
+            }
+        });
+        let index = rows
+            .iter()
+            .position(|other| other == name)
+            .ok_or_else(|| anyhow!("the menu has no session {name:?}"))?;
+        Ok(format!(".claude-session:{index}"))
+    };
+    let closed = |session: &Session| -> Result<bool> { Ok(on_stage(session, MENU)?.is_none()) };
+
+    println!("claude: the indicator");
+    checker.expect(
+        "the indicator is orange and counts the two sessions waiting",
+        |session| {
+            let indicator = indicator(session)?;
+            Ok(tree::classes(&indicator).contains(&"waiting")
+                && text_of(&indicator, ".claude-count").as_deref() == Some("2"))
+        },
+    );
+
+    println!("claude: the menu");
+    checker.session.gniri_msg(&["claude", "menu"])?;
+    checker.expect(
+        "Super+Shift+G opens the menu under the indicator, with the keyboard",
+        |session| {
+            Ok(on_stage(session, MENU)?.is_some()
+                && surface(session, "gniri-stage")?.is_some_and(|stage| stage["keyboard"] == true)
+                && has_state(&indicator(session)?, "checked"))
+        },
+    );
+    checker.expect("the sessions are listed by what they need", |session| {
+        Ok(listing(session)?
+            == [
+                "Needs You",
+                "Fix the tray's submenu labels",
+                "Board bring-up notes",
+                "Finished",
+                "Microscope camera",
+                "Working",
+                "Quick search arrow keys",
+                "Idle",
+                "Utility bills",
+                "No Terminal",
+                "Volvo tow hitch",
+            ])
+    });
+    checker.expect(
+        "a session waiting says what for, and since when",
+        |session| {
+            let row = row(session, "Board bring-up notes")?;
+            Ok(on_stage(session, &format!("{row} .claude-session-detail"))?
+                .and_then(|detail| detail["text"].as_str().map(str::to_owned))
+                .as_deref()
+                == Some("bat-c02 · permission prompt · 1 min"))
+        },
+    );
+    checker.expect(
+        "only sessions the plugin runs in can be replied to",
+        |session| {
+            let can_reply = |name: &str| -> Result<bool> {
+                let row = row(session, name)?;
+                Ok(on_stage(session, &format!("{row} .claude-session-expand"))?.is_some())
+            };
+            Ok(can_reply("Microscope camera")? && !can_reply("Board bring-up notes")?)
+        },
+    );
+    checker.expect(
+        "the plan's limits show, the weekly one nearly used up",
+        |session| {
+            let Some(usage) = on_stage(session, ".claude-usage")? else {
+                return Ok(false);
+            };
+            Ok(texts(&usage)
+                == [
+                    "5-hour limit",
+                    "23% · resets in 2 h 10 min",
+                    "Weekly limit",
+                    "84% · resets in 2 d",
+                ]
+                && on_stage(session, ".claude-limit-level.high")?.is_some())
+        },
+    );
+    key(&checker.session, "Escape")?;
+    checker.expect("Escape closes it", closed);
+
+    println!("claude: replying");
+    press(&mut pointer, &checker.session, "gniri-panel", INDICATOR)?;
+    checker.expect("a click on the indicator opens the menu", |session| {
+        Ok(on_stage(session, MENU)?.is_some())
+    });
+    let microscope = row(&checker.session, "Microscope camera")?;
+    press(
+        &mut pointer,
+        &checker.session,
+        "gniri-stage",
+        &format!("{microscope} .claude-session-expand"),
+    )?;
+    checker.expect("the arrow shows the turn's answer", |session| {
+        Ok(text_of(
+            &on_stage(session, MENU)?.unwrap_or_default(),
+            &format!("{microscope} .claude-answer"),
+        )
+        .is_some_and(|answer| answer.starts_with("The Omnibook's sensor")))
+    });
+    type_text(&checker.session, "thanks")?;
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    checker.session.screenshot(&shots.join("reply.png"))?;
+    key(&checker.session, "Return")?;
+    checker.expect(
+        "Enter sends what is typed as the next prompt and closes the menu",
+        |session| {
+            Ok(sent(
+                session,
+                &format!("claude: Reply {{ session: \"{MICROSCOPE}\", text: \"thanks\" }}"),
+            )? && closed(session)?)
+        },
+    );
+
+    checker.session.gniri_msg(&["claude", "menu"])?;
+    checker.expect("the session replied to now works", |session| {
+        let list = listing(session)?;
+        Ok(list.iter().position(|name| name == "Microscope camera")
+            > list.iter().position(|name| name == "Working"))
+    });
+    let microscope = row(&checker.session, "Microscope camera")?;
+    press(
+        &mut pointer,
+        &checker.session,
+        "gniri-stage",
+        &format!("{microscope} .claude-session-expand"),
+    )?;
+    type_text(&checker.session, "and the light")?;
+    key_with(&checker.session, "ctrl", "Return")?;
+    checker.expect(
+        "Ctrl+Enter puts it in the prompt and goes to the terminal",
+        |session| {
+            Ok(sent(
+                session,
+                &format!("claude: Fill {{ session: \"{MICROSCOPE}\", text: \"and the light\" }}"),
+            )? && sent(session, &format!("claude: Seen(\"{MICROSCOPE}\")"))?
+                && closed(session)?)
+        },
+    );
+
+    println!("claude: going to a session");
+    checker.session.gniri_msg(&["claude", "menu"])?;
+    checker.expect("the menu opens again", |session| {
+        Ok(on_stage(session, MENU)?.is_some())
+    });
+    let board = row(&checker.session, "Board bring-up notes")?;
+    press(
+        &mut pointer,
+        &checker.session,
+        "gniri-stage",
+        &format!("{board} .claude-session-go"),
+    )?;
+    checker.expect(
+        "a click on a session goes to it and closes the menu",
+        |session| Ok(sent(session, &format!("claude: Seen(\"{BOARD}\")"))? && closed(session)?),
+    );
+
+    let Checker {
+        session,
+        passed,
+        failed,
+    } = checker;
+    drop(pointer);
     session.quit()?;
     Ok((passed, failed))
 }

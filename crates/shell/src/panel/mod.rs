@@ -8,6 +8,7 @@
 //! indicators, which GNOME shows only with its AppIndicator extension.
 
 mod activities;
+mod claude;
 mod clock;
 mod keyboard;
 mod screencast;
@@ -20,11 +21,14 @@ use gniri_core::Subscription;
 use gtk::prelude::*;
 
 use crate::services::Services;
+use crate::widgets::boxpointer::Rect;
 
 pub use tray::open_menu as open_tray_menu;
 /// The bar and what keeps it up to date. Dropping it stops the updates.
 pub struct Bar {
     pub widget: gtk::CenterBox,
+    /// What Claude Code's menu and cards open under.
+    pub claude: gtk::Button,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -36,6 +40,8 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     let (left, centre, right) = (side("panelLeft"), side("panelCenter"), side("panelRight"));
 
     left.append(&activities::build(services, output, &mut subscriptions));
+    let claude = claude::build(services, output, &mut subscriptions);
+    left.append(&claude);
     centre.append(&clock::build(services, output, &mut subscriptions));
     right.append(&tray::build(services, output, &mut subscriptions));
     right.append(&screencast::build(services, &mut subscriptions));
@@ -64,6 +70,7 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
 
     Bar {
         widget: bar,
+        claude,
         _subscriptions: subscriptions,
     }
 }
@@ -76,6 +83,21 @@ fn button(child: &impl IsA<gtk::Widget>) -> gtk::Button {
         // The panel takes no keyboard focus yet.
         .focusable(false)
         .build()
+}
+
+/// Where `widget` is on the panel's surface, which starts at the output's
+/// corner, as the stage takes it.
+pub fn source(widget: &impl IsA<gtk::Widget>) -> Option<Rect> {
+    let widget = widget.as_ref();
+    let native = widget.native()?;
+    let bounds = widget.compute_bounds(&native)?;
+    let (x, y) = (bounds.x().floor(), bounds.y().floor());
+    Some(Rect {
+        x: x as i32,
+        y: y as i32,
+        width: (bounds.x() + bounds.width() - x).ceil() as i32,
+        height: (bounds.y() + bounds.height() - y).ceil() as i32,
+    })
 }
 
 /// Sets or clears the `:checked` look GNOME gives a panel button whose menu

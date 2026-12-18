@@ -62,6 +62,8 @@ struct Inner {
     /// What keeps an indicator's menu up to date while it shows; dropped
     /// as it closes, which tells the application so.
     tray_live: RefCell<Option<tray::menu::Live>>,
+    /// What keeps the Claude menu up to date while it shows.
+    claude_live: RefCell<Option<crate::claude::menu::Live>>,
     /// The menu that is showing.
     shown: Cell<Option<Menu>>,
     /// Counts opens and closes, so a close that was overtaken by a new open
@@ -109,7 +111,7 @@ impl Inner {
                 .borrow()
                 .as_ref()
                 .map(|menu| menu.widget.clone()),
-            Menu::App | Menu::Search | Menu::Tray => self.beside.borrow().clone(),
+            Menu::App | Menu::Search | Menu::Tray | Menu::Claude => self.beside.borrow().clone(),
         }
     }
 
@@ -179,12 +181,14 @@ impl Inner {
         // Only one menu shows; another, if it was open, goes at once.
         self.shown.set(Some(menu));
         self.tray_live.take();
+        self.claude_live.take();
         for other in [
             Menu::QuickSettings,
             Menu::DateMenu,
             Menu::App,
             Menu::Search,
             Menu::Tray,
+            Menu::Claude,
         ] {
             if other != menu
                 && let Some(widget) = self.widget(other)
@@ -194,10 +198,21 @@ impl Inner {
             }
         }
 
-        if matches!(menu, Menu::App | Menu::Search | Menu::Tray) {
+        if matches!(menu, Menu::App | Menu::Search | Menu::Tray | Menu::Claude) {
             let built = if menu == Menu::App {
                 let app = self.services.menus.with(|menus| menus.app().cloned());
                 app.and_then(|app| self.app_menu(&app).map(|widget| (app.keyboard, widget)))
+            } else if menu == Menu::Claude {
+                let claude = self.services.menus.with(|menus| menus.claude());
+                claude.map(|claude| {
+                    self.take_beside();
+                    let (widget, live) = crate::claude::menu::build(&self.services);
+                    self.claude_live.replace(Some(live));
+                    (
+                        claude.keyboard,
+                        self.put_beside(widget, claude.source, Side::Top),
+                    )
+                })
             } else if menu == Menu::Tray {
                 let tray = self.services.menus.with(|menus| menus.tray().cloned());
                 tray.and_then(|tray| {
@@ -268,7 +283,7 @@ impl Inner {
                 // It opens under the clock: the middle of the panel.
                 (date_menu.widget.clone(), gtk::Align::Center)
             }
-            Menu::App | Menu::Search | Menu::Tray => return,
+            Menu::App | Menu::Search | Menu::Tray | Menu::Claude => return,
         };
         if widget.parent().is_none() {
             widget.set_hexpand(true);
@@ -309,6 +324,7 @@ impl Inner {
         self.generation.set(generation);
         // The application hears its menu closed as it starts to fade.
         self.tray_live.take();
+        self.claude_live.take();
         if !self.window.is_visible() {
             return;
         }
@@ -415,6 +431,7 @@ pub fn build(
         date_menu: RefCell::new(None),
         beside: RefCell::new(None),
         tray_live: RefCell::new(None),
+        claude_live: RefCell::new(None),
         shown: Cell::new(None),
         generation: Cell::new(0),
     });
@@ -481,11 +498,12 @@ pub fn build(
                         open.app.clone(),
                         open.search.clone(),
                         open.tray.clone(),
+                        open.claude,
                     )
                 })
         },
         move |menu| match menu {
-            Some((menu, _, _, _)) => inner.show(*menu),
+            Some((menu, ..)) => inner.show(*menu),
             None => inner.hide(),
         },
     );

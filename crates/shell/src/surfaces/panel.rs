@@ -130,10 +130,19 @@ impl Frame {
 pub struct Panel {
     pub window: gtk::ApplicationWindow,
     frame: Frame,
-    _bar: Bar,
+    bar: Bar,
 }
 
 impl Panel {
+    /// Where the Claude indicator is, while it shows.
+    pub fn claude_source(&self) -> Option<crate::widgets::boxpointer::Rect> {
+        let button = &self.bar.claude;
+        button
+            .is_mapped()
+            .then(|| crate::panel::source(button))
+            .flatten()
+    }
+
     /// Puts `cover` behind the bar, in place of any cover before it. It is
     /// laid out at the output's size from the output's top, so that a
     /// picture of the whole output shows the part of it under the bar.
@@ -161,9 +170,5 @@ pub fn build(app: &adw::Application, monitor: &gdk::Monitor, services: &Rc<Servi
     let frame = Frame::new(&bar.widget, monitor);
     window.set_child(Some(&frame));
     window.present();
-    Panel {
-        window,
-        frame,
-        _bar: bar,
-    }
+    Panel { window, frame, bar }
 }

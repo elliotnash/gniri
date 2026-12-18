@@ -121,6 +121,7 @@ old settings and shows a notification.
 | Super+Space | Quick search |
 | Super+A | All applications |
 | Super+G | The Claude Code session that has waited longest for you; again for the next |
+| Super+Shift+G | The Claude menu |
 | Super+Alt+L | Lock screen |
 | Ctrl+Alt+Delete | Power-off dialog |
 
@@ -189,6 +190,17 @@ application first.
 
 The Bluetooth menu connects devices you have already paired. Pair new ones in
 GNOME Settings or with `bluetoothctl`.
+
+### Claude Code
+
+While Claude Code runs, an asterisk shows after the workspace dots. It turns
+orange with a count while sessions wait for you, and has a dot while a
+finished turn is unread. Its menu lists the sessions by what they need: click
+one to go to its terminal, on whatever workspace or screen it is. With the
+plugin (set-up step 5), the arrow beside a session shows its last answer and
+takes a short reply: Enter sends it, Ctrl+Enter puts it in the session's
+prompt and takes you there to finish it. The menu also shows how much of your
+plan's limits you have used.
 
 ### More than one screen
 

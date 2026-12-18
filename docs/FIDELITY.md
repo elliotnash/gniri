@@ -676,6 +676,13 @@ installed for the user's language, gniri is in that language.
 GNOME has nothing like it. Super+G goes to the Claude Code session that
 has waited longest for you, and on to the next each time.
 
+- **The indicator** sits after the workspace dots, where GNOME has
+  nothing, as a pill like the screen-sharing one while sessions wait. It
+  bounces once as another session starts waiting.
+- **Its menu** opens below it like an application's indicator menu. Its
+  rows go to the session's terminal, and an arrow beside a row unfolds a
+  reply field, which no GNOME menu has.
+
 ## Compositor-owned
 
 - **Hiding the panel.** niri draws fullscreen windows above the top layer,

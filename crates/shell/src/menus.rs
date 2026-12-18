@@ -31,6 +31,10 @@ pub enum Menu {
     /// ([`Menus::toggle_tray`]).
     #[value(skip)]
     Tray,
+    /// Claude Code's sessions, under their indicator in the bar
+    /// ([`Menus::toggle_claude`]).
+    #[value(skip)]
+    Claude,
 }
 
 /// A menu that opens from the bar's indicators, and the button it opened
@@ -59,6 +63,15 @@ pub enum SearchMenuKind {
 pub struct SearchMenu {
     pub kind: SearchMenuKind,
     /// The button, on its output. The menu opens under it.
+    pub source: Rect,
+    /// It was opened from the keyboard, which is then on its first item.
+    pub keyboard: bool,
+}
+
+/// The Claude menu, and the indicator it opened under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClaudeMenu {
+    /// The indicator, on its output.
     pub source: Rect,
     /// It was opened from the keyboard, which is then on its first item.
     pub keyboard: bool,
@@ -109,6 +122,23 @@ pub struct Open {
     pub search: Option<SearchMenu>,
     /// Which of the bar's indicators' menus, while that is the menu.
     pub tray: Option<TrayMenu>,
+    /// What the Claude menu opened from, while that is the menu.
+    pub claude: Option<ClaudeMenu>,
+}
+
+impl Open {
+    fn of(menu: Menu, output: Option<&str>) -> Self {
+        Self {
+            menu,
+            output: output.map(str::to_owned),
+            submenu: None,
+            group: None,
+            app: None,
+            search: None,
+            tray: None,
+            claude: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -126,16 +156,10 @@ impl Menus {
     /// Opens one of the panel's menus. An application's menu has an icon
     /// to open from, and is not opened by name.
     pub fn open(&mut self, menu: Menu, output: Option<&str>) {
-        if !matches!(menu, Menu::App | Menu::Search | Menu::Tray) && !self.is_open(menu, output) {
-            self.open = Some(Open {
-                menu,
-                output: output.map(str::to_owned),
-                submenu: None,
-                group: None,
-                app: None,
-                search: None,
-                tray: None,
-            });
+        if !matches!(menu, Menu::App | Menu::Search | Menu::Tray | Menu::Claude)
+            && !self.is_open(menu, output)
+        {
+            self.open = Some(Open::of(menu, output));
         }
     }
 
@@ -143,13 +167,8 @@ impl Menus {
     /// is open.
     pub fn open_app(&mut self, app: AppMenu, output: Option<&str>) {
         self.open = Some(Open {
-            menu: Menu::App,
-            output: output.map(str::to_owned),
-            submenu: None,
-            group: None,
             app: Some(app),
-            search: None,
-            tray: None,
+            ..Open::of(Menu::App, output)
         });
     }
 
@@ -162,13 +181,8 @@ impl Menus {
     /// is open.
     pub fn open_search(&mut self, menu: SearchMenu, output: Option<&str>) {
         self.open = Some(Open {
-            menu: Menu::Search,
-            output: output.map(str::to_owned),
-            submenu: None,
-            group: None,
-            app: None,
             search: Some(menu),
-            tray: None,
+            ..Open::of(Menu::Search, output)
         });
     }
 
@@ -193,14 +207,27 @@ impl Menus {
             return;
         }
         self.open = Some(Open {
-            menu: Menu::Tray,
-            output: output.map(str::to_owned),
-            submenu: None,
-            group: None,
-            app: None,
-            search: None,
             tray: Some(menu),
+            ..Open::of(Menu::Tray, output)
         });
+    }
+
+    /// Opens the Claude menu, or closes it if it is showing on that
+    /// output.
+    pub fn toggle_claude(&mut self, menu: ClaudeMenu, output: Option<&str>) {
+        if self.is_open(Menu::Claude, output) {
+            self.close();
+            return;
+        }
+        self.open = Some(Open {
+            claude: Some(menu),
+            ..Open::of(Menu::Claude, output)
+        });
+    }
+
+    /// The Claude menu, while it is open.
+    pub fn claude(&self) -> Option<ClaudeMenu> {
+        self.open.as_ref().and_then(|open| open.claude)
     }
 
     /// The bar's menu that is open: an indicator's or the overflow's.
