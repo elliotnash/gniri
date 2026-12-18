@@ -9,7 +9,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 
 use crate::widgets::motion::Eased;
-use crate::widgets::popup_menu::{self, item};
+use crate::widgets::popup_menu::{self, item, switch};
 
 /// One row of a menu's list.
 #[derive(Clone)]
@@ -23,6 +23,8 @@ pub struct Entry {
     pub badge: Option<&'static str>,
     /// Draw the check mark ornament.
     pub checked: bool,
+    /// A switch at the end, on or off, in place of the ornament.
+    pub switch: Option<bool>,
     pub activate: Rc<dyn Fn()>,
 }
 
@@ -34,6 +36,7 @@ impl Entry {
             detail: None,
             badge: None,
             checked: false,
+            switch: None,
             activate: Rc::new(activate),
         }
     }
@@ -45,6 +48,11 @@ impl Entry {
 
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
+        self
+    }
+
+    pub fn switch(mut self, on: bool) -> Self {
+        self.switch = Some(on);
         self
     }
 }
@@ -82,13 +90,15 @@ fn entry_item(entry: &Entry) -> gtk::Button {
                 .upcast(),
         );
     }
-    children.push(
-        gtk::Label::builder()
-            .label(&entry.label)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build()
-            .upcast(),
-    );
+    let label = gtk::Label::builder()
+        .label(&entry.label)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    if entry.switch.is_some() {
+        label.set_hexpand(true);
+        label.set_xalign(0.0);
+    }
+    children.push(label.upcast());
     if let Some(badge) = entry.badge {
         children.push(
             gtk::Image::builder()
@@ -100,15 +110,17 @@ fn entry_item(entry: &Entry) -> gtk::Button {
         );
     }
     // `PopupMenu.Ornament.CHECK`: after the label, and keeping its place
-    // when not shown.
-    let ornament = gtk::Image::builder()
-        .css_classes(["popup-menu-ornament"])
-        .valign(gtk::Align::Center)
-        .build();
-    if entry.checked {
-        ornament.set_icon_name(Some("ornament-check-symbolic"));
+    // when not shown. A row with a switch has none (`Ornament.HIDDEN`).
+    if entry.switch.is_none() {
+        let ornament = gtk::Image::builder()
+            .css_classes(["popup-menu-ornament"])
+            .valign(gtk::Align::Center)
+            .build();
+        if entry.checked {
+            ornament.set_icon_name(Some("ornament-check-symbolic"));
+        }
+        children.push(ornament.upcast());
     }
-    children.push(ornament.upcast());
     if let Some(detail) = &entry.detail {
         children.push(
             gtk::Label::builder()
@@ -119,6 +131,10 @@ fn entry_item(entry: &Entry) -> gtk::Button {
                 .build()
                 .upcast(),
         );
+    }
+
+    if let Some(on) = entry.switch {
+        children.push(switch(on).upcast());
     }
 
     let button = item(&children);

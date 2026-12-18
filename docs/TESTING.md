@@ -190,7 +190,8 @@ Some scenes have no GNOME capture to compare with and exist to be looked
 at: `cargo xtask shot look --scene date-menu-media --wallpaper '#808080'`
 (a media player's card), `date-menu-group` (an opened group),
 `date-menu-long` (more notifications than fit),
-`date-menu-empty`, `quick-settings-busy`, `end-session` (the dialog that
+`date-menu-empty`, `quick-settings-busy`, `quick-settings-vpn` (the same
+with the VPN menu open), `end-session` (the dialog that
 asks before powering off), `wifi-password` (the one that asks for a
 network's password), `bluetooth-pairing` (a number to compare),
 `app-grid-folders` and `app-folder` (a folder's dialog open),
@@ -256,6 +257,7 @@ part's name after `check` runs that one alone.
 | `panel` | Workspace dots, the overview's look, fullscreen, with real services |
 | `overview` | The dash, the app grid, the search and its keys; leaves `search-scrolled.png` (a long search scrolled to the selection) |
 | `quick-settings` | The menu, its toggles and sliders, the on-screen display |
+| `vpn` | The VPN toggle, its menu of switches, its indicator in the bar |
 | `caffeine` | The Caffeine toggle, its menu and timer, its command, fullscreen windows; then niri's own idle time held off, and a timer going on after a restart |
 | `notifications` | Banners, the list, do not disturb, sounds |
 | `calendar` | The date menu's events and world clocks |

@@ -12,8 +12,8 @@ and is written in Rust with GTK 4 and libadwaita.
 It provides:
 
 - a top bar, wallpaper and blurred overview backdrop
-- quick settings for sound, networks, Bluetooth, power, brightness, dark
-  style, night light and Caffeine, which keeps the screen awake
+- quick settings for sound, networks, VPNs, Bluetooth, power, brightness,
+  dark style, night light and Caffeine, which keeps the screen awake
 - notifications, a calendar, world clocks and media controls
 - a search entry, dash and app grid in niri's overview
 - a quick search that opens over the desktop

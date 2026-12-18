@@ -9,6 +9,8 @@
 //       image.popup-menu-icon                      .popup-menu-icon
 //       label
 //       image.popup-menu-ornament                  .popup-menu-ornament
+//       box.toggle-switch                          .toggle-switch, a VPN's
+//         box.handle                               .handle
 //   box.popup-menu-item.popup-separator-menu-item  .popup-separator-menu-item
 //     box.popup-separator-menu-item-separator      its line
 
@@ -81,6 +83,46 @@ $popup_arrow_rise: $base_padding;
         min-height: 1px; // not really the whole box
         background-color: $borders_color;
     }
+}
+
+// Upstream: widgets/_switches.scss, with the colours GNOME Shell 51
+// computes for them.
+.toggle-switch {
+    min-width: 46px;
+    border-radius: $forced_circular_radius;
+    transition: background-color 100ms;
+    color: $fg_color;
+    background-color: if($variant == 'light', rgba(0, 0, 0, 0.15), rgba(255, 255, 255, 0.15));
+
+    &:hover {
+        background-color: if($variant == 'light', rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.2));
+    }
+
+    .handle {
+        margin: 3px;
+        min-width: 20px;
+        min-height: 20px;
+        border-radius: $forced_circular_radius;
+        background-color: if($variant == 'light', white, #d7d7d8);
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+    }
+
+    &:checked {
+        background-color: st-transparentize(-st-accent-color, 0);
+        color: st-transparentize(-st-accent-fg-color, 0);
+
+        &:hover {
+            background-color: st-lighten(-st-accent-color, 5%);
+            color: st-lighten(-st-accent-fg-color, 5%);
+        }
+
+        .handle { background-color: white; }
+    }
+}
+
+.popup-menu-item .toggle-switch {
+    &:dir(ltr) { margin-left: 4px; }
+    &:dir(rtl) { margin-right: 4px; }
 }
 
 // right-click app menu (crates/shell/src/app_menu.rs)

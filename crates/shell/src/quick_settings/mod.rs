@@ -131,6 +131,7 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
 
     wired_toggle(services, &grid, &mut subscriptions);
     wifi_toggle(services, &grid, &mut subscriptions);
+    vpn_toggle(services, &grid, &mut subscriptions);
     bluetooth_toggle(services, &grid, &mut subscriptions);
     power_toggle(services, &grid, &mut subscriptions);
 
@@ -438,6 +439,64 @@ fn wifi_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Ve
             menu.set_entries(&entries);
         }
     }));
+    grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
+}
+
+/// `NMVpnToggle` in `status/network.js`.
+fn vpn_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
+    let toggle = Toggle::with_menu(&tr("VPN"), "network-vpn-disabled-symbolic");
+    toggle.connect_clicked({
+        let services = Rc::clone(services);
+        move || {
+            for command in services.network.state.with(network::State::vpn_toggled) {
+                services.network.send(command);
+            }
+        }
+    });
+    toggle.connect_menu_clicked(toggle_submenu(services, Submenu::Vpn));
+
+    let menu = ToggleMenu::new("network-vpn-symbolic", &tr("VPN"));
+    add_settings_action(services, &menu, &tr("VPN Settings"), "network");
+    follow_submenu(services, Submenu::Vpn, &menu, subscriptions);
+
+    subscriptions.push(services.network.state.select(
+        |state| {
+            let rows: Vec<network::Vpn> = state.visible_vpns().into_iter().cloned().collect();
+            (
+                state.vpn_icon_name(),
+                state.vpn_subtitle(),
+                state.vpn_checked(),
+                rows,
+            )
+        },
+        {
+            let (toggle, menu, services) = (toggle.clone(), menu.clone(), Rc::clone(services));
+            move |(icon, subtitle, checked, rows): &(
+                &'static str,
+                Option<String>,
+                bool,
+                Vec<network::Vpn>,
+            )| {
+                toggle.set_visible(!rows.is_empty());
+                toggle.set_icon(icon);
+                toggle.set_subtitle(subtitle.as_deref());
+                toggle.set_checked(*checked);
+                menu.set_active(*checked);
+                let entries: Vec<Entry> = rows
+                    .iter()
+                    .map(|vpn| {
+                        let (services, command) = (Rc::clone(&services), vpn.toggled());
+                        Entry::new(&vpn.name, move || {
+                            services.network.send(command.clone());
+                            close_submenu(&services);
+                        })
+                        .switch(vpn.is_active())
+                    })
+                    .collect();
+                menu.set_entries(&entries);
+            }
+        },
+    ));
     grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }
 

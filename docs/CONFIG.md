@@ -191,7 +191,7 @@ Claude Code's sessions: see "Claude Code" in the README.
 
 | Key | Default | |
 |---|---|---|
-| `settings` | `"gnome-control-center"` | The settings application, started as `<settings> <panel>` by entries such as "Power Settings" (the panels are `power`, `wifi`, `bluetooth` and `sound`). `""` hides those entries, as does a program that is not installed. |
+| `settings` | `"gnome-control-center"` | The settings application, started as `<settings> <panel>` by entries such as "Power Settings" (the panels are `power`, `wifi`, `network`, `bluetooth` and `sound`). `""` hides those entries, as does a program that is not installed. |
 
 ## What the shell keeps itself
 

@@ -10,6 +10,8 @@
 //! box.popup-menu-item.popup-separator-menu-item  PopupSeparatorMenuItem
 //!   label                                          its text, if it has one
 //!   box.popup-separator-menu-item-separator        its line
+//! box.toggle-switch                              Switch, in a row
+//!   box.handle
 //! ```
 
 use gtk::prelude::*;
@@ -61,4 +63,33 @@ pub fn separator(heading: Option<&str>) -> gtk::Box {
             .build(),
     );
     row
+}
+
+/// `Switch`, the on/off switch at the end of a row. The row is what is
+/// clicked; the switch only shows the state. GNOME shows an on and an off
+/// shape in it only with the "show status shapes" accessibility setting.
+pub fn switch(on: bool) -> gtk::Box {
+    // As wide as its style says, though its handle takes all the room in
+    // it there is.
+    let switch = gtk::Box::builder()
+        .css_classes(["toggle-switch"])
+        .hexpand(false)
+        .valign(gtk::Align::Center)
+        .build();
+    if on {
+        switch.set_state_flags(gtk::StateFlags::CHECKED, false);
+    }
+    switch.append(
+        &gtk::Box::builder()
+            .css_classes(["handle"])
+            .hexpand(true)
+            .halign(if on {
+                gtk::Align::End
+            } else {
+                gtk::Align::Start
+            })
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    switch
 }

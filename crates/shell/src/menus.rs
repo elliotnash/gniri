@@ -99,6 +99,7 @@ pub struct AppMenu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 pub enum Submenu {
     Wifi,
+    Vpn,
     Bluetooth,
     PowerMode,
     Caffeine,

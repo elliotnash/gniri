@@ -73,8 +73,21 @@ lists everything known to fall outside that, and why.
   (`gnome-control-center`, configurable). Much of it expects
   gnome-settings-daemon and will not work under niri.
 - **Wi-Fi.** A network name is listed once even when its access points
-  differ in security. Hotspot, VPN, modem and Bluetooth-tether toggles are
-  not there. See "Network passwords" for the dialog that asks for one.
+  differ in security. Hotspot, modem and Bluetooth-tether toggles are not
+  there. See "Network passwords" for the dialog that asks for one.
+- **VPN.** The toggle, its menu and the VPN icon in the bar are GNOME's,
+  for VPN and WireGuard connections. They differ in this:
+  - A row's switch only shows whether its VPN is on: it cannot be dragged,
+    and it moves without sliding. It never shows the on and off shapes of
+    the "show status shapes" accessibility setting.
+  - When a VPN is connected or disconnected, gniri reads the time it was
+    last used from NetworkManager again. NetworkManager changes that time
+    without saying so, and GNOME keeps the one it read first, so its toggle
+    can pick an older VPN.
+  - A VPN that fails to connect shows no "Connection failed"
+    notification, as for Wi-Fi.
+  - A VPN that asks for a password needs another agent: see "No VPN
+    passwords".
 - **Bluetooth.** A device that is connecting shows text where GNOME shows a
   spinner. As in GNOME, the menu lists the devices that are set up and does
   not look for new ones: see "Bluetooth pairing".

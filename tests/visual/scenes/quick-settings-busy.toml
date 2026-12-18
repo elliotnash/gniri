@@ -1,5 +1,5 @@
 # The quick settings menu with everything in it at once: a wired
-# connection, a Bluetooth device, a microphone in use, night light. GNOME
+# connection, a VPN, a Bluetooth device, a microphone in use, night light. GNOME
 # was not captured in this state; the scene is for looking at, and for the
 # submenus the reference machine could not show.
 
@@ -30,6 +30,11 @@ wifi = { enabled = true, networks = [
     { ssid = "Cafe Guest", strength = 55, secure = false },
     { ssid = "Neighbour", strength = 31, secure = true },
 ] }
+vpns = [
+    { uuid = "home", name = "Home Server", last_used = 1_700_000_000 },
+    { uuid = "office", name = "Office", status = "connected", last_used = 1_800_000_000 },
+    { uuid = "travel", name = "Travel" },
+]
 
 [fixture.bluetooth]
 adapter = { powered = true }
