@@ -52,7 +52,7 @@ pub enum Request {
     /// Reply once everything asked for so far is on screen: every mapped
     /// surface has drawn a frame after this request arrived.
     Sync,
-    /// List every command the shell has sent to a service.
+    /// List the last commands the shell has sent to its services.
     Commands,
     /// Open a panel menu, on `output` or the first output with a panel.
     OpenMenu {

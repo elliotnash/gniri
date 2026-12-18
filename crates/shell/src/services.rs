@@ -3,6 +3,7 @@
 //! Every service's state, in one place, for widgets to subscribe to.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -101,19 +102,27 @@ impl Clock for SystemClock {
     }
 }
 
-/// Every command the shell sent, in order, as text. Under a fixture
+/// The last commands the shell sent, in order, as text. Under a fixture
 /// nothing else happens to a command, so a test can assert on what a click
 /// asked for (`gniri msg debug commands`).
 #[derive(Clone, Default)]
-pub struct CommandLog(Rc<RefCell<Vec<String>>>);
+pub struct CommandLog(Rc<RefCell<VecDeque<String>>>);
 
 impl CommandLog {
+    /// About a working day of what a shell sends while nobody touches it,
+    /// in about a megabyte.
+    const KEPT: usize = 10_000;
+
     pub fn push(&self, service: &str, command: &dyn std::fmt::Debug) {
-        self.0.borrow_mut().push(format!("{service}: {command:?}"));
+        let mut entries = self.0.borrow_mut();
+        if entries.len() == Self::KEPT {
+            entries.pop_front();
+        }
+        entries.push_back(format!("{service}: {command:?}"));
     }
 
     pub fn entries(&self) -> Vec<String> {
-        self.0.borrow().clone()
+        self.0.borrow().iter().cloned().collect()
     }
 }
 
@@ -1349,4 +1358,24 @@ fn follow_niri(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_command_log_keeps_the_latest_commands() {
+        let log = CommandLog::default();
+        for number in 0..=CommandLog::KEPT {
+            log.push("test", &number);
+        }
+        let entries = log.entries();
+        assert_eq!(entries.len(), CommandLog::KEPT);
+        assert_eq!(entries[0], "test: 1");
+        assert_eq!(
+            entries[CommandLog::KEPT - 1],
+            format!("test: {}", CommandLog::KEPT)
+        );
+    }
 }

@@ -182,7 +182,7 @@ enum DebugRequest {
     DumpTree,
     /// Return once everything asked for so far is on screen.
     Sync,
-    /// Print every command the shell has sent to a service.
+    /// Print the last 10,000 commands the shell has sent to its services.
     Commands,
     /// Open a panel menu.
     OpenMenu {
