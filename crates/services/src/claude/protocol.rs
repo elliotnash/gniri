@@ -28,10 +28,8 @@ use super::{Answer, AskKind, Choice, Limit, Question};
 pub enum Hello {
     /// The hook's input, as Claude Code gave it.
     Ask(Value),
-    Bridge {
-        session: String,
-        pid: u32,
-    },
+    /// From the session whose process this is.
+    Bridge { pid: u32 },
 }
 
 /// From a session's bridge, as the mod writes it.

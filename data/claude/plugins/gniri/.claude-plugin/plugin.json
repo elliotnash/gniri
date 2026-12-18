@@ -1,0 +1,6 @@
+{
+  "name": "gniri",
+  "version": "0.1.0",
+  "description": "Shows Claude Code's sessions and questions in gniri's top bar, and takes answers and replies from there",
+  "author": { "name": "gniri" }
+}

@@ -1,0 +1,11 @@
+{
+  "modules": ["./register.ts"],
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "gniri claude hook", "timeout": 3600 }]
+      }
+    ]
+  }
+}

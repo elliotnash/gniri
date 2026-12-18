@@ -47,7 +47,18 @@ pub enum Source {
     Fragment,
     /// The systemd unit, likewise.
     Unit,
+    /// A file of the Claude Code plugin (below `data/claude`), likewise.
+    Plugin(&'static str),
 }
+
+/// The Claude Code plugin's files, below `data/claude`: a marketplace of
+/// one plugin, which Claude Code installs from there.
+const PLUGIN: [&str; 4] = [
+    ".claude-plugin/marketplace.json",
+    "plugins/gniri/.claude-plugin/plugin.json",
+    "plugins/gniri/hooks/hooks.json",
+    "plugins/gniri/hooks/register.ts",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -62,6 +73,8 @@ pub struct Layout {
     pub binary: PathBuf,
     pub fragment: PathBuf,
     pub unit: PathBuf,
+    /// The Claude Code plugin's marketplace.
+    pub plugin: PathBuf,
     /// Below the user's home directory: nothing there needs privileges,
     /// and nothing outside it is touched.
     pub personal: bool,
@@ -83,6 +96,7 @@ pub fn layout(prefix: &Path, home: Option<&Path>) -> Layout {
         })
         .join("gniri.service");
     let docs = prefix.join("share/doc/gniri");
+    let plugin = prefix.join("share/gniri/claude");
 
     let mut items = vec![
         Item {
@@ -113,6 +127,12 @@ pub fn layout(prefix: &Path, home: Option<&Path>) -> Layout {
             target: docs.join(name),
         });
     }
+    for file in PLUGIN {
+        items.push(Item {
+            source: Source::Plugin(file),
+            target: plugin.join(file),
+        });
+    }
     if !personal {
         for file in ["data/pam/gniri", "data/pam/gniri-fingerprint"] {
             let name = Path::new(file).file_name().expect("the path names a file");
@@ -127,6 +147,7 @@ pub fn layout(prefix: &Path, home: Option<&Path>) -> Layout {
         binary,
         fragment,
         unit,
+        plugin,
         personal,
     }
 }
@@ -150,6 +171,20 @@ pub fn render_unit(text: &str, layout: &Layout) -> String {
     text.replace(
         "ExecStart=gniri",
         &format!("ExecStart={}", layout.binary.display()),
+    )
+}
+
+/// A file of the Claude Code plugin as it is installed: its hook and its
+/// mod start gniri by its installed path.
+pub fn render_plugin(text: &str, layout: &Layout) -> String {
+    let binary = layout.binary.display();
+    text.replace(
+        "\"gniri claude hook\"",
+        &format!("\"{binary} claude hook\""),
+    )
+    .replace(
+        "const GNIRI = 'gniri'",
+        &format!("const GNIRI = '{binary}'"),
     )
 }
 
@@ -213,10 +248,13 @@ pub fn run(options: &Options) -> Result<bool> {
             }
             // The directories that were gniri's alone go too; one that
             // holds anything else stays, since removing it fails.
-            if let Some(parent) = path.parent()
-                && parent.file_name().is_some_and(|name| name == "gniri")
-            {
-                let _ = fs::remove_dir(parent);
+            let own = staged(destdir, &prefix.join("share/gniri"));
+            for parent in path.ancestors().skip(1) {
+                let ours =
+                    parent.starts_with(&own) || parent.file_name().is_some_and(|n| n == "gniri");
+                if !ours || fs::remove_dir(parent).is_err() {
+                    break;
+                }
             }
         }
         return Ok(true);
@@ -259,6 +297,13 @@ pub fn run(options: &Options) -> Result<bool> {
                 ),
                 0o644,
             ),
+            Source::Plugin(file) => (
+                fs::write(
+                    &path,
+                    render_plugin(&read(&format!("data/claude/{file}"))?, &layout),
+                ),
+                0o644,
+            ),
         };
         written.with_context(|| {
             let hint = if destdir.is_none() && !layout.personal {
@@ -290,6 +335,13 @@ pub fn run(options: &Options) -> Result<bool> {
         "or, instead, with a line in niri's config: spawn-at-startup \"{}\"",
         layout.binary.display()
     );
+    println!();
+    println!("To have Claude Code show its sessions and questions in gniri:");
+    println!(
+        "    claude plugin marketplace add {}",
+        layout.plugin.display()
+    );
+    println!("    claude plugin install gniri@gniri");
     if layout.personal {
         println!();
         println!("The lock screen's own PAM services are not installed below a home");
@@ -326,6 +378,10 @@ mod tests {
                 "/usr/share/doc/gniri/CONFIG.md",
                 "/usr/share/doc/gniri/FIDELITY.md",
                 "/usr/share/doc/gniri/config.example.toml",
+                "/usr/share/gniri/claude/.claude-plugin/marketplace.json",
+                "/usr/share/gniri/claude/plugins/gniri/.claude-plugin/plugin.json",
+                "/usr/share/gniri/claude/plugins/gniri/hooks/hooks.json",
+                "/usr/share/gniri/claude/plugins/gniri/hooks/register.ts",
                 "/etc/pam.d/gniri",
                 "/etc/pam.d/gniri-fingerprint",
             ]
@@ -364,9 +420,12 @@ mod tests {
         let root = workspace_root();
         let layout = layout(Path::new("/usr"), None);
         for item in &layout.items {
-            if let Source::Copy(file) = item.source {
-                assert!(root.join(file).is_file(), "{file} is missing");
-            }
+            let file = match item.source {
+                Source::Copy(file) => file.to_owned(),
+                Source::Plugin(file) => format!("data/claude/{file}"),
+                _ => continue,
+            };
+            assert!(root.join(&file).is_file(), "{file} is missing");
         }
     }
 
@@ -388,6 +447,13 @@ mod tests {
         let unit = fs::read_to_string(root.join("data/systemd/gniri.service")).unwrap();
         let rendered = render_unit(&unit, &layout);
         assert!(rendered.contains("\nExecStart=/opt/gniri/bin/gniri\n"));
+
+        let hooks = fs::read_to_string(root.join("data/claude/plugins/gniri/hooks/hooks.json"));
+        let rendered = render_plugin(&hooks.unwrap(), &layout);
+        assert!(rendered.contains("\"/opt/gniri/bin/gniri claude hook\""));
+        let module = fs::read_to_string(root.join("data/claude/plugins/gniri/hooks/register.ts"));
+        let rendered = render_plugin(&module.unwrap(), &layout);
+        assert!(rendered.contains("const GNIRI = '/opt/gniri/bin/gniri'"));
     }
 
     /// The plan's rule for the fragment, kept by a test: whatever is

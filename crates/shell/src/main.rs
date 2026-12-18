@@ -99,6 +99,9 @@ enum Command {
         #[arg(long, hide = true)]
         with_shell: bool,
     },
+    /// What gniri's plugin for Claude Code runs. See README.md.
+    #[command(subcommand, hide = true)]
+    Claude(Claude),
     /// Open a plain flat-coloured window (for tests).
     DebugWindow {
         #[arg(long, default_value = "#f6f5f4")]
@@ -107,6 +110,20 @@ enum Command {
         /// "org.gnome.Settings".
         #[arg(long)]
         app_id: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug, Clone)]
+enum Claude {
+    /// Claude Code's `PermissionRequest` hook: shows the question or
+    /// prompt in the shell and prints the answer given there.
+    Hook,
+    /// Relays between a session and the shell for as long as standard
+    /// input stays open.
+    Bridge {
+        /// The session's process.
+        #[arg(long)]
+        pid: u32,
     },
 }
 
@@ -308,6 +325,28 @@ fn main() -> glib::ExitCode {
         }
         Some(Command::DebugWindow { color, app_id }) => {
             debug::window::run(color, app_id.as_deref())
+        }
+        Some(Command::Claude(command)) => {
+            use gniri_services::claude::{client, socket_path};
+            let Some(socket) = socket_path() else {
+                return glib::ExitCode::SUCCESS;
+            };
+            match command {
+                Claude::Hook => {
+                    let mut input = String::new();
+                    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+                    if let Some(decision) = client::hook(&input, &socket) {
+                        println!("{decision}");
+                    }
+                }
+                Claude::Bridge { pid } => client::bridge(
+                    *pid,
+                    &socket,
+                    std::io::BufReader::new(std::io::stdin()),
+                    std::io::stdout(),
+                ),
+            }
+            glib::ExitCode::SUCCESS
         }
         Some(Command::Msg { to, message }) => match ipc::send(*to, &message.request()) {
             Ok(value) => {

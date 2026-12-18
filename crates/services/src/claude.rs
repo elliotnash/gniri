@@ -16,6 +16,7 @@
 //! ([`history`]).
 
 pub mod backend;
+pub mod client;
 pub mod computer_use;
 pub mod history;
 pub mod protocol;

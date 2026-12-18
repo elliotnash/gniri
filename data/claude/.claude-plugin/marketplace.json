@@ -1,0 +1,11 @@
+{
+  "name": "gniri",
+  "owner": { "name": "gniri" },
+  "plugins": [
+    {
+      "name": "gniri",
+      "source": "./plugins/gniri",
+      "description": "Shows Claude Code's sessions and questions in gniri's top bar"
+    }
+  ]
+}

@@ -93,6 +93,18 @@ cp data/dbus/org.freedesktop.secrets.service ~/.local/share/dbus-1/services/
 Skip this step if your login screen starts gnome-keyring itself
 (`pam_gnome_keyring`).
 
+**5. If you use Claude Code, add gniri's plugin.** gniri sees your running
+sessions without it. With it, you can answer Claude's questions and reply
+from the bar, and see your plan's limits. Use the path the installer
+printed:
+
+```
+claude plugin marketplace add /home/you/.local/share/gniri/claude
+claude plugin install gniri@gniri
+```
+
+Sessions started before this pick it up when they restart.
+
 ## Settings
 
 Settings go in `~/.config/gniri/config.toml`. Start from

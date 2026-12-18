@@ -55,7 +55,7 @@ enum Work {
     },
     Bridge {
         connection: u64,
-        session: String,
+        pid: u32,
         writer: UnixStream,
     },
     Report {
@@ -82,9 +82,10 @@ struct Worker {
     events: Sender<Event>,
     records: Vec<Session>,
     unread: HashSet<String>,
-    answers: HashMap<String, String>,
+    answers: HashMap<u32, String>,
     pending: Vec<Pending>,
-    bridges: HashMap<u64, (String, UnixStream)>,
+    /// By connection: the session's process, and the way to it.
+    bridges: HashMap<u64, (u32, UnixStream)>,
     index: history::Index,
     sent: Option<Vec<Session>>,
     usage: Vec<Limit>,
@@ -211,9 +212,9 @@ fn read(connection: u64, stream: UnixStream, work: &mpsc::Sender<Work>) {
             input,
             writer,
         }),
-        Ok(Hello::Bridge { session, .. }) => work.send(Work::Bridge {
+        Ok(Hello::Bridge { pid }) => work.send(Work::Bridge {
             connection,
-            session,
+            pid,
             writer,
         }),
         Err(_) => return,
@@ -259,20 +260,20 @@ impl Worker {
             }
             Work::Bridge {
                 connection,
-                session,
+                pid,
                 writer,
             } => {
-                self.bridges.insert(connection, (session, writer));
+                self.bridges.insert(connection, (pid, writer));
                 self.publish();
             }
             Work::Report { connection, report } => {
-                let Some((session, _)) = self.bridges.get(&connection) else {
+                let Some(&(pid, _)) = self.bridges.get(&connection) else {
                     return;
                 };
                 match report {
                     Report::Turn { answer, .. } => {
                         if let Some(answer) = answer.filter(|answer| !answer.trim().is_empty()) {
-                            self.answers.insert(session.clone(), answer);
+                            self.answers.insert(pid, answer);
                             self.publish();
                         }
                     }
@@ -331,12 +332,15 @@ impl Worker {
     }
 
     fn order(&mut self, session: &str, order: &Order) {
+        let Some(pid) = self.records.iter().find(|r| r.id == session).map(|r| r.pid) else {
+            return;
+        };
         let Ok(line) = serde_json::to_string(order) else {
             return;
         };
         let mut broken = Vec::new();
-        for (connection, (id, writer)) in &mut self.bridges {
-            if id == session && writeln!(writer, "{line}").is_err() {
+        for (connection, (bridged, writer)) in &mut self.bridges {
+            if *bridged == pid && writeln!(writer, "{line}").is_err() {
                 broken.push(*connection);
             }
         }
@@ -395,7 +399,8 @@ impl Worker {
         }
         let live: HashSet<&str> = records.iter().map(|record| record.id.as_str()).collect();
         self.unread.retain(|id| live.contains(id.as_str()));
-        self.answers.retain(|id, _| live.contains(id.as_str()));
+        let pids: HashSet<u32> = records.iter().map(|record| record.pid).collect();
+        self.answers.retain(|pid, _| pids.contains(pid));
     }
 
     /// Lets go of the asks the terminal answered, or whose session ended.
@@ -431,8 +436,8 @@ impl Worker {
             .map(|record| {
                 let mut session = record.clone();
                 session.unread = self.unread.contains(&record.id);
-                session.answer = self.answers.get(&record.id).cloned();
-                session.bridged = self.bridges.values().any(|(id, _)| id == &record.id);
+                session.answer = self.answers.get(&record.pid).cloned();
+                session.bridged = self.bridges.values().any(|(pid, _)| *pid == record.pid);
                 session.asks = self
                     .pending
                     .iter()
@@ -456,8 +461,8 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::super::registry::tests::Fake;
-    use crate::model::Model;
     use super::*;
+    use crate::model::Model;
 
     #[test]
     fn a_turn_that_ends_is_unread_until_seen() {
@@ -604,10 +609,7 @@ mod tests {
     #[test]
     fn a_bridge_reports_turns_and_limits_and_takes_replies() {
         let bench = Bench::new("bridge");
-        let mut bridge = bench.connect(&Hello::Bridge {
-            session: "s1".to_owned(),
-            pid: 100,
-        });
+        let mut bridge = bench.connect(&Hello::Bridge { pid: 100 });
         bench.wait(|state| state.sessions.first().is_some_and(|s| s.bridged));
         writeln!(
             bridge,
