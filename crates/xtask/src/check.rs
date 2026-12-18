@@ -6279,6 +6279,26 @@ fn claude() -> Result<(usize, usize)> {
         },
     );
 
+    checker.session.gniri_msg(&["claude", "menu"])?;
+    let arrows = row(&checker.session, "Quick search arrow keys")?;
+    press(
+        &mut pointer,
+        &checker.session,
+        "gniri-stage",
+        &format!("{arrows} .claude-session-expand"),
+    )?;
+    checker.expect(
+        "a session with no answer yet unfolds to the reply field alone",
+        |session| {
+            let menu = on_stage(session, MENU)?.unwrap_or_default();
+            Ok(
+                tree::select(&menu, &format!("{arrows} .claude-reply-entry")).is_ok()
+                    && tree::select(&menu, &format!("{arrows} .claude-answer-scroll")).is_err(),
+            )
+        },
+    );
+    checker.session.gniri_msg(&["claude", "menu"])?;
+
     println!("claude: going to a session");
     checker.session.gniri_msg(&["claude", "menu"])?;
     checker.expect("the menu opens again", |session| {

@@ -19,7 +19,7 @@
 //!           button.claude-session-expand         where it can be replied to
 //!         revealer
 //!           box.claude-session-more
-//!             scrolledwindow > label.claude-answer
+//!             scrolledwindow.claude-answer-scroll > label.claude-answer
 //!             box.claude-reply
 //!               box.st-entry.claude-reply-entry > text
 //!               button.claude-continue
@@ -163,6 +163,7 @@ struct Row {
     expand: gtk::Button,
     revealer: gtk::Revealer,
     answer: gtk::Label,
+    answer_box: gtk::ScrolledWindow,
     entry: gtk::Text,
     section: std::cell::Cell<Option<Section>>,
 }
@@ -473,6 +474,7 @@ impl View {
             .selectable(true)
             .build();
         let scrolled = gtk::ScrolledWindow::builder()
+            .css_classes(["claude-answer-scroll"])
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
             .max_content_height(160)
@@ -605,6 +607,7 @@ impl View {
             expand,
             revealer,
             answer,
+            answer_box: scrolled,
             entry,
             section: std::cell::Cell::new(None),
         })
@@ -674,7 +677,7 @@ impl Row {
         }
         let answer = session.answer.as_deref().unwrap_or("");
         self.answer.set_label(answer.trim());
-        self.answer.set_visible(!answer.trim().is_empty());
+        self.answer_box.set_visible(!answer.trim().is_empty());
     }
 }
 
