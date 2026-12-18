@@ -39,7 +39,7 @@ use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted};
 
 /// How long a finished turn shows while the pointer is elsewhere.
-const SHOW_TIME: Duration = Duration::from_secs(6);
+const SHOW_TIME: Duration = Duration::from_secs(10);
 /// messageTray.js `HIDE_TIMEOUT`: how long after the pointer leaves the
 /// turns whose time is up go.
 const HIDE_TIMEOUT: Duration = Duration::from_millis(200);

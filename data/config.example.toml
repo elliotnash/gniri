@@ -141,7 +141,7 @@
 # cards = false
 
 # Pop a turn that finishes while its terminal is not in front up under the
-# bar for six seconds. Default: true.
+# bar for ten seconds. Default: true.
 # finished = false
 
 # What opens a new terminal window running a command, the command after

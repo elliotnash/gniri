@@ -221,7 +221,7 @@ session whose terminal you're in. Whatever you answer first, there or in the
 terminal, counts.
 
 When a session finishes a turn while you're elsewhere, its name, folder and
-the start of its answer pop up under the asterisk for six seconds, or for as
+the start of its answer pop up under the asterisk for ten seconds, or for as
 long as the pointer rests on them. Turns that finish meanwhile stack on top,
 up to four. Click the answer to open the menu with that session unfolded,
 ready for a reply. They stay away during Do Not Disturb, and while the screen
