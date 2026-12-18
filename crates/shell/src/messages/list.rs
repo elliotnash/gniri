@@ -22,6 +22,7 @@ use super::{notification_message, show_notification};
 use crate::services::Services;
 use crate::widgets::motion::Eased;
 use crate::widgets::scale_bin::ScaleBin;
+use crate::widgets::scroll_fade::{Curve, ScrollFade};
 
 struct Group {
     widget: MessageGroup,
@@ -456,8 +457,8 @@ impl MessageList {
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
-            .child(&view)
             .build();
+        ScrollFade::wrap(&scrolled, &view, Curve::Smooth);
 
         let clear = gtk::Button::builder()
             .css_classes(["message-list-clear-button", "button"])

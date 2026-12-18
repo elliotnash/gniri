@@ -228,8 +228,7 @@ BlueZ's agent all the time.
   notification that joins or leaves a group that is already there does so
   at once, and a group that moves up the list jumps there; GNOME shrinks
   and grows those. While a group is open GNOME fades the rest of the list
-  by distance from it; gniri dims the rest evenly. A long list has no fade
-  at its top and bottom edges.
+  by distance from it; gniri dims the rest evenly.
 - **Links.** GNOME underlines web addresses in a notification's text and
   opens them on a click. gniri shows them as plain text.
 - **Keyboard.** A banner cannot be given the keyboard focus (GNOME:

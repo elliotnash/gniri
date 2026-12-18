@@ -1,0 +1,56 @@
+# The date menu with more notifications than fit: the list scrolls, and
+# fades where there is more. For looking at: GNOME was not captured with
+# so many.
+
+extends = "date-menu"
+
+[[fixture.notifications.sources]]
+key = "system"
+title = "System"
+icon = { name = "cog-wheel-symbolic" }
+notifications = [
+    { id = 5, title = "Reference notification", body = "Body text of the reference notification", time = "2026-11-13T22:09:30", acknowledged = true },
+    { id = 4, title = "Reference notification", body = "Body text of the reference notification", time = "2026-11-13T22:09:20", acknowledged = true },
+    { id = 3, title = "Reference notification", body = "Body text of the reference notification", time = "2026-11-13T22:08:40", acknowledged = true },
+]
+
+[[fixture.notifications.sources]]
+key = "app:org.gnome.Software"
+title = "Software"
+icon = { name = "org.gnome.Software" }
+notifications = [
+    { id = 2, title = "Critical Updates Ready to Install", body = "Install critical updates as soon as possible", time = "2026-11-13T08:40:00", acknowledged = true },
+    { id = 1, title = "An App Updated", body = "An app has been updated.", time = "2026-11-12T20:00:00", acknowledged = true },
+]
+
+[[fixture.notifications.sources]]
+key = "app:org.gnome.Calendar"
+title = "Calendar"
+icon = { name = "org.gnome.Calendar" }
+notifications = [
+    { id = 6, title = "Dentist", body = "Tomorrow at 9:00 AM", time = "2026-11-13T18:00:00", acknowledged = true },
+]
+
+[[fixture.notifications.sources]]
+key = "app:org.gnome.Nautilus"
+title = "Files"
+icon = { name = "org.gnome.Nautilus" }
+notifications = [
+    { id = 7, title = "Copying Finished", body = "12 files copied to Backup", time = "2026-11-13T16:20:00", acknowledged = true },
+]
+
+[[fixture.notifications.sources]]
+key = "app:org.gnome.Settings"
+title = "Settings"
+icon = { name = "org.gnome.Settings" }
+notifications = [
+    { id = 8, title = "Bluetooth", body = "Headphones connected", time = "2026-11-13T12:05:00", acknowledged = true },
+]
+
+[[fixture.notifications.sources]]
+key = "app:org.gnome.TextEditor"
+title = "Text Editor"
+icon = { name = "org.gnome.TextEditor" }
+notifications = [
+    { id = 9, title = "Document Saved", body = "notes.txt was saved", time = "2026-11-13T10:45:00", acknowledged = true },
+]

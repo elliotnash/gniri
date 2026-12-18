@@ -9,11 +9,12 @@
 //   box.message-list                             .message-list
 //     box.message-list-placeholder                 .message-list-placeholder
 //     scrolledwindow
-//       box.message-view                           .message-view
-//         widget (GniriScaleBin: what grows and shrinks)
-//           GniriMessageGroup.message-notification-group
-//             box.message-group-header               .message-group-header
-//             box.message                            .message
+//       widget (GniriScrollFade: the fade at its edges)
+//         box.message-view                         .message-view
+//           widget (GniriScaleBin: what grows and shrinks)
+//             GniriMessageGroup.message-notification-group
+//               box.message-group-header             .message-group-header
+//               box.message                          .message
 //     box.message-list-controls                    .message-list-controls
 //       button.message-list-clear-button.button
 //

@@ -189,6 +189,7 @@ captured in: `cargo xtask shot look --scene quick-settings --light
 Some scenes have no GNOME capture to compare with and exist to be looked
 at: `cargo xtask shot look --scene date-menu-media --wallpaper '#808080'`
 (a media player's card), `date-menu-group` (an opened group),
+`date-menu-long` (more notifications than fit),
 `date-menu-empty`, `quick-settings-busy`, `end-session` (the dialog that
 asks before powering off), `wifi-password` (the one that asks for a
 network's password), `bluetooth-pairing` (a number to compare),
