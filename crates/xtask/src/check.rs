@@ -4609,7 +4609,7 @@ fn quick_search() -> Result<(usize, usize)> {
         Ok(found_texts)
     };
     // Whether what the keys are on is out of the fade at an edge the
-    // results scroll past (`RESULTS_FADE`).
+    // results scroll past (the theme's `vfade-offset`).
     let clear_of_fade = |session: &Session| -> Result<bool> {
         const FADE: f64 = 68.0;
         let (Some(scroll), Some(results), Some(chosen)) = (

@@ -9,9 +9,48 @@
 
 use std::cell::{Cell, RefCell};
 
-use gtk::prelude::*;
+use adw::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
+
+/// `ensureActorVisibleInScrollView`'s `SCROLL_TIME`.
+const SCROLL_TIME_MS: u32 = 100;
+/// Straight pieces a smooth fade is drawn with.
+const SMOOTH_STEPS: u16 = 8;
+
+/// How the content comes in over the length of the fade.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Curve {
+    /// A scroll view's (`StScrollViewFade`).
+    #[default]
+    Linear,
+    /// The notification list's (`MessageList.FadeEffect`): a smoothstep.
+    Smooth,
+}
+
+impl Curve {
+    fn at(self, x: f32) -> f32 {
+        match self {
+            Self::Linear => x,
+            Self::Smooth => x * x * (3.0 - 2.0 * x),
+        }
+    }
+
+    fn steps(self) -> u16 {
+        match self {
+            Self::Linear => 1,
+            Self::Smooth => SMOOTH_STEPS,
+        }
+    }
+}
+
+/// How long the fade is: `-st-vfade-offset`.
+pub fn offset() -> f64 {
+    gniri_theme::token("vfade-offset")
+        .and_then(|value| value.strip_suffix("px"))
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(68.0)
+}
 
 mod imp {
     use super::*;
@@ -21,6 +60,8 @@ mod imp {
         pub(super) child: RefCell<Option<gtk::Widget>>,
         pub(super) adjustment: RefCell<Option<gtk::Adjustment>>,
         pub(super) offset: Cell<f64>,
+        pub(super) curve: Cell<Curve>,
+        pub(super) scrolling: RefCell<Option<adw::TimedAnimation>>,
     }
 
     #[glib::object_subclass]
@@ -66,21 +107,23 @@ mod imp {
                 (bottom * squeeze / page) as f32,
             );
 
+            let curve = self.curve.get();
+            let steps = curve.steps();
+            let ramp = (0..=steps).map(|step| f32::from(step) / f32::from(steps));
+            let stop = |at: f32, length: f32, x: f32| {
+                let alpha = if length > 0.0 { curve.at(x) } else { 1.0 };
+                gsk::ColorStop::new(at, gdk::RGBA::new(0.0, 0.0, 0.0, alpha))
+            };
+            let mut stops: Vec<_> = ramp.clone().map(|x| stop(top * x, top, x)).collect();
+            stops.extend(ramp.rev().map(|x| stop(1.0 - bottom * x, bottom, x)));
+
             let (y, height) = (value as f32, page as f32);
-            let shown = graphene::Rect::new(0.0, y, widget.width() as f32, height);
-            let clear = gdk::RGBA::new(0.0, 0.0, 0.0, 0.0);
-            let solid = gdk::RGBA::BLACK;
             snapshot.push_mask(gsk::MaskMode::Alpha);
             snapshot.append_linear_gradient(
-                &shown,
+                &graphene::Rect::new(0.0, y, widget.width() as f32, height),
                 &graphene::Point::new(0.0, y),
                 &graphene::Point::new(0.0, y + height),
-                &[
-                    gsk::ColorStop::new(0.0, if top > 0.0 { clear } else { solid }),
-                    gsk::ColorStop::new(top, solid),
-                    gsk::ColorStop::new(1.0 - bottom, solid),
-                    gsk::ColorStop::new(1.0, if bottom > 0.0 { clear } else { solid }),
-                ],
+                &stops,
             );
             snapshot.pop();
             widget.snapshot_child(&child, snapshot);
@@ -96,13 +139,18 @@ glib::wrapper! {
 }
 
 impl ScrollFade {
-    /// Makes `child` what `scrolled` scrolls, faded over `offset` pixels.
-    pub fn wrap(scrolled: &gtk::ScrolledWindow, child: &impl IsA<gtk::Widget>, offset: f64) {
+    /// Makes `child` what `scrolled` scrolls, faded over [`offset`].
+    pub fn wrap(
+        scrolled: &gtk::ScrolledWindow,
+        child: &impl IsA<gtk::Widget>,
+        curve: Curve,
+    ) -> Self {
         let fade: Self = glib::Object::new();
         child.set_parent(&fade);
         let imp = fade.imp();
         imp.child.replace(Some(child.clone().upcast()));
-        imp.offset.set(offset);
+        imp.offset.set(offset());
+        imp.curve.set(curve);
         let adjustment = scrolled.vadjustment();
         let redraw = {
             let fade = fade.downgrade();
@@ -116,5 +164,49 @@ impl ScrollFade {
         adjustment.connect_changed(redraw);
         imp.adjustment.replace(Some(adjustment));
         scrolled.set_child(Some(&fade));
+        fade
+    }
+
+    /// Scrolls `widget`, somewhere in the child, into sight and out of the
+    /// fade (`ensureActorVisibleInScrollView`): eased as GNOME does, or at
+    /// once.
+    pub fn reveal(&self, widget: &impl IsA<gtk::Widget>, eased: bool) {
+        let imp = self.imp();
+        let Some(adjustment) = imp.adjustment.borrow().clone() else {
+            return;
+        };
+        let Some(bounds) = widget.compute_bounds(self) else {
+            return;
+        };
+        let offset = imp.offset.get();
+        let top = f64::from(bounds.y());
+        let bottom = top + f64::from(bounds.height());
+        let (value, page) = (adjustment.value(), adjustment.page_size());
+        let to = if top < value + offset {
+            top - offset
+        } else if bottom > value + page - offset {
+            bottom + offset - page
+        } else {
+            return;
+        };
+        let lower = adjustment.lower();
+        let to = to.clamp(lower, (adjustment.upper() - page).max(lower));
+        if let Some(scrolling) = imp.scrolling.take() {
+            scrolling.pause();
+        }
+        if !eased {
+            adjustment.set_value(to);
+            return;
+        }
+        let scrolling = adw::TimedAnimation::builder()
+            .widget(self)
+            .value_from(value)
+            .value_to(to)
+            .duration(SCROLL_TIME_MS)
+            .easing(adw::Easing::EaseOutQuad)
+            .target(&adw::PropertyAnimationTarget::new(&adjustment, "value"))
+            .build();
+        scrolling.play();
+        imp.scrolling.replace(Some(scrolling));
     }
 }

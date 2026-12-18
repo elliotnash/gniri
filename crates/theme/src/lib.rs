@@ -73,6 +73,7 @@ mod tests {
             ("system-fg-color", "#fafafb"),         // overview text, running dot
             ("system-overlay-bg-color", "#38383b"), // .dash-background
             ("warning-color", "#cd9309"),           // .end-session-dialog battery warning
+            ("vfade-offset", "68px"),               // StScrollView.vfade, .message-view
         ];
         for (name, value) in expected {
             assert_eq!(token(name), Some(value), "token {name}");

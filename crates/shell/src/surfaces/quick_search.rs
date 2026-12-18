@@ -70,7 +70,7 @@ use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted};
 use crate::widgets::picture;
-use crate::widgets::scroll_fade::ScrollFade;
+use crate::widgets::scroll_fade::{Curve, ScrollFade};
 
 /// How long the card takes to fade in and out: a popup's
 /// (`$popup_animation_time`).
@@ -86,9 +86,6 @@ const CARD_PADDING: i32 = 12;
 const BAR_HEIGHT: i32 = 100;
 /// The least height the results get before they scroll.
 const MIN_RESULTS_HEIGHT: i32 = 160;
-/// How far the results fade toward an edge they scroll past: GNOME's
-/// search results' (`.vfade { -st-vfade-offset }`).
-const RESULTS_FADE: f64 = 68.0;
 /// An application's tile, and the gap between two.
 const APP_TILE_WIDTH: i32 = 96;
 const APP_SPACING: i32 = 6;
@@ -227,6 +224,7 @@ struct View {
     tips: Rc<Tips>,
     filters: gtk::Box,
     scroll: gtk::ScrolledWindow,
+    fade: ScrollFade,
     results: gtk::Box,
     /// How many application tiles make a row.
     columns: usize,
@@ -311,7 +309,7 @@ impl View {
             .max_content_height(most)
             .visible(false)
             .build();
-        ScrollFade::wrap(&scroll, &results_box, RESULTS_FADE);
+        let fade = ScrollFade::wrap(&scroll, &results_box, Curve::Linear);
         let content = gtk::Box::builder()
             .css_classes(["quick-search-content"])
             .orientation(gtk::Orientation::Vertical)
@@ -347,6 +345,7 @@ impl View {
             tips,
             filters,
             scroll,
+            fade,
             results: results_box,
             columns: app_columns(width),
             targets: RefCell::default(),
@@ -1051,23 +1050,12 @@ impl View {
         for (index, (_, widget)) in targets.iter().enumerate() {
             set_class(widget, "selected", chosen == Some(index));
         }
-        // Keep it in sight, clear of the fade (`ensureActorVisibleInScrollView`).
-        // The first is shown with what is above it.
-        let adjustment = self.scroll.vadjustment();
+        // Keep it in sight. The first is shown with what is above it.
         match chosen {
             Some(index) if Some(index) != results::first(&only) => {
-                let widget = &targets[index].1;
-                if let Some(bounds) = widget.compute_bounds(&self.results) {
-                    let top = f64::from(bounds.y());
-                    let bottom = top + f64::from(bounds.height());
-                    if top < adjustment.value() + RESULTS_FADE {
-                        adjustment.set_value(top - RESULTS_FADE);
-                    } else if bottom > adjustment.value() + adjustment.page_size() - RESULTS_FADE {
-                        adjustment.set_value(bottom + RESULTS_FADE - adjustment.page_size());
-                    }
-                }
+                self.fade.reveal(&targets[index].1, false);
             }
-            _ => adjustment.set_value(0.0),
+            _ => self.scroll.vadjustment().set_value(0.0),
         }
     }
 
