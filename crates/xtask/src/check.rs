@@ -6038,18 +6038,22 @@ fn claude() -> Result<(usize, usize)> {
         "the dot of a workspace where a session waits turns orange, and where one finished takes the accent",
         |session| Ok(marks(session)? == ["waiting", "finished", ""]),
     );
-    checker.expect("the finished one bounces until it is seen", |session| {
-        let mut hops = false;
-        tree::walk(&panel(session)?, &mut |node| {
-            let classes = tree::classes(node);
-            hops |= classes.contains(&"claude-finished")
-                && (classes.contains(&"claude-hop") || classes.contains(&"claude-hop-again"));
-        });
-        Ok(hops)
-    });
     checker.expect("and its terminal's window is urgent in niri", |session| {
         Ok(urgent_windows(session)? == ["✳ Microscope camera"])
     });
+    checker.expect(
+        "only the active workspace's dot is marked active",
+        |session| {
+            let mut active = Vec::new();
+            tree::walk(&panel(session)?, &mut |node| {
+                let classes = tree::classes(node);
+                if classes.contains(&"workspace-dot") {
+                    active.push(classes.contains(&"active"));
+                }
+            });
+            Ok(active == [true, false, false])
+        },
+    );
     checker.session.gniri_msg(&["debug", "sync"])?;
     checker.session.screenshot(&shots.join("dots.png"))?;
 

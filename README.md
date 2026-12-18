@@ -202,8 +202,8 @@ GNOME Settings or with `bluetoothctl`.
 While Claude Code runs, an asterisk shows after the workspace dots. It turns
 orange with a count while sessions wait for you, and has a dot while a
 finished turn is unread. The dot of the workspace where such a session's
-terminal is turns orange too, or takes the accent colour and bounces every
-few seconds until you go to that terminal. That terminal's window is urgent
+terminal is turns orange too and bounces, or takes the accent colour,
+bounces once and breathes until you go to that terminal. That terminal's window is urgent
 in niri until then, which a niri `border` with an `urgent-color` shows. Its menu lists the
 sessions by what they need: click one to go to its terminal, on whatever
 workspace or screen it is. With the

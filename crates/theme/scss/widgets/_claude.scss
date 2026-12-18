@@ -74,40 +74,67 @@ $claude_waiting_color: $privacy_indicator_color;
     }
 }
 
-// A workspace dot (panel/activities.rs) turns orange while a session there
-// waits for the user: it bounces once, then glows. One with a finished turn
-// nobody has seen takes the accent colour, and bounces every few seconds.
-// A bounce runs again under its other name.
+// A workspace dot (panel/activities.rs) turns orange and keeps bouncing
+// while a session there waits for the user. One with a finished turn nobody
+// has seen takes the accent colour, bounces once and then breathes. The
+// active workspace's pill squashes and swells less.
 .gniri-panel .panel-button#panelActivities .workspace-dot {
     transition: background-color 300ms $ease_out_quad;
 
-    &.claude-finished { background-color: $accent_color; }
-
-    &.claude-hop { animation: claude-bounce 700ms $ease_out_expo; }
-
-    &.claude-hop-again { animation: claude-bounce-again 700ms $ease_out_expo; }
-
     &.claude-waiting {
         background-color: $claude_waiting_color;
-        animation: claude-bounce 700ms $ease_out_expo,
-                   claude-glow 2.4s ease-in-out 700ms infinite;
+        animation: claude-hop 1s linear infinite;
+
+        &.active { animation-name: claude-hop-active; }
+    }
+
+    &.claude-finished {
+        background-color: $accent_color;
+        animation: claude-hop 1s linear,
+                   claude-breathe 800ms ease-in-out 1s infinite alternate;
+
+        &.active { animation-name: claude-hop-active, claude-breathe-active; }
     }
 }
 
-@keyframes claude-glow {
-    0%, 100% { box-shadow: 0 0 0 0 transparentize($claude_waiting_color, 0.4); }
-    50% { box-shadow: 0 0 4px 2px transparentize($claude_waiting_color, 0.6); }
+@keyframes claude-bounce {
+    0% { transform: translateY(0); }
+    25% { transform: translateY(-4px); }
+    55% { transform: translateY(0); }
+    75% { transform: translateY(-1px); }
+    100% { transform: translateY(0); }
 }
 
-@each $name in claude-bounce, claude-bounce-again {
+// GTK eases an animation as a whole, not between keyframes, so the
+// keyframes trace the fall under gravity themselves.
+@mixin claude-hop($name, $squash) {
     @keyframes #{$name} {
-        0% { transform: translateY(0); }
-        25% { transform: translateY(-4px); }
-        55% { transform: translateY(0); }
-        75% { transform: translateY(-1px); }
-        100% { transform: translateY(0); }
+        @for $i from 0 through 10 {
+            $t: $i * 0.1;
+            #{$i * 9%} { transform: translateY(-16px * $t * (1 - $t)) scale(1); }
+        }
+        95% { transform: translateY(0) scale(1 + $squash, 1 - $squash); }
+        100% { transform: translateY(0) scale(1); }
     }
 }
+
+@mixin claude-breathe($name, $swell) {
+    @keyframes #{$name} {
+        from {
+            transform: scale(1);
+            box-shadow: 0 0 0 0 st-transparentize($accent_color, 1);
+        }
+        to {
+            transform: scale(1 + $swell);
+            box-shadow: 0 0 5px 2px st-transparentize($accent_color, 0.4);
+        }
+    }
+}
+
+@include claude-hop(claude-hop, 0.15);
+@include claude-hop(claude-hop-active, 0.07);
+@include claude-breathe(claude-breathe, 0.3);
+@include claude-breathe(claude-breathe-active, 0.12);
 
 .claude-menu {
     .claude-menu-items { min-width: em_at_most(320px); }

@@ -693,10 +693,10 @@ has waited longest for you, and on to the next each time.
 - **Its menu** opens below it like an application's indicator menu. Its
   rows go to the session's terminal, and an arrow beside a row unfolds a
   reply field, which no GNOME menu has.
-- **Workspace dots** turn orange, bounce once and then glow while a
-  session on their workspace waits for you, and take the accent colour
-  and bounce every few seconds while one has a turn you haven't seen. GNOME's dots only show which
-  workspace is active.
+- **Workspace dots** turn orange and bounce while a session on their
+  workspace waits for you, and take the accent colour, bounce once and
+  then breathe while one has a turn you haven't seen. GNOME's dots only
+  show which workspace is active.
 - **The terminal** of a session with a turn you haven't seen is marked
   urgent in niri until you focus it. GNOME marks no window for this.
 - **The card** for Claude's questions looks and moves like a menu, but
