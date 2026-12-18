@@ -67,6 +67,9 @@ pub struct Window {
     pub focus_time: Option<(u64, u32)>,
     /// The process it belongs to, where niri knows it.
     pub pid: Option<u32>,
+    pub workspace_id: Option<u64>,
+    /// Asks for attention, as after presenting itself without the focus.
+    pub urgent: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -180,6 +183,8 @@ impl Tracker {
                 focused: window.is_focused,
                 focus_time: window.focus_timestamp.map(|time| (time.secs, time.nanos)),
                 pid: window.pid.and_then(|pid| u32::try_from(pid).ok()),
+                workspace_id: window.workspace_id,
+                urgent: window.is_urgent,
             })
             .collect();
         windows.sort_by_key(|window| window.id);
@@ -661,6 +666,13 @@ mod tests {
         assert_eq!(state.windows.len(), 2);
         let state = tracker.apply(Event::WindowFocusChanged { id: Some(6) });
         assert!(state.windows[0].focused && !state.windows[1].focused);
+        assert_eq!(state.windows[0].workspace_id, Some(1));
+
+        let state = tracker.apply(Event::WindowUrgencyChanged {
+            id: 9,
+            urgent: true,
+        });
+        assert!(!state.windows[0].urgent && state.windows[1].urgent);
     }
 
     #[test]
