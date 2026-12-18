@@ -780,7 +780,7 @@ fn handle(
         | ipc::Request::Outputs(_)
         | ipc::Request::LockNotifications(_)
         | ipc::Request::Modal => Ok(Value::Null),
-        ipc::Request::Commands => Ok(Value::from(services.commands.entries())),
+        ipc::Request::Commands => Ok(Value::Array(services.commands.entries())),
         ipc::Request::OpenMenu { menu, output } => {
             let output = output.or_else(|| outputs.default_output());
             services

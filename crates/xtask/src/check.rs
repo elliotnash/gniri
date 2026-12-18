@@ -419,7 +419,16 @@ fn texts(node: &Value) -> Vec<String> {
 /// Every command the shell has sent to a service so far.
 fn commands(session: &Session) -> Result<Vec<String>> {
     let text = session.gniri_msg(&["debug", "commands"])?;
-    serde_json::from_str(&text).context("gniri's command log is not a list of strings")
+    let sent: Vec<Value> =
+        serde_json::from_str(&text).context("gniri's command log is not a list")?;
+    sent.iter()
+        .map(|sent| {
+            sent["command"]
+                .as_str()
+                .map(str::to_owned)
+                .context("an entry of gniri's command log has no command")
+        })
+        .collect()
 }
 
 /// Whether a command starting with `prefix` has been sent.

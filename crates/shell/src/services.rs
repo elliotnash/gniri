@@ -102,11 +102,11 @@ impl Clock for SystemClock {
     }
 }
 
-/// The last commands the shell sent, in order, as text. Under a fixture
-/// nothing else happens to a command, so a test can assert on what a click
-/// asked for (`gniri msg debug commands`).
+/// The last commands the shell sent, in order, as text, with when they
+/// were sent. Under a fixture nothing else happens to a command, so a test
+/// can assert on what a click asked for (`gniri msg debug commands`).
 #[derive(Clone, Default)]
-pub struct CommandLog(Rc<RefCell<VecDeque<String>>>);
+pub struct CommandLog(Rc<RefCell<VecDeque<(i64, String)>>>);
 
 impl CommandLog {
     /// About a working day of what a shell sends while nobody touches it,
@@ -118,11 +118,25 @@ impl CommandLog {
         if entries.len() == Self::KEPT {
             entries.pop_front();
         }
-        entries.push_back(format!("{service}: {command:?}"));
+        entries.push_back((glib::real_time(), format!("{service}: {command:?}")));
     }
 
-    pub fn entries(&self) -> Vec<String> {
-        self.0.borrow().iter().cloned().collect()
+    /// `{"at", "command"}` for each, oldest first; `at` is local time in
+    /// ISO 8601.
+    pub fn entries(&self) -> Vec<serde_json::Value> {
+        self.0
+            .borrow()
+            .iter()
+            .map(|(at, command)| {
+                let micros = glib::TimeSpan::from_microseconds(at.rem_euclid(1_000_000));
+                let at = glib::DateTime::from_unix_local(at.div_euclid(1_000_000))
+                    .and_then(|at| at.add(micros))
+                    .and_then(|at| at.format_iso8601())
+                    .map(String::from)
+                    .unwrap_or_default();
+                serde_json::json!({ "at": at, "command": command })
+            })
+            .collect()
     }
 }
 
@@ -1365,17 +1379,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_log_keeps_the_latest_commands() {
+    fn the_command_log_keeps_the_latest_commands_with_when_they_were_sent() {
         let log = CommandLog::default();
         for number in 0..=CommandLog::KEPT {
             log.push("test", &number);
         }
         let entries = log.entries();
         assert_eq!(entries.len(), CommandLog::KEPT);
-        assert_eq!(entries[0], "test: 1");
+        assert_eq!(entries[0]["command"], "test: 1");
         assert_eq!(
-            entries[CommandLog::KEPT - 1],
+            entries[CommandLog::KEPT - 1]["command"],
             format!("test: {}", CommandLog::KEPT)
         );
+        let at = entries[0]["at"].as_str().unwrap();
+        assert!(glib::DateTime::from_iso8601(at, None).is_ok(), "{at}");
     }
 }

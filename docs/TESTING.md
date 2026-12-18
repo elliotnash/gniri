@@ -396,7 +396,7 @@ change of scale in the same part is the compositor's own.
 ```
 cargo xtask nest --scene quick-settings --wallpaper '#808080'   # until Ctrl-C
 gniri msg debug dump-tree        # every mapped widget
-gniri msg debug commands         # what the shell asked its services for
+gniri msg debug commands         # what the shell asked its services for, and when
 gniri msg debug open-submenu wifi
 gniri msg debug open-menu date-menu
 gniri msg debug notify --app Chat --action reply=Reply "A message" "Its text"
