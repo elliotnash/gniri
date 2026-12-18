@@ -979,6 +979,8 @@ impl View {
                 .wrap_mode(gtk::pango::WrapMode::WordChar)
                 .xalign(0.0)
                 .selectable(true)
+                // A selectable label that takes the focus selects all of it.
+                .focusable(false)
                 .build();
             self.page.append(
                 &gtk::ScrolledWindow::builder()
