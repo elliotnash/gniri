@@ -115,6 +115,7 @@ pub fn highlight(text: &str, terms: &[String]) -> String {
 struct Inner {
     services: Rc<Services>,
     scroll: gtk::ScrolledWindow,
+    fade: ScrollFade,
     content: gtk::Box,
     status: gtk::Box,
     status_text: gtk::Label,
@@ -398,6 +399,9 @@ impl Inner {
         };
         for (index, (_, widget)) in self.shown.borrow().iter().enumerate() {
             set_class(widget, "selected", selected == Some(index));
+            if selected == Some(index) {
+                self.fade.reveal(widget, true);
+            }
         }
     }
 }
@@ -459,7 +463,7 @@ pub fn build(services: &Rc<Services>) -> SearchResults {
         .hexpand(true)
         .vexpand(true)
         .build();
-    ScrollFade::wrap(&scroll, &clamp, Curve::Linear);
+    let fade = ScrollFade::wrap(&scroll, &clamp, Curve::Linear);
     let status_text = gtk::Label::builder()
         .css_classes(["search-statustext"])
         .build();
@@ -484,6 +488,7 @@ pub fn build(services: &Rc<Services>) -> SearchResults {
     let inner = Rc::new(Inner {
         services: Rc::clone(services),
         scroll,
+        fade,
         content,
         status,
         status_text,

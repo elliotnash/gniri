@@ -4474,6 +4474,60 @@ fn overview() -> Result<(usize, usize)> {
     failed += checker.failed;
     checker.session.quit()?;
 
+    println!("overview: a long search");
+    if on_path("wtype") {
+        let fixture = Scene::load("search-long")?.write_fixture("check-overview-long", None)?;
+        let session = Session::start(&SessionOptions {
+            name: "check-overview-long".to_owned(),
+            niri_config: None,
+            renderer: "vulkan".to_owned(),
+            gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
+        })?;
+        let mut checker = Checker {
+            session,
+            passed: 0,
+            failed: 0,
+        };
+        checker.session.action(Action::OpenOverview {})?;
+        checker.expect("(the overview is open)", is_open);
+        type_search(&checker.session, "calc")?;
+        checker.expect("(the search is there)", |session| {
+            Ok(selected(session)?.as_deref() == Some("Calculator"))
+        });
+        for _ in 0..20 {
+            if selected(&checker.session)?.as_deref() == Some("calculator-notes.md") {
+                break;
+            }
+            key(&checker.session, "Down")?;
+            checker.session.gniri_msg(&["debug", "sync"])?;
+        }
+        checker.expect(
+            "Down scrolls a result below the others into sight, clear of the fade",
+            |session| {
+                let (Some(scroll), Some(content), Some(chosen)) = (
+                    on(session, ".search-display")?,
+                    on(session, "#searchResultsContent")?,
+                    on(session, "#searchResults .selected")?,
+                ) else {
+                    return Ok(false);
+                };
+                Ok(
+                    texts(&chosen).first().map(String::as_str) == Some("calculator-notes.md")
+                        && out_of_fade(&scroll, &content, &chosen)?,
+                )
+            },
+        );
+        checker.session.gniri_msg(&["debug", "sync"])?;
+        checker
+            .session
+            .screenshot(&session::visual_dir()?.join("search-scrolled.png"))?;
+        passed += checker.passed;
+        failed += checker.failed;
+        checker.session.quit()?;
+    } else {
+        println!("  skip wtype is not installed");
+    }
+
     // The real thing: no fixture, so the applications are the ones
     // installed here and the surface comes and goes with its animations.
     println!("overview: installed applications");
@@ -4505,6 +4559,19 @@ fn overview() -> Result<(usize, usize)> {
     failed += checker.failed;
     checker.session.quit()?;
     Ok((passed, failed))
+}
+
+/// Whether `chosen` is out of the fade at an edge of `scroll` that
+/// `content` scrolls past (the theme's `vfade-offset`), where
+/// `ensureActorVisibleInScrollView` keeps what the keys are on.
+fn out_of_fade(scroll: &Value, content: &Value, chosen: &Value) -> Result<bool> {
+    const FADE: f64 = 68.0;
+    let [_, top, _, height] = tree::rect(scroll, "box")?;
+    let [_, content_top, _, content_height] = tree::rect(content, "box")?;
+    let [_, y, _, chosen_height] = tree::rect(chosen, "box")?;
+    let above = FADE.min(top - content_top);
+    let below = FADE.min(content_top + content_height - top - height);
+    Ok(y >= top + above - 0.5 && y + chosen_height <= top + height - below + 0.5)
 }
 
 /// Presses `name` with `modifier` (`ctrl`, `shift`) held.
@@ -4608,10 +4675,7 @@ fn quick_search() -> Result<(usize, usize)> {
         });
         Ok(found_texts)
     };
-    // Whether what the keys are on is out of the fade at an edge the
-    // results scroll past (the theme's `vfade-offset`).
     let clear_of_fade = |session: &Session| -> Result<bool> {
-        const FADE: f64 = 68.0;
         let (Some(scroll), Some(results), Some(chosen)) = (
             on(session, ".quick-search-scroll")?,
             on(session, ".quick-search-results")?,
@@ -4619,12 +4683,7 @@ fn quick_search() -> Result<(usize, usize)> {
         ) else {
             return Ok(false);
         };
-        let [_, top, _, height] = tree::rect(&scroll, "box")?;
-        let [_, content_top, _, content_height] = tree::rect(&results, "box")?;
-        let [_, y, _, chosen_height] = tree::rect(&chosen, "box")?;
-        let above = FADE.min(top - content_top);
-        let below = FADE.min(content_top + content_height - top - height);
-        Ok(y >= top + above - 0.5 && y + chosen_height <= top + height - below + 0.5)
+        out_of_fade(&scroll, &results, &chosen)
     };
     let titles = |session: &Session| all(session, "quick-search-section-title");
     let filter = |session: &Session| -> Result<Option<String>> {

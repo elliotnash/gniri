@@ -253,7 +253,7 @@ part's name after `check` runs that one alone.
 | Part | What it drives |
 |---|---|
 | `panel` | Workspace dots, the overview's look, fullscreen, with real services |
-| `overview` | The dash, the app grid, the search and its keys |
+| `overview` | The dash, the app grid, the search and its keys; leaves `search-scrolled.png` (a long search scrolled to the selection) |
 | `quick-settings` | The menu, its toggles and sliders, the on-screen display |
 | `caffeine` | The Caffeine toggle, its menu and timer, its command, fullscreen windows; then niri's own idle time held off, and a timer going on after a restart |
 | `notifications` | Banners, the list, do not disturb, sounds |
