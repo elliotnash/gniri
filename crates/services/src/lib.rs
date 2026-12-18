@@ -16,6 +16,7 @@ pub mod brightness;
 pub mod bus;
 pub mod caffeine;
 pub mod capture;
+pub mod claude;
 pub mod desktop_entry;
 pub mod events;
 pub mod fixture;

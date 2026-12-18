@@ -1,0 +1,643 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Reads the session records when the shell says they changed, serves the
+//! plugin's socket, and keeps what neither the records nor the plugin keep:
+//! which finished turns nobody looked at.
+//!
+//! One worker thread owns all of it. The socket's threads only read: each
+//! connection's lines go to the worker as [`Work`], and the worker writes
+//! the answers.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Write};
+use std::net::Shutdown;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use async_channel::Sender;
+use serde_json::Value;
+
+use super::protocol::{self, Hello, Order, Report};
+use super::registry::{self, Proc};
+use super::{
+    Ask, AskKind, Command, Event, Lease, Limit, Part, Session, State, Status, computer_use, history,
+};
+use crate::model::Link;
+
+/// Where the backend looks and listens.
+#[derive(Clone, Debug, Default)]
+pub struct Places {
+    pub claude_dir: Option<PathBuf>,
+    pub socket: Option<PathBuf>,
+    pub computer_use: Option<PathBuf>,
+    pub proc: Proc,
+}
+
+impl Places {
+    pub fn of_this_session() -> Self {
+        Self {
+            claude_dir: super::claude_dir(),
+            socket: super::socket_path(),
+            computer_use: computer_use::dir(),
+            proc: Proc::default(),
+        }
+    }
+}
+
+enum Work {
+    Command(Command),
+    Ask {
+        connection: u64,
+        input: Value,
+        writer: UnixStream,
+    },
+    Bridge {
+        connection: u64,
+        session: String,
+        writer: UnixStream,
+    },
+    Report {
+        connection: u64,
+        report: Report,
+    },
+    Gone(u64),
+}
+
+struct Pending {
+    id: u64,
+    session: String,
+    since: i64,
+    input: Value,
+    kind: AskKind,
+    writer: UnixStream,
+    /// The record said the session waits since it was asked: once it no
+    /// longer does, it was answered in the terminal.
+    seen_waiting: bool,
+}
+
+struct Worker {
+    places: Places,
+    events: Sender<Event>,
+    records: Vec<Session>,
+    unread: HashSet<String>,
+    answers: HashMap<String, String>,
+    pending: Vec<Pending>,
+    bridges: HashMap<u64, (String, UnixStream)>,
+    index: history::Index,
+    sent: Option<Vec<Session>>,
+    usage: Vec<Limit>,
+    lease: Option<Lease>,
+}
+
+const WRITE_PATIENCE: Duration = Duration::from_secs(1);
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+pub fn spawn() -> Link<State> {
+    spawn_with(Places::of_this_session())
+}
+
+pub fn spawn_with(places: Places) -> Link<State> {
+    let (link, events, commands) = Link::new();
+    let (work, queue) = mpsc::channel();
+
+    if let Some(path) = places.socket.clone() {
+        match listen(&path) {
+            Ok(listener) => {
+                let _ = events.try_send(Event::Available(true));
+                let work = work.clone();
+                let started = std::thread::Builder::new()
+                    .name("claude-socket".to_owned())
+                    .spawn(move || accept(listener, work));
+                if let Err(error) = started {
+                    eprintln!("gniri: claude: cannot start a thread: {error}");
+                }
+            }
+            Err(error) => eprintln!(
+                "gniri: claude: cannot listen on {}: {error}",
+                path.display()
+            ),
+        }
+    }
+
+    let forwarded = std::thread::Builder::new()
+        .name("claude-commands".to_owned())
+        .spawn({
+            let work = work.clone();
+            move || {
+                while let Ok(command) = commands.recv_blocking() {
+                    if work.send(Work::Command(command)).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    let worked = std::thread::Builder::new()
+        .name("claude".to_owned())
+        .spawn(move || {
+            let mut worker = Worker {
+                places,
+                events,
+                records: Vec::new(),
+                unread: HashSet::new(),
+                answers: HashMap::new(),
+                pending: Vec::new(),
+                bridges: HashMap::new(),
+                index: history::Index::default(),
+                sent: None,
+                usage: Vec::new(),
+                lease: None,
+            };
+            worker.refresh(Part::Sessions);
+            worker.refresh(Part::ComputerUse);
+            worker.refresh(Part::History);
+            while let Ok(work) = queue.recv() {
+                worker.work(work);
+            }
+        });
+    if let Err(error) = forwarded.and(worked) {
+        eprintln!("gniri: claude: cannot start a thread: {error}");
+    }
+    link
+}
+
+/// Takes the socket over from a gniri that is gone, never from one that
+/// still answers.
+fn listen(path: &PathBuf) -> std::io::Result<UnixListener> {
+    if path.exists() {
+        if UnixStream::connect(path).is_ok() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AddrInUse,
+                "another shell listens there",
+            ));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+    UnixListener::bind(path)
+}
+
+fn accept(listener: UnixListener, work: mpsc::Sender<Work>) {
+    let mut next = 0;
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        next += 1;
+        let connection = next;
+        let work = work.clone();
+        let _ = std::thread::Builder::new()
+            .name("claude-connection".to_owned())
+            .spawn(move || read(connection, stream, &work));
+    }
+}
+
+fn read(connection: u64, stream: UnixStream, work: &mpsc::Sender<Work>) {
+    let Ok(writer) = stream.try_clone() else {
+        return;
+    };
+    let _ = writer.set_write_timeout(Some(WRITE_PATIENCE));
+    let mut lines = BufReader::new(stream).lines();
+    let Some(Ok(first)) = lines.next() else {
+        return;
+    };
+    let opened = match serde_json::from_str::<Hello>(&first) {
+        Ok(Hello::Ask(input)) => work.send(Work::Ask {
+            connection,
+            input,
+            writer,
+        }),
+        Ok(Hello::Bridge { session, .. }) => work.send(Work::Bridge {
+            connection,
+            session,
+            writer,
+        }),
+        Err(_) => return,
+    };
+    if opened.is_err() {
+        return;
+    }
+    for line in lines {
+        let Ok(line) = line else { break };
+        if let Ok(report) = serde_json::from_str::<Report>(&line) {
+            let _ = work.send(Work::Report { connection, report });
+        }
+    }
+    let _ = work.send(Work::Gone(connection));
+}
+
+impl Worker {
+    fn work(&mut self, work: Work) {
+        match work {
+            Work::Command(command) => self.command(command),
+            Work::Ask {
+                connection,
+                input,
+                writer,
+            } => {
+                let session = input
+                    .get("session_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let kind = protocol::ask_kind(&input, self.places.claude_dir.as_deref());
+                self.pending.push(Pending {
+                    id: connection,
+                    session,
+                    since: now_ms(),
+                    input,
+                    kind,
+                    writer,
+                    seen_waiting: false,
+                });
+                // The record may already say it waits.
+                self.refresh(Part::Sessions);
+            }
+            Work::Bridge {
+                connection,
+                session,
+                writer,
+            } => {
+                self.bridges.insert(connection, (session, writer));
+                self.publish();
+            }
+            Work::Report { connection, report } => {
+                let Some((session, _)) = self.bridges.get(&connection) else {
+                    return;
+                };
+                match report {
+                    Report::Turn { answer, .. } => {
+                        if let Some(answer) = answer.filter(|answer| !answer.trim().is_empty()) {
+                            self.answers.insert(session.clone(), answer);
+                            self.publish();
+                        }
+                    }
+                    Report::Measure { rate_limits } => {
+                        let usage: Vec<Limit> =
+                            rate_limits.iter().map(|limit| limit.limit()).collect();
+                        if !usage.is_empty() && usage != self.usage {
+                            self.usage = usage.clone();
+                            let _ = self.events.send_blocking(Event::Usage(usage));
+                        }
+                    }
+                }
+            }
+            Work::Gone(connection) => {
+                let before = (self.pending.len(), self.bridges.len());
+                self.pending.retain(|pending| pending.id != connection);
+                self.bridges.remove(&connection);
+                if before != (self.pending.len(), self.bridges.len()) {
+                    self.publish();
+                }
+            }
+        }
+    }
+
+    fn command(&mut self, command: Command) {
+        match command {
+            Command::Refresh(part) => self.refresh(part),
+            Command::Seen(id) => {
+                if self.unread.remove(&id) {
+                    self.publish();
+                }
+            }
+            Command::Answer { ask, answer } => {
+                if let Some(at) = self.pending.iter().position(|pending| pending.id == ask) {
+                    let mut pending = self.pending.remove(at);
+                    let line = protocol::decision(&pending.input, &pending.kind, &answer);
+                    let _ = writeln!(pending.writer, "{line}");
+                    let _ = pending.writer.shutdown(Shutdown::Both);
+                    self.publish();
+                }
+            }
+            Command::Dismiss(ask) => {
+                if let Some(at) = self.pending.iter().position(|pending| pending.id == ask) {
+                    let pending = self.pending.remove(at);
+                    let _ = pending.writer.shutdown(Shutdown::Both);
+                    self.publish();
+                }
+            }
+            Command::Reply { session, text } => {
+                self.order(&session, &Order::Submit(text));
+                self.unread.remove(&session);
+                self.publish();
+            }
+            Command::Fill { session, text } => self.order(&session, &Order::Fill(text)),
+        }
+    }
+
+    fn order(&mut self, session: &str, order: &Order) {
+        let Ok(line) = serde_json::to_string(order) else {
+            return;
+        };
+        let mut broken = Vec::new();
+        for (connection, (id, writer)) in &mut self.bridges {
+            if id == session && writeln!(writer, "{line}").is_err() {
+                broken.push(*connection);
+            }
+        }
+        for connection in broken {
+            self.bridges.remove(&connection);
+        }
+    }
+
+    fn refresh(&mut self, part: Part) {
+        match part {
+            Part::Sessions => {
+                let Some(dir) = &self.places.claude_dir else {
+                    return;
+                };
+                let records = registry::read(&dir.join("sessions"), &self.places.proc);
+                self.note_changes(&records);
+                self.records = records;
+                self.close_answered();
+                self.publish();
+            }
+            Part::History => {
+                let Some(dir) = &self.places.claude_dir else {
+                    return;
+                };
+                let (past, projects) = self.index.scan(&dir.join("projects"));
+                let _ = self.events.send_blocking(Event::History { past, projects });
+            }
+            Part::ComputerUse => {
+                let lease = self
+                    .places
+                    .computer_use
+                    .as_deref()
+                    .and_then(|dir| computer_use::read(dir, &self.places.proc));
+                if lease != self.lease {
+                    self.lease = lease.clone();
+                    let _ = self.events.send_blocking(Event::ComputerUse(lease));
+                }
+            }
+        }
+    }
+
+    /// A session that worked and now idles finished a turn.
+    fn note_changes(&mut self, records: &[Session]) {
+        for record in records {
+            let before = self
+                .records
+                .iter()
+                .find(|old| old.id == record.id)
+                .map(|old| old.status);
+            if before == Some(Status::Working) && record.status == Status::Idle {
+                self.unread.insert(record.id.clone());
+            }
+            if record.status == Status::Working {
+                self.unread.remove(&record.id);
+            }
+        }
+        let live: HashSet<&str> = records.iter().map(|record| record.id.as_str()).collect();
+        self.unread.retain(|id| live.contains(id.as_str()));
+        self.answers.retain(|id, _| live.contains(id.as_str()));
+    }
+
+    /// Lets go of the asks the terminal answered, or whose session ended.
+    fn close_answered(&mut self) {
+        let records = &self.records;
+        let mut closed = Vec::new();
+        for pending in &mut self.pending {
+            let record = records.iter().find(|record| record.id == pending.session);
+            let answered = match record {
+                None => now_ms() - pending.since > 5_000,
+                Some(record) if record.status == Status::Waiting => {
+                    pending.seen_waiting = true;
+                    false
+                }
+                Some(record) => pending.seen_waiting || record.since > pending.since + 500,
+            };
+            if answered {
+                closed.push(pending.id);
+            }
+        }
+        for id in closed {
+            if let Some(at) = self.pending.iter().position(|pending| pending.id == id) {
+                let pending = self.pending.remove(at);
+                let _ = pending.writer.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    fn publish(&mut self) {
+        let sessions: Vec<Session> = self
+            .records
+            .iter()
+            .map(|record| {
+                let mut session = record.clone();
+                session.unread = self.unread.contains(&record.id);
+                session.answer = self.answers.get(&record.id).cloned();
+                session.bridged = self.bridges.values().any(|(id, _)| id == &record.id);
+                session.asks = self
+                    .pending
+                    .iter()
+                    .filter(|pending| pending.session == record.id)
+                    .map(|pending| Ask {
+                        id: pending.id,
+                        since: pending.since,
+                        kind: pending.kind.clone(),
+                    })
+                    .collect();
+                session
+            })
+            .collect();
+        if self.sent.as_ref() != Some(&sessions) {
+            self.sent = Some(sessions.clone());
+            let _ = self.events.send_blocking(Event::Sessions(sessions));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::registry::tests::Fake;
+    use crate::model::Model;
+    use super::*;
+
+    #[test]
+    fn a_turn_that_ends_is_unread_until_seen() {
+        let fake = Fake::new("unread");
+        fake.claude(100, "a", "busy");
+        let link = spawn_with(Places {
+            claude_dir: Some(fake.root.clone()),
+            proc: fake.proc(),
+            ..Places::default()
+        });
+        let sessions = |link: &Link<State>| loop {
+            if let Event::Sessions(sessions) = link.events.recv_blocking().unwrap() {
+                return sessions;
+            }
+        };
+        let first = sessions(&link);
+        assert_eq!(first[0].status, Status::Working);
+        assert!(!first[0].unread);
+
+        fake.claude(100, "a", "idle");
+        link.commands
+            .send_blocking(Command::Refresh(Part::Sessions))
+            .unwrap();
+        assert!(sessions(&link)[0].unread);
+
+        link.commands
+            .send_blocking(Command::Seen("a".to_owned()))
+            .unwrap();
+        assert!(!sessions(&link)[0].unread);
+    }
+
+    struct Bench {
+        fake: Fake,
+        link: Link<State>,
+        socket: PathBuf,
+    }
+
+    impl Bench {
+        fn new(name: &str) -> Self {
+            let fake = Fake::new(name);
+            fake.claude(100, "s1", "waiting");
+            let socket = fake.root.join("claude.sock");
+            let link = spawn_with(Places {
+                claude_dir: Some(fake.root.clone()),
+                socket: Some(socket.clone()),
+                proc: fake.proc(),
+                ..Places::default()
+            });
+            Self { fake, link, socket }
+        }
+
+        fn connect(&self, hello: &Hello) -> UnixStream {
+            let mut stream = UnixStream::connect(&self.socket).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            writeln!(stream, "{}", serde_json::to_string(hello).unwrap()).unwrap();
+            stream
+        }
+
+        /// The first state the events say that `done` holds for.
+        fn wait(&self, done: impl Fn(&State) -> bool) -> State {
+            let mut state = State::default();
+            loop {
+                let event = self.link.events.recv_blocking().expect("the backend runs");
+                state.apply(event);
+                if done(&state) {
+                    return state;
+                }
+            }
+        }
+
+        fn refresh(&self) {
+            self.link
+                .commands
+                .send_blocking(Command::Refresh(Part::Sessions))
+                .unwrap();
+        }
+    }
+
+    fn question() -> Hello {
+        Hello::Ask(serde_json::json!({
+            "session_id": "s1",
+            "tool_name": "AskUserQuestion",
+            "tool_input": {"questions": [{"question": "Which colour?", "header": "Colour",
+                "multiSelect": false, "options": [{"label": "Red", "description": ""},
+                {"label": "Blue", "description": ""}]}]}
+        }))
+    }
+
+    fn line(stream: &UnixStream) -> Option<String> {
+        let mut line = String::new();
+        match BufReader::new(stream).read_line(&mut line) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(line),
+        }
+    }
+
+    #[test]
+    fn a_question_is_shown_and_its_answer_goes_back_to_the_hook() {
+        let bench = Bench::new("answer");
+        let hook = bench.connect(&question());
+        let state = bench.wait(|state| state.sessions.first().is_some_and(|s| !s.asks.is_empty()));
+        let ask = &state.sessions[0].asks[0];
+        assert!(
+            matches!(&ask.kind, AskKind::Questions(questions) if questions[0].options.len() == 2)
+        );
+
+        bench
+            .link
+            .commands
+            .send_blocking(Command::Answer {
+                ask: ask.id,
+                answer: super::super::Answer::Questions(vec!["Blue".to_owned()]),
+            })
+            .unwrap();
+        let output: Value = serde_json::from_str(&line(&hook).expect("a decision")).unwrap();
+        let decision = &output["hookSpecificOutput"]["decision"];
+        assert_eq!(decision["behavior"], "allow");
+        assert_eq!(decision["updatedInput"]["answers"]["Which colour?"], "Blue");
+        bench.wait(|state| state.sessions[0].asks.is_empty());
+    }
+
+    #[test]
+    fn an_answer_in_the_terminal_lets_the_hook_go_without_a_decision() {
+        let bench = Bench::new("terminal");
+        let hook = bench.connect(&question());
+        bench.wait(|state| state.sessions.first().is_some_and(|s| !s.asks.is_empty()));
+        bench.fake.claude(100, "s1", "busy");
+        bench.refresh();
+        bench.wait(|state| state.sessions[0].asks.is_empty());
+        assert_eq!(line(&hook), None);
+    }
+
+    #[test]
+    fn a_hook_that_goes_away_takes_its_ask_with_it() {
+        let bench = Bench::new("gone");
+        let hook = bench.connect(&question());
+        bench.wait(|state| state.sessions.first().is_some_and(|s| !s.asks.is_empty()));
+        drop(hook);
+        bench.wait(|state| state.sessions[0].asks.is_empty());
+    }
+
+    #[test]
+    fn a_bridge_reports_turns_and_limits_and_takes_replies() {
+        let bench = Bench::new("bridge");
+        let mut bridge = bench.connect(&Hello::Bridge {
+            session: "s1".to_owned(),
+            pid: 100,
+        });
+        bench.wait(|state| state.sessions.first().is_some_and(|s| s.bridged));
+        writeln!(
+            bridge,
+            r#"{{"turn":{{"answer":"All done.","reason":"answer"}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            bridge,
+            r#"{{"measure":{{"rateLimits":[{{"kind":"five_hour","percentUsed":42,"resetsAt":"1970-01-01T00:01:00Z"}}]}}}}"#
+        )
+        .unwrap();
+        let state =
+            bench.wait(|state| !state.usage.is_empty() && state.sessions[0].answer.is_some());
+        assert_eq!(state.sessions[0].answer.as_deref(), Some("All done."));
+        assert_eq!(state.usage[0].percent, 42.0);
+        assert_eq!(state.usage[0].resets, Some(60));
+
+        bench
+            .link
+            .commands
+            .send_blocking(Command::Reply {
+                session: "s1".to_owned(),
+                text: "Yes, do that".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(
+            line(&bridge).as_deref(),
+            Some("{\"submit\":\"Yes, do that\"}\n")
+        );
+        drop(bridge);
+        bench.wait(|state| !state.sessions[0].bridged);
+    }
+}

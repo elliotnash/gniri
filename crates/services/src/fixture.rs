@@ -13,8 +13,9 @@ use gniri_core::{FixedClock, LocalTime};
 use serde::Deserialize;
 
 use crate::{
-    app_actions, apps, audio, bluetooth, brightness, caffeine, events, idle, mpris, network,
-    notifications, polkit, power, rfkill, search, session, toggles, tray, user, world_clocks,
+    app_actions, apps, audio, bluetooth, brightness, caffeine, claude, events, idle, mpris,
+    network, notifications, polkit, power, rfkill, search, session, toggles, tray, user,
+    world_clocks,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -36,6 +37,8 @@ pub struct Fixture {
     pub night_light: toggles::State,
     pub do_not_disturb: toggles::State,
     pub caffeine: caffeine::State,
+    /// Claude Code's sessions, and what they ask.
+    pub claude: claude::State,
     pub notifications: notifications::State,
     pub mpris: mpris::State,
     pub idle: idle::State,

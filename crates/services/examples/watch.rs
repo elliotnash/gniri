@@ -7,7 +7,7 @@
 //! ```
 //!
 //! Services: power, network, bluetooth, brightness, audio, rfkill, mpris,
-//! session, idle, apps, search, events, tray, caffeine.
+//! session, idle, apps, search, events, tray, caffeine, claude.
 //!
 //! It only listens; it never sends a command. `session` shows what logind
 //! would let this session do and never locks: a request to lock is only
@@ -31,8 +31,8 @@ use std::time::Duration;
 use gniri_services::session::locker::{Locker, Report};
 use gniri_services::{Bus, Link, Model};
 use gniri_services::{
-    apps, audio, bluetooth, brightness, caffeine, events, idle, logind, mpris, network, power,
-    rfkill, search, session, tray,
+    apps, audio, bluetooth, brightness, caffeine, claude, events, idle, logind, mpris, network,
+    power, rfkill, search, session, tray,
 };
 
 /// A locker that locks nothing.
@@ -114,6 +114,14 @@ fn main() {
             (idle::Timer::Blank, Duration::from_secs(10)),
         ])),
         "apps" => print(apps::backend::spawn()),
+        "claude" => {
+            // Reads only; another shell already listening keeps its socket.
+            let places = claude::backend::Places {
+                socket: None,
+                ..claude::backend::Places::of_this_session()
+            };
+            print(claude::backend::spawn_with(places));
+        }
         "events" => {
             let mut bus = Bus::session();
             let link = bus.add::<events::State, _, _>("events", events::backend::run);
