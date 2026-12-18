@@ -64,8 +64,15 @@ pub enum Event {
 pub enum Command {
     /// These application ids have windows now, and no others.
     Track(Vec<String>),
-    /// Run an action the application exports.
-    Activate { app: String, action: String },
+    /// Run an action the application exports. An activation token lets
+    /// the window it presents take the focus, or, without the serial of an
+    /// input event, marks that window as asking for attention.
+    Activate {
+        app: String,
+        action: String,
+        parameter: Option<Parameter>,
+        token: Option<String>,
+    },
     /// Run one of a desktop entry's `Actions` over the bus
     /// (`org.freedesktop.Application.ActivateAction`), which starts the
     /// application if it is not running. For an entry that is
@@ -73,6 +80,13 @@ pub enum Command {
     ActivateDesktopAction { app: String, action: String },
     /// Show the application with this desktop entry in GNOME Software.
     ShowDetails { app: String },
+}
+
+/// What an action may be given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Parameter {
+    /// `t`, such as the surface Ghostty's `present-surface` presents.
+    U64(u64),
 }
 
 impl Model for State {
@@ -157,6 +171,8 @@ mod tests {
         state.predict(&Command::Activate {
             app: "org.gnome.Nautilus".to_owned(),
             action: QUIT.to_owned(),
+            parameter: None,
+            token: None,
         });
         assert_eq!(state, before);
         state.apply(Event::Remote {

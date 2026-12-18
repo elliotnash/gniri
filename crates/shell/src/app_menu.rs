@@ -288,6 +288,8 @@ pub fn activate(services: &Rc<Services>, subject: &Subject, action: &Action) {
             services.app_actions.send(app_actions::Command::Activate {
                 app: bus_name.clone(),
                 action: action.to_owned(),
+                parameter: None,
+                token: None,
             });
         }
     };

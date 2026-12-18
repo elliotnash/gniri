@@ -7,6 +7,7 @@
 //! it, and (where it exists yet) the backend that talks to the system. No
 //! GTK here: backends hand events to the main loop over a channel.
 
+pub mod activation;
 pub mod app_actions;
 pub mod apps;
 pub mod audio;

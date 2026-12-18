@@ -87,6 +87,7 @@ struct Running {
     /// Watches the config file.
     _config_watch: Option<Vec<gio::FileMonitor>>,
     _apps_watch: Option<gio::AppInfoMonitor>,
+    _claude: crate::claude::Watch,
 }
 
 pub fn run(cli: Cli) -> glib::ExitCode {
@@ -704,6 +705,7 @@ fn activate(
     subscriptions.extend(track_apps);
     subscriptions.extend(idle::start(&services, app));
     subscriptions.extend(caffeine::start(&services, &outputs));
+    let claude = crate::claude::start(&services);
 
     Some(Running {
         _outputs: outputs,
@@ -714,6 +716,7 @@ fn activate(
         _polkit: polkit,
         _config_watch: config_watch,
         _apps_watch: apps_watch,
+        _claude: claude,
     })
 }
 
@@ -896,6 +899,15 @@ fn handle(
             });
             Ok(Value::Null)
         }
+        ipc::Request::Claude(ipc::ClaudeRequest::Jump) => {
+            crate::claude::window::jump_next(services);
+            Ok(Value::Null)
+        }
+        ipc::Request::Claude(ipc::ClaudeRequest::List) => services
+            .claude
+            .state
+            .with(|state| serde_json::to_value(&state.sessions))
+            .map_err(|error| error.to_string()),
         ipc::Request::QuickSearch => {
             if services
                 .quick_search

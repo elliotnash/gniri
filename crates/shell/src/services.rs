@@ -12,9 +12,9 @@ use gniri_services::desktop_entry::DesktopEntry;
 use gniri_services::keyboard::LayoutNames;
 use gniri_services::user::User;
 use gniri_services::{
-    Bus, Fixture, Link, Model, app_actions, apps, audio, bluetooth, brightness, caffeine, events,
-    idle, logind, mpris, network, night_light, niri, notifications, power, rfkill, search, session,
-    state, toggles, tray,
+    Bus, Fixture, Link, Model, app_actions, apps, audio, bluetooth, brightness, caffeine, claude,
+    events, idle, logind, mpris, network, night_light, niri, notifications, power, rfkill, search,
+    session, state, toggles, tray,
 };
 use gtk::glib;
 
@@ -273,6 +273,11 @@ pub struct Services {
     pub events: Service<events::State>,
     /// The places there are world clocks for.
     pub world_clocks: Store<Vec<gniri_services::world_clocks::Clock>>,
+    /// Claude Code's sessions.
+    pub claude: Service<claude::State>,
+    /// Which window each Ghostty surface was found in, by surface
+    /// ([`crate::claude::window`]).
+    pub claude_windows: Store<crate::claude::window::Learned>,
     /// The applications' indicators.
     pub tray: Service<tray::State>,
     /// Where indicators were dragged to.
@@ -389,6 +394,8 @@ impl Services {
                     ),
                     world_clocks: Store::new(fixture.world_clocks, Rc::clone(scheduler)),
                     _world_clocks_watch: Vec::new(),
+                    claude: Service::fake("claude", fixture.claude, scheduler, log_ref),
+                    claude_windows: Store::new(Default::default(), Rc::clone(scheduler)),
                     tray: Service::fake("tray", fixture.tray, scheduler, log_ref),
                     tray_arrangement: Store::new(fixture.tray_arrangement, Rc::clone(scheduler)),
                     search: Service::live(
@@ -547,6 +554,8 @@ impl Services {
                     events: Service::live("events", calendar, scheduler, log_ref),
                     world_clocks,
                     _world_clocks_watch: world_clocks_watch,
+                    claude: Service::live("claude", claude::backend::spawn(), scheduler, log_ref),
+                    claude_windows: Store::new(Default::default(), Rc::clone(scheduler)),
                     tray: Service::live("tray", tray, scheduler, log_ref),
                     tray_arrangement: Store::new(saved.tray.clone(), Rc::clone(scheduler)),
                     search,
@@ -867,6 +876,27 @@ impl Services {
         }
         let command: Vec<&str> = command.iter().map(String::as_str).collect();
         self.launch(&command);
+        true
+    }
+
+    /// Opens a new terminal window in `folder` that runs `command`, in the
+    /// terminal `[claude] terminal` names. False if there is none.
+    pub fn run_in_terminal(&self, folder: &std::path::Path, command: &[&str]) -> bool {
+        let terminal = self.config.with(|config| config.claude.terminal.clone());
+        let terminal = match terminal.is_empty() {
+            true => apps::terminal_prefix(on_path),
+            false => Some(terminal),
+        };
+        let Some(terminal) = terminal else {
+            eprintln!("gniri: no terminal is installed");
+            return false;
+        };
+        let folder = folder.to_string_lossy();
+        // niri starts programs in its own folder.
+        let mut words = vec!["env", "-C", &folder];
+        words.extend(terminal.iter().map(String::as_str));
+        words.extend(command);
+        self.launch(&words);
         true
     }
 

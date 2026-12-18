@@ -117,6 +117,8 @@ pub enum Request {
     /// Open the quick search on the focused output, with what is typed in
     /// the overview's search if that is open; close it if it is open.
     QuickSearch,
+    /// Claude Code's sessions.
+    Claude(ClaudeRequest),
     /// Open the quick search, on `output` or the focused output, with
     /// `text` typed in it as if it had been typed.
     QuickSearchText {
@@ -266,6 +268,15 @@ pub enum VolumeKey {
 pub enum Step {
     Up,
     Down,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+pub enum ClaudeRequest {
+    /// Go to the session that has waited longest, or from one of those to
+    /// the next.
+    Jump,
+    /// List the sessions.
+    List,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]

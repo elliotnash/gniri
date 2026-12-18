@@ -120,6 +120,7 @@ old settings and shows a notification.
 |---|---|
 | Super+Space | Quick search |
 | Super+A | All applications |
+| Super+G | The Claude Code session that has waited longest for you; again for the next |
 | Super+Alt+L | Lock screen |
 | Ctrl+Alt+Delete | Power-off dialog |
 

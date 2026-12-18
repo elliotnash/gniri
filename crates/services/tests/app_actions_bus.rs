@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use common::{Follower, MockBus, TIMEOUT};
 use gniri_services::Link;
 use gniri_services::app_actions::backend::{self, PATIENCE};
-use gniri_services::app_actions::{self, Command, NEW_WINDOW, QUIT, Remote};
+use gniri_services::app_actions::{self, Command, NEW_WINDOW, Parameter, QUIT, Remote};
 
 const ACTIONS: &str = "org.gtk.Actions";
 const APPLICATION: &str = "org.freedesktop.Application";
@@ -208,10 +208,19 @@ fn what_the_menu_asks_reaches_the_application() {
 
     follower.send(Command::Activate {
         app: EDITOR.to_owned(),
-        action: QUIT.to_owned(),
+        action: "present-surface".to_owned(),
+        parameter: Some(Parameter::U64(7)),
+        token: Some("a-token".to_owned()),
     });
     let arguments = wait_for_call(&bus, EDITOR, EDITOR_PATH, "Activate");
-    assert_eq!(text(&arguments[0]), "quit");
+    assert_eq!(text(&arguments[0]), "present-surface");
+    let parameter = arguments[1].to_string();
+    assert!(parameter.contains("uint64 7"), "{parameter}");
+    let platform_data = arguments[2].to_string();
+    assert!(
+        platform_data.contains("\"activation-token\": <\"a-token\">"),
+        "{platform_data}"
+    );
 
     follower.send(Command::ActivateDesktopAction {
         app: EDITOR.to_owned(),

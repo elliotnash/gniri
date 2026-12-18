@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Model;
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct State {
     /// The backend runs and its socket takes the plugin's connections.
@@ -44,7 +44,7 @@ pub struct State {
     pub projects: Vec<PathBuf>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Session {
     pub pid: u32,
@@ -75,7 +75,7 @@ pub struct Session {
     pub bridged: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Working,
@@ -85,7 +85,7 @@ pub enum Status {
 }
 
 /// A question, plan or permission prompt a session shows.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ask {
     pub id: u64,
@@ -94,7 +94,7 @@ pub struct Ask {
     pub kind: AskKind,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AskKind {
     Questions(Vec<Question>),
@@ -113,7 +113,7 @@ impl Default for AskKind {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Question {
     pub question: String,
@@ -123,7 +123,7 @@ pub struct Question {
     pub multiple: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Choice {
     pub label: String,
@@ -155,7 +155,7 @@ pub struct Limit {
 }
 
 /// An agent holds niri-computer-use's lease on the desktop.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Lease {
     /// The process of the session that holds it, where it is one.
@@ -170,7 +170,7 @@ pub struct Lease {
     pub acting: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Past {
     pub id: String,

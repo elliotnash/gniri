@@ -176,6 +176,15 @@ and device managers put in the bar.
 |---|---|---|
 | `max_icons` | `4` | How many of them the bar shows, left of the system status icons. The others are in the menu of the "⋯" button beside them. `0` puts them all there. Which ones are on the bar, and in what order, is changed by dragging them (kept in the state file, below). |
 
+### `[claude]`
+
+Claude Code's sessions: see "Claude Code" in the README.
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | `true` | Follow the sessions that run, and show them. |
+| `terminal` | the first found | What opens a new terminal window running a command, the command after it: `["ghostty", "-e"]`. Used to resume and attach to sessions. Without it, the first terminal found, as for applications that run in one. |
+
 ### `[commands]`
 
 | Key | Default | |

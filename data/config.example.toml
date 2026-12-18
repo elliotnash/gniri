@@ -132,6 +132,15 @@
 # them all there. Which ones are on the bar is changed by dragging them.
 # max_icons = 6
 
+[claude]
+# Follow Claude Code's sessions and show them. Default: true.
+# enabled = false
+
+# What opens a new terminal window running a command, the command after
+# it: for resuming and attaching to sessions. Default: the first terminal
+# found, as for applications that run in one.
+# terminal = ["ghostty", "-e"]
+
 [commands]
 # The settings application, started as `<settings> <panel>` by entries such
 # as "Power Settings" (panels: power, wifi, bluetooth, sound). Default:

@@ -19,7 +19,7 @@ use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
 use zbus::{OwnedVariant, Signature, Variant};
 
-use super::{Command, Event, Remote, object_path};
+use super::{Command, Event, Parameter, Remote, object_path};
 use crate::bus::{Wakes, merge, within};
 
 const BUS: &str = "org.freedesktop.DBus";
@@ -136,16 +136,20 @@ impl Worker {
         }
     }
 
-    /// Calls `method` of `interface` with an action's name, no parameter
-    /// and no platform data, and says so if that fails.
+    /// Calls `method` of `interface` with an action's name, its parameter
+    /// and an activation token, and says so if that fails.
     async fn activate(
         &self,
         (bus_name, path, interface, method): (&str, &str, &str, &str),
         action: &str,
         parameter: Vec<Variant<'_>>,
+        token: Option<&str>,
         limit: Duration,
     ) {
-        let platform_data: HashMap<&str, Variant<'_>> = HashMap::new();
+        let mut platform_data: HashMap<&str, Variant<'_>> = HashMap::new();
+        if let Some(token) = token {
+            platform_data.insert("activation-token", Variant::from(token));
+        }
         let body = (action, parameter, platform_data);
         let call =
             self.connection
@@ -187,12 +191,22 @@ impl Worker {
                 }
                 true
             }
-            Work::Command(Command::Activate { app, action }) => {
+            Work::Command(Command::Activate {
+                app,
+                action,
+                parameter,
+                token,
+            }) => {
                 if let Some(path) = object_path(&app) {
+                    let parameter = match parameter {
+                        Some(Parameter::U64(value)) => vec![Variant::from(value)],
+                        None => Vec::new(),
+                    };
                     self.activate(
                         (&app, &path, ACTIONS, "Activate"),
                         &action,
-                        Vec::new(),
+                        parameter,
+                        token.as_deref(),
                         PATIENCE,
                     )
                     .await;
@@ -205,6 +219,7 @@ impl Worker {
                         (&app, &path, APPLICATION, "ActivateAction"),
                         &action,
                         Vec::new(),
+                        None,
                         STARTING,
                     )
                     .await;
@@ -218,6 +233,7 @@ impl Worker {
                     (SOFTWARE, SOFTWARE_PATH, ACTIONS, "Activate"),
                     "details",
                     vec![Variant::from(details)],
+                    None,
                     STARTING,
                 )
                 .await;

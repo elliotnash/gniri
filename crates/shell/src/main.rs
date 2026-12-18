@@ -5,6 +5,7 @@
 mod app;
 mod app_menu;
 mod caffeine;
+mod claude;
 mod date_menu;
 mod debug;
 mod dialogs;
@@ -161,6 +162,10 @@ enum Message {
     /// Open the quick search on the focused output, or close it. Bind this
     /// to Super+Space.
     Search,
+    /// Go to the Claude Code session that has waited longest for you, or
+    /// from one of those to the next; or list the sessions. Bind `jump` to
+    /// Super+G.
+    Claude { request: ipc::ClaudeRequest },
     /// Inspect or drive the running shell (for tests).
     Debug {
         #[command(subcommand)]
@@ -281,6 +286,7 @@ impl Message {
             Self::PowerOff => ipc::Request::EndSession(dialogs::end_session::Kind::PowerOff),
             Self::Apps => ipc::Request::Apps,
             Self::Search => ipc::Request::QuickSearch,
+            Self::Claude { request } => ipc::Request::Claude(request),
             Self::Debug { request } => match request {
                 DebugRequest::DumpTree => ipc::Request::DumpTree,
                 DebugRequest::Sync => ipc::Request::Sync,

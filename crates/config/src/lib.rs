@@ -30,6 +30,7 @@ pub struct Config {
     pub search: Search,
     pub quick_search: QuickSearch,
     pub tray: Tray,
+    pub claude: Claude,
     pub commands: Commands,
 }
 
@@ -377,6 +378,27 @@ fn url_encode(text: &str) -> String {
         }
     }
     encoded
+}
+
+/// Claude Code's sessions.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Claude {
+    /// Follow the sessions that run, and show them.
+    pub enabled: bool,
+    /// What runs a command in a new terminal window, the command after it,
+    /// such as `["ghostty", "-e"]`. Empty: the first terminal found, as for
+    /// applications that run in one.
+    pub terminal: Vec<String>,
+}
+
+impl Default for Claude {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            terminal: Vec::new(),
+        }
+    }
 }
 
 /// Programs gniri starts.

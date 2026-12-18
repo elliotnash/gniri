@@ -671,6 +671,11 @@ installed for the user's language, gniri is in that language.
 - **The one exception** is the dark style, which is the setting
   applications read.
 
+## Claude Code
+
+GNOME has nothing like it. Super+G goes to the Claude Code session that
+has waited longest for you, and on to the next each time.
+
 ## Compositor-owned
 
 - **Hiding the panel.** niri draws fullscreen windows above the top layer,
