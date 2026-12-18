@@ -197,7 +197,8 @@ network's password), `bluetooth-pairing` (a number to compare),
 (applications' indicators, some in the overflow), `claude` (Claude Code's
 sessions in every state, and the card for a question), `claude-menu` (the
 same with the menu open), `claude-search` (the quick search finding
-sessions), and the
+sessions), `claude-desktop` and `claude-desktop-menu` (a session driving
+the desktop, and the menu opened from its pill), and the
 quick search, which GNOME does not have: `quick-search` (a search with
 every kind of section), `quick-search-calculation` (a calculation's
 card) and `quick-search-recent` (nothing typed).
@@ -266,7 +267,7 @@ part's name after `check` runs that one alone.
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
 | `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does, that their lines do not light up under the pointer |
 | `tray` | The applications' indicators in the bar: what shows where, what each click asks of an application, their menus and the overflow's, tooltips |
-| `claude` | The Claude indicator, the workspace dots it marks, its card and its menu: answering questions and permission prompts with keys and clicks, the card's keyboard, the sessions by what they need, the plan's limits, replying, going to a session; finding, resuming and starting sessions from the quick search |
+| `claude` | The Claude indicator, the workspace dots it marks, its card and its menu: answering questions and permission prompts with keys and clicks, the card's keyboard, the sessions by what they need, the plan's limits, replying, going to a session; finding, resuming and starting sessions from the quick search; the computer-use pill and taking the desktop back |
 | `quick-search` | The quick search: what it finds, its keys, what Enter does, the paths it opens, its filters and menus, the overview's text carried over |
 | `installing` | Applications installed, changed and removed while gniri runs, without the overview having been opened; an icon that arrives after its application |
 | `language` | gniri in German: GNOME's translations, dates, sentences with numbers |
@@ -308,9 +309,10 @@ without it. Its sessions are the `claude` scene's; what the menu asked of
 Claude Code is read back from the command log. Windows with the sessions'
 titles stand in for their terminals; the test niri config opens them
 without the focus, as looking at one marks its session seen. It leaves
-`dots.png` (the dots marked), `card.png` (a question), `card-several.png` (a question with several answers marked)
-and `reply.png` (a session's answer unfolded with a reply typed) under
-`target/visual/claude/`.
+`dots.png` (the dots marked), `card.png` (a question), `card-several.png`
+(a question with several answers marked) and `reply.png` (a session's
+answer unfolded with a reply typed) under `target/visual/claude/`. A second
+session, from the `claude-desktop` scene, checks the computer-use pill.
 The service is checked against stand-ins for the hook and the plugin by
 the tests of `crates/services/src/claude/backend.rs`.
 

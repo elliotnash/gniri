@@ -689,6 +689,9 @@ has waited longest for you, and on to the next each time.
 - **The card** for Claude's questions looks and moves like a menu, but
   opens by itself, like a notification banner. Unlike either, it never
   takes the keyboard on its own.
+- **The computer-use pill** looks like the screen-sharing indicator, with
+  the name of the tool Claude runs. GNOME's stops the sharing when clicked;
+  this one opens the Claude menu, which can take the desktop back.
 
 ## Compositor-owned
 

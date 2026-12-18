@@ -122,13 +122,29 @@ pub fn build(
     }));
     subscriptions.push(services.config.subscribe(move |_| show()));
 
+    subscriptions.push(checked_under_menu(services, output, &button));
+    button
+}
+
+/// Keeps `button` checked while the Claude menu is open under it: it also
+/// opens under the computer-use indicator.
+pub fn checked_under_menu(
+    services: &Services,
+    output: Option<&str>,
+    button: &gtk::Button,
+) -> Subscription {
     let output = output.map(str::to_owned);
-    subscriptions.push(services.menus.select(
-        move |menus| menus.is_open(Menu::Claude, output.as_deref()),
+    let weak = button.downgrade();
+    services.menus.select(
+        move |menus| {
+            menus.is_open(Menu::Claude, output.as_deref())
+                && weak
+                    .upgrade()
+                    .is_some_and(|button| menus.claude().map(|menu| menu.source) == source(&button))
+        },
         {
             let button = button.clone();
             move |open| set_checked(&button, *open)
         },
-    ));
-    button
+    )
 }

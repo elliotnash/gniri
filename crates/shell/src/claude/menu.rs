@@ -176,6 +176,15 @@ struct View {
     note: gtk::Label,
     usage: gtk::Grid,
     empty: gtk::Label,
+    desktop: Desktop,
+}
+
+/// The section for the session that drives the desktop through
+/// niri-computer-use, while one does.
+struct Desktop {
+    widget: gtk::Box,
+    holder: gtk::Label,
+    doing: gtk::Label,
 }
 
 /// What keeps the menu up to date while it shows.
@@ -209,6 +218,7 @@ pub fn build(services: &Rc<Services>) -> (Frosted, Live) {
         .xalign(0.0)
         .build();
     let usage = gtk::Grid::builder().css_classes(["claude-usage"]).build();
+    let desktop = desktop(services);
     let view = Rc::new(View {
         services: Rc::clone(services),
         items: items.clone(),
@@ -217,6 +227,7 @@ pub fn build(services: &Rc<Services>) -> (Frosted, Live) {
         note,
         usage,
         empty,
+        desktop,
     });
     view.refresh();
 
@@ -256,6 +267,77 @@ pub fn build(services: &Rc<Services>) -> (Frosted, Live) {
     )
 }
 
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// The desktop section: the holder, which goes to its session, and a way
+/// to take the desktop back.
+fn desktop(services: &Rc<Services>) -> Desktop {
+    let holder = gtk::Label::builder()
+        .css_classes(["claude-session-name"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    let doing = gtk::Label::builder()
+        .css_classes(["claude-session-detail"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    let texts = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .build();
+    texts.append(&holder);
+    texts.append(&doing);
+    let icon = gtk::Image::builder()
+        .icon_name("input-mouse-symbolic")
+        .css_classes(["claude-desktop-icon"])
+        .valign(gtk::Align::Center)
+        .build();
+    let go = popup_menu::item(&[icon.upcast(), texts.upcast()]);
+    go.add_css_class("claude-desktop-session");
+    go.connect_clicked({
+        let services = Rc::clone(services);
+        move |_| {
+            let session = services.claude.state.with(|state| {
+                let pid = state.computer_use.as_ref()?.session?;
+                state.session_by_pid(pid).cloned()
+            });
+            services.menus.update(|menus| menus.close());
+            if let Some(session) = session {
+                window::jump(&services, &session);
+            }
+        }
+    });
+    let stop = popup_menu::text_item("Take Back the Desktop");
+    stop.add_css_class("claude-desktop-stop");
+    stop.connect_clicked({
+        let services = Rc::clone(services);
+        move |_| {
+            services.menus.update(|menus| menus.close());
+            services.launch(&["niri-computer-use", "stop"]);
+        }
+    });
+    let widget = gtk::Box::builder()
+        .css_classes(["claude-desktop"])
+        .orientation(gtk::Orientation::Vertical)
+        .visible(false)
+        .build();
+    widget.append(&popup_menu::separator(Some("Using the Desktop")));
+    widget.append(&go);
+    widget.append(&stop);
+    Desktop {
+        widget,
+        holder,
+        doing,
+    }
+}
+
 impl View {
     fn refresh(self: &Rc<Self>) {
         let state = self.services.claude.state.get();
@@ -266,7 +348,7 @@ impl View {
             .iter()
             .map(|(section, session)| (*section, session.id.clone()))
             .collect();
-        let relaid = *self.layout.borrow() != layout;
+        let relaid = self.items.first_child().is_none() || *self.layout.borrow() != layout;
 
         {
             let mut rows = self.rows.borrow_mut();
@@ -284,6 +366,7 @@ impl View {
             while let Some(child) = self.items.first_child() {
                 self.items.remove(&child);
             }
+            self.items.append(&self.desktop.widget);
             let rows = self.rows.borrow();
             let mut last = None;
             for (section, id) in &layout {
@@ -307,10 +390,33 @@ impl View {
             self.layout.replace(layout);
         }
 
+        self.show_desktop(&state);
         let bridged = state.sessions.iter().any(|session| session.bridged);
         self.note
             .set_visible(!state.sessions.is_empty() && !bridged && state.usage.is_empty());
         self.show_usage(&state.usage, now);
+    }
+
+    fn show_desktop(&self, state: &State) {
+        let Some(lease) = &state.computer_use else {
+            self.desktop.widget.set_visible(false);
+            return;
+        };
+        self.desktop.widget.set_visible(true);
+        let holder = lease
+            .session
+            .and_then(|pid| state.session_by_pid(pid))
+            .map_or_else(|| lease.label.clone(), |session| session.name.clone());
+        self.desktop.holder.set_label(&holder);
+        let doing = match (&lease.tool, lease.pending) {
+            (_, true) => "Waiting for you to allow it".to_owned(),
+            (Some(tool), false) if lease.acting => {
+                capitalized(&crate::panel::computer_use_tool(tool))
+            }
+            (Some(tool), false) => format!("Last: {}", crate::panel::computer_use_tool(tool)),
+            (None, false) => "Holds the desktop".to_owned(),
+        };
+        self.desktop.doing.set_label(&doing);
     }
 
     fn focused_entry(&self) -> Option<gtk::Text> {

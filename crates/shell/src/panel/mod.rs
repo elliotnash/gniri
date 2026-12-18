@@ -10,6 +10,9 @@
 mod activities;
 mod claude;
 mod clock;
+mod computer_use;
+
+pub use computer_use::tool_name as computer_use_tool;
 mod keyboard;
 mod screencast;
 mod status;
@@ -45,6 +48,7 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     centre.append(&clock::build(services, output, &mut subscriptions));
     right.append(&tray::build(services, output, &mut subscriptions));
     right.append(&screencast::build(services, &mut subscriptions));
+    right.append(&computer_use::build(services, output, &mut subscriptions));
     right.append(&keyboard::build(services, &mut subscriptions));
     right.append(&status::build(services, output, &mut subscriptions));
 

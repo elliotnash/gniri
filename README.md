@@ -202,8 +202,9 @@ GNOME Settings or with `bluetoothctl`.
 While Claude Code runs, an asterisk shows after the workspace dots. It turns
 orange with a count while sessions wait for you, and has a dot while a
 finished turn is unread. The dot of the workspace where such a session's
-terminal is turns orange too, or takes the accent colour. Its menu lists the sessions by what they need: click
-one to go to its terminal, on whatever workspace or screen it is. With the
+terminal is turns orange too, or takes the accent colour. Its menu lists the
+sessions by what they need: click one to go to its terminal, on whatever
+workspace or screen it is. With the
 plugin (set-up step 5), the arrow beside a session shows its last answer and
 takes a short reply: Enter sends it, Ctrl+Enter puts it in the session's
 prompt and takes you there to finish it. The menu also shows how much of your
@@ -216,6 +217,12 @@ gives the keyboard back, and the terminal button takes you to the session.
 The card leaves the keyboard alone until you ask, and doesn't pop up for a
 session whose terminal you're in. Whatever you answer first, there or in the
 terminal, counts.
+
+While a session drives the desktop through `niri-computer-use`, an orange
+pill beside the system indicators says what it is doing; it is outlined
+while it waits for you to allow it. Its menu names the session,
+goes to it, and has "Take Back the Desktop", which runs
+`niri-computer-use stop`.
 
 ### More than one screen
 

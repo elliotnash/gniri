@@ -6388,5 +6388,62 @@ fn claude() -> Result<(usize, usize)> {
     } = checker;
     drop(pointer);
     session.quit()?;
+
+    println!("claude: driving the desktop");
+    const PILL: &str = ".computer-use-indicator";
+    let fixture = Scene::load("claude-desktop")?.write_fixture("check-claude-desktop", None)?;
+    let session = Session::start(&SessionOptions {
+        name: "check-claude-desktop".to_owned(),
+        niri_config: None,
+        renderer: "vulkan".to_owned(),
+        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
+    })?;
+    let mut pointer =
+        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
+    let mut checker = Checker {
+        session,
+        passed,
+        failed,
+    };
+    checker.expect("a pill says what Claude does on the desktop", |session| {
+        Ok(on_surface(session, "gniri-panel", PILL)?
+            .is_some_and(|pill| texts(&pill) == ["type text"]))
+    });
+    press(&mut pointer, &checker.session, "gniri-panel", PILL)?;
+    checker.expect(
+        "it opens the Claude menu under it, naming the session that drives",
+        |session| {
+            let Some(menu) = on_stage(session, MENU)? else {
+                return Ok(false);
+            };
+            let [x, ..] = tree::rect(&menu, "box")?;
+            let desktop = tree::select(&menu, ".claude-desktop")?;
+            Ok(x > f64::from(width) / 2.0
+                && texts(desktop).contains(&"Quick search arrow keys".to_owned())
+                && on_surface(session, "gniri-panel", PILL)?
+                    .is_some_and(|pill| has_state(&pill, "checked"))
+                && !has_state(&indicator(session)?, "checked"))
+        },
+    );
+    press(
+        &mut pointer,
+        &checker.session,
+        "gniri-stage",
+        ".claude-desktop-stop",
+    )?;
+    checker.expect("which takes the desktop back", |session| {
+        Ok(
+            launched(session, &["niri-computer-use", "stop"])?
+                && on_stage(session, MENU)?.is_none(),
+        )
+    });
+
+    let Checker {
+        session,
+        passed,
+        failed,
+    } = checker;
+    drop(pointer);
+    session.quit()?;
     Ok((passed, failed))
 }

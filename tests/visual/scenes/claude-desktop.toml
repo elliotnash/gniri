@@ -1,0 +1,11 @@
+# The `claude` scene's sessions, with one of them driving the desktop
+# through niri-computer-use: the pill beside screen sharing.
+# `claude-desktop-menu` opens the menu from it.
+
+extends = "claude"
+
+[fixture.claude.computer_use]
+session = 4104
+label = "claude-code/4190"
+tool = "type_text"
+acting = true

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Claude Code's sessions: the indicator in the bar
-// (crates/shell/src/panel/claude.rs) and its menu
-// (crates/shell/src/claude/menu.rs). GNOME has neither. Their colours on
-// the blurred menu are in _bms-popup.scss.
+// (crates/shell/src/panel/claude.rs), the computer-use one beside screen
+// sharing (panel/computer_use.rs) and their menu
+// (crates/shell/src/claude/menu.rs). GNOME has none of them. Their colours
+// on the blurred menu are in _bms-popup.scss.
 //
 //   .gniri-panel
 //     button.panel-button.claude-indicator   (.waiting .unread .working .attention)
@@ -11,6 +12,10 @@
 //         image.system-status-icon
 //         label.claude-count
 //         box.claude-unread-dot
+//     button.panel-button.computer-use-indicator   (.pending)
+//       box
+//         image
+//         label.computer-use-tool
 
 $claude_waiting_color: $privacy_indicator_color;
 
@@ -35,6 +40,23 @@ $claude_waiting_color: $privacy_indicator_color;
 
     // One bounce as another session starts to wait.
     &.attention { animation: claude-bounce 700ms $ease_out_expo; }
+}
+
+// Orange as the screen-sharing indicator is, while an agent drives the
+// desktop; outlined while it waits to be allowed.
+.gniri-panel .panel-button.computer-use-indicator {
+    > box { border-spacing: $scaled_padding; }
+
+    image { -gtk-icon-size: $scalable_icon_size; }
+
+    .computer-use-tool { font-weight: normal; }
+
+    @include panel_button($bg: $claude_waiting_color, $fg: $_base_color_light, $style: filled);
+
+    &.pending {
+        @include panel_button($fg: $claude_waiting_color);
+        box-shadow: inset 0 0 0 1px $claude_waiting_color;
+    }
 }
 
 // A workspace dot (panel/activities.rs) turns orange while a session there
@@ -70,7 +92,10 @@ $claude_waiting_color: $privacy_indicator_color;
 
     .claude-session-row { border-spacing: 0; }
 
-    .claude-session-go .popup-menu-box { border-spacing: $base_padding * 2; }
+    .claude-session-go .popup-menu-box,
+    .claude-desktop-session .popup-menu-box { border-spacing: $base_padding * 2; }
+
+    .claude-desktop-icon { color: $claude_waiting_color; }
 
     .claude-status {
         min-width: 8px;
