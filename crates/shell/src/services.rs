@@ -963,6 +963,17 @@ impl Services {
         }
     }
 
+    /// Marks a window as wanting the user in niri, or no longer.
+    pub fn set_window_urgent(&self, id: u64, urgent: bool) {
+        let action = if urgent {
+            niri_ipc::Action::SetWindowUrgent { id }
+        } else {
+            niri_ipc::Action::UnsetWindowUrgent { id }
+        };
+        self.commands.push("niri", &action);
+        self.niri_action(action);
+    }
+
     /// Now, in seconds since the epoch, by the shell's clock: a scene's
     /// stands still.
     pub fn now(&self) -> i64 {

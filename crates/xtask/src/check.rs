@@ -422,6 +422,18 @@ fn commands(session: &Session) -> Result<Vec<String>> {
 }
 
 /// Whether a command starting with `prefix` has been sent.
+/// The titles of the windows niri has as urgent.
+fn urgent_windows(session: &Session) -> Result<Vec<String>> {
+    let Response::Windows(windows) = session.request(Request::Windows)? else {
+        bail!("niri did not list its windows");
+    };
+    Ok(windows
+        .into_iter()
+        .filter(|window| window.is_urgent)
+        .filter_map(|window| window.title)
+        .collect())
+}
+
 fn sent(session: &Session, prefix: &str) -> Result<bool> {
     Ok(commands(session)?
         .iter()
@@ -6035,6 +6047,9 @@ fn claude() -> Result<(usize, usize)> {
         });
         Ok(hops)
     });
+    checker.expect("and its terminal's window is urgent in niri", |session| {
+        Ok(urgent_windows(session)? == ["✳ Microscope camera"])
+    });
     checker.session.gniri_msg(&["debug", "sync"])?;
     checker.session.screenshot(&shots.join("dots.png"))?;
 
@@ -6265,6 +6280,9 @@ fn claude() -> Result<(usize, usize)> {
         let list = listing(session)?;
         Ok(list.iter().position(|name| name == "Microscope camera")
             > list.iter().position(|name| name == "Working"))
+    });
+    checker.expect("and its window is no longer urgent", |session| {
+        Ok(urgent_windows(session)?.is_empty() && sent(session, "niri: UnsetWindowUrgent")?)
     });
     let microscope = row(&checker.session, "Microscope camera")?;
     press(

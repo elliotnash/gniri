@@ -9,13 +9,14 @@ pub mod card;
 pub mod menu;
 pub mod window;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gniri_core::Subscription;
-use gniri_services::claude::{self, Command, Part};
+use gniri_services::claude::{self, Attention, Command, Part};
 use gtk::gio::prelude::*;
 use gtk::{gio, glib};
 
@@ -46,6 +47,7 @@ impl Drop for TimeoutGuard {
 
 pub fn start(services: &Rc<Services>) -> Watch {
     let mut subscriptions = follow_focus(services);
+    subscriptions.extend(mark_unseen(services));
     subscriptions.push(forget_closed(services));
     if services.sandboxed {
         return Watch {
@@ -148,6 +150,64 @@ fn follow_focus(services: &Rc<Services>) -> Vec<Subscription> {
                 .iter()
                 .find(|window| window.focused)
                 .map(|window| (window.id, window.title.clone()))
+        },
+        {
+            let check = check.clone();
+            move |_| check()
+        },
+    );
+    let on_sessions = services.claude.state.subscribe(move |_| check());
+    vec![on_niri, on_sessions]
+}
+
+/// The window of a session that finished a turn while the user was
+/// elsewhere is urgent in niri, which clears that as the window takes the
+/// focus. A turn marks its window once.
+fn mark_unseen(services: &Rc<Services>) -> Vec<Subscription> {
+    let marked: Rc<RefCell<HashMap<String, u64>>> = Rc::default();
+    let check = {
+        let services = Rc::downgrade(services);
+        move || {
+            let Some(services) = services.upgrade() else {
+                return;
+            };
+            let learned = services.claude_windows.get();
+            services.niri.with(|niri| {
+                let unseen: HashMap<String, Option<u64>> = services.claude.state.with(|state| {
+                    state
+                        .sessions
+                        .iter()
+                        .filter(|session| session.attention() == Attention::Finished)
+                        .map(|session| (session.id.clone(), window::find(session, niri, &learned)))
+                        .collect()
+                });
+                let window = |id: u64| niri.windows.iter().find(|window| window.id == id);
+                let mut marked = marked.borrow_mut();
+                marked.retain(|session, id| {
+                    let keep = unseen.contains_key(session) && window(*id).is_some();
+                    if !keep && window(*id).is_some_and(|window| window.urgent) {
+                        services.set_window_urgent(*id, false);
+                    }
+                    keep
+                });
+                for (session, id) in unseen {
+                    if let Some(id) = id
+                        && !marked.contains_key(&session)
+                        && window(id).is_some_and(|window| !window.focused)
+                    {
+                        services.set_window_urgent(id, true);
+                        marked.insert(session, id);
+                    }
+                }
+            });
+        }
+    };
+    let on_niri = services.niri.select(
+        |niri| {
+            niri.windows
+                .iter()
+                .map(|window| (window.id, window.title.clone(), window.focused))
+                .collect::<Vec<_>>()
         },
         {
             let check = check.clone();
