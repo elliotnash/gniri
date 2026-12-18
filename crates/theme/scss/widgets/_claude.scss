@@ -54,7 +54,7 @@ $claude_waiting_color: $privacy_indicator_color;
     }
 
     // One bounce as another session starts to wait.
-    &.attention { animation: claude-bounce 700ms $ease_out_expo; }
+    &.attention { animation: claude-hop-wide 1s linear; }
 }
 
 // Orange as the screen-sharing indicator is, while an agent drives the
@@ -85,7 +85,7 @@ $claude_waiting_color: $privacy_indicator_color;
         background-color: $claude_waiting_color;
         animation: claude-hop 1s linear infinite;
 
-        &.active { animation-name: claude-hop-active; }
+        &.active { animation-name: claude-hop-wide; }
     }
 
     &.claude-finished {
@@ -93,16 +93,8 @@ $claude_waiting_color: $privacy_indicator_color;
         animation: claude-hop 1s linear,
                    claude-breathe 800ms ease-in-out 1s infinite alternate;
 
-        &.active { animation-name: claude-hop-active, claude-breathe-active; }
+        &.active { animation-name: claude-hop-wide, claude-breathe-wide; }
     }
-}
-
-@keyframes claude-bounce {
-    0% { transform: translateY(0); }
-    25% { transform: translateY(-4px); }
-    55% { transform: translateY(0); }
-    75% { transform: translateY(-1px); }
-    100% { transform: translateY(0); }
 }
 
 // GTK eases an animation as a whole, not between keyframes, so the
@@ -132,9 +124,9 @@ $claude_waiting_color: $privacy_indicator_color;
 }
 
 @include claude-hop(claude-hop, 0.15);
-@include claude-hop(claude-hop-active, 0.07);
+@include claude-hop(claude-hop-wide, 0.07);
 @include claude-breathe(claude-breathe, 0.3);
-@include claude-breathe(claude-breathe-active, 0.12);
+@include claude-breathe(claude-breathe-wide, 0.12);
 
 .claude-menu {
     .claude-menu-items { min-width: em_at_most(320px); }

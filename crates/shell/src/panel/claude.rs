@@ -18,7 +18,7 @@ use crate::menus::{ClaudeMenu, Menu};
 use crate::services::Services;
 
 /// How long the indicator's bounce lasts (`.claude-indicator.attention`).
-const ATTENTION: Duration = Duration::from_millis(700);
+const ATTENTION: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Look {
