@@ -564,32 +564,6 @@ pub fn locate(service: &str, sender: Option<&str>) -> Option<(String, String)> {
     }
 }
 
-/// The application id a systemd unit's name gives, as the XDG desktop
-/// specification has applications' units named:
-/// `app[-<launcher>]-<id>[@<random>].service` or
-/// `app[-<launcher>]-<id>-<random>.scope`.
-pub fn unit_app_id(unit: &str) -> Option<String> {
-    let (stem, scope) = match unit.strip_suffix(".scope") {
-        Some(stem) => (stem, true),
-        None => (unit.strip_suffix(".service")?, false),
-    };
-    let stem = stem.strip_prefix("app-")?;
-    let stem = if scope {
-        // The random part of a scope comes after the last dash.
-        stem.rsplit_once('-')?.0
-    } else {
-        stem.split_once('@').map_or(stem, |(id, _)| id)
-    };
-    // A launcher has no dots, and an application id with a dash has it
-    // escaped: so a dash before the first dot ends the launcher's name.
-    let id = match stem.split_once('-') {
-        Some((launcher, id)) if !launcher.contains('.') && !id.is_empty() => id,
-        _ => stem,
-    };
-    let id = id.replace("\\x2d", "-");
-    (!id.is_empty()).then_some(id)
-}
-
 /// The command's name in a process's command line: its program's, or
 /// for an interpreter the script's.
 pub fn command_name(arguments: &[String]) -> Option<String> {
@@ -677,32 +651,6 @@ mod tests {
         );
         assert_eq!(locate("/a/path", None), None);
         assert_eq!(locate("", Some(":1.4")), None);
-    }
-
-    #[test]
-    fn a_units_name_says_whose_it_is() {
-        assert_eq!(
-            unit_app_id("app-flatpak-com.automattic.Beeper-12345.scope").as_deref(),
-            Some("com.automattic.Beeper")
-        );
-        assert_eq!(
-            unit_app_id("app-solaar@autostart.service").as_deref(),
-            Some("solaar")
-        );
-        assert_eq!(
-            unit_app_id("app-gnome-org.gnome.Nautilus-4242.scope").as_deref(),
-            Some("org.gnome.Nautilus")
-        );
-        assert_eq!(
-            unit_app_id("app-niri-beeper-777.scope").as_deref(),
-            Some("beeper")
-        );
-        assert_eq!(
-            unit_app_id("app-org.example.my\\x2dapp@1.service").as_deref(),
-            Some("org.example.my-app")
-        );
-        assert_eq!(unit_app_id("session-2.scope"), None);
-        assert_eq!(unit_app_id("niri.service"), None);
     }
 
     #[test]

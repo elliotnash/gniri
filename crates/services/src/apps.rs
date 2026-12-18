@@ -302,6 +302,16 @@ impl State {
             .or_else(|| apps.iter().find(by_class_folded))
     }
 
+    /// The application `window` belongs to: by its application id, else
+    /// by the Flatpak it runs in (`ShellWindowTracker.get_app_for_window`).
+    pub fn app_of_window(&self, window: &Window) -> Option<&App> {
+        window
+            .app_id
+            .as_deref()
+            .and_then(|app_id| self.app_for_window(app_id))
+            .or_else(|| self.app(window.sandbox.as_deref()?))
+    }
+
     /// The dash for these favourites and open windows.
     ///
     /// A favourite that is not installed is left out. The other running
@@ -312,12 +322,13 @@ impl State {
         // Windows by application, most recently focused first.
         let mut running: Vec<(String, Vec<&Window>)> = Vec::new();
         for window in windows {
-            let Some(app_id) = window.app_id.as_deref() else {
+            let Some(key) = self
+                .app_of_window(window)
+                .map(|app| app.id.as_str())
+                .or(window.app_id.as_deref())
+            else {
                 continue;
             };
-            let key = self
-                .app_for_window(app_id)
-                .map_or(app_id, |app| app.id.as_str());
             match running.iter_mut().find(|(id, _)| id == key) {
                 Some((_, windows)) => windows.push(window),
                 None => running.push((key.to_owned(), vec![window])),
@@ -736,6 +747,26 @@ mod tests {
         assert_eq!(found("org.gnome.nautilus"), Some("org.gnome.Nautilus"));
         assert_eq!(found("Zen"), Some("app.zen_browser.zen"));
         assert_eq!(found("com.example.Unknown"), None);
+
+        let sandboxed = Window {
+            app_id: Some("browser".to_owned()),
+            sandbox: Some("app.zen_browser.zen".to_owned()),
+            ..Window::default()
+        };
+        assert_eq!(
+            state.app_of_window(&sandboxed).map(|app| app.id.as_str()),
+            Some("app.zen_browser.zen")
+        );
+        let by_class = Window {
+            app_id: Some("org.gnome.Nautilus".to_owned()),
+            sandbox: Some("app.zen_browser.zen".to_owned()),
+            ..Window::default()
+        };
+        assert_eq!(
+            state.app_of_window(&by_class).map(|app| app.id.as_str()),
+            Some("org.gnome.Nautilus"),
+            "the window's own id comes first, as in GNOME"
+        );
     }
 
     #[test]

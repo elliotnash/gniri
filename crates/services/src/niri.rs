@@ -7,6 +7,7 @@
 //! carries the event stream, read on its own thread; requests each open a
 //! short-lived second connection.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -67,6 +68,8 @@ pub struct Window {
     pub focus_time: Option<(u64, u32)>,
     /// The process it belongs to, where niri knows it.
     pub pid: Option<u32>,
+    /// The Flatpak its process runs in, if any.
+    pub sandbox: Option<String>,
     pub workspace_id: Option<u64>,
     /// Asks for attention, as after presenting itself without the focus.
     pub urgent: bool,
@@ -113,6 +116,8 @@ impl State {
 #[derive(Default)]
 pub struct Tracker {
     raw: EventStreamState,
+    /// The Flatpak of each window's process.
+    sandboxes: HashMap<u32, Option<String>>,
 }
 
 impl Tracker {
@@ -130,7 +135,7 @@ impl Tracker {
         self.state()
     }
 
-    fn state(&self) -> State {
+    fn state(&mut self) -> State {
         let mut workspaces: Vec<Workspace> = self
             .raw
             .workspaces
@@ -171,22 +176,33 @@ impl Tracker {
         screencast_sessions.sort_unstable();
         screencast_sessions.dedup();
 
+        let sandboxes = &mut self.sandboxes;
         let mut windows: Vec<Window> = self
             .raw
             .windows
             .windows
             .values()
-            .map(|window| Window {
-                id: window.id,
-                app_id: window.app_id.clone().filter(|id| !id.is_empty()),
-                title: window.title.clone(),
-                focused: window.is_focused,
-                focus_time: window.focus_timestamp.map(|time| (time.secs, time.nanos)),
-                pid: window.pid.and_then(|pid| u32::try_from(pid).ok()),
-                workspace_id: window.workspace_id,
-                urgent: window.is_urgent,
+            .map(|window| {
+                let pid = window.pid.and_then(|pid| u32::try_from(pid).ok());
+                Window {
+                    id: window.id,
+                    app_id: window.app_id.clone().filter(|id| !id.is_empty()),
+                    title: window.title.clone(),
+                    focused: window.is_focused,
+                    focus_time: window.focus_timestamp.map(|time| (time.secs, time.nanos)),
+                    pid,
+                    sandbox: pid.and_then(|pid| {
+                        sandboxes
+                            .entry(pid)
+                            .or_insert_with(|| crate::process_app::sandboxed(pid))
+                            .clone()
+                    }),
+                    workspace_id: window.workspace_id,
+                    urgent: window.is_urgent,
+                }
             })
             .collect();
+        sandboxes.retain(|pid, _| windows.iter().any(|window| window.pid == Some(*pid)));
         windows.sort_by_key(|window| window.id);
 
         let mut front: Vec<Front> = self

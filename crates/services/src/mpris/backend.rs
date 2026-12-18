@@ -18,6 +18,7 @@ use zbus::OwnedVariant;
 use super::{Command, Event, Image, PREFIX, Player, Status};
 use crate::bus::{Wakes, merge};
 use crate::desktop_entry::DesktopEntry;
+use crate::process_app;
 
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const ROOT: &str = "org.mpris.MediaPlayer2";
@@ -46,13 +47,14 @@ fn flag(properties: &Properties, name: &str) -> bool {
         .is_some_and(|value| value.downcast_ref::<bool>().unwrap_or(false))
 }
 
-/// A player from the properties of its two interfaces. Port of
-/// `MprisPlayer._updateState`, including what it shows for metadata that is
-/// missing or of the wrong type.
+/// A player from the properties of its two interfaces, and the Flatpak it
+/// runs in, if any. Port of `MprisPlayer._updateState`, including what it
+/// shows for metadata that is missing or of the wrong type.
 pub fn player(
     bus_name: &str,
     root: &Properties,
     playback: &Properties,
+    sandbox: Option<&str>,
     find_app: impl Fn(&str) -> Option<DesktopEntry>,
 ) -> Player {
     let metadata: Properties = playback
@@ -76,9 +78,11 @@ pub fn player(
             }
         });
 
-    let app = text(root, "DesktopEntry")
-        .filter(|id| !id.is_empty())
-        .and_then(|id| find_app(&id));
+    let app = sandbox.and_then(&find_app).or_else(|| {
+        text(root, "DesktopEntry")
+            .filter(|id| !id.is_empty())
+            .and_then(|id| find_app(&id))
+    });
     let (name, icon, app) = match app {
         Some(app) => (
             app.name,
@@ -129,6 +133,8 @@ struct Worker {
     events: Sender<Event>,
     /// Bus name of each known player, by the unique name that owns it.
     owners: HashMap<String, String>,
+    /// The Flatpak each sandboxed player runs in, by bus name.
+    sandboxes: HashMap<String, String>,
 }
 
 impl Worker {
@@ -142,6 +148,7 @@ impl Worker {
                 bus_name,
                 &root,
                 &playback,
+                self.sandboxes.get(bus_name).map(String::as_str),
                 DesktopEntry::find,
             ))),
             _ => Event::Gone(bus_name.to_owned()),
@@ -171,12 +178,31 @@ impl Worker {
                 let Ok(owner) = owner else {
                     return true;
                 };
+                let pid: zbus::Result<u32> = async {
+                    self.connection
+                        .call_method(
+                            Some("org.freedesktop.DBus"),
+                            "/org/freedesktop/DBus",
+                            Some("org.freedesktop.DBus"),
+                            "GetConnectionUnixProcessID",
+                            &(owner.as_str()),
+                        )
+                        .await?
+                        .body()
+                        .deserialize()
+                }
+                .await;
+                match pid.ok().and_then(process_app::sandboxed) {
+                    Some(app) => self.sandboxes.insert(bus_name.clone(), app),
+                    None => self.sandboxes.remove(&bus_name),
+                };
                 self.owners.retain(|_, name| *name != bus_name);
                 self.owners.insert(owner, bus_name.clone());
                 self.read(&bus_name).await
             }
             Work::Vanished(bus_name) => {
                 self.owners.retain(|_, name| *name != bus_name);
+                self.sandboxes.remove(&bus_name);
                 self.events.send(Event::Gone(bus_name)).await.is_ok()
             }
             Work::Changed(owner) => match self.owners.get(&owner).cloned() {
@@ -283,6 +309,7 @@ pub async fn run(
         connection: connection.clone(),
         events,
         owners: HashMap::new(),
+        sandboxes: HashMap::new(),
     };
     let work = async {
         while let Ok(work) = queued.recv().await {
@@ -332,7 +359,13 @@ mod tests {
             ("CanGoPrevious", Value::Bool(false)),
         ]);
 
-        let plain = player("org.mpris.MediaPlayer2.example", &root, &playback, no_apps);
+        let plain = player(
+            "org.mpris.MediaPlayer2.example",
+            &root,
+            &playback,
+            None,
+            no_apps,
+        );
         assert_eq!(plain.name, "Example Player");
         assert_eq!(plain.app, None);
         assert_eq!(plain.status, Status::Playing);
@@ -342,14 +375,20 @@ mod tests {
         assert!(plain.can_play && plain.can_go_next && !plain.can_go_previous);
         assert!(plain.can_raise);
 
-        let installed = player("org.mpris.MediaPlayer2.example", &root, &playback, |id| {
-            Some(DesktopEntry {
-                id: id.to_owned(),
-                name: "Music".to_owned(),
-                icon: Some("org.example.Player".to_owned()),
-                ..DesktopEntry::default()
-            })
-        });
+        let installed = player(
+            "org.mpris.MediaPlayer2.example",
+            &root,
+            &playback,
+            None,
+            |id| {
+                Some(DesktopEntry {
+                    id: id.to_owned(),
+                    name: "Music".to_owned(),
+                    icon: Some("org.example.Player".to_owned()),
+                    ..DesktopEntry::default()
+                })
+            },
+        );
         assert_eq!(installed.name, "Music");
         assert_eq!(installed.app.as_deref(), Some("org.example.Player"));
         assert_eq!(
@@ -366,14 +405,14 @@ mod tests {
             ("mpris:artUrl", Value::U32(3)),
         ]);
         let playback = properties(vec![("Metadata", Value::from(metadata))]);
-        let player = player("x", &Properties::new(), &playback, no_apps);
+        let player = player("x", &Properties::new(), &playback, None, no_apps);
         assert_eq!(player.title, "Unknown title");
         assert_eq!(player.artists, ["Unknown artist"]);
         assert_eq!(player.cover, None);
         assert_eq!(player.status, Status::Stopped);
         assert!(!player.can_play);
 
-        let empty = super::player("x", &Properties::new(), &Properties::new(), no_apps);
+        let empty = super::player("x", &Properties::new(), &Properties::new(), None, no_apps);
         assert_eq!(empty.title, "Unknown title");
     }
 
@@ -383,7 +422,45 @@ mod tests {
         let metadata: HashMap<&str, Value<'_>> =
             HashMap::from([("mpris:artUrl", Value::from(url))]);
         let playback = properties(vec![("Metadata", Value::from(metadata))]);
-        let player = player("x", &Properties::new(), &playback, no_apps);
+        let player = player("x", &Properties::new(), &playback, None, no_apps);
         assert_eq!(player.cover, Some(Image::Uri(url.to_owned())));
+    }
+
+    #[test]
+    fn a_flatpak_is_known_by_its_sandbox() {
+        let root = properties(vec![
+            ("Identity", Value::from("Spotify")),
+            ("DesktopEntry", Value::from("spotify")),
+        ]);
+        let installed = |id: &str| {
+            (id == "com.spotify.Client").then(|| DesktopEntry {
+                id: id.to_owned(),
+                name: "Spotify".to_owned(),
+                icon: Some("com.spotify.Client".to_owned()),
+                ..DesktopEntry::default()
+            })
+        };
+        let sandboxed = player(
+            "org.mpris.MediaPlayer2.spotify",
+            &root,
+            &Properties::new(),
+            Some("com.spotify.Client"),
+            installed,
+        );
+        assert_eq!(sandboxed.app.as_deref(), Some("com.spotify.Client"));
+        assert_eq!(
+            sandboxed.icon,
+            Some(Image::Name("com.spotify.Client".to_owned()))
+        );
+
+        let outside = player(
+            "org.mpris.MediaPlayer2.spotify",
+            &root,
+            &Properties::new(),
+            None,
+            installed,
+        );
+        assert_eq!(outside.app, None);
+        assert_eq!(outside.icon, None);
     }
 }

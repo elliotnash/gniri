@@ -27,6 +27,7 @@ use super::{
 use crate::bus::{Wakes, merge};
 use crate::desktop_entry::DesktopEntry;
 use crate::model::Model;
+use crate::process_app;
 
 pub const NAME: &str = "org.freedesktop.Notifications";
 pub const PATH: &str = "/org/freedesktop/Notifications";
@@ -36,6 +37,8 @@ pub struct NotifyCall {
     /// Unique bus name of the caller.
     pub sender: Option<String>,
     pub pid: Option<u32>,
+    /// The Flatpak the caller runs in, if any.
+    pub sandbox: Option<String>,
     pub app_name: String,
     pub replaces_id: u32,
     pub app_icon: String,
@@ -84,6 +87,7 @@ impl Server {
         let call = NotifyCall {
             sender,
             pid,
+            sandbox: pid.and_then(process_app::sandboxed),
             app_name,
             replaces_id,
             app_icon,
@@ -213,9 +217,12 @@ pub fn incoming(
     time: LocalTime,
     find_app: impl Fn(&str) -> Option<DesktopEntry>,
 ) -> Incoming {
-    // `_getApp`, without the lookup by window that only a compositor has.
-    let app = hint_string(&call.hints, "desktop-entry")
-        .and_then(|id| find_app(&id))
+    // `_getApp`, with the caller's sandbox for its lookup by process.
+    let app = call
+        .sandbox
+        .as_deref()
+        .and_then(&find_app)
+        .or_else(|| hint_string(&call.hints, "desktop-entry").and_then(|id| find_app(&id)))
         .or_else(|| find_app(&call.app_name));
 
     // Pairs of key and label; "default" is the notification itself.
@@ -495,6 +502,7 @@ mod tests {
         NotifyCall {
             sender: Some(":1.42".to_owned()),
             pid: Some(4242),
+            sandbox: None,
             app_name: app_name.to_owned(),
             replaces_id: 0,
             app_icon: "dialog-information".to_owned(),
@@ -613,6 +621,17 @@ mod tests {
 
         let by_name = incoming(&call("org.example.Chat", &[], vec![]), 2, time(), find);
         assert_eq!(by_name.source_key, "app:org.example.Chat");
+
+        let by_sandbox = incoming(
+            &NotifyCall {
+                sandbox: Some("org.example.Chat".to_owned()),
+                ..call("chat", &[], vec![])
+            },
+            3,
+            time(),
+            find,
+        );
+        assert_eq!(by_sandbox.source_key, "app:org.example.Chat");
     }
 
     #[test]

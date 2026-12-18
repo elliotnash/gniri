@@ -215,8 +215,9 @@ BlueZ's agent all the time.
   alike.
 - **Which application.** GNOME can tell which application a notification is
   from by the windows of the process that sent it. gniri goes by the
-  desktop entry or the name the notification gives; one that gives neither
-  is listed under the name it does give, one group per process.
+  Flatpak that process runs in, then by the desktop entry or the name the
+  notification gives; one that gives neither is listed under the name it
+  does give, one group per process.
 - **GTK's own interface.** GNOME Shell also serves `org.gtk.Notifications`.
   gniri does not; GTK applications then use the standard interface, which
   cannot say "high priority", only normal or critical.
@@ -245,6 +246,10 @@ BlueZ's agent all the time.
 - **Cover art** is read through GIO, as in GNOME, so a cover on the web
   needs GVfs. One that cannot be read shows the music note of a player
   without a cover, where GNOME goes on showing the cover before it.
+- **Which application.** GNOME goes by the desktop entry the player
+  names. gniri first goes by the Flatpak the player runs in, since a
+  Flatpak often names the entry it would have outside one, such as
+  `spotify` for `com.spotify.Client`.
 - **Raising the player.** As in GNOME, a click starts the player's
   application again, which normally brings its window up; whether it gets
   the focus is niri's decision.
@@ -395,11 +400,11 @@ search results to it and takes none of niri's own away.
   was used last. GNOME shows all its windows when there are several, and
   starts a new one on a middle click or with Ctrl held.
 - **Which application a window belongs to** goes by the window's
-  application id and the desktop entries' names and `StartupWMClass`.
-  GNOME also goes by the process and by what the application's own
-  sandbox says, so an oddly named window finds its icon there and can
-  show as an item of its own here, under its window's title and a plain
-  icon.
+  application id and the desktop entries' names and `StartupWMClass`,
+  then by the Flatpak its process runs in, as in GNOME. GNOME also goes
+  by the process's other windows and by a Snap's sandbox, so an oddly
+  named window finds its icon there and can show as an item of its own
+  here, under its window's title and a plain icon.
 - **The order of the running applications** that are no favourites is the
   order their first windows opened in.
 - **Items grow in and shrink away** as GNOME's do. A starting application

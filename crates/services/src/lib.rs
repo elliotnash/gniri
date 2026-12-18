@@ -32,6 +32,7 @@ pub mod niri;
 pub mod notifications;
 pub mod polkit;
 pub mod power;
+pub mod process_app;
 pub mod rfkill;
 pub mod search;
 pub mod session;

@@ -32,7 +32,7 @@ pub fn app_of(item: &Item, apps: &apps::State, windows: &[Window]) -> String {
         windows
             .iter()
             .filter(|window| window.pid == Some(pid))
-            .find_map(|window| apps.app_for_window(window.app_id.as_deref()?))
+            .find_map(|window| apps.app_of_window(window))
     });
     by_window
         .or_else(|| {

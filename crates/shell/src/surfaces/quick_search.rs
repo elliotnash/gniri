@@ -912,12 +912,11 @@ impl View {
                     .services
                     .niri
                     .with(|niri| niri.windows.iter().find(|window| window.id == *id).cloned())?;
-                let app = window.app_id.as_deref().and_then(|app_id| {
-                    self.services
-                        .apps
-                        .state
-                        .with(|apps| apps.app_for_window(app_id).cloned())
-                });
+                let app = self
+                    .services
+                    .apps
+                    .state
+                    .with(|apps| apps.app_of_window(&window).cloned());
                 let image = app_icon::image(ROW_ICON_SIZE);
                 app_icon::set_app_icon(&image, app.as_ref().and_then(|app| app.icon.as_deref()));
                 let app_name = app

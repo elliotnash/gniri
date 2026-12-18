@@ -135,10 +135,7 @@ pub enum Target {
 /// Whether `window` is one every term is in the title or the
 /// application's name of.
 fn window_matches(apps: &apps::State, window: &Window, terms: &[String]) -> bool {
-    let app = window
-        .app_id
-        .as_deref()
-        .and_then(|id| apps.app_for_window(id));
+    let app = apps.app_of_window(window);
     let text = [
         window.title.as_deref().unwrap_or_default(),
         app.map(|app| app.name.as_str())

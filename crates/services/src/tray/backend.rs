@@ -32,9 +32,10 @@ use zbus::{OwnedObjectPath, OwnedVariant, Variant, as_variant};
 
 use super::{
     Command, Event, Icon, Item, Menu, MenuItem, Pixmap, Point, Status, Toggle, Tooltip,
-    command_name, locate, unit_app_id,
+    command_name, locate,
 };
 use crate::bus::{Wakes, merge, within};
+use crate::process_app;
 
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
@@ -380,18 +381,13 @@ fn methods(xml: &str, interface: &str) -> Vec<String> {
         .collect()
 }
 
-/// The names a process's application may go by: its systemd unit's and
-/// its command's.
+/// The names a process's application may go by: its sandbox's, its
+/// systemd unit's and its command's.
 fn process_hints(pid: u32) -> Vec<String> {
-    let mut hints = Vec::new();
-    if let Ok(cgroup) = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
-        && let Some(unit) = cgroup
-            .lines()
-            .filter_map(|line| line.rsplit('/').next())
-            .find_map(unit_app_id)
-    {
-        hints.push(unit);
-    }
+    let mut hints: Vec<String> = process_app::sandboxed(pid)
+        .into_iter()
+        .chain(process_app::of_unit(pid))
+        .collect();
     if let Ok(line) = std::fs::read(format!("/proc/{pid}/cmdline")) {
         let arguments: Vec<String> = line
             .split(|byte| *byte == 0)
