@@ -1,0 +1,13 @@
+# The `claude` scene's sessions on a desk with more screens: one waits on
+# the screen to the left, one has finished a turn on the screen to the
+# right. The arrows beside the workspace dots point at them.
+
+extends = "claude"
+
+[[fixture.other_screens]]
+screen = { name = "left", x = -1920, y = 0, width = 1920, height = 1080 }
+windows = ["✳ Fix the tray's submenu labels"]
+
+[[fixture.other_screens]]
+screen = { name = "right", x = 10000, y = 0, width = 1920, height = 1080 }
+windows = ["✳ Utility bills"]

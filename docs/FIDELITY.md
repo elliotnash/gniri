@@ -699,9 +699,9 @@ GNOME has nothing like it. Super+G goes to the Claude Code session that
 has waited longest for you, and on to the next each time.
 
 - **The indicator** sits after the workspace dots, where GNOME has
-  nothing, in a narrow button like the tray's, drawn in towards the dots;
-  as a pill like the screen-sharing one while sessions wait. It
-  bounces once as another session starts waiting.
+  nothing, in a narrow button like the tray's, drawn in towards the dots.
+  It takes the dots' colours only for a session whose terminal gniri can't
+  find.
 - **Its menu** opens below it like an application's indicator menu. Its
   rows go to the session's terminal. The arrow at a row's end unfolds the
   last answer and a reply field under it, drawn as an open submenu; no
@@ -710,6 +710,11 @@ has waited longest for you, and on to the next each time.
   workspace waits for you, and take the accent colour, bounce once and
   then breathe while one has a turn you haven't seen. GNOME's dots only
   show which workspace is active.
+- **Arrows beside the dots** point at the screens where a session wants
+  you, in the dots' colours: the one to the left before the dots, the
+  others after them. One nudges towards its screen, once for a finished
+  turn and for as long as a session waits. They take the padding there is,
+  so the dots stay where they are.
 - **The terminal** of a session with a turn you haven't seen is marked
   urgent in niri until you focus it, and that of a session that waits
   whenever you are elsewhere. GNOME marks no window for this.

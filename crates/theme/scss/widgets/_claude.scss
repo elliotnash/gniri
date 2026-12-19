@@ -7,11 +7,15 @@
 // on the blurred menu are in _bms-popup.scss.
 //
 //   .gniri-panel
-//     button.panel-button.claude-indicator   (.waiting .unread .working .attention)
+//     button.panel-button#panelActivities
 //       box
-//         image.system-status-icon
-//         label.claude-count
-//         box.claude-unread-dot
+//         image.claude-arrow.leading            (.left .right .up .down)
+//         box.workspace-indicators
+//           box.workspace-dot                     (.claude-waiting .claude-finished)
+//         box.claude-arrows
+//           image.claude-arrow
+//     button.panel-button.claude-indicator   (.working .claude-waiting .claude-finished)
+//       image.system-status-icon
 //     button.panel-button.computer-use-indicator   (.pending)
 //       box
 //         image
@@ -22,39 +26,22 @@ $claude_waiting_color: $privacy_indicator_color;
 .gniri-panel .panel-button.claude-indicator {
     @include compact_panel_button;
 
-    // Drawn in to the workspace dots, whose sessions it counts.
+    // Drawn in to the workspace dots, which say where its sessions are.
     &:dir(ltr) { margin-left: -2px; }
     &:dir(rtl) { margin-right: -2px; }
 
-    > box { border-spacing: $scaled_padding; }
-
-    .claude-count { font-feature-settings: "tnum"; }
-
-    .claude-unread-dot {
-        min-width: 6px;
-        min-height: 6px;
-        border-radius: $forced_circular_radius;
-        background-color: $accent_color;
-    }
-
     // Sessions that only idle make it quieter.
-    &:not(.working):not(.waiting):not(.unread) .system-status-icon { opacity: 0.6; }
+    &:not(.working):not(.claude-waiting):not(.claude-finished) .system-status-icon { opacity: 0.6; }
 
-    &.waiting {
-        @include panel_button($bg: $claude_waiting_color, $fg: $_base_color_light, $style: filled);
-        // The mixin's border again, but as narrow at the sides as above, so
-        // the icon stays where it was.
-        border-left-width: 1px;
-        border-right-width: 1px;
-
-        .claude-count {
-            &:dir(ltr) { margin-right: 2px; }
-            &:dir(rtl) { margin-left: 2px; }
-        }
+    &.claude-waiting .system-status-icon {
+        color: $claude_waiting_color;
+        animation: claude-hop-wide 1s linear infinite;
     }
 
-    // One bounce as another session starts to wait.
-    &.attention { animation: claude-hop-wide 1s linear; }
+    &.claude-finished .system-status-icon {
+        color: $accent_color;
+        animation: claude-hop-wide 1s linear;
+    }
 }
 
 // Orange as the screen-sharing indicator is, while an agent drives the
@@ -94,6 +81,49 @@ $claude_waiting_color: $privacy_indicator_color;
                    claude-breathe 800ms ease-in-out 1s infinite alternate;
 
         &.active { animation-name: claude-hop-wide, claude-breathe-wide; }
+    }
+}
+
+// An arrow beside the dots is in the padding there is, so that it moves
+// nothing as it comes and goes; a second one after the dots makes room for
+// itself. The icon is one for every way, turned: those that point sideways
+// flip in right-to-left languages.
+.gniri-panel .panel-button#panelActivities {
+    .claude-arrow {
+        -gtk-icon-size: $scalable_icon_size;
+        margin: 0 -2px;
+
+        &.right { -gtk-icon-transform: rotate(90deg); }
+        &.down { -gtk-icon-transform: rotate(180deg); }
+        &.left { -gtk-icon-transform: rotate(-90deg); }
+
+        &.claude-waiting { color: $claude_waiting_color; }
+        &.claude-finished { color: $accent_color; }
+
+        &.leading {
+            &:dir(ltr) { margin-left: -13px; margin-right: -3px; }
+            &:dir(rtl) { margin-right: -13px; margin-left: -3px; }
+        }
+    }
+
+    .claude-arrows {
+        &:dir(ltr) { margin-right: -12px; }
+        &:dir(rtl) { margin-left: -12px; }
+    }
+
+    @each $way in left, right, up, down {
+        .claude-arrow.#{$way} {
+            &.claude-waiting { animation: claude-nudge-#{$way} 1s ease-in-out infinite; }
+
+            &.claude-finished { animation: claude-nudge-#{$way} 1s ease-in-out; }
+        }
+    }
+}
+
+@each $way, $nudge in (left: translateX(-3px), right: translateX(3px), up: translateY(-3px), down: translateY(3px)) {
+    @keyframes claude-nudge-#{$way} {
+        from, to { transform: none; }
+        50% { transform: $nudge; }
     }
 }
 

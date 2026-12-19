@@ -8,6 +8,7 @@
 //! indicators, which GNOME shows only with its AppIndicator extension.
 
 mod activities;
+mod arrow;
 mod claude;
 mod clock;
 mod computer_use;
@@ -21,6 +22,7 @@ pub mod tray;
 use std::rc::Rc;
 
 use gniri_core::Subscription;
+use gniri_services::claude::Attention;
 use gtk::prelude::*;
 
 use crate::services::Services;
@@ -102,6 +104,17 @@ pub fn source(widget: &impl IsA<gtk::Widget>) -> Option<Rect> {
         width: (bounds.x() + bounds.width() - x).ceil() as i32,
         height: (bounds.y() + bounds.height() - y).ceil() as i32,
     })
+}
+
+/// Gives what stands for a Claude Code session the look of what the session
+/// wants: `.claude-waiting` or `.claude-finished`.
+fn mark(widget: &impl IsA<gtk::Widget>, attention: Attention) {
+    for (class, wanted) in [
+        ("claude-waiting", Attention::Waiting),
+        ("claude-finished", Attention::Finished),
+    ] {
+        crate::overview::icon::set_class(widget, class, attention == wanted);
+    }
 }
 
 /// Sets or clears the `:checked` look GNOME gives a panel button whose menu

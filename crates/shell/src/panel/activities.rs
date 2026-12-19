@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The activities button with its workspace dots. Port of `WorkspaceDot`,
-//! `WorkspaceIndicators` and `ActivitiesButton` in `js/ui/panel.js`.
+//! `WorkspaceIndicators` and `ActivitiesButton` in `js/ui/panel.js`. Beside
+//! the dots, arrows point at the screens where Claude Code sessions want
+//! the user.
 
 use gniri_core::tr;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -13,7 +14,10 @@ use adw::prelude::*;
 use gniri_core::Subscription;
 use gniri_services::claude::Attention;
 
+use super::arrow::Arrow;
 use super::{button, set_checked};
+use crate::claude::place::{self, Direction, Place, Wants};
+use crate::claude::window;
 use crate::services::Services;
 use crate::widgets::motion::Eased;
 
@@ -31,6 +35,9 @@ const SCROLL_INTERVAL: Duration = Duration::from_millis(150);
 /// `WorkspaceDot.scaleIn` and `scaleOutAndDestroy`: a dot grows in and
 /// shrinks away this fast.
 const SCALE_DURATION_MS: u32 = 500;
+/// How wide an arrow is within its icon.
+const ARROW_SIZE: f32 = 6.0;
+const ARROW_REACH: f32 = 3.0;
 /// The least opacity of the dot of a workspace with a finished turn
 /// nobody has seen.
 const FINISHED_OPACITY: f64 = 0.85;
@@ -143,16 +150,7 @@ impl Dot {
         if self.attention.replace(attention) == attention {
             return;
         }
-        for (class, wanted) in [
-            ("claude-waiting", Attention::Waiting),
-            ("claude-finished", Attention::Finished),
-        ] {
-            if attention == wanted {
-                self.widget.add_css_class(class);
-            } else {
-                self.widget.remove_css_class(class);
-            }
-        }
+        super::mark(&self.widget, attention);
         self.apply();
     }
 
@@ -201,6 +199,60 @@ impl Dot {
     }
 }
 
+/// What is in the button: an arrow at the edge it points to, the dots, and
+/// the other arrows after them.
+struct Contents {
+    dots: RefCell<Vec<Rc<Dot>>>,
+    arrows: [Rc<Arrow>; 4],
+    wants: RefCell<Wants>,
+}
+
+impl Contents {
+    /// The screen that the arrow under `x` on `button` points at.
+    fn at(&self, button: &gtk::Button, x: f32) -> Option<Place> {
+        let pointed = self.arrows.iter().find(|arrow| {
+            arrow.points()
+                && arrow.widget.compute_bounds(button).is_some_and(|bounds| {
+                    let edge = (bounds.width() - ARROW_SIZE) / 2.0 - ARROW_REACH;
+                    (bounds.x() + edge..bounds.x() + bounds.width() - edge).contains(&x)
+                })
+        });
+        pointed.map(|arrow| Place::Screen(arrow.direction))
+    }
+
+    fn mark(&self) {
+        let wants = self.wants.borrow();
+        let attention = |place| {
+            wants
+                .get(&place)
+                .map_or(Attention::None, |want| want.attention)
+        };
+        for dot in self.dots.borrow().iter() {
+            dot.set_attention(attention(Place::Workspace(dot.workspace)));
+        }
+        for arrow in &self.arrows {
+            arrow.set_attention(attention(Place::Screen(arrow.direction)));
+        }
+    }
+
+    /// A click on `place` goes to the session that wants the user there,
+    /// else opens the overview.
+    fn go(&self, services: &Rc<Services>, place: Option<Place>) {
+        let wanted = place.and_then(|place| self.wants.borrow().get(&place).cloned());
+        if let Some(want) = wanted {
+            let session = services
+                .claude
+                .state
+                .with(|state| state.session(&want.session).cloned());
+            if let Some(session) = session {
+                window::jump(services, &session);
+            }
+            return;
+        }
+        services.niri_action(niri_ipc::Action::ToggleOverview {});
+    }
+}
+
 pub fn build(
     services: &Rc<Services>,
     output: Option<&str>,
@@ -209,16 +261,72 @@ pub fn build(
     let indicators = gtk::Box::builder()
         .css_classes(["workspace-indicators"])
         .build();
-    let button = button(&indicators);
+    let arrows = [
+        Direction::Left,
+        Direction::Right,
+        Direction::Up,
+        Direction::Down,
+    ]
+    .map(Arrow::new);
+    let leading = if indicators.direction() == gtk::TextDirection::Rtl {
+        Direction::Right
+    } else {
+        Direction::Left
+    };
+    let trailing = gtk::Box::builder()
+        .css_classes(["claude-arrows"])
+        .visible(false)
+        .build();
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    row.append(&indicators);
+    row.append(&trailing);
+    for arrow in &arrows {
+        if arrow.direction == leading {
+            arrow.widget.add_css_class("leading");
+            row.prepend(&arrow.widget);
+            continue;
+        }
+        trailing.append(&arrow.widget);
+        arrow.widget.connect_visible_notify({
+            let trailing = trailing.downgrade();
+            move |_| {
+                if let Some(trailing) = trailing.upgrade() {
+                    let any =
+                        std::iter::successors(trailing.first_child(), |arrow| arrow.next_sibling())
+                            .any(|arrow| arrow.get_visible());
+                    trailing.set_visible(any);
+                }
+            }
+        });
+    }
+    let contents = Rc::new(Contents {
+        dots: RefCell::default(),
+        arrows,
+        wants: RefCell::default(),
+    });
+
+    let button = button(&row);
     button.set_widget_name("panelActivities");
     button.set_tooltip_text(None);
     button.update_property(&[gtk::accessible::Property::Label(&tr("Activities"))]);
 
-    button.connect_clicked({
-        let services = Rc::clone(services);
-        move |_| services.niri_action(niri_ipc::Action::ToggleOverview {})
+    // A button does not say where it was clicked.
+    let pressed = Rc::new(Cell::new(None::<f32>));
+    let press = gtk::GestureClick::builder()
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    press.connect_pressed({
+        let pressed = Rc::clone(&pressed);
+        move |_, _, x, _| pressed.set(Some(x as f32))
     });
-
+    button.add_controller(press);
+    button.connect_clicked({
+        let (services, contents) = (Rc::clone(services), Rc::clone(&contents));
+        move |button| {
+            let place = pressed.take().and_then(|x| contents.at(button, x));
+            contents.go(&services, place);
+        }
+    });
     // Scrolling switches workspace on this panel's output
     // (`ActivitiesButton.vfunc_scroll_event`).
     let scroll = gtk::EventControllerScroll::new(
@@ -264,79 +372,23 @@ pub fn build(
     }));
 
     // One dot per workspace on this output.
-    let dots: Rc<RefCell<Vec<Rc<Dot>>>> = Rc::default();
-    let attention: Rc<RefCell<HashMap<u64, Attention>>> = Rc::default();
-    let mark = {
-        let (dots, attention) = (Rc::clone(&dots), Rc::clone(&attention));
-        move || {
-            let attention = attention.borrow();
-            for dot in dots.borrow().iter() {
-                dot.set_attention(
-                    attention
-                        .get(&dot.workspace)
-                        .copied()
-                        .unwrap_or(Attention::None),
-                );
-            }
-        }
-    };
     subscriptions.push(services.niri.select(
         {
             let output = output.map(str::to_owned);
             move |niri| workspaces_on(niri, output.as_deref())
         },
         {
-            let (dots, mark) = (Rc::clone(&dots), mark.clone());
+            let contents = Rc::clone(&contents);
             move |workspaces| {
-                sync_dots(&indicators, &mut dots.borrow_mut(), workspaces);
-                mark();
+                sync_dots(&indicators, &mut contents.dots.borrow_mut(), workspaces);
+                contents.mark();
             }
         },
     ));
-    let look = {
-        let services = Rc::downgrade(services);
-        move || {
-            let Some(services) = services.upgrade() else {
-                return;
-            };
-            let found = if services.config.with(|config| config.claude.enabled) {
-                let learned = services.claude_windows.get();
-                services.claude.state.with(|state| {
-                    services.niri.with(|niri| {
-                        crate::claude::window::attention_by_workspace(state, niri, &learned)
-                    })
-                })
-            } else {
-                HashMap::new()
-            };
-            if *attention.borrow() != found {
-                attention.replace(found);
-                mark();
-            }
-        }
-    };
-    look();
-    subscriptions.push(services.claude.state.subscribe({
-        let look = look.clone();
-        move |_| look()
+    subscriptions.extend(place::follow(services, output, move |wants| {
+        contents.wants.replace(wants.clone());
+        contents.mark();
     }));
-    subscriptions.push(services.claude_windows.subscribe({
-        let look = look.clone();
-        move |_| look()
-    }));
-    subscriptions.push(services.config.select(|config| config.claude.enabled, {
-        let look = look.clone();
-        move |_| look()
-    }));
-    subscriptions.push(services.niri.select(
-        |niri| {
-            niri.windows
-                .iter()
-                .map(|window| (window.id, window.workspace_id, window.title.clone()))
-                .collect::<Vec<_>>()
-        },
-        move |_| look(),
-    ));
 
     button
 }

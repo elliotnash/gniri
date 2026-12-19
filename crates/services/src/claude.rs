@@ -260,20 +260,6 @@ impl State {
         asks
     }
 
-    pub fn waiting(&self) -> usize {
-        self.sessions
-            .iter()
-            .filter(|session| session.needs_you())
-            .count()
-    }
-
-    pub fn unread(&self) -> usize {
-        self.sessions
-            .iter()
-            .filter(|session| session.attention() == Attention::Finished)
-            .count()
-    }
-
     pub fn working(&self) -> bool {
         self.sessions
             .iter()
@@ -423,7 +409,6 @@ mod tests {
         };
         let queue: Vec<&str> = state.queue().iter().map(|s| s.id.as_str()).collect();
         assert_eq!(queue, ["waiting-early", "waiting-late", "finished-early"]);
-        assert_eq!((state.waiting(), state.unread()), (2, 1));
         assert!(state.working());
     }
 

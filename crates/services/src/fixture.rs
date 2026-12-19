@@ -4,8 +4,8 @@
 //!
 //! `gniri --fixture scene.toml` freezes the clock and fills in the services
 //! that have no deterministic source, so a screenshot shows the same thing
-//! every time. The compositor is never faked: a test drives the nested niri
-//! to the state it wants.
+//! every time. The compositor is not faked, but for the screens it cannot
+//! have: a test drives the nested niri to the state it wants.
 
 use std::path::Path;
 
@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::{
     app_actions, apps, audio, bluetooth, brightness, caffeine, claude, events, idle, mpris,
-    network, notifications, polkit, power, rfkill, search, session, toggles, tray, user,
+    network, niri, notifications, polkit, power, rfkill, search, session, toggles, tray, user,
     world_clocks,
 };
 
@@ -76,6 +76,7 @@ pub struct Fixture {
     pub network_agent: network::agent::State,
     /// What the Bluetooth pairing agent is asking.
     pub bluetooth_agent: bluetooth::agent::State,
+    pub other_screens: Vec<niri::OtherScreen>,
     /// Let things move, for looking at how. A scene's shell otherwise
     /// shows every animation's end at once, as screenshots need.
     pub animations: bool,

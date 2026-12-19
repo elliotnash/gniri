@@ -89,6 +89,54 @@ pub struct Workspace {
     pub urgent: bool,
 }
 
+/// Where an output is among the others, in logical pixels.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Screen {
+    /// Its connector name.
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// A screen beside a test session's own: nested niri has only one.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OtherScreen {
+    pub screen: Screen,
+    /// The titles of the windows on its one workspace.
+    pub windows: Vec<String>,
+}
+
+impl OtherScreen {
+    /// No window or workspace of a test session gets this far.
+    const FIRST_ID: u64 = 1_000_000;
+
+    pub fn add(others: &[Self], state: &mut State) {
+        let mut ids = Self::FIRST_ID..;
+        for other in others {
+            let workspace = Workspace {
+                id: ids.next().unwrap_or_default(),
+                index: 1,
+                output: Some(other.screen.name.clone()),
+                active: true,
+                ..Workspace::default()
+            };
+            for title in &other.windows {
+                state.windows.push(Window {
+                    id: ids.next().unwrap_or_default(),
+                    title: Some(title.clone()),
+                    workspace_id: Some(workspace.id),
+                    ..Window::default()
+                });
+            }
+            state.workspaces.push(workspace);
+        }
+    }
+}
+
 impl State {
     /// The workspaces on `output`, top to bottom.
     pub fn workspaces_on<'a>(&'a self, output: &'a str) -> impl Iterator<Item = &'a Workspace> {

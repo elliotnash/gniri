@@ -8,6 +8,7 @@
 pub mod card;
 pub mod menu;
 pub mod peek;
+pub mod place;
 pub mod window;
 
 use std::cell::{Cell, RefCell};

@@ -1354,6 +1354,13 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   activation token made without an input event: niri marks the window
   urgent instead of focusing it, which names the window without moving
   the user. The surface's window is kept until it closes.
+- **Each session that wants the user shows in one place on a bar**
+  (`claude/place.rs`): the dot of its workspace, an arrow to its screen,
+  or the indicator where its window is not known. The arrows follow niri's
+  rule for `focus-monitor-left` and its like, so each points the way the
+  key binding goes: sideways between screens that share a height, up or
+  down between those that share a width. niri has no rule for screens that
+  share neither; the arrow then points the way they are further apart.
 - **A session that wants the user marks its window urgent.** As a turn
   ends, or a session starts to wait, with another window focused, gniri
   sets the session's window urgent in niri, which clears it as the window
@@ -1378,6 +1385,9 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
 - **Nested runs read their own Claude Code directory**
   (`GNIRI_CLAUDE_DIR`), or the sessions of whoever runs the tests would
   show in every check.
+- **Nested niri has one screen.** The `claude-screens` scene adds others
+  to what gniri hears from niri, with windows on them (`other_screens`).
+  Going to one shows only in the command log.
 - **Windows titled like the sessions stand in for their terminals.** A
   window opened on an empty workspace takes the focus, which marks its
   session seen; the test niri config opens them without it.

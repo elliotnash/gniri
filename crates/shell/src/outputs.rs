@@ -9,6 +9,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gniri_config::Config;
 use gniri_core::Subscription;
+use gniri_services::niri::Screen;
 use gtk::{gdk, gio};
 
 use crate::ready::ReadyTracker;
@@ -137,6 +138,17 @@ fn described(monitor: &gdk::Monitor) -> bool {
     geometry.width() > 0 && geometry.height() > 0
 }
 
+fn screen(monitor: &gdk::Monitor) -> Option<Screen> {
+    let geometry = monitor.geometry();
+    Some(Screen {
+        name: monitor.connector()?.into(),
+        x: geometry.x(),
+        y: geometry.y(),
+        width: geometry.width(),
+        height: geometry.height(),
+    })
+}
+
 /// Says which wallpaper a set of settings asks for.
 type WallpaperFor = Box<dyn Fn(&Config) -> Option<WallpaperSource>>;
 
@@ -184,6 +196,9 @@ impl Outputs {
         let monitors = gdk::Display::default()
             .expect("GTK is initialised, so there is a display")
             .monitors();
+        for monitor in monitors.iter::<gdk::Monitor>().filter_map(Result::ok) {
+            outputs.watch(&monitor);
+        }
         outputs.sync(&monitors);
         for output in outputs.outputs.borrow().iter() {
             for window in output.windows() {
@@ -204,12 +219,7 @@ impl Outputs {
                 };
                 for index in position..position + added {
                     if let Some(monitor) = monitors.item(index).and_downcast::<gdk::Monitor>() {
-                        let outputs = Rc::downgrade(&outputs);
-                        monitor.connect_geometry_notify(move |monitor| {
-                            if let Some(outputs) = outputs.upgrade() {
-                                outputs.sync(&monitor.display().monitors());
-                            }
-                        });
+                        outputs.watch(&monitor);
                     }
                 }
                 outputs.sync(monitors);
@@ -226,6 +236,15 @@ impl Outputs {
         outputs
     }
 
+    fn watch(self: &Rc<Self>, monitor: &gdk::Monitor) {
+        let outputs = Rc::downgrade(self);
+        monitor.connect_geometry_notify(move |monitor| {
+            if let Some(outputs) = outputs.upgrade() {
+                outputs.sync(&monitor.display().monitors());
+            }
+        });
+    }
+
     fn sync(&self, monitors: &gio::ListModel) {
         let present: Vec<gdk::Monitor> = if self.unplugged.get() {
             Vec::new()
@@ -236,6 +255,9 @@ impl Outputs {
                 .filter(described)
                 .collect()
         };
+
+        self.services
+            .set_screens(present.iter().filter_map(screen).collect());
 
         // The surfaces of an output that went are taken out first and
         // dropped after: dropping them runs code that may ask for the

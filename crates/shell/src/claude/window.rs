@@ -10,12 +10,12 @@
 //! that presents itself as urgent instead of focusing it, which names it.
 //! Each surface found is kept until its window closes.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gniri_services::app_actions::{self, Parameter};
-use gniri_services::claude::{Attention, Session};
+use gniri_services::claude::Session;
 use gniri_services::niri;
 use gtk::{gio, glib};
 
@@ -65,32 +65,6 @@ pub fn in_front(session: &Session, window: &niri::Window) -> bool {
         .title
         .as_deref()
         .is_some_and(|title| titled(title) == session.name)
-}
-
-/// What the sessions on each workspace want of the user, by workspace id.
-pub fn attention_by_workspace(
-    state: &gniri_services::claude::State,
-    niri: &niri::State,
-    learned: &Learned,
-) -> HashMap<u64, Attention> {
-    let mut found = HashMap::new();
-    for session in &state.sessions {
-        let attention = session.attention();
-        if attention == Attention::None {
-            continue;
-        }
-        let workspace = find(session, niri, learned).and_then(|id| {
-            niri.windows
-                .iter()
-                .find(|window| window.id == id)
-                .and_then(|window| window.workspace_id)
-        });
-        if let Some(workspace) = workspace {
-            let most = found.entry(workspace).or_insert(attention);
-            *most = (*most).max(attention);
-        }
-    }
-    found
 }
 
 /// Whether the user is in `window`: it has the focus, or would have it but
@@ -275,54 +249,6 @@ mod tests {
             surface: Some(surface),
             ..Session::default()
         }
-    }
-
-    #[test]
-    fn a_workspace_wants_what_its_most_pressing_session_wants() {
-        use gniri_services::claude::{State, Status};
-
-        let on = |id, workspace, title| niri::Window {
-            workspace_id: Some(workspace),
-            ..window(id, 50, title)
-        };
-        let niri = niri::State {
-            windows: vec![
-                on(1, 10, "✳ Waits"),
-                on(2, 10, "✳ Finished"),
-                on(3, 20, "✳ Finished too"),
-                on(4, 30, "✳ Works"),
-            ],
-            ..niri::State::default()
-        };
-        let state = State {
-            sessions: vec![
-                Session {
-                    status: Status::Waiting,
-                    ..session("Waits", 50, 1)
-                },
-                Session {
-                    unread: true,
-                    ..session("Finished", 50, 2)
-                },
-                Session {
-                    unread: true,
-                    ..session("Finished too", 50, 3)
-                },
-                Session {
-                    status: Status::Working,
-                    ..session("Works", 50, 4)
-                },
-                Session {
-                    status: Status::Waiting,
-                    ..session("Nowhere", 50, 5)
-                },
-            ],
-            ..State::default()
-        };
-        assert_eq!(
-            attention_by_workspace(&state, &niri, &Learned::new()),
-            HashMap::from([(10, Attention::Waiting), (20, Attention::Finished)])
-        );
     }
 
     #[test]

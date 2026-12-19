@@ -253,6 +253,9 @@ pub struct Services {
     /// The current time, updated when what the clock shows would change.
     pub time: Store<LocalTime>,
     pub niri: Store<niri::State>,
+    /// Where the outputs are, as [`crate::outputs`] finds them.
+    pub screens: Store<Vec<niri::Screen>>,
+    other_screens: Vec<niri::OtherScreen>,
     /// Absent when gniri is not running under niri.
     pub niri_client: Option<niri::Client>,
     pub power: Service<power::State>,
@@ -373,9 +376,19 @@ impl Services {
             .then(|| Ticker::start(time.clone(), config.clock.show_seconds));
 
         let niri = Store::new(niri::State::default(), Rc::clone(&scheduler));
+        let screens = Store::new(Vec::new(), Rc::clone(&scheduler));
+        let other_screens = fixture
+            .as_ref()
+            .map(|fixture| fixture.other_screens.clone())
+            .unwrap_or_default();
         let socket = niri::socket_path();
         match &socket {
-            Some(socket) => follow_niri(niri.clone(), niri::watch(socket), niri_lost),
+            Some(socket) => follow_niri(
+                niri.clone(),
+                niri::watch(socket),
+                other_screens.clone(),
+                niri_lost,
+            ),
             None => eprintln!("gniri: NIRI_SOCKET is not set; workspaces will not be shown"),
         }
 
@@ -476,6 +489,8 @@ impl Services {
                     ticker,
                     time,
                     niri,
+                    screens,
+                    other_screens,
                     niri_client: socket.map(niri::Client::new),
                     menus,
                     overview,
@@ -634,6 +649,8 @@ impl Services {
                     ticker,
                     time,
                     niri,
+                    screens,
+                    other_screens,
                     niri_client: socket.map(niri::Client::new),
                     menus,
                     overview,
@@ -983,6 +1000,13 @@ impl Services {
             && let Err(error) = client.focus_window(id)
         {
             eprintln!("gniri: cannot focus a window: {error}");
+        }
+    }
+
+    pub fn set_screens(&self, mut screens: Vec<niri::Screen>) {
+        screens.extend(self.other_screens.iter().map(|other| other.screen.clone()));
+        if self.screens.with(|current| *current != screens) {
+            self.screens.update(|current| *current = screens);
         }
     }
 
@@ -1353,6 +1377,7 @@ fn tick(time: Store<LocalTime>, every_second: bool, current: Rc<Cell<u64>>, gene
 fn follow_niri(
     store: Store<niri::State>,
     messages: async_channel::Receiver<niri::Message>,
+    others: Vec<niri::OtherScreen>,
     lost: impl FnOnce() + 'static,
 ) {
     glib::spawn_future_local(async move {
@@ -1360,7 +1385,8 @@ fn follow_niri(
         while let Ok(message) = messages.recv().await {
             match message {
                 niri::Message::Event(event) => {
-                    let state = tracker.apply(event);
+                    let mut state = tracker.apply(event);
+                    niri::OtherScreen::add(&others, &mut state);
                     store.update(|current| *current = state);
                 }
                 niri::Message::Disconnected(reason) => {

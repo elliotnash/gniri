@@ -199,16 +199,21 @@ GNOME Settings or with `bluetoothctl`.
 
 ### Claude Code
 
-While Claude Code runs, an asterisk shows after the workspace dots. It turns
-orange with a count while sessions wait for you, and has a dot while a
-finished turn is unread. The dot of the workspace where such a session's
-terminal is turns orange too and bounces, or takes the accent colour,
-bounces once and breathes until you go to that terminal. That terminal's
-window is urgent in niri too, which a niri `border` with an `urgent-color`
-shows: until you go there after a finished turn, and whenever you are
-elsewhere while the session waits. The asterisk's menu lists the
-sessions by what they need: click one to go to its terminal, on whatever
-workspace or screen it is. With the
+While Claude Code runs, an asterisk shows after the workspace dots. The
+dots say where a session wants you. While one waits for you, the dot of the
+workspace its terminal is on turns orange and bounces; after a turn you
+haven't seen, it takes the accent colour, bounces once and breathes. For a
+terminal on another screen, an arrow beside the dots points to that screen,
+in the same colours. The asterisk itself turns that colour only for a
+session whose terminal gniri can't find. Click an arrow to go to the
+session.
+
+The terminal's window is urgent in niri too, which a niri `border` with an
+`urgent-color` shows: until you go there after a finished turn, and whenever
+you are elsewhere while the session waits.
+
+Click the asterisk for a menu that lists the sessions by what they need:
+click one to go to its terminal, on whatever workspace or screen it is. With the
 plugin (set-up step 5), the arrow beside a session shows its last answer and
 takes a short reply: Enter sends it, Ctrl+Enter puts it in the session's
 prompt and takes you there to finish it. The menu also shows how much of your
