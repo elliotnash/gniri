@@ -134,6 +134,7 @@ pub fn run(cli: Cli) -> glib::ExitCode {
             ipc::cleanup(ipc::Role::Shell);
         }
     });
+    crate::watchdog::start();
     // Pass no arguments: clap already consumed them.
     let status = app.run_with_args::<&str>(&[]);
     match EXIT_STATUS.with(std::cell::Cell::get) {

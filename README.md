@@ -63,7 +63,7 @@ the blur for every app to match blur-my-shell. To change a bind, set the same
 key after the `include` line.
 
 **2. Start gniri with niri.** Use the systemd service, which restarts gniri
-if it fails:
+if it fails or freezes:
 
 ```
 systemctl --user daemon-reload

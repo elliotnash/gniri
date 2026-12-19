@@ -31,6 +31,7 @@ mod sound;
 mod style;
 mod surfaces;
 mod tray;
+mod watchdog;
 mod widgets;
 
 use std::path::PathBuf;
