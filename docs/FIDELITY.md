@@ -33,9 +33,10 @@ lists everything known to fall outside that, and why.
   two pixels is a soft line in gniri and a hard one in GNOME. This holds for
   every surface, and the pixel comparison allows for it.
 - **The workspace dots can be clicked.** A click on one goes to its
-  workspace, or to a Claude Code session that wants you there, and the
-  pointer brightens it. GNOME's whole button opens the overview; here the
-  active workspace's dot and the padding around the dots do.
+  workspace, or to a Claude Code session that wants you there. The one
+  under the pointer is lighter and larger. GNOME's whole button opens the
+  overview; here the active workspace's dot and the padding around the dots
+  do.
 - **Workspace dots appearing and disappearing** grow in and shrink away
   over half a second, as in GNOME, and so does switching between them.
 - **The bar slides over.** Whatever comes or goes in the bar grows in or
@@ -720,8 +721,9 @@ has waited longest for you, and on to the next each time.
   show which workspace is active.
 - **Arrows beside the dots** point at the screens where a session wants
   you, in the dots' colours: the one to the left before the dots, the
-  others after them. They bounce and breathe as the dots do. The dots
-  and the indicator slide over to make room for them.
+  others after them. They bounce and breathe as the dots do, and the one
+  under the pointer is lighter and larger too. The dots and the indicator
+  slide over to make room for them.
 - **The terminal** of a session with a turn you haven't seen is marked
   urgent in niri until you focus it, and that of a session that waits
   whenever you are elsewhere. GNOME marks no window for this.

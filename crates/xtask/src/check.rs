@@ -6940,6 +6940,39 @@ fn claude() -> Result<(usize, usize)> {
     );
     checker.session.gniri_msg(&["debug", "sync"])?;
     checker.session.screenshot(&shots.join("arrows.png"))?;
+    for (selector, of) in [
+        (".claude-arrow.left", "an arrow"),
+        (".workspace-dot:1", "a marked dot"),
+        (".workspace-dot:2", "a plain dot"),
+    ] {
+        let rect = |session: &Session| tree::rect(tree::select(&panel(session)?, selector)?, "box");
+        let [x, y, width, height] = rect(&checker.session)?;
+        let at = (x + width / 2.0, y + height / 2.0);
+        pointer.move_to((at.0 + 1.0, at.1))?;
+        pointer.move_to(at)?;
+        checker.expect(&format!("the pointer highlights {of} alone"), |session| {
+            let bar = panel(session)?;
+            let mut hovered = 0;
+            tree::walk(&bar, &mut |node| {
+                hovered += usize::from(tree::classes(node).contains(&"hovered"));
+            });
+            let marked = tree::classes(tree::select(&bar, selector)?).contains(&"hovered");
+            // A dot grows in its place; an arrow's icon does, not its box.
+            let grown = rect(session)?[2] > width || of == "an arrow";
+            Ok(hovered == 1 && marked && grown)
+        });
+        let way = of.rsplit(' ').next().unwrap_or_default();
+        let name = format!(
+            "hover-{}{way}.png",
+            if of.contains("marked") { "marked-" } else { "" }
+        );
+        checker.session.gniri_msg(&["debug", "sync"])?;
+        checker.session.screenshot(&shots.join(name))?;
+    }
+    checker.expect("and moves nothing over for it", |session| {
+        let [dot, indicator] = places(session)?;
+        Ok(dot == before[0] && indicator == before[1] + 10.0)
+    });
     click(&mut pointer, &checker.session, ".claude-arrow.right")?;
     checker.expect("a click on an arrow goes to its session", |session| {
         Ok(sent(session, &format!("claude: Seen(\"{BILLS}\")"))?

@@ -18,6 +18,7 @@ use super::arrow::Arrow;
 use super::{button, set_checked};
 use crate::claude::place::{self, Direction, Place, Wants};
 use crate::claude::window;
+use crate::overview::icon::set_class;
 use crate::services::Services;
 use crate::style::pixels;
 use crate::widgets::motion::Eased;
@@ -37,8 +38,13 @@ const SCROLL_INTERVAL: Duration = Duration::from_millis(150);
 /// `WorkspaceDot.scaleIn` and `scaleOutAndDestroy`: a dot grows in and
 /// shrinks away this fast.
 const SCALE_DURATION: Duration = Duration::from_millis(500);
-/// GNOME's dots cannot be clicked one by one, and have no look for it.
-const HOVERED_OPACITY: f64 = 0.8;
+/// How much larger the dot under the pointer is, and the active
+/// workspace's pill. GNOME's dots cannot be clicked one by one, and have no
+/// look for it.
+const HOVERED_DOT_ZOOM: f64 = 1.4;
+const HOVERED_PILL_ZOOM: f64 = 1.12;
+/// As the `transition` of the colours in `_claude.scss`.
+const HOVER_DURATION_MS: u32 = 120;
 /// How far beside its slot a click is still on a dot: to the middle of
 /// the gap between two.
 const DOT_REACH: f32 = 2.5;
@@ -78,6 +84,8 @@ struct Dot {
     /// What Claude Code's sessions on the workspace want of the user.
     attention: Cell<Attention>,
     hovered: Cell<bool>,
+    /// 1 under the pointer, 0 elsewhere, between on the way.
+    hover: Eased,
 }
 
 impl Dot {
@@ -86,22 +94,26 @@ impl Dot {
             .css_classes(["workspace-dot"])
             .valign(gtk::Align::Center)
             .build();
-        let dot = Rc::new_cyclic(|dot: &std::rc::Weak<Self>| Self {
-            workspace,
-            expansion: Cell::new(if active { 1.0 } else { 0.0 }),
-            animation: RefCell::new(None),
-            target_multiplier: Cell::new(multiplier),
-            multiplier: Eased::new(&widget, multiplier, {
+        let dot = Rc::new_cyclic(|dot: &std::rc::Weak<Self>| {
+            let eased = |value| {
                 let dot = dot.clone();
-                move |_| {
+                Eased::new(&widget, value, move |_| {
                     if let Some(dot) = dot.upgrade() {
                         dot.apply();
                     }
-                }
-            }),
-            widget,
-            attention: Cell::new(Attention::None),
-            hovered: Cell::new(false),
+                })
+            };
+            Self {
+                workspace,
+                expansion: Cell::new(if active { 1.0 } else { 0.0 }),
+                animation: RefCell::new(None),
+                target_multiplier: Cell::new(multiplier),
+                multiplier: eased(multiplier),
+                hover: eased(0.0),
+                hovered: Cell::new(false),
+                attention: Cell::new(Attention::None),
+                widget: widget.clone(),
+            }
         });
         dot.apply();
         dot
@@ -122,10 +134,13 @@ impl Dot {
         let least = match self.attention.get() {
             Attention::Waiting => 1.0,
             Attention::Finished => FINISHED_OPACITY,
-            Attention::None if self.hovered.get() => HOVERED_OPACITY,
             Attention::None => INACTIVE_OPACITY,
         };
-        self.widget.set_opacity(lerp(least, 1.0, expansion));
+        let hover = self.hover.value();
+        self.widget
+            .set_opacity(lerp(lerp(least, 1.0, expansion), 1.0, hover));
+        let zoom = lerp(HOVERED_DOT_ZOOM, HOVERED_PILL_ZOOM, expansion);
+        sliding::set_zoom(&self.widget, lerp(1.0, zoom, hover));
     }
 
     /// Marks the dot orange while a session on its workspace waits for the
@@ -142,17 +157,23 @@ impl Dot {
 
     fn set_hovered(&self, hovered: bool) {
         if self.hovered.replace(hovered) != hovered {
-            self.apply();
+            set_class(&self.widget, "hovered", hovered);
+            self.hover.ease(
+                if hovered { 1.0 } else { 0.0 },
+                HOVER_DURATION_MS,
+                adw::Easing::EaseOutQuad,
+                || {},
+            );
         }
     }
 
-    /// From where to where the dot's slot is on `button`.
+    /// From where to where the dot's slot is on `button`, however large the
+    /// dot is drawn just then.
     fn span(&self, button: &gtk::Button) -> Option<(f32, f32)> {
         let bounds = self.widget.compute_bounds(button)?;
-        Some((
-            bounds.x() - self.widget.margin_start() as f32,
-            bounds.x() + bounds.width() + self.widget.margin_end() as f32,
-        ))
+        let middle = bounds.x() + bounds.width() / 2.0;
+        let slot = self.widget.width() + self.widget.margin_start() + self.widget.margin_end();
+        Some((middle - slot as f32 / 2.0, middle + slot as f32 / 2.0))
     }
 
     fn set_multiplier(&self, multiplier: f64) {
@@ -168,7 +189,7 @@ impl Dot {
 
     /// Animates towards active or inactive.
     fn set_active(self: &Rc<Self>, active: bool) {
-        crate::overview::icon::set_class(&self.widget, "active", active);
+        set_class(&self.widget, "active", active);
         let target = if active { 1.0 } else { 0.0 };
         let previous = self.animation.borrow_mut().take();
         let already_heading_there = previous
@@ -256,6 +277,10 @@ impl Contents {
     fn set_hovered(&self, place: Option<Place>) {
         for dot in self.dots.borrow().iter() {
             dot.set_hovered(place == Some(Place::Workspace(dot.workspace)));
+        }
+        for arrow in &self.arrows {
+            let hovered = place == Some(Place::Screen(arrow.direction));
+            set_class(&arrow.widget, "hovered", hovered);
         }
     }
 

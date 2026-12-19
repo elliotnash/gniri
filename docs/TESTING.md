@@ -318,8 +318,9 @@ without the focus, as looking at one marks its session seen. It leaves
 (a question with several answers marked) and `reply.png` (a session's
 answer unfolded with a reply typed) under `target/visual/claude/`. A second
 session, from the `claude-screens` scene, checks the arrows to other
-screens, the room they get and clicks on the dots, and leaves `arrows.png`;
-a third, from the `claude-desktop` scene, checks the computer-use pill.
+screens, the room they get, the highlight under the pointer and clicks on
+the dots, and leaves `arrows.png` and three `hover-*.png`; a third, from
+the `claude-desktop` scene, checks the computer-use pill.
 The service is checked against stand-ins for the hook and the plugin by
 the tests of `crates/services/src/claude/backend.rs`.
 

@@ -90,6 +90,8 @@ struct Slot<K> {
     /// How far the child still is from where a change of order put it.
     offset: Moving,
     leaving: Option<Leaving>,
+    /// How much larger the child is drawn than its room.
+    zoom: f64,
     placed: Placed,
 }
 
@@ -205,6 +207,7 @@ impl<K: Clone + PartialEq> Row<K> {
                     presence: Moving::at(0.0),
                     offset: Moving::at(0.0),
                     leaving: None,
+                    zoom: 1.0,
                     placed: Placed {
                         start: 0.0,
                         scale: 1.0,
@@ -213,6 +216,9 @@ impl<K: Clone + PartialEq> Row<K> {
             };
             if let Some(index) = index {
                 next = index + 1;
+            }
+            if known.is_none() {
+                slot.zoom = 1.0;
             }
             slot.key = Some(child.key);
             if child.visible {
@@ -354,13 +360,15 @@ mod imp {
                         scale: slot.presence.now.max(0.01),
                     };
                     if let Some(child) = slot.key.clone().filter(|child| child.should_layout()) {
-                        places.push((child, slot.width.to, slot.placed));
+                        places.push((child, slot.width.to, slot.placed, slot.zoom));
                     }
                 }
             }
-            for (child, natural, Placed { start, scale }) in places {
-                let (start, scale) = (start as f32, scale as f32);
-                let natural = natural as f32;
+            for (child, natural, placed, zoom) in places {
+                let scale = placed.scale * zoom;
+                // It grows around its middle.
+                let start = placed.start + natural * (placed.scale - scale) / 2.0;
+                let (start, scale, natural) = (start as f32, scale as f32, natural as f32);
                 let left = if rtl {
                     width as f32 - start - natural * scale
                 } else {
@@ -540,6 +548,25 @@ fn leaves(widget: &gtk::Widget) -> bool {
             row.slot(widget)
                 .is_some_and(|index| row.slots[index].leaving.is_some())
         })
+}
+
+/// Draws `widget` `zoom` times as large in its row, where nothing moves
+/// over for it.
+pub fn set_zoom(widget: &impl IsA<gtk::Widget>, zoom: f64) {
+    let widget = widget.upcast_ref();
+    let Some(parent) = widget.parent() else {
+        return;
+    };
+    let Some(layout) = layout(&parent) else {
+        return;
+    };
+    let mut row = layout.imp().row.borrow_mut();
+    if let Some(index) = row.slot(widget)
+        && row.slots[index].zoom != zoom
+    {
+        row.slots[index].zoom = zoom;
+        parent.queue_allocate();
+    }
 }
 
 /// Whether `widget` shows and is not on its way out.

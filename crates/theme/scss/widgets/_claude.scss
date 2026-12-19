@@ -63,18 +63,26 @@ $claude_waiting_color: $privacy_indicator_color;
     }
 }
 
+// What is under the pointer is lighter.
+@function claude-hovered($color) {
+    @return st-mix($color, white, 55%);
+}
+
+$claude_hover_time: 120ms;
+
 // A workspace dot (panel/activities.rs) turns orange and keeps bouncing
 // while a session there waits for the user. One with a finished turn nobody
 // has seen takes the accent colour, bounces once and then breathes. The
 // active workspace's pill squashes and swells less.
 .gniri-panel .panel-button#panelActivities .workspace-dot {
-    transition: background-color 300ms $ease_out_quad;
+    transition: background-color $claude_hover_time $ease_out_quad;
 
     &.claude-waiting {
         background-color: $claude_waiting_color;
         animation: claude-hop 1s linear infinite;
 
         &.active { animation-name: claude-hop-wide; }
+        &.hovered { background-color: claude-hovered($claude_waiting_color); }
     }
 
     &.claude-finished {
@@ -82,6 +90,7 @@ $claude_waiting_color: $privacy_indicator_color;
         animation: claude-hop 1s linear,
                    claude-breathe 800ms ease-in-out 1s infinite alternate;
 
+        &.hovered { background-color: claude-hovered($accent_color); }
         &.active { animation-name: claude-hop-wide, claude-breathe-wide; }
     }
 }
@@ -93,6 +102,8 @@ $claude_waiting_color: $privacy_indicator_color;
 .gniri-panel .panel-button#panelActivities {
     .claude-arrow {
         -gtk-icon-size: $scalable_icon_size;
+        transition: color $claude_hover_time $ease_out_quad,
+                    -gtk-icon-transform $claude_hover_time $ease_out_quad;
 
         // The icon is empty for 3px on both sides of one that points up or
         // down, and for 5px on both sides of one turned sideways.
@@ -112,18 +123,24 @@ $claude_waiting_color: $privacy_indicator_color;
         @each $way, $turn in (up: 0deg, right: 90deg, down: 180deg, left: -90deg) {
             &.#{$way} {
                 -gtk-icon-transform: rotate($turn);
+
+                &.hovered { -gtk-icon-transform: rotate($turn) scale(1.3); }
             }
         }
 
         &.claude-waiting {
             color: $claude_waiting_color;
             animation: claude-hop 1s linear infinite;
+
+            &.hovered { color: claude-hovered($claude_waiting_color); }
         }
 
         &.claude-finished {
             color: $accent_color;
             animation: claude-hop 1s linear,
                        claude-breathe-arrow 800ms ease-in-out 1s infinite alternate;
+
+            &.hovered { color: claude-hovered($accent_color); }
         }
     }
 }
