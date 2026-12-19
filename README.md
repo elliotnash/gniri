@@ -205,8 +205,9 @@ workspace its terminal is on turns orange and bounces; after a turn you
 haven't seen, it takes the accent colour, bounces once and breathes. For a
 terminal on another screen, an arrow beside the dots points to that screen,
 in the same colours. The asterisk itself turns that colour only for a
-session whose terminal gniri can't find. Click an arrow to go to the
-session.
+session whose terminal gniri can't find. Click a marked dot or an arrow to
+go to the session, any other dot to go to its workspace, and the current
+workspace's dot to open the overview.
 
 The terminal's window is urgent in niri too, which a niri `border` with an
 `urgent-color` shows: until you go there after a finished turn, and whenever

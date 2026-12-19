@@ -6802,7 +6802,7 @@ fn claude() -> Result<(usize, usize)> {
     drop(pointer);
     session.quit()?;
 
-    println!("claude: other screens");
+    println!("claude: clicking the workspace dots");
     let scene = Scene::load("claude-screens")?;
     let fixture = scene.write_fixture("check-claude-screens", None)?;
     let session = Session::start(&SessionOptions {
@@ -6849,6 +6849,22 @@ fn claude() -> Result<(usize, usize)> {
         };
         Ok([x(".workspace-dot:0")?, x(INDICATOR)?])
     };
+    let active = |session: &Session| -> Result<Option<usize>> {
+        let mut dots = Vec::new();
+        tree::walk(&panel(session)?, &mut |node| {
+            let classes = tree::classes(node);
+            if classes.contains(&"workspace-dot") {
+                dots.push(classes.contains(&"active"));
+            }
+        });
+        Ok(dots.iter().position(|active| *active))
+    };
+    let focused = |session: &Session| -> Result<Option<String>> {
+        let Response::FocusedWindow(window) = session.request(Request::FocusedWindow)? else {
+            bail!("niri did not say which window has the focus");
+        };
+        Ok(window.and_then(|window| window.title))
+    };
     let click =
         |pointer: &mut crate::pointer::Pointer, session: &Session, selector: &str| -> Result<()> {
             session.gniri_msg(&["debug", "sync"])?;
@@ -6889,6 +6905,41 @@ fn claude() -> Result<(usize, usize)> {
     checker.expect("whose arrow goes", |session| {
         Ok(arrows(session)? == [["left", "claude-waiting"]])
     });
+    click(&mut pointer, &checker.session, ".workspace-dot:1")?;
+    checker.expect(
+        "a click on a marked dot goes to its session's terminal",
+        |session| {
+            Ok(active(session)? == Some(1)
+                && focused(session)?.as_deref() == Some("✳ Microscope camera"))
+        },
+    );
+    click(&mut pointer, &checker.session, ".workspace-dot:0")?;
+    checker.expect("also to one that waits", |session| {
+        Ok(active(session)? == Some(0)
+            && focused(session)?.as_deref() == Some("✳ Board bring-up notes"))
+    });
+    checker.expect("whose window is then not urgent", |session| {
+        Ok(urgent_windows(session)?.is_empty())
+    });
+    click(&mut pointer, &checker.session, ".workspace-dot:1")?;
+    checker.expect("a click on a plain dot goes to its workspace", |session| {
+        Ok(active(session)? == Some(1))
+    });
+    checker.expect(
+        "the window of a session left waiting is urgent again",
+        |session| Ok(urgent_windows(session)? == ["✳ Board bring-up notes"]),
+    );
+    let overview_open = |session: &Session| -> Result<bool> {
+        let Response::OverviewState(overview) = session.request(Request::OverviewState)? else {
+            bail!("niri did not say whether its overview is open");
+        };
+        Ok(overview.is_open)
+    };
+    click(&mut pointer, &checker.session, ".workspace-dot:1")?;
+    checker.expect(
+        "a click on the active workspace's dot opens the overview",
+        overview_open,
+    );
 
     let Checker {
         session,

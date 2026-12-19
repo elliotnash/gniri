@@ -1003,6 +1003,17 @@ impl Services {
         }
     }
 
+    /// Shows a workspace, on whatever output it is.
+    pub fn focus_workspace(&self, id: u64) {
+        self.commands
+            .push("niri", &format_args!("FocusWorkspace({id})"));
+        if let Some(client) = &self.niri_client
+            && let Err(error) = client.focus_workspace(id)
+        {
+            eprintln!("gniri: cannot switch workspace: {error}");
+        }
+    }
+
     pub fn set_screens(&self, mut screens: Vec<niri::Screen>) {
         screens.extend(self.other_screens.iter().map(|other| other.screen.clone()));
         if self.screens.with(|current| *current != screens) {

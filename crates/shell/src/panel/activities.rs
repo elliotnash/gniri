@@ -35,6 +35,11 @@ const SCROLL_INTERVAL: Duration = Duration::from_millis(150);
 /// `WorkspaceDot.scaleIn` and `scaleOutAndDestroy`: a dot grows in and
 /// shrinks away this fast.
 const SCALE_DURATION_MS: u32 = 500;
+/// GNOME's dots cannot be clicked one by one, and have no look for it.
+const HOVERED_OPACITY: f64 = 0.8;
+/// How far beside its slot a click is still on a dot: to the middle of
+/// the gap between two.
+const DOT_REACH: f32 = 2.5;
 /// How wide an arrow is within its icon.
 const ARROW_SIZE: f32 = 6.0;
 const ARROW_REACH: f32 = 3.0;
@@ -72,6 +77,7 @@ struct Dot {
     scale: Eased,
     /// What Claude Code's sessions on the workspace want of the user.
     attention: Cell<Attention>,
+    hovered: Cell<bool>,
 }
 
 impl Dot {
@@ -96,6 +102,7 @@ impl Dot {
             }),
             widget,
             attention: Cell::new(Attention::None),
+            hovered: Cell::new(false),
         });
         dot.apply();
         if grow {
@@ -137,6 +144,7 @@ impl Dot {
         let least = match self.attention.get() {
             Attention::Waiting => 1.0,
             Attention::Finished => FINISHED_OPACITY,
+            Attention::None if self.hovered.get() => HOVERED_OPACITY,
             Attention::None => INACTIVE_OPACITY,
         };
         self.widget.set_opacity(lerp(least, 1.0, expansion));
@@ -152,6 +160,20 @@ impl Dot {
         }
         super::mark(&self.widget, attention);
         self.apply();
+    }
+
+    fn set_hovered(&self, hovered: bool) {
+        if self.hovered.replace(hovered) != hovered {
+            self.apply();
+        }
+    }
+
+    /// How far `x` on `button` is from the dot's slot.
+    fn distance(&self, button: &gtk::Button, x: f32) -> Option<f32> {
+        let bounds = self.widget.compute_bounds(button)?;
+        let start = bounds.x() - self.widget.margin_start() as f32;
+        let end = bounds.x() + bounds.width() + self.widget.margin_end() as f32;
+        Some((start - x).max(x - end).max(0.0))
     }
 
     fn set_multiplier(&self, multiplier: f64) {
@@ -208,7 +230,8 @@ struct Contents {
 }
 
 impl Contents {
-    /// The screen that the arrow under `x` on `button` points at.
+    /// What is under `x` on `button`: an arrow's screen or a dot's
+    /// workspace.
     fn at(&self, button: &gtk::Button, x: f32) -> Option<Place> {
         let pointed = self.arrows.iter().find(|arrow| {
             arrow.points()
@@ -217,7 +240,21 @@ impl Contents {
                     (bounds.x() + edge..bounds.x() + bounds.width() - edge).contains(&x)
                 })
         });
-        pointed.map(|arrow| Place::Screen(arrow.direction))
+        if let Some(arrow) = pointed {
+            return Some(Place::Screen(arrow.direction));
+        }
+        let dots = self.dots.borrow();
+        let (distance, dot) = dots
+            .iter()
+            .filter_map(|dot| Some((dot.distance(button, x)?, dot)))
+            .min_by(|(a, _), (b, _)| a.total_cmp(b))?;
+        (distance <= DOT_REACH).then_some(Place::Workspace(dot.workspace))
+    }
+
+    fn set_hovered(&self, place: Option<Place>) {
+        for dot in self.dots.borrow().iter() {
+            dot.set_hovered(place == Some(Place::Workspace(dot.workspace)));
+        }
     }
 
     fn mark(&self) {
@@ -236,7 +273,7 @@ impl Contents {
     }
 
     /// A click on `place` goes to the session that wants the user there,
-    /// else opens the overview.
+    /// else to the workspace, else opens the overview.
     fn go(&self, services: &Rc<Services>, place: Option<Place>) {
         let wanted = place.and_then(|place| self.wants.borrow().get(&place).cloned());
         if let Some(want) = wanted {
@@ -249,7 +286,17 @@ impl Contents {
             }
             return;
         }
-        services.niri_action(niri_ipc::Action::ToggleOverview {});
+        match place {
+            Some(Place::Workspace(id)) if !self.is_active(id) => services.focus_workspace(id),
+            _ => services.niri_action(niri_ipc::Action::ToggleOverview {}),
+        }
+    }
+
+    fn is_active(&self, workspace: u64) -> bool {
+        self.dots
+            .borrow()
+            .iter()
+            .any(|dot| dot.workspace == workspace && dot.widget.has_css_class("active"))
     }
 }
 
@@ -327,6 +374,21 @@ pub fn build(
             contents.go(&services, place);
         }
     });
+    let motion = gtk::EventControllerMotion::new();
+    motion.connect_motion({
+        let (button, contents) = (button.downgrade(), Rc::clone(&contents));
+        move |_, x, _| {
+            if let Some(button) = button.upgrade() {
+                contents.set_hovered(contents.at(&button, x as f32));
+            }
+        }
+    });
+    motion.connect_leave({
+        let contents = Rc::clone(&contents);
+        move |_| contents.set_hovered(None)
+    });
+    button.add_controller(motion);
+
     // Scrolling switches workspace on this panel's output
     // (`ActivitiesButton.vfunc_scroll_event`).
     let scroll = gtk::EventControllerScroll::new(
@@ -355,10 +417,8 @@ pub fn build(
                 };
                 workspaces.get(next).map(|(id, _)| *id)
             });
-            if let (Some(id), Some(client)) = (target, &services.niri_client)
-                && let Err(error) = client.focus_workspace(id)
-            {
-                eprintln!("gniri: cannot switch workspace: {error}");
+            if let Some(id) = target {
+                services.focus_workspace(id);
             }
             gtk::glib::Propagation::Stop
         }

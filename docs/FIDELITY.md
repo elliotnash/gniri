@@ -32,6 +32,10 @@ lists everything known to fall outside that, and why.
   antialiases them where they fall. At scale 1.25 an edge that falls between
   two pixels is a soft line in gniri and a hard one in GNOME. This holds for
   every surface, and the pixel comparison allows for it.
+- **The workspace dots can be clicked.** A click on one goes to its
+  workspace, or to a Claude Code session that wants you there, and the
+  pointer brightens it. GNOME's whole button opens the overview; here the
+  active workspace's dot and the padding around the dots do.
 - **Workspace dots appearing and disappearing** grow in and shrink away
   over half a second, as in GNOME, and so does switching between them.
 - **Keyboard focus.** GNOME's panel can be reached with Ctrl+Alt+Tab. gniri's
