@@ -179,6 +179,32 @@ fn click(session: &Session, selector: &str) -> Result<()> {
     click_on(session, "gniri-stage", selector)
 }
 
+/// Clicks a widget on the stage with the harness's own pointer, once the
+/// widget shows it.
+fn click_with(
+    session: &Session,
+    pointer: &mut crate::pointer::Pointer,
+    selector: &str,
+) -> Result<()> {
+    session.gniri_msg(&["debug", "sync"])?;
+    wait_until_within(
+        &format!("the pointer to be on {selector}"),
+        std::time::Duration::from_secs(3),
+        || {
+            let Some(node) = on_stage(session, selector)? else {
+                return Ok(false);
+            };
+            let [x, y, width, height] = tree::rect(&node, "box")?;
+            pointer.move_to((x + width / 2.0, y + height / 2.0))?;
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            Ok(on_stage(session, selector)?.is_some_and(|node| has_state(&node, "hover")))
+        },
+    )?;
+    pointer.press()?;
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    pointer.release()
+}
+
 /// Where a surface's top left corner is on the output. The stage covers
 /// the output; a banner is centred under the panel.
 fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> {
@@ -1973,28 +1999,6 @@ fn vpn() -> Result<(usize, usize)> {
         passed: 0,
         failed: 0,
     };
-    // Moves to the middle of a widget of the menu, and clicks once it shows
-    // the pointer on it.
-    let click =
-        |session: &Session, pointer: &mut crate::pointer::Pointer, selector: &str| -> Result<()> {
-            session.gniri_msg(&["debug", "sync"])?;
-            wait_until_within(
-                &format!("the pointer to be on {selector}"),
-                std::time::Duration::from_secs(3),
-                || {
-                    let Some(node) = on_stage(session, selector)? else {
-                        return Ok(false);
-                    };
-                    let [x, y, width, height] = tree::rect(&node, "box")?;
-                    pointer.move_to((x + width / 2.0, y + height / 2.0))?;
-                    std::thread::sleep(std::time::Duration::from_millis(60));
-                    Ok(on_stage(session, selector)?.is_some_and(|node| has_state(&node, "hover")))
-                },
-            )?;
-            pointer.press()?;
-            std::thread::sleep(std::time::Duration::from_millis(30));
-            pointer.release()
-        };
     // The selector that picks the toggle titled "VPN".
     let toggle = |session: &Session| -> Result<String> {
         let stage = surface(session, "gniri-stage")?.context("the menu is not open")?;
@@ -2076,7 +2080,7 @@ fn vpn() -> Result<(usize, usize)> {
         |session| Ok(looks(session)? == off("Office") && indicator(session)?.is_none()),
     );
     let button = format!("{} .quick-toggle", toggle(&checker.session)?);
-    click(&checker.session, &mut pointer, &button)?;
+    click_with(&checker.session, &mut pointer, &button)?;
     checker.expect("a click connects that VPN", |session| {
         Ok(
             last_sent(session)?.as_deref() == Some("ConnectVpn(\"office\")")
@@ -2086,7 +2090,7 @@ fn vpn() -> Result<(usize, usize)> {
     checker.expect("and the bar shows it coming up", |session| {
         Ok(indicator(session)?.as_deref() == Some("network-vpn-acquiring-symbolic"))
     });
-    click(&checker.session, &mut pointer, &button)?;
+    click_with(&checker.session, &mut pointer, &button)?;
     checker.expect("another click disconnects it", |session| {
         Ok(
             last_sent(session)?.as_deref() == Some("DisconnectVpn(\"office\")")
@@ -2096,7 +2100,7 @@ fn vpn() -> Result<(usize, usize)> {
     });
 
     let arrow = format!("{} .quick-toggle-menu-button", toggle(&checker.session)?);
-    click(&checker.session, &mut pointer, &arrow)?;
+    click_with(&checker.session, &mut pointer, &arrow)?;
     checker.expect("the arrow opens the list of VPNs", |session| {
         Ok(
             on_stage(session, ".quick-toggle-menu")?.is_some_and(|menu| {
@@ -2107,7 +2111,7 @@ fn vpn() -> Result<(usize, usize)> {
     checker.expect("each with a switch, all off", |session| {
         Ok(switches(session)? == [false, false, false])
     });
-    click(&checker.session, &mut pointer, &format!("{ROW}:2"))?;
+    click_with(&checker.session, &mut pointer, &format!("{ROW}:2"))?;
     checker.expect("a row connects its VPN and closes the menu", |session| {
         Ok(
             last_sent(session)?.as_deref() == Some("ConnectVpn(\"travel\")")
@@ -2117,18 +2121,18 @@ fn vpn() -> Result<(usize, usize)> {
     checker.expect("the toggle then stands for that one", |session| {
         Ok(looks(session)? == coming_up("Travel"))
     });
-    click(&checker.session, &mut pointer, &arrow)?;
+    click_with(&checker.session, &mut pointer, &arrow)?;
     checker.expect("and its switch is on", |session| {
         Ok(switches(session)? == [false, false, true])
     });
-    click(&checker.session, &mut pointer, &format!("{ROW}:0"))?;
+    click_with(&checker.session, &mut pointer, &format!("{ROW}:0"))?;
     checker.expect("with a second one on the toggle counts them", |session| {
         Ok(
             last_sent(session)?.as_deref() == Some("ConnectVpn(\"home\")")
                 && looks(session)?.1.as_deref() == Some("2 connected"),
         )
     });
-    click(&checker.session, &mut pointer, &button)?;
+    click_with(&checker.session, &mut pointer, &button)?;
     checker.expect("a click then disconnects both", |session| {
         let sent = network_sent(session)?;
         Ok(sent.ends_with(&[
@@ -2136,8 +2140,8 @@ fn vpn() -> Result<(usize, usize)> {
             "DisconnectVpn(\"travel\")".to_owned(),
         ]) && !looks(session)?.0)
     });
-    click(&checker.session, &mut pointer, &arrow)?;
-    click(&checker.session, &mut pointer, &format!("{ROW}:4"))?;
+    click_with(&checker.session, &mut pointer, &arrow)?;
+    click_with(&checker.session, &mut pointer, &format!("{ROW}:4"))?;
     checker.expect("VPN Settings opens the settings' network page", |session| {
         sent(session, "launch: [\"gnome-control-center\", \"network\"]")
     });
@@ -2173,28 +2177,6 @@ fn caffeine() -> Result<(usize, usize)> {
         passed: 0,
         failed: 0,
     };
-    // Moves to the middle of a widget of the menu, and clicks once it shows
-    // the pointer on it.
-    let click =
-        |session: &Session, pointer: &mut crate::pointer::Pointer, selector: &str| -> Result<()> {
-            session.gniri_msg(&["debug", "sync"])?;
-            wait_until_within(
-                &format!("the pointer to be on {selector}"),
-                std::time::Duration::from_secs(3),
-                || {
-                    let Some(node) = on_stage(session, selector)? else {
-                        return Ok(false);
-                    };
-                    let [x, y, width, height] = tree::rect(&node, "box")?;
-                    pointer.move_to((x + width / 2.0, y + height / 2.0))?;
-                    std::thread::sleep(std::time::Duration::from_millis(60));
-                    Ok(on_stage(session, selector)?.is_some_and(|node| has_state(&node, "hover")))
-                },
-            )?;
-            pointer.press()?;
-            std::thread::sleep(std::time::Duration::from_millis(30));
-            pointer.release()
-        };
     let last_sent = |session: &Session| -> Result<Option<String>> {
         Ok(commands(session)?
             .into_iter()
@@ -2228,7 +2210,7 @@ fn caffeine() -> Result<(usize, usize)> {
     checker.expect("it starts off, with nothing in the bar", |session| {
         Ok(toggle(session)? == Some((false, None)) && indicator(session)?.is_none())
     });
-    click(
+    click_with(
         &checker.session,
         &mut pointer,
         &format!("{TOGGLE} .quick-toggle"),
@@ -2245,7 +2227,7 @@ fn caffeine() -> Result<(usize, usize)> {
     checker.expect("and the on-screen display says so", |session| {
         Ok(display(session)?.as_deref() == Some("Caffeine enabled"))
     });
-    click(
+    click_with(
         &checker.session,
         &mut pointer,
         &format!("{TOGGLE} .quick-toggle"),
@@ -2258,7 +2240,7 @@ fn caffeine() -> Result<(usize, usize)> {
     });
 
     let open_menu = |session: &Session, pointer: &mut crate::pointer::Pointer| {
-        click(
+        click_with(
             session,
             pointer,
             &format!("{TOGGLE} .quick-toggle-menu-button"),
@@ -2279,7 +2261,7 @@ fn caffeine() -> Result<(usize, usize)> {
             }),
         )
     });
-    click(
+    click_with(
         &checker.session,
         &mut pointer,
         ".quick-toggle-menu .popup-menu-item:0",
@@ -2311,7 +2293,7 @@ fn caffeine() -> Result<(usize, usize)> {
     checker.expect("the menu has a mark at the one that runs", |session| {
         Ok(checked_entries(session)? == [true, false, false, false])
     });
-    click(
+    click_with(
         &checker.session,
         &mut pointer,
         ".quick-toggle-menu .popup-menu-item:3",
