@@ -9,6 +9,8 @@ gniri is a desktop shell for the [niri](https://github.com/YaLTeR/niri)
 compositor. It looks like GNOME Shell 51 with the blur-my-shell extension,
 and is written in Rust with GTK 4 and libadwaita.
 
+![Quick settings open over a terminal and Files](docs/images/desktop.svg)
+
 It provides:
 
 - a top bar, wallpaper and blurred overview backdrop
@@ -128,7 +130,24 @@ old settings and shows a notification.
 The volume and brightness keys work too. `gniri msg --help` lists the same
 actions as commands.
 
+### The bar
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/menus.svg">
+  <source type="image/avif" srcset="docs/images/menus.avif">
+  <img alt="Choosing a Wi-Fi network, switching to the light style, and opening the calendar after a notification" src="docs/images/menus.svg">
+</picture>
+
+Click the icons on the right for quick settings, and the clock for the
+calendar, notifications and music.
+
 ### The overview
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/overview.svg">
+  <source type="image/avif" srcset="docs/images/overview.avif">
+  <img alt="Opening the overview, going to another workspace, and opening a folder in the app grid" src="docs/images/overview.svg">
+</picture>
 
 Open niri's overview as usual, or click the left end of the bar. Windows work
 as they do in niri. Type to search, or use the dash to open applications.
@@ -137,6 +156,12 @@ Drag applications to rearrange the dash and the app grid, or to make folders.
 Right-click one for its windows and other actions.
 
 ### The quick search
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/search.svg">
+  <source type="image/avif" srcset="docs/images/search.avif">
+  <img alt="Looking up a word, doing a sum, and writing a task for Claude in the quick search" src="docs/images/search.svg">
+</picture>
 
 The quick search finds applications, open windows and results from other apps,
 such as Files. It also does calculations, runs system actions such as "lock"
@@ -198,6 +223,12 @@ The Bluetooth menu connects devices you have already paired. Pair new ones in
 GNOME Settings or with `bluetoothctl`.
 
 ### Claude Code
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/claude.svg">
+  <source type="image/avif" srcset="docs/images/claude.avif">
+  <img alt="Answering a question from Claude on another workspace, then going to the session when it is done" src="docs/images/claude.svg">
+</picture>
 
 While Claude Code runs, an asterisk shows after the workspace dots. The
 dots say where a session wants you. While one waits for you, the dot of the
@@ -261,3 +292,8 @@ GPL-3.0-or-later; see `COPYING`. The theme is ported from gnome-shell
 (GPL-2.0-or-later) and follows blur-my-shell (GPL-3.0). Files copied unchanged
 from gnome-shell are in `crates/theme/scss/upstream` and
 `crates/shell/resources/icons`.
+
+The pictures in `docs/images` show the wallpaper
+[Progressive Trout](https://gitlab.gnome.org/GNOME/gnome-backgrounds) by Jakub
+Steiner, cropped and resized, and are under its licence,
+[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
