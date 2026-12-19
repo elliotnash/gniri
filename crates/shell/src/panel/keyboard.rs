@@ -13,12 +13,15 @@ use gtk::prelude::*;
 
 use super::button;
 use crate::services::Services;
+use crate::widgets::sliding;
 
 pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> gtk::Button {
     let label = gtk::Label::builder()
         .css_classes(["system-status-icon", "keyboard-layout"])
         .build();
-    let button = button(&label);
+    let content = sliding::row(0);
+    content.append(&label);
+    let button = button(&content);
     button.connect_clicked({
         let services = Rc::clone(services);
         move |_| {
@@ -34,7 +37,7 @@ pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> 
             let button = button.clone();
             let services = Rc::clone(services);
             move |(layouts, current): &(Vec<String>, usize)| {
-                button.set_visible(layouts.len() > 1);
+                sliding::show(&button, layouts.len() > 1);
                 if layouts.len() > 1 {
                     let names = services.layout_names().short_names(layouts);
                     label.set_label(names.get(*current).map_or("", String::as_str));

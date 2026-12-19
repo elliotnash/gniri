@@ -14,22 +14,23 @@ use gtk::prelude::*;
 use super::{button, set_checked};
 use crate::menus::Menu;
 use crate::services::Services;
+use crate::style::pixels;
+use crate::widgets::sliding;
 
 /// One indicator: GNOME's `SystemIndicator`, a box holding its icon.
 fn indicator() -> (gtk::Box, gtk::Image) {
     let icon = gtk::Image::builder()
         .css_classes(["system-status-icon"])
         .build();
-    let container = gtk::Box::builder()
-        .css_classes(["panel-status-indicators-box"])
-        .build();
+    let container = sliding::row(0);
+    container.add_css_class("panel-status-indicators-box");
     container.append(&icon);
     (container, icon)
 }
 
 /// Shows `name` in `icon`, or hides the whole indicator when there is none.
 fn show(container: &gtk::Box, icon: &gtk::Image, name: Option<&str>) {
-    container.set_visible(name.is_some());
+    sliding::show(container, name.is_some());
     if let Some(name) = name {
         icon.set_icon_name(Some(name));
     }
@@ -48,9 +49,8 @@ pub fn build(
     output: Option<&str>,
     subscriptions: &mut Vec<Subscription>,
 ) -> gtk::Button {
-    let indicators = gtk::Box::builder()
-        .css_classes(["panel-status-indicators-box"])
-        .build();
+    let indicators = sliding::row(pixels("panel-status-spacing"));
+    indicators.add_css_class("panel-status-indicators-box");
 
     let (network, network_icon) = indicator();
     subscriptions.push(
@@ -121,15 +121,14 @@ pub fn build(
                 Some((icon, label)) => {
                     system_icon.set_icon_name(Some(&icon));
                     percentage.set_label(&label);
-                    percentage.set_visible(
-                        services
-                            .config
-                            .with(|config| config.panel.show_battery_percentage),
-                    );
+                    let shown = services
+                        .config
+                        .with(|config| config.panel.show_battery_percentage);
+                    sliding::show(&percentage, shown);
                 }
                 None => {
                     system_icon.set_icon_name(Some("system-shutdown-symbolic"));
-                    percentage.set_visible(false);
+                    sliding::show(&percentage, false);
                 }
             }
         }
@@ -159,7 +158,7 @@ pub fn build(
             .state
             .select(|state| state.shows_indicator(), {
                 let airplane = airplane.clone();
-                move |on| airplane.set_visible(*on)
+                move |on| sliding::show(&airplane, *on)
             }),
     );
     let bluetooth = flag("bluetooth-active-symbolic");
@@ -169,18 +168,18 @@ pub fn build(
             .state
             .select(|state| state.shows_indicator(), {
                 let bluetooth = bluetooth.clone();
-                move |on| bluetooth.set_visible(*on)
+                move |on| sliding::show(&bluetooth, *on)
             }),
     );
     let night_light = flag("night-light-symbolic");
     subscriptions.push(services.night_light.state.select(|state| state.on, {
         let night_light = night_light.clone();
-        move |on| night_light.set_visible(*on)
+        move |on| sliding::show(&night_light, *on)
     }));
     let do_not_disturb = flag("notifications-disabled-symbolic");
     subscriptions.push(services.do_not_disturb.state.select(|state| state.on, {
         let do_not_disturb = do_not_disturb.clone();
-        move |on| do_not_disturb.set_visible(*on)
+        move |on| sliding::show(&do_not_disturb, *on)
     }));
 
     // The Caffeine extension's indicator: a cup, and what is left of the
@@ -193,12 +192,14 @@ pub fn build(
         |state| state.available && state.active(),
         {
             let awake = awake.clone();
-            move |on| awake.set_visible(*on)
+            move |on| sliding::show(&awake, *on)
         },
     ));
     subscriptions.push(services.caffeine_left.observe(move |seconds| {
-        left.set_visible(seconds.is_some());
-        left.set_label(&seconds.map(caffeine::left_label).unwrap_or_default());
+        sliding::show(&left, seconds.is_some());
+        if let Some(seconds) = seconds {
+            left.set_label(&caffeine::left_label(*seconds));
+        }
     }));
 
     // `InputIndicator` in `status/volume.js`: the microphone, while

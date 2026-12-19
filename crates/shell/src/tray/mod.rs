@@ -141,7 +141,7 @@ pub fn point_under(widget: &impl IsA<gtk::Widget>) -> tray::Point {
         .and_then(|surface| surface.display().monitor_at_surface(&surface))
         .map(|monitor| monitor.geometry())
         .map_or((0, 0), |geometry| (geometry.x(), geometry.y()));
-    let bounds = widget.compute_bounds(&native);
+    let bounds = crate::widgets::sliding::at_rest(widget);
     let (x, y) = bounds.map_or((0.0, 0.0), |bounds| {
         (
             bounds.x() + bounds.width() / 2.0,

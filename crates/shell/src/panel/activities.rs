@@ -19,7 +19,9 @@ use super::{button, set_checked};
 use crate::claude::place::{self, Direction, Place, Wants};
 use crate::claude::window;
 use crate::services::Services;
+use crate::style::pixels;
 use crate::widgets::motion::Eased;
+use crate::widgets::sliding;
 
 /// `.workspace-dot` min-width and min-height (`$scalable_icon_size * 0.5`).
 const DOT_SIZE: f64 = 8.0;
@@ -34,7 +36,7 @@ const SWITCH_DURATION_MS: u32 = 250;
 const SCROLL_INTERVAL: Duration = Duration::from_millis(150);
 /// `WorkspaceDot.scaleIn` and `scaleOutAndDestroy`: a dot grows in and
 /// shrinks away this fast.
-const SCALE_DURATION_MS: u32 = 500;
+const SCALE_DURATION: Duration = Duration::from_millis(500);
 /// GNOME's dots cannot be clicked one by one, and have no look for it.
 const HOVERED_OPACITY: f64 = 0.8;
 /// How far beside its slot a click is still on a dot: to the middle of
@@ -70,19 +72,17 @@ struct Dot {
     /// 0 for an inactive workspace, 1 for the active one, between while
     /// switching.
     expansion: Cell<f64>,
-    multiplier: Cell<f64>,
+    /// Where `multiplier` is going.
+    target_multiplier: Cell<f64>,
+    multiplier: Eased,
     animation: RefCell<Option<adw::TimedAnimation>>,
-    /// The whole dot's scale, 1 but while it grows in or shrinks away. Its
-    /// slot keeps its size, as an actor's allocation does under a scale.
-    scale: Eased,
     /// What Claude Code's sessions on the workspace want of the user.
     attention: Cell<Attention>,
     hovered: Cell<bool>,
 }
 
 impl Dot {
-    /// A dot for `workspace`, grown in if `grow` (`scaleIn`).
-    fn new(workspace: u64, active: bool, multiplier: f64, grow: bool) -> Rc<Self> {
+    fn new(workspace: u64, active: bool, multiplier: f64) -> Rc<Self> {
         let widget = gtk::Box::builder()
             .css_classes(["workspace-dot"])
             .valign(gtk::Align::Center)
@@ -90,9 +90,9 @@ impl Dot {
         let dot = Rc::new_cyclic(|dot: &std::rc::Weak<Self>| Self {
             workspace,
             expansion: Cell::new(if active { 1.0 } else { 0.0 }),
-            multiplier: Cell::new(multiplier),
             animation: RefCell::new(None),
-            scale: Eased::new(&widget, if grow { 0.0 } else { 1.0 }, {
+            target_multiplier: Cell::new(multiplier),
+            multiplier: Eased::new(&widget, multiplier, {
                 let dot = dot.clone();
                 move |_| {
                     if let Some(dot) = dot.upgrade() {
@@ -105,36 +105,15 @@ impl Dot {
             hovered: Cell::new(false),
         });
         dot.apply();
-        if grow {
-            dot.scale
-                .ease(1.0, SCALE_DURATION_MS, adw::Easing::EaseOutCubic, || {});
-        }
         dot
-    }
-
-    /// `scaleOutAndDestroy`
-    fn leave(self: &Rc<Self>, indicators: &gtk::Box) {
-        let (widget, indicators) = (self.widget.clone(), indicators.downgrade());
-        self.scale.ease(
-            0.0,
-            SCALE_DURATION_MS,
-            adw::Easing::EaseOutCubic,
-            move || {
-                if let Some(indicators) = indicators.upgrade()
-                    && widget.parent().as_ref() == Some(indicators.upcast_ref())
-                {
-                    indicators.remove(&widget);
-                }
-            },
-        );
     }
 
     /// Sizes the dot and its slot for the current expansion
     /// (`WorkspaceDot.vfunc_get_preferred_width` and `_updateVisuals`).
     fn apply(&self) {
         let expansion = self.expansion.get();
-        let slot = (DOT_SIZE * lerp(1.0, self.multiplier.get(), expansion)).round() as i32;
-        let scale = lerp(INACTIVE_SCALE, 1.0, expansion) * self.scale.value();
+        let slot = (DOT_SIZE * lerp(1.0, self.multiplier.value(), expansion)).round() as i32;
+        let scale = lerp(INACTIVE_SCALE, 1.0, expansion);
         let width = (f64::from(slot) * scale).round() as i32;
         let height = (DOT_SIZE * scale).round() as i32;
         let before = (slot - width) / 2;
@@ -177,8 +156,13 @@ impl Dot {
     }
 
     fn set_multiplier(&self, multiplier: f64) {
-        if self.multiplier.replace(multiplier) != multiplier {
-            self.apply();
+        if self.target_multiplier.replace(multiplier) != multiplier {
+            self.multiplier.ease(
+                multiplier,
+                SCALE_DURATION.as_millis() as u32,
+                adw::Easing::EaseOutCubic,
+                || {},
+            );
         }
     }
 
@@ -305,9 +289,8 @@ pub fn build(
     output: Option<&str>,
     subscriptions: &mut Vec<Subscription>,
 ) -> gtk::Button {
-    let indicators = gtk::Box::builder()
-        .css_classes(["workspace-indicators"])
-        .build();
+    let indicators = sliding::slow_row(pixels("workspace-indicators-spacing"), SCALE_DURATION);
+    indicators.add_css_class("workspace-indicators");
     let arrows = [
         Direction::Left,
         Direction::Right,
@@ -473,55 +456,23 @@ fn workspaces_on(niri: &gniri_services::niri::State, output: Option<&str>) -> Ve
 /// Makes the row of dots match `workspaces`, reusing the dot of a workspace
 /// that is still there so its animation carries on. A new workspace's dot
 /// grows in and a gone one's shrinks away where it was
-/// (`_recalculateDots`), except for the first row of all.
+/// (`_recalculateDots`).
 fn sync_dots(indicators: &gtk::Box, dots: &mut Vec<Rc<Dot>>, workspaces: &[(u64, bool)]) {
     let multiplier = width_multiplier(workspaces.len());
-    let first = indicators.first_child().is_none();
-    let unchanged_order = dots.len() == workspaces.len()
-        && dots
-            .iter()
-            .zip(workspaces)
-            .all(|(dot, (id, _))| dot.workspace == *id);
-
-    if !unchanged_order {
-        // Every dot as it is in the row now, those leaving included.
-        let mut children = Vec::new();
-        let mut child = indicators.first_child();
-        while let Some(widget) = child {
-            child = widget.next_sibling();
-            children.push(widget);
-        }
-        let mut old: Vec<Rc<Dot>> = std::mem::take(dots);
-        let mut row: Vec<gtk::Widget> = Vec::new();
-        for (id, active) in workspaces {
-            let dot = match old.iter().position(|dot| dot.workspace == *id) {
-                Some(index) => old.swap_remove(index),
-                None => Dot::new(*id, *active, multiplier, !first),
-            };
-            row.push(dot.widget.clone().upcast());
-            dots.push(dot);
-        }
-        for (index, widget) in children.iter().enumerate() {
-            if !row.contains(widget) {
-                row.insert(index.min(row.len()), widget.clone());
-            }
-        }
-        let mut previous: Option<gtk::Widget> = None;
-        for widget in &row {
-            if widget.parent().is_none() {
-                indicators.insert_child_after(widget, previous.as_ref());
-            } else {
-                indicators.reorder_child_after(widget, previous.as_ref());
-            }
-            previous = Some(widget.clone());
-        }
-        // What is gone shrinks away where it was.
-        for dot in old {
-            dot.leave(indicators);
-        }
+    let mut old = std::mem::take(dots);
+    for (id, active) in workspaces {
+        dots.push(match old.iter().position(|dot| dot.workspace == *id) {
+            Some(index) => old.swap_remove(index),
+            None => Dot::new(*id, *active, multiplier),
+        });
     }
-
+    for dot in old {
+        sliding::remove(indicators, &dot.widget);
+    }
+    let mut previous: Option<gtk::Widget> = None;
     for (dot, (_, active)) in dots.iter().zip(workspaces) {
+        sliding::put_after(indicators, &dot.widget, previous.as_ref());
+        previous = Some(dot.widget.clone().upcast());
         dot.set_multiplier(multiplier);
         dot.set_active(*active);
     }

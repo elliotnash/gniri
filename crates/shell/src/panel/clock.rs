@@ -12,6 +12,8 @@ use gtk::prelude::*;
 use super::{button, set_checked};
 use crate::menus::Menu;
 use crate::services::Services;
+use crate::style::pixels;
+use crate::widgets::sliding;
 
 pub fn build(
     services: &Rc<Services>,
@@ -31,9 +33,8 @@ pub fn build(
         .css_classes(["messages-indicator"])
         .visible(false)
         .build();
-    let container = gtk::Box::builder()
-        .css_classes(["clock-display-box"])
-        .build();
+    let container = sliding::row(pixels("panel-clock-spacing"));
+    container.add_css_class("clock-display-box");
     container.append(&indicator_pad);
     container.append(&label);
     container.append(&indicator);
@@ -66,8 +67,8 @@ pub fn build(
     subscriptions.push(services.notifications.state.select(
         |state| state.shows_indicator(),
         move |shown| {
-            indicator.set_visible(*shown);
-            indicator_pad.set_visible(*shown);
+            sliding::show(&indicator, *shown);
+            sliding::show(&indicator_pad, *shown);
         },
     ));
 

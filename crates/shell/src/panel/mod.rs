@@ -27,6 +27,7 @@ use gtk::prelude::*;
 
 use crate::services::Services;
 use crate::widgets::boxpointer::Rect;
+use crate::widgets::sliding;
 
 pub use tray::open_menu as open_tray_menu;
 /// The bar and what keeps it up to date. Dropping it stops the updates.
@@ -41,7 +42,11 @@ pub struct Bar {
 pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     let mut subscriptions = Vec::new();
 
-    let side = |name: &str| gtk::Box::builder().name(name).build();
+    let side = |name: &str| {
+        let side = sliding::row(0);
+        side.set_widget_name(name);
+        side
+    };
     let (left, centre, right) = (side("panelLeft"), side("panelCenter"), side("panelRight"));
 
     left.append(&activities::build(services, output, &mut subscriptions));
@@ -92,11 +97,9 @@ fn button(child: &impl IsA<gtk::Widget>) -> gtk::Button {
 }
 
 /// Where `widget` is on the panel's surface, which starts at the output's
-/// corner, as the stage takes it.
+/// corner, as the stage takes it. Where it will be, while the bar moves.
 pub fn source(widget: &impl IsA<gtk::Widget>) -> Option<Rect> {
-    let widget = widget.as_ref();
-    let native = widget.native()?;
-    let bounds = widget.compute_bounds(&native)?;
+    let bounds = sliding::at_rest(widget)?;
     let (x, y) = (bounds.x().floor(), bounds.y().floor());
     Some(Rect {
         x: x as i32,

@@ -12,6 +12,7 @@ use gtk::prelude::*;
 
 use super::button;
 use crate::services::Services;
+use crate::widgets::sliding;
 
 pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> gtk::Button {
     let icons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -40,7 +41,7 @@ pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> 
             .niri
             .select(|niri| !niri.screencast_sessions.is_empty(), {
                 let button = button.clone();
-                move |sharing| button.set_visible(*sharing)
+                move |sharing| sliding::show(&button, *sharing)
             }),
     );
     button

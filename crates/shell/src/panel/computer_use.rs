@@ -14,6 +14,7 @@ use gtk::prelude::*;
 use super::{button, source};
 use crate::menus::ClaudeMenu;
 use crate::services::Services;
+use crate::widgets::sliding;
 
 /// A tool's name as people read it: `type_text` is "type text".
 pub fn tool_name(tool: &str) -> String {
@@ -29,7 +30,7 @@ pub fn build(
     let tool = gtk::Label::builder()
         .css_classes(["computer-use-tool"])
         .build();
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let content = sliding::row(0);
     content.append(&icon);
     content.append(&tool);
 
@@ -66,7 +67,7 @@ pub fn build(
                 .state
                 .with(|state| state.computer_use.clone())
                 .filter(|_| enabled);
-            button.set_visible(lease.is_some());
+            sliding::show(&button, lease.is_some());
             let Some(lease) = lease else {
                 return;
             };
@@ -76,8 +77,10 @@ pub fn build(
                 button.remove_css_class("pending");
             }
             let name = lease.tool.as_deref().map(tool_name);
-            tool.set_label(name.as_deref().unwrap_or_default());
-            tool.set_visible(name.is_some());
+            sliding::show(&tool, name.is_some());
+            if let Some(name) = name {
+                tool.set_label(&name);
+            }
             button.set_tooltip_text(Some(if lease.pending {
                 "Claude Asks to Use the Desktop"
             } else {

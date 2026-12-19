@@ -674,14 +674,8 @@ pub(super) fn under_indicator(
     spot: &ClaudeSpot,
     namespace: &str,
 ) -> (gtk::ApplicationWindow, (i32, i32)) {
-    let token = |name: &str| {
-        gniri_theme::token(name)
-            .and_then(|value| value.strip_suffix("px"))
-            .and_then(|value| value.parse::<i32>().ok())
-            .unwrap_or(0)
-    };
-    let room = token("claude-card-room");
-    let gap = token("claude-card-gap");
+    let room = crate::style::pixels("claude-card-room");
+    let gap = crate::style::pixels("claude-card-gap");
 
     let window = gtk::ApplicationWindow::builder()
         .application(app)

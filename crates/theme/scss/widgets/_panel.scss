@@ -103,15 +103,9 @@ $panel_button_hpadding: $base_padding * 2;
             padding: 0 $base_padding;
         }
 
-        // reduce margin between icons in combined menu
-        .panel-status-indicators-box {
-            border-spacing: $base_margin;
-        }
-
         &#panelActivities {
             .workspace-indicators {
                 padding: 0 to_em(3px); // upstream $scaled_padding * 0.5
-                border-spacing: 5px;
             }
 
             .workspace-dot {
@@ -186,27 +180,12 @@ $panel_button_hpadding: $base_padding * 2;
         }
     }
 
-    // Outside a .panel-button upstream spaces indicator boxes by 2px; inside
-    // one the rule above wins.
-    .panel-status-indicators-box {
-        border-spacing: 2px;
-    }
-
-    // spacing between power icon and (optional) percentage label, and
-    // between Caffeine's cup and the time left
-    .caffeine-status.panel-status-indicators-box,
-    .power-status.panel-status-indicators-box {
-        border-spacing: 0;
-    }
-
     // important privacy related indicators
     .privacy-indicator { color: $privacy_indicator_color; }
 }
 
 // Clock
 .clock-display-box {
-    border-spacing: 2px;
-
     .clock {
         padding-left: to_em(12px); // upstream $scaled_padding * 2
         padding-right: to_em(12px);
@@ -222,6 +201,7 @@ $panel_button_hpadding: $base_padding * 2;
     --gniri-panel-button-active-fill: #{transparentize($panel_fg_color, .72)};
     --gniri-panel-overview-button-active-fill: #{transparentize($system_panel_fg_color, .72)};
     --gniri-panel-clock-padding: #{to_em(12px)};
+    --gniri-panel-clock-spacing: 2px;
     --gniri-panel-status-icon-size: #{$scalable_icon_size};
     --gniri-panel-status-icon-margin: #{$base_margin};
     --gniri-panel-status-spacing: #{$base_margin};

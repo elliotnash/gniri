@@ -43,6 +43,7 @@ use crate::menus::{Menu, TrayMenu};
 use crate::services::Services;
 use crate::surfaces::tooltip::Tooltip;
 use crate::tray::{self, activation_token, point_under, show_icon};
+use crate::widgets::sliding;
 
 /// dash.js `DASH_ITEM_HOVER_TIMEOUT`: how long the pointer rests on an
 /// indicator before what it says shows, and how long after leaving one the
@@ -72,7 +73,7 @@ pub fn open_menu(output: Option<&str>, item: Option<&str>) -> Result<(), String>
         }
     };
     let Some(item) = item else {
-        if !inner.overflow.is_visible() {
+        if !sliding::shown(&inner.overflow) {
             return Err("nothing is in the overflow".to_owned());
         }
         open(None, &inner.overflow);
@@ -392,7 +393,7 @@ impl Inner {
             .css_classes(["tray-label"])
             .visible(false)
             .build();
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let content = sliding::row(0);
         content.append(&image);
         content.append(&label);
         let button = button(&content);
@@ -509,10 +510,10 @@ impl Inner {
     /// room moves the indicators before the stand-in, so the place would
     /// otherwise swing between two.
     fn place_at(&self, x: f64, except: Option<&str>) -> Option<usize> {
-        let native = self.row.native()?;
+        self.row.native()?;
         if let Some(stand_in) = self.stand_in.borrow().as_ref()
             && stand_in.parent().is_some()
-            && let Some(bounds) = stand_in.compute_bounds(&native)
+            && let Some(bounds) = sliding::at_rest(stand_in)
             && x >= f64::from(bounds.x())
             && x < f64::from(bounds.x() + bounds.width())
         {
@@ -522,21 +523,20 @@ impl Inner {
                 if current == *stand_in.upcast_ref::<gtk::Widget>() {
                     return Some(place);
                 }
-                if current.is_visible() && current != *self.overflow.upcast_ref::<gtk::Widget>() {
+                if sliding::shown(&current) && current != *self.overflow.upcast_ref::<gtk::Widget>()
+                {
                     place += 1;
                 }
                 child = current.next_sibling();
             }
         }
-        let middle = |widget: &gtk::Widget| {
-            widget
-                .compute_bounds(&native)
-                .map(|bounds| f64::from(bounds.x() + bounds.width() / 2.0))
+        let middle = |button: &gtk::Button| {
+            sliding::at_rest(button).map(|bounds| f64::from(bounds.x() + bounds.width() / 2.0))
         };
         let rtl = self.row.direction() == gtk::TextDirection::Rtl;
         let past = |middle: f64| if rtl { x < middle } else { x > middle };
-        if self.overflow.is_visible()
-            && let Some(bounds) = self.overflow.compute_bounds(&native)
+        if sliding::shown(&self.overflow)
+            && let Some(bounds) = sliding::at_rest(&self.overflow)
         {
             let start = f64::from(if rtl {
                 bounds.x() + bounds.width()
@@ -552,8 +552,8 @@ impl Inner {
                 .borrow()
                 .iter()
                 .filter(|indicator| Some(indicator.key.as_str()) != except)
-                .filter(|indicator| indicator.button.is_visible())
-                .filter_map(|indicator| middle(indicator.button.upcast_ref()))
+                .filter(|indicator| sliding::shown(&indicator.button))
+                .filter_map(|indicator| middle(&indicator.button))
                 .filter(|middle| past(*middle))
                 .count(),
         )
@@ -586,8 +586,8 @@ impl Inner {
             self.hide_label();
             self.close_menus();
             // "⋯" takes it even when nothing else is in the overflow.
-            self.overflow.set_visible(true);
-            self.row.set_visible(true);
+            sliding::show(&self.overflow, true);
+            sliding::show(&self.row, true);
         }
         let Some(native) = self.row.native() else {
             return;
@@ -609,8 +609,7 @@ impl Inner {
                     .checked_sub(1)
                     .and_then(|before| others.get(before))
                     .map(|indicator| indicator.button.clone().upcast::<gtk::Widget>());
-                self.row
-                    .reorder_child_after(&dragged.button, after.as_ref());
+                sliding::put_after(&self.row, &dragged.button, after.as_ref());
             }
         }
         if to.is_none() {
@@ -658,7 +657,7 @@ impl Inner {
                 self.row.remove(&stand_in);
             }
             for indicator in self.indicators.borrow().iter() {
-                indicator.button.set_visible(true);
+                sliding::show(&indicator.button, true);
             }
             return;
         };
@@ -694,19 +693,14 @@ impl Inner {
         }
         let full = indicators.len() >= room;
         for (index, indicator) in indicators.iter().enumerate() {
-            indicator
-                .button
-                .set_visible(!(full && index + 1 == indicators.len()));
+            let gives_way = full && index + 1 == indicators.len();
+            sliding::show(&indicator.button, !gives_way);
         }
         let after = place
             .checked_sub(1)
             .and_then(|before| indicators.get(before))
             .map(|indicator| indicator.button.clone().upcast::<gtk::Widget>());
-        if stand_in.parent().is_none() {
-            self.row.insert_child_after(&stand_in, after.as_ref());
-        } else {
-            self.row.reorder_child_after(&stand_in, after.as_ref());
-        }
+        sliding::put_after(&self.row, &stand_in, after.as_ref());
     }
 
     /// Puts the indicators where they go now.
@@ -732,26 +726,19 @@ impl Inner {
             if self.labelled.borrow().as_deref() == Some(gone.key.as_str()) {
                 self.hide_label();
             }
-            self.row.remove(&gone.button);
+            sliding::remove(&self.row, &gone.button);
         }
         // In order, the overflow's button last.
         let mut previous: Option<gtk::Widget> = None;
         for indicator in &new {
-            if indicator.button.parent().is_none() {
-                self.row
-                    .insert_child_after(&indicator.button, previous.as_ref());
-            } else {
-                self.row
-                    .reorder_child_after(&indicator.button, previous.as_ref());
-            }
+            sliding::put_after(&self.row, &indicator.button, previous.as_ref());
             previous = Some(indicator.button.clone().upcast());
         }
-        self.row
-            .reorder_child_after(&self.overflow, previous.as_ref());
-        self.overflow.set_visible(!placement.overflow.is_empty());
+        sliding::put_after(&self.row, &self.overflow, previous.as_ref());
+        let overflows = !placement.overflow.is_empty();
+        sliding::show(&self.overflow, overflows);
+        sliding::show(&self.row, overflows || !new.is_empty());
         self.indicators.replace(new);
-        self.row
-            .set_visible(self.overflow.is_visible() || !self.indicators.borrow().is_empty());
         self.show_menu_state();
     }
 
@@ -790,9 +777,9 @@ fn show(indicator: &Indicator, item: &Item) {
     match item.label.as_deref() {
         Some(text) => {
             indicator.label.set_label(text);
-            indicator.label.set_visible(true);
+            sliding::show(&indicator.label, true);
         }
-        None => indicator.label.set_visible(false),
+        None => sliding::show(&indicator.label, false),
     }
     indicator
         .button
@@ -805,10 +792,9 @@ pub fn build(
     output: Option<&str>,
     subscriptions: &mut Vec<Subscription>,
 ) -> gtk::Box {
-    let row = gtk::Box::builder()
-        .css_classes(["tray-box"])
-        .visible(false)
-        .build();
+    let row = sliding::row(0);
+    row.add_css_class("tray-box");
+    row.set_visible(false);
     let more = gtk::Image::builder()
         .icon_name("view-more-horizontal-symbolic")
         .css_classes(["system-status-icon"])

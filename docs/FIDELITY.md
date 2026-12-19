@@ -38,6 +38,10 @@ lists everything known to fall outside that, and why.
   active workspace's dot and the padding around the dots do.
 - **Workspace dots appearing and disappearing** grow in and shrink away
   over half a second, as in GNOME, and so does switching between them.
+- **The bar slides over.** Whatever comes or goes in the bar grows in or
+  shrinks away over a quarter of a second, and what is beside it moves over
+  meanwhile, as it does for a workspace's dot and for text that gets wider
+  or narrower. In GNOME the bar makes room at once.
 - **Keyboard focus.** GNOME's panel can be reached with Ctrl+Alt+Tab. gniri's
   takes no keyboard focus yet.
 - **Clock after resume.** After a suspend the clock can be stale until the

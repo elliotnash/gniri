@@ -33,6 +33,14 @@ thread_local! {
 }
 
 /// A design token of the theme in use (of the dark one before any is).
+/// The token `name`, a length in pixels.
+pub fn pixels(name: &str) -> i32 {
+    gniri_theme::token(name)
+        .and_then(|value| value.strip_suffix("px"))
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0)
+}
+
 pub fn token(name: &str) -> Option<&'static str> {
     match THEME.with_borrow(|theme| theme.as_ref().map(|(variant, _)| *variant)) {
         Some(Variant::Light) => gniri_theme::light_token(name),

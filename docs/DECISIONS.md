@@ -320,6 +320,11 @@ These hold for every widget port that follows.
   shell does nothing for that.
 - **A fixture turns GTK animations off**, so a screenshot or a widget dump
   never catches something half way.
+- **The bar's rows have a layout of their own** (`widgets/sliding.rs`), so
+  that what comes, goes or gets wider moves the rest over bit by bit. GTK
+  lets only its own box layout read `border-spacing`, so a row is given its
+  spacing in code, from the theme's tokens. A menu or a card that opens
+  meanwhile goes to where its button will be (`sliding::at_rest`).
 
 ## M2: what the menu, the display and the services taught
 

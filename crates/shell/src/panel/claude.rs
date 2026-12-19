@@ -16,6 +16,7 @@ use crate::claude::place::{self, Place};
 use crate::menus::{ClaudeMenu, Menu};
 use crate::overview::icon::set_class;
 use crate::services::Services;
+use crate::widgets::sliding;
 
 pub fn build(
     services: &Rc<Services>,
@@ -53,7 +54,7 @@ pub fn build(
             };
             let enabled = services.config.with(|config| config.claude.enabled);
             services.claude.state.with(|state| {
-                button.set_visible(enabled && !state.sessions.is_empty());
+                sliding::show(&button, enabled && !state.sessions.is_empty());
                 set_class(&button, "working", state.working());
             });
         }
