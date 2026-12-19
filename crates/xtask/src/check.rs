@@ -6345,9 +6345,14 @@ fn claude() -> Result<(usize, usize)> {
         "the dot of a workspace where a session waits turns orange, and where one finished takes the accent",
         |session| Ok(marks(session)? == ["waiting", "finished", ""]),
     );
-    checker.expect("and its terminal's window is urgent in niri", |session| {
-        Ok(urgent_windows(session)? == ["✳ Microscope camera"])
-    });
+    checker.expect(
+        "and their terminals' windows are urgent in niri",
+        |session| {
+            let mut urgent = urgent_windows(session)?;
+            urgent.sort();
+            Ok(urgent == ["✳ Board bring-up notes", "✳ Microscope camera"])
+        },
+    );
     checker.expect(
         "only the active workspace's dot is marked active",
         |session| {
@@ -6593,7 +6598,8 @@ fn claude() -> Result<(usize, usize)> {
             > list.iter().position(|name| name == "Working"))
     });
     checker.expect("and its window is no longer urgent", |session| {
-        Ok(urgent_windows(session)?.is_empty() && sent(session, "niri: UnsetWindowUrgent")?)
+        Ok(urgent_windows(session)? == ["✳ Board bring-up notes"]
+            && sent(session, "niri: UnsetWindowUrgent")?)
     });
     let microscope = row(&checker.session, "Microscope camera")?;
     press(

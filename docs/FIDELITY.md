@@ -711,7 +711,8 @@ has waited longest for you, and on to the next each time.
   then breathe while one has a turn you haven't seen. GNOME's dots only
   show which workspace is active.
 - **The terminal** of a session with a turn you haven't seen is marked
-  urgent in niri until you focus it. GNOME marks no window for this.
+  urgent in niri until you focus it, and that of a session that waits
+  whenever you are elsewhere. GNOME marks no window for this.
 - **The card** for Claude's questions looks and moves like a menu, but
   opens by itself, like a notification banner. Unlike either, it never
   takes the keyboard on its own.

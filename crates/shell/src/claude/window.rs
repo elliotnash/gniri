@@ -93,6 +93,23 @@ pub fn attention_by_workspace(
     found
 }
 
+/// Whether the user is in `window`: it has the focus, or would have it but
+/// for a layer surface that has the keyboard, during which niri reports no
+/// focused window.
+pub fn in_use(window: &niri::Window, niri: &niri::State) -> bool {
+    if niri.windows.iter().any(|other| other.focused) {
+        return window.focused;
+    }
+    let last = niri.windows.iter().map(|other| other.focus_time).max();
+    window.focus_time.is_some()
+        && last == Some(window.focus_time)
+        && niri.workspaces.iter().any(|workspace| {
+            Some(workspace.id) == window.workspace_id
+                && workspace.active
+                && workspace.output == niri.focused_output
+        })
+}
+
 /// Whether the session is in front in the window that has the focus.
 pub fn has_focus(services: &Services, session: &Session) -> bool {
     let learned = services.claude_windows.get();
@@ -306,6 +323,42 @@ mod tests {
             attention_by_workspace(&state, &niri, &Learned::new()),
             HashMap::from([(10, Attention::Waiting), (20, Attention::Finished)])
         );
+    }
+
+    #[test]
+    fn a_window_is_in_use_while_a_layer_surface_has_its_keyboard() {
+        let workspace = |id, active| niri::Workspace {
+            id,
+            active,
+            output: Some("eDP-1".to_owned()),
+            ..niri::Workspace::default()
+        };
+        let used = |id, workspace, time| niri::Window {
+            workspace_id: Some(workspace),
+            focus_time: Some((time, 0)),
+            ..window(id, 50, "")
+        };
+        let mut niri = niri::State {
+            windows: vec![used(1, 10, 5), used(2, 10, 9), window(3, 50, "")],
+            workspaces: vec![workspace(10, true), workspace(20, false)],
+            focused_output: Some("eDP-1".to_owned()),
+            ..niri::State::default()
+        };
+        let in_use = |niri: &niri::State| -> Vec<u64> {
+            niri.windows
+                .iter()
+                .filter(|window| super::in_use(window, niri))
+                .map(|window| window.id)
+                .collect()
+        };
+        assert_eq!(in_use(&niri), [2]);
+        niri.windows[0].focused = true;
+        assert_eq!(in_use(&niri), [1]);
+        // Gone to an empty workspace.
+        niri.windows[0].focused = false;
+        niri.workspaces[0].active = false;
+        niri.workspaces[1].active = true;
+        assert_eq!(in_use(&niri), [0; 0]);
     }
 
     #[test]

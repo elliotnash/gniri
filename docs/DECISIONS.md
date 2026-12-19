@@ -1354,13 +1354,15 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   activation token made without an input event: niri marks the window
   urgent instead of focusing it, which names the window without moving
   the user. The surface's window is kept until it closes.
-- **A turn nobody has seen marks its window urgent.** As a turn ends with
-  another window focused, gniri sets the session's window urgent in niri,
-  once for that turn. niri clears it as the window takes the focus, which
-  is also when gniri counts the turn seen; a turn seen another way, such
-  as a reply from the menu, unsets it. A window urgent this way is no
-  longer named by the activation token above, which only matters for a
-  session in a tab that isn't in front.
+- **A session that wants the user marks its window urgent.** As a turn
+  ends, or a session starts to wait, with another window focused, gniri
+  sets the session's window urgent in niri, which clears it as the window
+  takes the focus. That is also when gniri counts a turn seen, so a turn
+  marks its window once; a turn seen another way, such as a reply from the
+  menu, unsets it. A session that waits marks its window again when the
+  user leaves without answering. A window urgent this way is no longer
+  named by the activation token above, which only matters for a session in
+  a tab that isn't in front.
 - **The card never takes the keyboard on its own.** It is `None` until
   Super+G or a click, then exclusive, and gives the keyboard up while a
   menu, a dialog or the quick search is open. Looking at a session's
@@ -1369,6 +1371,7 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   keyboard**, then the same window again when it is given back. Only a
   change to another window counts as the user going to a terminal, or
   answering in the card and getting the keyboard back would put it away.
+  Nor is a terminal marked urgent while a menu has its keyboard.
 
 ### Harness
 

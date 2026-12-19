@@ -48,7 +48,7 @@ impl Drop for TimeoutGuard {
 
 pub fn start(services: &Rc<Services>) -> Watch {
     let mut subscriptions = follow_focus(services);
-    subscriptions.extend(mark_unseen(services));
+    subscriptions.extend(mark_wanting(services));
     subscriptions.push(forget_closed(services));
     if services.sandboxed {
         return Watch {
@@ -161,10 +161,11 @@ fn follow_focus(services: &Rc<Services>) -> Vec<Subscription> {
     vec![on_niri, on_sessions]
 }
 
-/// The window of a session that finished a turn while the user was
-/// elsewhere is urgent in niri, which clears that as the window takes the
-/// focus. A turn marks its window once.
-fn mark_unseen(services: &Rc<Services>) -> Vec<Subscription> {
+/// The window of a session that wants the user is urgent in niri while the
+/// user is elsewhere, and niri clears that as the window takes the focus. A
+/// finished turn marks its window once; a session that waits marks its
+/// window again when the user leaves it waiting.
+fn mark_wanting(services: &Rc<Services>) -> Vec<Subscription> {
     let marked: Rc<RefCell<HashMap<String, u64>>> = Rc::default();
     let check = {
         let services = Rc::downgrade(services);
@@ -174,27 +175,39 @@ fn mark_unseen(services: &Rc<Services>) -> Vec<Subscription> {
             };
             let learned = services.claude_windows.get();
             services.niri.with(|niri| {
-                let unseen: HashMap<String, Option<u64>> = services.claude.state.with(|state| {
-                    state
-                        .sessions
-                        .iter()
-                        .filter(|session| session.attention() == Attention::Finished)
-                        .map(|session| (session.id.clone(), window::find(session, niri, &learned)))
-                        .collect()
-                });
+                let wanting: HashMap<String, (Attention, Option<u64>)> =
+                    services.claude.state.with(|state| {
+                        state
+                            .queue()
+                            .into_iter()
+                            .map(|session| {
+                                let window = window::find(session, niri, &learned);
+                                (session.id.clone(), (session.attention(), window))
+                            })
+                            .collect()
+                    });
                 let window = |id: u64| niri.windows.iter().find(|window| window.id == id);
                 let mut marked = marked.borrow_mut();
                 marked.retain(|session, id| {
-                    let keep = unseen.contains_key(session) && window(*id).is_some();
-                    if !keep && window(*id).is_some_and(|window| window.urgent) {
-                        services.set_window_urgent(*id, false);
+                    let Some(marked) = window(*id) else {
+                        return false;
+                    };
+                    match wanting.get(session) {
+                        Some((Attention::Waiting, _)) => !window::in_use(marked, niri),
+                        Some(_) => true,
+                        None => {
+                            let shared = wanting.values().any(|(_, other)| *other == Some(*id));
+                            if marked.urgent && !shared {
+                                services.set_window_urgent(*id, false);
+                            }
+                            false
+                        }
                     }
-                    keep
                 });
-                for (session, id) in unseen {
+                for (session, (_, id)) in wanting {
                     if let Some(id) = id
                         && !marked.contains_key(&session)
-                        && window(id).is_some_and(|window| !window.focused)
+                        && window(id).is_some_and(|window| !window::in_use(window, niri))
                     {
                         services.set_window_urgent(id, true);
                         marked.insert(session, id);
@@ -205,10 +218,18 @@ fn mark_unseen(services: &Rc<Services>) -> Vec<Subscription> {
     };
     let on_niri = services.niri.select(
         |niri| {
-            niri.windows
+            let windows: Vec<_> = niri
+                .windows
                 .iter()
                 .map(|window| (window.id, window.title.clone(), window.focused))
-                .collect::<Vec<_>>()
+                .collect();
+            let active: Vec<_> = niri
+                .workspaces
+                .iter()
+                .filter(|workspace| workspace.active)
+                .map(|workspace| workspace.id)
+                .collect();
+            (windows, active, niri.focused_output.clone())
         },
         {
             let check = check.clone();
