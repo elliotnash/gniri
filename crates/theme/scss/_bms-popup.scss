@@ -292,6 +292,30 @@ $bms_lower_in_stack_color: rgba(255, 255, 255, bms-pick(0.02, 0.44));
     &:disabled { color: $bms_disabled_fg_color; }
 }
 
+// The lock screen is dark in both styles, and so are its media cards.
+@if $bms_light {
+    .unlock-dialog-notifications-container .message {
+        .message-header,
+        .message-header .message-header-content .event-time,
+        .message-header .message-header-content .message-source-title,
+        .message-header .message-source-icon {
+            color: rgba(255, 255, 255, 0.68);
+        }
+
+        .message-box .message-content .message-title { color: rgba(255, 255, 255, 0.9); }
+
+        .message-icon.message-themed-icon { background-color: rgba(255, 255, 255, 0.07); }
+
+        .message-header .message-expand-button {
+            color: rgba(255, 255, 255, 0.9);
+            background-color: rgba(255, 255, 255, 0.1);
+
+            &:hover, &:focus-visible { background-color: rgba(255, 255, 255, 0.15); }
+            &:active { background-color: rgba(255, 255, 255, 0.3); }
+        }
+    }
+}
+
 // The date menu. dark.css.
 .calendar {
     color: $bms_popup_fg_color;

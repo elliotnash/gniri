@@ -655,8 +655,10 @@ Classic's rule and the one that makes the shell follow the switch.
 - **The blur is the dark style's.** blur-my-shell keeps its blur, dimmed
   to 60%, and lays light tints on it; it has a brighter blur for the
   light style which is off by default, and gniri does not have it. So the
-  overview's background is as dark as ever, and the extension's black
-  names under the app grid's icons are hard to read on it, there as here.
+  overview's background is as dark as ever.
+- **What lies on that background is white**: the names of applications in
+  the app grid and among the results, and "No results". The extension
+  writes them in black, which is hard to read there.
 - **The lock screen, the on-screen display's bar and the overview's own
   texts** are dark in both, as in GNOME.
 - **A changed `style` setting** reaches the shell at once, and the lock

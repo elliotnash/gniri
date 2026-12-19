@@ -254,10 +254,6 @@ $bms_folder_fg: bms-pick(rgba(255, 255, 255, 0.9), rgba(0, 0, 0, 0.85));
             background-color: rgba(255, 255, 255, 0.19);
         }
 
-        // The app grid's names, as the extension has them: black, whatever
-        // is behind them.
-        .icon-grid .overview-tile label { color: rgba(0, 0, 0, 0.85); }
-
         .search-section-content,
         .search-section-content label,
         .search-provider-icon,
@@ -265,19 +261,8 @@ $bms_folder_fg: bms-pick(rgba(255, 255, 255, 0.9), rgba(0, 0, 0, 0.85));
             color: rgba(0, 0, 0, 0.85);
         }
 
-        .search-statustext { color: rgba(0, 0, 0, 0.65); }
-
         .search-section-content .app-grid-running-dot {
             background-color: rgba(0, 0, 0, 0.65);
-        }
-
-        // An application among the results: the extension writes its
-        // name in black and has it brighten as what lies on a card does.
-        .grid-search-result {
-            label { color: rgba(0, 0, 0, 0.85); }
-
-            &:hover, &.selected { background-color: $bms_overview_card_hover; }
-            &:active, &.selected:hover { background-color: $bms_overview_card_active; }
         }
 
         .list-search-result,
