@@ -1266,7 +1266,7 @@ has an `XDG_RUNTIME_DIR` of its own (`crates/xtask/src/runtime.rs`).
   fixture writes it whenever something in it changes, and that was the
   user's.
 
-## The user's GTK styling stays out
+## Keeping the user's GTK styling out
 
 GTK loads `~/.config/gtk-4.0/gtk.css` into every process at a priority
 above the application's. On a machine where a theme script had written all

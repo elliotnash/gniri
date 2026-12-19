@@ -1,39 +1,43 @@
 # gniri
 
 > [!NOTE]
-> This is a personal project, made to be a desktop shell that works exactly the 
-> way I want. It is written almost entirely by LLMs, with little human oversight. 
+> This is a personal project, made to be a desktop shell that works exactly the
+> way I want. It is written almost entirely by LLMs, with little human oversight.
 > Bug reports and pull requests are still welcome.
 
 gniri is a desktop shell for the [niri](https://github.com/YaLTeR/niri)
-compositor. It looks like GNOME Shell 51 with the blur-my-shell extension,
-and is written in Rust with GTK 4 and libadwaita.
+compositor. It looks and works like GNOME Shell 51 with the blur-my-shell
+extension, and is written in Rust with GTK 4 and libadwaita.
 
 ![Quick settings open over a terminal and Files](docs/images/desktop.svg)
 
-It provides:
+## Features
 
-- a top bar, wallpaper and blurred overview backdrop
-- quick settings for sound, networks, VPNs, Bluetooth, power, brightness,
-  dark style, night light and Caffeine, which keeps the screen awake
-- notifications, a calendar, world clocks and media controls
-- a search entry, dash and app grid in niri's overview
-- a quick search that opens over the desktop
-- a lock screen, with dimming and locking when idle
-- dialogs for passwords, Bluetooth pairing, logging out and powering off
+- Top bar, wallpaper and a blurred overview background
+- Quick settings for sound, networks, VPNs, Bluetooth, power, brightness, dark
+  style, night light and Caffeine (which keeps the screen awake)
+- Notifications, calendar, world clocks and media controls
+- Search, dash and app grid in niri's overview
+- Quick search that opens over whatever you're doing
+- Lock screen, with automatic dimming and locking
+- Dialogs for passwords, Bluetooth pairing, logging out and powering off
+- Claude Code sessions in the bar, so you can see when one needs you and answer
+  it from there
 
-It doesn't need GNOME Shell or gnome-settings-daemon. It talks directly to
-PipeWire or PulseAudio, NetworkManager, BlueZ, UPower, a power-profiles
-daemon and logind, and hides the controls for any that are missing.
+You don't need GNOME Shell or gnome-settings-daemon. gniri talks directly to
+PipeWire or PulseAudio, NetworkManager, BlueZ, UPower, logind and a
+power-profiles daemon. If you don't have one of these, its controls are hidden.
 
-**Status:** built for and used on one laptop, with Fedora 45, niri 26.04 and
-a screen scale of 1.25. Expect rough edges elsewhere. Translations come from
-GNOME Shell, if you have them installed.
+I use gniri on one laptop, with Fedora 45, niri 26.04 and a screen scale of
+1.25. Expect rough edges on anything else. Translations come from GNOME Shell,
+so you only get them if it's installed.
 
 ## Install
 
 You need GTK 4.24, libadwaita 1.10, niri 26.04 and Rust 1.93 or later. Other
-niri versions may not work. On Fedora:
+versions of niri may not work.
+
+On Fedora, install the dependencies and then gniri:
 
 ```
 sudo dnf install rust cargo gtk4-devel libadwaita-devel gtk4-layer-shell-devel \
@@ -41,40 +45,45 @@ sudo dnf install rust cargo gtk4-devel libadwaita-devel gtk4-layer-shell-devel \
 cargo xtask install
 ```
 
-This installs gniri under `~/.local`. To install it for the whole system,
-including the lock screen's PAM files:
+This installs to `~/.local`. To install for the whole system instead, including
+the lock screen's PAM files:
 
 ```
 cargo xtask install --prefix /usr --destdir target/stage
 sudo cp -a target/stage/. /
 ```
 
-To remove it, run `cargo xtask uninstall` with the same options.
+To uninstall, run `cargo xtask uninstall` with the same options.
 
-## Set up
+## Setup
 
-**1. Include gniri's niri config.** Add this to `~/.config/niri/config.kdl`,
-after your own `binds`, with the path the installer printed:
+### 1. Include gniri's niri config
+
+Add this to `~/.config/niri/config.kdl`, after your own `binds`. The installer
+prints the right path for you.
 
 ```kdl
 include "/home/you/.local/share/gniri/gniri.kdl"
 ```
 
-It adds gniri's key binds, makes room for the dash in the overview, and sets
-the blur for every app to match blur-my-shell. To change a bind, set the same
-key after the `include` line.
+This adds gniri's key binds and blur settings, and makes room for the dash in
+the overview. If you want to change a bind, set the same key again after the
+`include` line.
 
-**2. Start gniri with niri.** Use the systemd service, which restarts gniri
-if it fails or freezes:
+### 2. Start gniri with niri
+
+The systemd service is the best way, because it restarts gniri if it crashes or
+freezes:
 
 ```
 systemctl --user daemon-reload
 systemctl --user add-wants niri.service gniri.service
 ```
 
-Or add `spawn-at-startup "/home/you/.local/bin/gniri"` to niri's config.
+If you'd rather not use systemd, add
+`spawn-at-startup "/home/you/.local/bin/gniri"` to your niri config instead.
 
-**3. Turn off what gniri replaces:**
+### 3. Turn off anything gniri replaces
 
 - other bars, such as waybar
 - notification daemons, such as mako, dunst or swaync
@@ -82,9 +91,12 @@ Or add `spawn-at-startup "/home/you/.local/bin/gniri"` to niri's config.
 - other polkit agents
 - `nm-applet`, if you want gniri to ask for Wi-Fi passwords
 
-**4. On Fedora, start the keyring too.** niri doesn't start oo7, Fedora's
-keyring service. Without it, apps start gnome-keyring instead, which can't
-see your saved passwords. Run this from the repository, then log out and in:
+### 4. Start the keyring (Fedora only)
+
+Fedora keeps your saved passwords in a service called oo7, which niri doesn't
+start. Without it, apps start gnome-keyring instead, and that can't see your
+saved passwords. To fix this, run the following from the repository, then log
+out and back in:
 
 ```
 systemctl --user add-wants niri.service oo7-daemon.service
@@ -92,45 +104,47 @@ mkdir -p ~/.local/share/dbus-1/services
 cp data/dbus/org.freedesktop.secrets.service ~/.local/share/dbus-1/services/
 ```
 
-Skip this step if your login screen starts gnome-keyring itself
+Skip this if your login screen already starts gnome-keyring
 (`pam_gnome_keyring`).
 
-**5. If you use Claude Code, add gniri's plugin.** gniri sees your running
-sessions without it. With it, you can answer Claude's questions and reply
-from the bar, and see your plan's limits. Use the path the installer
-printed:
+### 5. Add the Claude Code plugin (optional)
+
+gniri shows your Claude Code sessions without the plugin. Adding it lets you
+answer questions and send replies from the bar, and see how much of your plan's
+limits you've used. The installer prints the right path here too.
 
 ```
 claude plugin marketplace add /home/you/.local/share/gniri/claude
 claude plugin install gniri@gniri
 ```
 
-Sessions started before this pick it up when they restart.
+Restart any sessions that were already running.
 
 ## Settings
 
-Settings go in `~/.config/gniri/config.toml`. Start from
-`data/config.example.toml`, and see `docs/CONFIG.md` for every setting. gniri
-draws no wallpaper until you set one.
+gniri reads its settings from `~/.config/gniri/config.toml`. Copy
+[`data/config.example.toml`](data/config.example.toml) to get started, and see
+[`docs/CONFIG.md`](docs/CONFIG.md) for what each setting does. You'll want to
+set a wallpaper first, as there isn't one by default.
 
-Changes apply as soon as you save. If the file has a mistake, gniri keeps the
-old settings and shows a notification.
+Changes apply as soon as you save. If you make a mistake, gniri tells you in a
+notification and keeps using the old settings.
 
-## Using it
+## Usage
 
-| Key | Opens |
+| Key | Action |
 |---|---|
-| Super+Space | Quick search |
-| Super+A | All applications |
-| Super+G | Claude's question, to answer with the keyboard; else the Claude Code session that has waited longest for you, and again for the next |
-| Super+Shift+G | The Claude menu |
-| Super+Alt+L | Lock screen |
-| Ctrl+Alt+Delete | Power-off dialog |
+| Super+Space | Open quick search |
+| Super+A | Show all applications |
+| Super+G | Answer Claude, or go to the session that has waited longest |
+| Super+Shift+G | Open the Claude menu |
+| Super+Alt+L | Lock the screen |
+| Ctrl+Alt+Delete | Open the power-off dialog |
 
-The volume and brightness keys work too. `gniri msg --help` lists the same
-actions as commands.
+The volume and brightness keys work too. You can also do all of this from a
+terminal or script: see `gniri msg --help`.
 
-### The bar
+### Top bar
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/menus.svg">
@@ -138,10 +152,19 @@ actions as commands.
   <img alt="Choosing a Wi-Fi network, switching to the light style, and opening the calendar after a notification" src="docs/images/menus.svg">
 </picture>
 
-Click the icons on the right for quick settings, and the clock for the
-calendar, notifications and music.
+Click the icons on the right for quick settings, or the clock for your calendar,
+notifications and music.
 
-### The overview
+Every monitor gets a bar. To choose which ones do, set `outputs` under `[panel]`.
+
+**Wi-Fi:** click a network to join it, and gniri asks for the password if it
+needs one. If a network needs a user name or certificate, set it up in another
+settings app first.
+
+**Bluetooth:** the menu connects devices you've already paired. Pair new ones in
+GNOME Settings or with `bluetoothctl`.
+
+### Overview
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/overview.svg">
@@ -149,13 +172,14 @@ calendar, notifications and music.
   <img alt="Opening the overview, going to another workspace, and opening a folder in the app grid" src="docs/images/overview.svg">
 </picture>
 
-Open niri's overview as usual, or click the left end of the bar. Windows work
-as they do in niri. Type to search, or use the dash to open applications.
+Open niri's overview as you normally would, or click the left end of the bar.
+Windows behave as they always do in niri. Start typing to search, or open an app
+from the dash.
 
-Drag applications to rearrange the dash and the app grid, or to make folders.
-Right-click one for its windows and other actions.
+You can drag apps to rearrange the dash and the app grid, or to make folders.
+Right-click an app to see its windows and other actions.
 
-### The quick search
+### Quick search
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/search.svg">
@@ -163,64 +187,55 @@ Right-click one for its windows and other actions.
   <img alt="Looking up a word, doing a sum, and writing a task for Claude in the quick search" src="docs/images/search.svg">
 </picture>
 
-The quick search finds applications, open windows and results from other apps,
-such as Files. It also does calculations, runs system actions such as "lock"
-or "restart", and searches the web.
+Press Super+Space and type. You can:
 
-Paste a path to open the file or folder there. It has to start with `/`, `~`
-or `file://`. If it doesn't exist, you get the nearest folder that does.
-
-It also finds Claude Code sessions by name or folder: a running one takes you
-to its terminal, and an old one resumes in a new terminal. Type a sentence of
-three words or more to start a new session on it, in one of the last three
-folders you used Claude Code in. If your sentence names one of them, that one
-comes first.
+- open apps, switch to open windows, and search inside other apps such as Files
+- do calculations
+- run system actions, such as "lock" or "restart"
+- search the web
+- paste a path starting with `/`, `~` or `file://` to open it. If it doesn't
+  exist, you get the nearest folder that does.
+- find a Claude Code session by name or folder. Running sessions open in their
+  own terminal, and old ones resume in a new one.
+- start a new Claude Code session by typing three or more words. You can pick
+  from the last three folders you used, and naming one puts it first.
 
 | Key | Action |
 |---|---|
 | Arrows | Choose a result |
 | Enter | Open it |
 | Ctrl+Enter | Show a file or folder in Files, or open a calculation in Calculator |
-| Ctrl+1 to Ctrl+9 | Open an application by number |
+| Ctrl+1 to Ctrl+9 | Open an app by number |
 | Ctrl+Up, Ctrl+Down | Move between sections |
 | Tab | Show one section at a time |
 | Escape | Go back a step, then close |
 
-The arrows, Enter, Escape and Ctrl+number also work when you search in the
-overview.
+Searching in the overview supports the arrows, Enter, Escape and Ctrl+number.
 
-Both searches remember which application you open for what you type, and rank
-it higher next time. To turn this off, set `learn = false` under `[search]`.
+Both searches learn which app you open for what you type, and rank it higher
+next time. To turn this off, set `learn = false` under `[search]`.
 
-### Locking, idleness and passwords
+### Lock screen
 
 > [!IMPORTANT]
-> Before you first lock the screen, read "The real session" in
-> `docs/TESTING.md`. It explains how to get back in if the lock screen fails.
+> Before you lock the screen for the first time, read
+> [Testing in a real session](docs/TESTING.md#testing-in-a-real-session). It
+> explains how to get back in if the lock screen fails.
 
-gniri locks the screen before the machine sleeps and after five minutes
-without input. You can change the delays in the settings, or turn on Caffeine
-to keep the screen awake.
+gniri locks the screen when your computer goes to sleep, and after five minutes
+without input. You can change these in the settings, or turn on Caffeine to keep
+the screen awake.
 
-The lock screen checks your password or fingerprint through PAM. If you
-installed under `~/.local`, copy its PAM files from the repository:
+You can unlock with your password or fingerprint, which gniri checks through
+PAM. If you installed to `~/.local`, you need to copy the PAM files yourself:
 
 ```
 sudo cp data/pam/gniri data/pam/gniri-fingerprint /etc/pam.d/
 ```
 
-They are written for Fedora, and say what to change elsewhere. Without them,
-gniri uses the system's own PAM services, which on some systems wait for a
-fingerprint before checking a password.
-
-### Wi-Fi and Bluetooth
-
-Click a Wi-Fi network to join it, and gniri asks for the password if it needs
-one. Set up networks that need a user name or certificate in another settings
-application first.
-
-The Bluetooth menu connects devices you have already paired. Pair new ones in
-GNOME Settings or with `bluetoothctl`.
+They're written for Fedora, with comments on what to change for other systems.
+Without them gniri falls back to the system's PAM services, and some of those
+make you wait for the fingerprint reader before you can use your password.
 
 ### Claude Code
 
@@ -230,70 +245,68 @@ GNOME Settings or with `bluetoothctl`.
   <img alt="Answering a question from Claude on another workspace, then going to the session when it is done" src="docs/images/claude.svg">
 </picture>
 
-While Claude Code runs, an asterisk shows after the workspace dots. The
-dots say where a session wants you. While one waits for you, the dot of the
-workspace its terminal is on turns orange and bounces; after a turn you
-haven't seen, it takes the accent colour, bounces once and breathes. For a
-terminal on another screen, an arrow beside the dots points to that screen,
-in the same colours. The asterisk itself turns that colour only for a
-session whose terminal gniri can't find. Click a marked dot or an arrow to
-go to the session, any other dot to go to its workspace, and the current
-workspace's dot to open the overview.
+An asterisk appears in the bar while Claude Code is running. To read Claude's
+answers and reply from the bar, you need
+[the plugin](#5-add-the-claude-code-plugin-optional).
 
-The terminal's window is urgent in niri too, which a niri `border` with an
-`urgent-color` shows: until you go there after a finished turn, and whenever
-you are elsewhere while the session waits.
+**Finding the session that needs you.** The workspace dots change colour to show
+where it is:
 
-Click the asterisk for a menu that lists the sessions by what they need:
-click one to go to its terminal, on whatever workspace or screen it is. With the
-plugin (set-up step 5), the arrow beside a session shows its last answer and
-takes a short reply: Enter sends it, Ctrl+Enter puts it in the session's
-prompt and takes you there to finish it. The menu also shows how much of your
-plan's limits you have used.
+| Dot | Meaning |
+|---|---|
+| Orange, bouncing | A session is waiting for you |
+| Accent colour, slowly pulsing | A session finished and you haven't looked yet |
 
-When Claude asks a question, wants to go ahead with a plan or asks
-permission, a card pops up under the asterisk. Click an answer, or press
-Super+G and then its number. "Other…" and "No…" let you type instead, Escape
-gives the keyboard back, and the terminal button takes you to the session.
-The card leaves the keyboard alone until you ask, and doesn't pop up for a
-session whose terminal you're in. Whatever you answer first, there or in the
-terminal, counts.
+Click the dot to go there, or press Super+G to go to the session that has waited
+longest, and again for the next one. If the session is on another monitor, an
+arrow next to the dots points to it. If gniri can't find its terminal, the
+asterisk changes colour instead.
 
-When a session finishes a turn while you're elsewhere, its name, folder and
-the start of its answer pop up under the asterisk for ten seconds, or for as
-long as the pointer rests on them. Turns that finish meanwhile stack on top,
-up to four. Click the answer to open the menu with that session unfolded,
-ready for a reply. They stay away during Do Not Disturb, and while the screen
-is shared they show no answer. Claude Code's own "waiting for your input"
-notification then says less, a minute later: turn it off in Claude Code's
-`/config` by setting its notifications to `notifications_disabled`.
+The terminal's window is also marked as urgent in niri, so you can highlight it
+by setting `urgent-color` on your niri `border`.
 
-While a session drives the desktop through `niri-computer-use`, an orange
-pill beside the system indicators says what it is doing; it is outlined
-while it waits for you to allow it. Its menu names the session,
-goes to it, and has "Take Back the Desktop", which runs
-`niri-computer-use stop`.
+**Answering questions.** When Claude asks a question, wants permission or has a
+plan to approve, a card opens under the asterisk. Click an answer, or press
+Super+G and then its number. Choose "Other…" or "No…" to type a reply, and press
+Escape to give the keyboard back to your window. The card never takes the
+keyboard by itself, and you won't see one for the terminal you're already in.
+You can still answer in the terminal, and whichever answer comes first counts.
 
-### More than one screen
+**Finished turns.** When a session finishes while you're somewhere else, the
+start of its answer pops up for ten seconds, or for as long as your pointer is
+on it. Click it to read the rest and reply. Nothing pops up during Do Not
+Disturb, and the answer is left out while you're sharing your screen.
 
-Every screen gets a bar, unless you choose which ones with `outputs` under
-`[panel]`. You can plug screens in and out while gniri runs.
+Claude Code sends its own "waiting for your input" notification a minute later.
+To turn it off, open `/config` in Claude Code and set notifications to
+`notifications_disabled`.
+
+**Sessions menu.** Click the asterisk to see all your sessions and your plan's
+limits. Click a session to go to its terminal, or the arrow beside it to read
+its last answer and reply. Enter sends the reply. Ctrl+Enter takes it to the
+terminal so you can finish it there.
+
+**Computer use.** While Claude controls your desktop through
+`niri-computer-use`, an orange pill in the bar shows what it's doing. The pill
+is outlined when Claude is waiting for your permission. To stop it, click the
+pill and choose "Take Back the Desktop".
 
 ## Documentation
 
-- `docs/CONFIG.md`: every setting
-- `docs/FIDELITY.md`: where gniri differs from GNOME Shell, and why
-- `docs/TESTING.md`: how to test gniri
-- `docs/DECISIONS.md`: design decisions and the experiments behind them
+- [Configuration](docs/CONFIG.md): every setting
+- [Differences from GNOME Shell](docs/FIDELITY.md), and the reasons for them
+- [Testing](docs/TESTING.md): how to test gniri
+- [Design decisions](docs/DECISIONS.md), and the experiments behind them
 
 ## Licence
 
-GPL-3.0-or-later; see `COPYING`. The theme is ported from gnome-shell
-(GPL-2.0-or-later) and follows blur-my-shell (GPL-3.0). Files copied unchanged
-from gnome-shell are in `crates/theme/scss/upstream` and
-`crates/shell/resources/icons`.
+gniri is licensed under GPL-3.0-or-later; see [`COPYING`](COPYING).
+
+The theme is ported from gnome-shell (GPL-2.0-or-later) and follows
+blur-my-shell (GPL-3.0). Files copied unchanged from gnome-shell are in
+`crates/theme/scss/upstream` and `crates/shell/resources/icons`.
 
 The pictures in `docs/images` show the wallpaper
 [Progressive Trout](https://gitlab.gnome.org/GNOME/gnome-backgrounds) by Jakub
-Steiner, cropped and resized, and are under its licence,
+Steiner and are under its licence,
 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).

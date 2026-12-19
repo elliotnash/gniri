@@ -226,7 +226,7 @@ something asks for a frame. A headless host always draws:
 `cargo xtask --headless nest --scene motion`, then screenshots with the
 `NIRI_SOCKET` it prints.
 
-### The lock screen and the dialogs
+### Lock screen and dialogs
 
 The lock screen and the polkit agent are processes of their own. A scene
 starts one with a `spawn` step, with the scene's fixture; the process then
@@ -440,7 +440,7 @@ real NetworkManager and BlueZ for as long as it runs: joining a Wi-Fi
 network from its menu asks for the password in its window, and a
 Bluetooth pairing question may come up there.
 
-## The real session
+## Testing in a real session
 
 What no nested session can show, and so what is checked by hand after
 logging in to niri with gniri as the shell: locking with the real password

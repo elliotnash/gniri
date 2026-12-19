@@ -42,7 +42,7 @@ the file's for as long as that gniri runs.
 If the file is a symbolic link (as dotfile managers make them), gniri
 follows it to the file it pointed to when gniri started.
 
-## The settings
+## Settings
 
 ### `[appearance]`
 
@@ -217,5 +217,5 @@ from GNOME's arrangement and the config file's favourites.
   color-scheme`); the toggle in the quick settings sets it.
 - **Do Not Disturb and Night Light** are toggles of the quick settings,
   and are off again when gniri starts.
-- **The lock screen's password check** is PAM's: see "Locking, idleness
-  and passwords" in the README.
+- **The lock screen's password check** is PAM's: see "Lock screen" in the
+  README.
