@@ -721,8 +721,8 @@ has waited longest for you, and on to the next each time.
 - **Arrows beside the dots** point at the screens where a session wants
   you, in the dots' colours: the one to the left before the dots, the
   others after them. One nudges towards its screen, once for a finished
-  turn and for as long as a session waits. They take the padding there is,
-  so the dots stay where they are.
+  turn and for as long as a session waits. The dots and the indicator
+  slide over to make room for them.
 - **The terminal** of a session with a turn you haven't seen is marked
   urgent in niri until you focus it, and that of a session that waits
   whenever you are elsewhere. GNOME marks no window for this.

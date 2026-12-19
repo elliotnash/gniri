@@ -6818,7 +6818,7 @@ fn claude() -> Result<(usize, usize)> {
         passed,
         failed,
     };
-    // The arrows, with what each points at, and where the first dot is.
+    // The arrows, with what each points at.
     let arrows = |session: &Session| -> Result<Vec<Vec<String>>> {
         let mut found = Vec::new();
         tree::walk(&panel(session)?, &mut |node| {
@@ -6842,12 +6842,35 @@ fn claude() -> Result<(usize, usize)> {
         });
         Ok(found)
     };
+    // Where the first dot and the indicator are.
     let places = |session: &Session| -> Result<[f64; 2]> {
         let panel = panel(session)?;
         let x = |selector| -> Result<f64> {
             Ok(tree::rect(tree::select(&panel, selector)?, "box")?[0])
         };
         Ok([x(".workspace-dot:0")?, x(INDICATOR)?])
+    };
+    // How far an arrow is from the end of the button it is at.
+    let padding = |session: &Session, way: &str| -> Result<f64> {
+        let panel = panel(session)?;
+        let rect = |selector: &str| tree::rect(tree::select(&panel, selector)?, "box");
+        let [start, _, width, _] = rect("#panelActivities")?;
+        let [x, _, icon, _] = rect(&format!(".claude-arrow.{way}"))?;
+        // The arrow is the middle 6 of its icon's 16 pixels.
+        let inset = (icon - 6.0) / 2.0;
+        Ok(match way {
+            "left" => x + inset - start,
+            _ => start + width - (x + icon - inset),
+        })
+    };
+    /// `$claude_card_room`
+    const ROOM: f64 = 12.0;
+    let peek_under_indicator = |session: &Session| -> Result<bool> {
+        let Some(peek) = surface(session, PEEK)? else {
+            return Ok(false);
+        };
+        let left = peek["margins"][0].as_f64().unwrap_or(0.0) + ROOM;
+        Ok((left - places(session)?[1]).abs() <= 1.0)
     };
     let active = |session: &Session| -> Result<Option<usize>> {
         let mut dots = Vec::new();
@@ -6882,19 +6905,39 @@ fn claude() -> Result<(usize, usize)> {
         "an arrow points at the screen where a session waits",
         |session| Ok(arrows(session)? == [["left", "claude-waiting"]]),
     );
+    checker.expect("with the button's padding beside it", |session| {
+        Ok((padding(session, "left")? - 12.0).abs() <= 0.5)
+    });
     checker.expect("the indicator leaves it to the arrow", |session| {
         let indicator = indicator(session)?;
         let classes = tree::classes(&indicator);
         Ok(!classes.contains(&"claude-waiting") && !classes.contains(&"claude-finished"))
     });
+    // Finished turns pop up once no card shows.
+    press(&mut pointer, &checker.session, CARD, ".claude-card-close")?;
+    checker.expect("the other session's card is next", |session| {
+        Ok(question(session)?.as_deref() == Some("Allow Bash?"))
+    });
+    press(&mut pointer, &checker.session, CARD, ".claude-card-close")?;
+    checker.expect("and then none", |session| Ok(card(session)?.is_none()));
     const BILLS_TURN: &[&str] = &["debug", "claude-turn", BILLS];
     checker.session.gniri_msg(BILLS_TURN)?;
     checker.expect("and one where a session finished a turn", |session| {
         Ok(arrows(session)? == [["left", "claude-waiting"], ["right", "claude-finished"]])
     });
-    checker.expect("the arrows move neither dots nor indicator", |session| {
-        Ok(places(session)? == before)
-    });
+    checker.expect(
+        "the indicator moves over for an arrow after the dots, which stay",
+        |session| {
+            let [dot, indicator] = places(session)?;
+            Ok(dot == before[0]
+                && indicator == before[1] + 10.0
+                && (padding(session, "right")? - 12.0).abs() <= 0.5)
+        },
+    );
+    checker.expect(
+        "the finished turn pops up where it moves to",
+        peek_under_indicator,
+    );
     checker.session.gniri_msg(&["debug", "sync"])?;
     checker.session.screenshot(&shots.join("arrows.png"))?;
     click(&mut pointer, &checker.session, ".claude-arrow.right")?;
@@ -6902,8 +6945,8 @@ fn claude() -> Result<(usize, usize)> {
         Ok(sent(session, &format!("claude: Seen(\"{BILLS}\")"))?
             && sent(session, "niri: FocusWindow(1000003)")?)
     });
-    checker.expect("whose arrow goes", |session| {
-        Ok(arrows(session)? == [["left", "claude-waiting"]])
+    checker.expect("whose arrow goes, and the indicator moves back", |session| {
+        Ok(arrows(session)? == [["left", "claude-waiting"]] && places(session)? == before)
     });
     click(&mut pointer, &checker.session, ".workspace-dot:1")?;
     checker.expect(

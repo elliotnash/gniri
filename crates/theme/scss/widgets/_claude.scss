@@ -12,8 +12,7 @@
 //         image.claude-arrow.leading            (.left .right .up .down)
 //         box.workspace-indicators
 //           box.workspace-dot                     (.claude-waiting .claude-finished)
-//         box.claude-arrows
-//           image.claude-arrow
+//         image.claude-arrow
 //     button.panel-button.claude-indicator   (.working .claude-waiting .claude-finished)
 //       image.system-status-icon
 //     button.panel-button.computer-use-indicator   (.pending)
@@ -87,14 +86,27 @@ $claude_waiting_color: $privacy_indicator_color;
     }
 }
 
-// An arrow beside the dots is in the padding there is, so that it moves
-// nothing as it comes and goes; a second one after the dots makes room for
-// itself. The icon is one for every way, turned: those that point sideways
-// flip in right-to-left languages.
+// The margins leave an arrow the button's whole padding on its outer side
+// and the dots' distance on the other. The icon is one for every way,
+// turned: those that point sideways flip in right-to-left languages.
 .gniri-panel .panel-button#panelActivities {
     .claude-arrow {
         -gtk-icon-size: $scalable_icon_size;
-        margin: 0 -2px;
+
+        // The icon is empty for 3px on both sides of one that points up or
+        // down, and for 5px on both sides of one turned sideways.
+        &:dir(ltr) { margin-left: 1px; margin-right: -3px; }
+        &:dir(rtl) { margin-right: 1px; margin-left: -3px; }
+
+        &.left, &.right {
+            &:dir(ltr) { margin-left: -1px; margin-right: -5px; }
+            &:dir(rtl) { margin-right: -1px; margin-left: -5px; }
+        }
+
+        &.leading {
+            &:dir(ltr) { margin-left: -5px; margin-right: -1px; }
+            &:dir(rtl) { margin-right: -5px; margin-left: -1px; }
+        }
 
         &.right { -gtk-icon-transform: rotate(90deg); }
         &.down { -gtk-icon-transform: rotate(180deg); }
@@ -102,16 +114,6 @@ $claude_waiting_color: $privacy_indicator_color;
 
         &.claude-waiting { color: $claude_waiting_color; }
         &.claude-finished { color: $accent_color; }
-
-        &.leading {
-            &:dir(ltr) { margin-left: -13px; margin-right: -3px; }
-            &:dir(rtl) { margin-right: -13px; margin-left: -3px; }
-        }
-    }
-
-    .claude-arrows {
-        &:dir(ltr) { margin-right: -12px; }
-        &:dir(rtl) { margin-left: -12px; }
     }
 
     @each $way in left, right, up, down {

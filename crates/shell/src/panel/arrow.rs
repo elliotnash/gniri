@@ -6,18 +6,15 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use adw::prelude::*;
 use gniri_services::claude::Attention;
+use gtk::prelude::*;
 
 use crate::claude::place::Direction;
-use crate::widgets::motion::Eased;
-
-const FADE_DURATION_MS: u32 = 250;
+use crate::widgets::sliding;
 
 pub struct Arrow {
     pub direction: Direction,
     pub widget: gtk::Image,
-    opacity: Eased,
     attention: Cell<Attention>,
 }
 
@@ -35,14 +32,9 @@ impl Arrow {
             .visible(false)
             .build();
         widget.update_property(&[gtk::accessible::Property::Label(label)]);
-        let opacity = Eased::new(&widget, 0.0, {
-            let widget = widget.clone();
-            move |opacity| widget.set_opacity(opacity)
-        });
         Rc::new(Self {
             direction,
             widget,
-            opacity,
             attention: Cell::new(Attention::None),
         })
     }
@@ -51,18 +43,19 @@ impl Arrow {
         if self.attention.replace(attention) == attention {
             return;
         }
-        if attention == Attention::None {
-            let widget = self.widget.clone();
-            self.opacity
-                .ease(0.0, FADE_DURATION_MS, adw::Easing::EaseOutQuad, move || {
-                    widget.set_visible(false)
-                });
-            return;
+        // One that goes keeps its colour on the way.
+        if attention != Attention::None {
+            super::mark(&self.widget, attention);
         }
-        super::mark(&self.widget, attention);
-        self.widget.set_visible(true);
-        self.opacity
-            .ease(1.0, FADE_DURATION_MS, adw::Easing::EaseOutQuad, || {});
+        sliding::show(&self.widget, attention != Attention::None);
+    }
+
+    /// How wide it is within its icon.
+    pub fn width(&self) -> f32 {
+        match self.direction {
+            Direction::Left | Direction::Right => 6.0,
+            Direction::Up | Direction::Down => 10.0,
+        }
     }
 
     pub fn points(&self) -> bool {

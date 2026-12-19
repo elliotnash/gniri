@@ -42,9 +42,8 @@ const HOVERED_OPACITY: f64 = 0.8;
 /// How far beside its slot a click is still on a dot: to the middle of
 /// the gap between two.
 const DOT_REACH: f32 = 2.5;
-/// How wide an arrow is within its icon.
-const ARROW_SIZE: f32 = 6.0;
-const ARROW_REACH: f32 = 3.0;
+/// To where a dot's reach starts.
+const ARROW_REACH: f32 = 4.5;
 /// The least opacity of the dot of a workspace with a finished turn
 /// nobody has seen.
 const FINISHED_OPACITY: f64 = 0.85;
@@ -147,12 +146,13 @@ impl Dot {
         }
     }
 
-    /// How far `x` on `button` is from the dot's slot.
-    fn distance(&self, button: &gtk::Button, x: f32) -> Option<f32> {
+    /// From where to where the dot's slot is on `button`.
+    fn span(&self, button: &gtk::Button) -> Option<(f32, f32)> {
         let bounds = self.widget.compute_bounds(button)?;
-        let start = bounds.x() - self.widget.margin_start() as f32;
-        let end = bounds.x() + bounds.width() + self.widget.margin_end() as f32;
-        Some((start - x).max(x - end).max(0.0))
+        Some((
+            bounds.x() - self.widget.margin_start() as f32,
+            bounds.x() + bounds.width() + self.widget.margin_end() as f32,
+        ))
     }
 
     fn set_multiplier(&self, multiplier: f64) {
@@ -215,24 +215,42 @@ struct Contents {
 
 impl Contents {
     /// What is under `x` on `button`: an arrow's screen or a dot's
-    /// workspace.
+    /// workspace. An arrow at an end has the padding beyond it too.
     fn at(&self, button: &gtk::Button, x: f32) -> Option<Place> {
-        let pointed = self.arrows.iter().find(|arrow| {
-            arrow.points()
-                && arrow.widget.compute_bounds(button).is_some_and(|bounds| {
-                    let edge = (bounds.width() - ARROW_SIZE) / 2.0 - ARROW_REACH;
-                    (bounds.x() + edge..bounds.x() + bounds.width() - edge).contains(&x)
-                })
-        });
-        if let Some(arrow) = pointed {
-            return Some(Place::Screen(arrow.direction));
-        }
-        let dots = self.dots.borrow();
-        let (distance, dot) = dots
+        let arrows = self
+            .arrows
             .iter()
-            .filter_map(|dot| Some((dot.distance(button, x)?, dot)))
-            .min_by(|(a, _), (b, _)| a.total_cmp(b))?;
-        (distance <= DOT_REACH).then_some(Place::Workspace(dot.workspace))
+            .filter(|arrow| arrow.points())
+            .filter_map(|arrow| {
+                let bounds = arrow.widget.compute_bounds(button)?;
+                let start = bounds.x() + (bounds.width() - arrow.width()) / 2.0;
+                Some((
+                    Place::Screen(arrow.direction),
+                    start,
+                    start + arrow.width(),
+                    ARROW_REACH,
+                ))
+            });
+        let dots = self.dots.borrow();
+        let dots = dots.iter().filter_map(|dot| {
+            let (start, end) = dot.span(button)?;
+            Some((Place::Workspace(dot.workspace), start, end, DOT_REACH))
+        });
+        let mut places: Vec<_> = arrows.chain(dots).collect();
+        places.sort_by(|(_, a, ..), (_, b, ..)| a.total_cmp(b));
+        let mut x = x;
+        if let Some((Place::Screen(_), start, ..)) = places.first() {
+            x = x.max(*start);
+        }
+        if let Some((Place::Screen(_), _, end, _)) = places.last() {
+            x = x.min(*end);
+        }
+        places
+            .into_iter()
+            .map(|(place, start, end, reach)| (place, (start - x).max(x - end).max(0.0), reach))
+            .filter(|(_, distance, reach)| distance <= reach)
+            .min_by(|(_, a, _), (_, b, _)| a.total_cmp(b))
+            .map(|(place, ..)| place)
     }
 
     fn set_hovered(&self, place: Option<Place>) {
@@ -303,31 +321,15 @@ pub fn build(
     } else {
         Direction::Left
     };
-    let trailing = gtk::Box::builder()
-        .css_classes(["claude-arrows"])
-        .visible(false)
-        .build();
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let row = sliding::row(0);
     row.append(&indicators);
-    row.append(&trailing);
     for arrow in &arrows {
         if arrow.direction == leading {
             arrow.widget.add_css_class("leading");
             row.prepend(&arrow.widget);
-            continue;
+        } else {
+            row.append(&arrow.widget);
         }
-        trailing.append(&arrow.widget);
-        arrow.widget.connect_visible_notify({
-            let trailing = trailing.downgrade();
-            move |_| {
-                if let Some(trailing) = trailing.upgrade() {
-                    let any =
-                        std::iter::successors(trailing.first_child(), |arrow| arrow.next_sibling())
-                            .any(|arrow| arrow.get_visible());
-                    trailing.set_visible(any);
-                }
-            }
-        });
     }
     let contents = Rc::new(Contents {
         dots: RefCell::default(),
