@@ -1,8 +1,8 @@
 # Where gniri differs from GNOME Shell
 
 The goal is GNOME Shell 51 with blur-my-shell v78 at default settings.
-GNOME Shell is dark unless told otherwise, and that is what was captured
-and is compared; see "Light style" for the other. "Identical" means: theme values equal, layout within half a pixel, and
+Its dark style is what was captured and is compared; see "Light style" for
+the other. "Identical" means: theme values equal, layout within half a pixel, and
 pixels within the thresholds in `tests/visual/thresholds.toml`. This file
 lists everything known to fall outside that, and why.
 
@@ -643,11 +643,13 @@ protocols leave a choice.
 GNOME Shell has a light stylesheet, and shows it in one case only: the
 desktop's colour scheme is "prefer light", which no switch in GNOME sets
 (the Dark Style switch changes between "prefer dark" and no preference,
-and the shell is dark for both). gniri follows the same rule, and has a
-setting for the other three GNOME knows (`[appearance] style`): always
-dark, always light, or light unless the switch says dark, which is GNOME
-Classic's rule and the one that makes the shell follow the switch.
+and the shell is dark for both). gniri has a setting for the four rules
+GNOME knows (`[appearance] style`).
 
+- **The shell follows the Dark Style switch.** The default is GNOME
+  Classic's rule, light unless the switch says dark, so that one switch
+  changes the shell and the applications together. `"prefer-dark"` is
+  GNOME's own.
 - **Not compared.** GNOME was never captured in its light style. gniri's
   is the same theme compiled for the other variant, as GNOME's own is,
   and blur-my-shell's light styles ported from its source; the theme's

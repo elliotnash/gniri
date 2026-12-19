@@ -2,6 +2,10 @@
 # It mirrors the GNOME settings the reference captures were taken with:
 # 12-hour clock with the date, battery percentage shown.
 
+# GNOME's rule: the captures are dark, whatever a scene's Dark Style says.
+[appearance]
+style = "prefer-dark"
+
 [clock]
 format = "12h"
 

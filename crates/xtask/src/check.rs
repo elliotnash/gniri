@@ -3649,6 +3649,10 @@ fn config_reload() -> Result<(usize, usize)> {
     const PERCENTAGE: &str = "#panelRight .power-status GtkLabel";
     /// A pixel of the desktop with nothing of gniri's on it.
     const DESKTOP: (u32, u32) = (800, 600);
+    const DARK_BAR: [u8; 3] = [53, 53, 55];
+    /// The bar's light tint, folded as the dark one is: 75% of
+    /// rgb(198,198,198) over the grey wallpaper.
+    const LIGHT_BAR: [u8; 3] = [180, 180, 180];
     /// What every step's file starts with.
     const BASE: &str = r##"
         [idle]
@@ -3669,6 +3673,8 @@ fn config_reload() -> Result<(usize, usize)> {
     // Each step's file is the base with that step's settings after it.
     let write = |settings: &str| write_all(&format!("{BASE}\n{settings}"));
     const START: &str = r##"
+        [appearance]
+        style = "dark"
         [wallpaper]
         color = "#808080"
         [clock]
@@ -3739,15 +3745,13 @@ fn config_reload() -> Result<(usize, usize)> {
     checker.expect("and the battery's number goes", |session| {
         Ok(tree::select(&panel(session)?, PERCENTAGE).is_err())
     });
-    write(&format!("{START}\n[appearance]\nstyle = \"light\""))?;
+    write(&START.replace("style = \"dark\"", "style = \"light\""))?;
     checker.expect("the light style is taken at once", |session| {
-        // The bar's light tint, folded as the dark one is: 75% of
-        // rgb(198,198,198) over the grey wallpaper.
-        Ok(near(pixel(session, BAR.0, BAR.1)?, [180, 180, 180]))
+        Ok(near(pixel(session, BAR.0, BAR.1)?, LIGHT_BAR))
     });
     write(START)?;
     checker.expect("and the dark one again", |session| {
-        Ok(near(pixel(session, BAR.0, BAR.1)?, [53, 53, 55]))
+        Ok(near(pixel(session, BAR.0, BAR.1)?, DARK_BAR))
     });
     write(&START.replace("#808080", "#3584e4"))?;
     checker.expect("another wallpaper colour is drawn", |session| {
@@ -3948,6 +3952,39 @@ fn config_reload() -> Result<(usize, usize)> {
     write(START)?;
     checker.expect("which goes when the file is right again", |session| {
         Ok(surface(session, "gniri-banner")?.is_none())
+    });
+
+    println!("config file: the default style");
+    write(&START.replace("style = \"dark\"", ""))?;
+    checker.expect("the shell is light while Dark Style is off", |session| {
+        Ok(near(pixel(session, BAR.0, BAR.1)?, LIGHT_BAR))
+    });
+    let (width, height) = output_size(&checker.session)?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
+    checker
+        .session
+        .gniri_msg(&["debug", "open-menu", "quick-settings"])?;
+    let dark_style = {
+        let stage = surface(&checker.session, "gniri-stage")?.context("the menu is not open")?;
+        (0..20)
+            .map(|index| format!(".quick-toggle:{index}"))
+            .find(|selector| {
+                tree::select(&stage["tree"], selector).is_ok_and(|toggle| {
+                    text_of(toggle, ".quick-toggle-title").as_deref() == Some("Dark Style")
+                })
+            })
+            .context("the menu has no Dark Style toggle")?
+    };
+    click_with(&checker.session, &mut pointer, &dark_style)?;
+    checker.expect("turning it on makes the shell dark", |session| {
+        Ok(near(pixel(session, BAR.0, BAR.1)?, DARK_BAR))
+    });
+    click_with(&checker.session, &mut pointer, &dark_style)?;
+    checker.expect("and turning it off, light again", |session| {
+        Ok(near(pixel(session, BAR.0, BAR.1)?, LIGHT_BAR))
     });
     let Checker {
         session,

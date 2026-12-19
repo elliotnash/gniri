@@ -15,7 +15,7 @@ use gtk::{gdk, gio};
 /// The stylesheet the shell has for a style setting and the desktop's
 /// colour scheme. GNOME Shell's `getStyleVariant` (main.js), whose session
 /// modes have the same four settings; an ordinary session's is
-/// "prefer-dark".
+/// "prefer-dark", and gniri's default is GNOME Classic's "prefer-light".
 pub fn variant(style: Style, scheme: ColorScheme) -> Variant {
     match style {
         Style::Dark => Variant::Dark,
@@ -236,7 +236,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_shell_is_dark_unless_told_or_asked_outright() {
+    fn the_shell_follows_the_style_setting_and_the_colour_scheme() {
         use ColorScheme::{Default, PreferDark, PreferLight};
         // GNOME's own rule: the Dark Style switch (default or prefer-dark)
         // changes nothing about the shell.

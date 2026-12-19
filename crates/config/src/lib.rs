@@ -42,9 +42,7 @@ pub struct Appearance {
 }
 
 /// Which of its two styles the shell has: its bar, its menus and the rest.
-/// Not the applications' style, which the Dark Style switch in the quick
-/// settings sets. The names of the middle two are GNOME Shell's own for
-/// its two rules.
+/// The names of the last two are GNOME Shell's own for its two rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {
@@ -54,10 +52,10 @@ pub enum Style {
     Light,
     /// GNOME's rule: dark, unless the desktop's colour scheme says
     /// "prefer light", which no switch sets. In effect dark.
-    #[default]
     PreferDark,
     /// GNOME Classic's rule: light, unless the desktop's colour scheme
     /// says "prefer dark". The shell then follows the Dark Style switch.
+    #[default]
     PreferLight,
 }
 
@@ -581,7 +579,7 @@ mod tests {
         assert_eq!(config.wallpaper.image, None);
         // The locale's.
         assert_eq!(config.date_menu.week_start, None);
-        assert_eq!(config.appearance.style, Style::PreferDark);
+        assert_eq!(config.appearance.style, Style::PreferLight);
         assert_eq!(config.commands.settings, "gnome-control-center");
         // GNOME's defaults: blank and lock after five minutes.
         assert_eq!(config.idle.blank_after, 300);
@@ -604,7 +602,7 @@ mod tests {
         let config = parse(
             r##"
             [appearance]
-            style = "prefer-light"
+            style = "prefer-dark"
 
             [wallpaper]
             image = "~/Pictures/wall.jxl"
@@ -657,7 +655,7 @@ mod tests {
             "##,
         )
         .unwrap();
-        assert_eq!(config.appearance.style, Style::PreferLight);
+        assert_eq!(config.appearance.style, Style::PreferDark);
         assert_eq!(
             config.dash,
             Dash {

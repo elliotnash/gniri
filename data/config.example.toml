@@ -8,13 +8,13 @@
 # restart. docs/CONFIG.md says more about each setting.
 
 [appearance]
-# The style of the shell itself: its bar, its menus and the rest. (The
-# Dark Style switch in the quick settings is for the applications.)
-#   "prefer-dark" (default): GNOME's rule. Dark, unless the desktop's colour
-#       scheme is "prefer-light", which no switch sets.
-#   "prefer-light": light, and dark while the Dark Style switch is on.
+# The style of the shell itself: its bar, its menus and the rest.
+#   "prefer-light" (default): light, and dark while the Dark Style switch in
+#       the quick settings is on.
+#   "prefer-dark": GNOME's rule. Dark, unless the desktop's colour scheme is
+#       "prefer-light", which no switch sets.
 #   "dark", "light": always that.
-# style = "prefer-light"
+# style = "dark"
 
 [wallpaper]
 # An image, scaled to cover each output. With neither `image` nor `color`,

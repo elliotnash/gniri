@@ -48,10 +48,10 @@ follows it to the file it pointed to when gniri started.
 
 | Setting | Default | |
 |---|---|---|
-| `style` | `"prefer-dark"` | The style of the shell itself: `"dark"`, `"light"`, `"prefer-dark"` (GNOME's rule: dark, unless the desktop's colour scheme is "prefer light", which no switch sets) or `"prefer-light"` (light, and dark while the Dark Style switch is on). |
+| `style` | `"prefer-light"` | The style of the shell itself: `"dark"`, `"light"`, `"prefer-light"` (light, and dark while the Dark Style switch is on) or `"prefer-dark"` (GNOME's rule: dark, unless the desktop's colour scheme is "prefer light", which no switch sets). |
 
-The Dark Style switch in the quick settings is for the applications.
-GNOME Shell stays dark whatever it says, and so does gniri by default;
+With `"prefer-light"` the shell follows the Dark Style switch in the quick
+settings, as applications do. GNOME Shell stays dark whatever it says;
 `docs/FIDELITY.md` says what the light style is and is not.
 
 ### `[wallpaper]`
