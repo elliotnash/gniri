@@ -736,7 +736,7 @@ has waited longest for you, and on to the next each time.
   takes the keyboard on its own.
 - **Finished turns** pop up as smaller cards under the indicator, not as
   banners at the top centre, and stack instead of queueing. A banner goes
-  after 4 seconds; these stay for 6. As over a banner, the pointer keeps
+  after 4 seconds; these stay for 10. As over a banner, the pointer keeps
   them, and they go 200 ms after it leaves.
 - **The computer-use pill** looks like the screen-sharing indicator, with
   the name of the tool Claude runs. GNOME's stops the sharing when clicked;
