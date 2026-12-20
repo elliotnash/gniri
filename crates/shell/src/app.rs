@@ -66,16 +66,8 @@ struct Running {
 }
 
 pub fn run(cli: Cli) -> glib::ExitCode {
-    // Read both files before anything is shown, so a mistake in them is the
-    // first thing on stderr. A broken config falls back to the defaults; a
-    // broken fixture is fatal, since the screenshot would be meaningless.
-    let config = config_file::load(&cli);
-    let fixture = match cli.fixture.as_deref().map(Fixture::load).transpose() {
-        Ok(fixture) => fixture,
-        Err(error) => {
-            eprintln!("gniri: {error}");
-            return glib::ExitCode::FAILURE;
-        }
+    let Some((config, fixture)) = read_files(&cli) else {
+        return glib::ExitCode::FAILURE;
     };
 
     let app = application(ipc::Role::Shell);
@@ -112,6 +104,34 @@ pub fn run(cli: Cli) -> glib::ExitCode {
     }
 }
 
+/// Reads both files before anything is shown, so a mistake in them is the
+/// first thing on stderr. A broken config falls back to the defaults; a
+/// broken fixture is fatal, since the screenshot would be meaningless.
+fn read_files(cli: &Cli) -> Option<(Config, Option<Fixture>)> {
+    let config = config_file::load(cli);
+    match cli.fixture.as_deref().map(Fixture::load).transpose() {
+        Ok(fixture) => Some((config, fixture)),
+        Err(error) => {
+            eprintln!("gniri: {error}");
+            None
+        }
+    }
+}
+
+/// What a scene and `--no-pointer` ask of each of gniri's processes.
+fn hold_still(cli: &Cli, fixture: Option<&Fixture>) {
+    // A fixture is for reproducible screenshots: nothing may be half way
+    // through an animation when one is taken.
+    if fixture.is_some_and(|fixture| !fixture.animations)
+        && let Some(settings) = gtk::Settings::default()
+    {
+        settings.set_gtk_enable_animations(false);
+    }
+    if cli.no_pointer {
+        crate::surfaces::layer::ignore_pointer();
+    }
+}
+
 /// An application for one of gniri's processes, themed as the shell is.
 fn application(role: ipc::Role) -> adw::Application {
     let app = adw::Application::builder()
@@ -144,13 +164,8 @@ pub fn run_helper(
     role: ipc::Role,
     activate: impl Fn(&adw::Application, &Config, Option<&Fixture>) -> Option<Kept> + 'static,
 ) -> glib::ExitCode {
-    let config = config_file::load(&cli);
-    let fixture = match cli.fixture.as_deref().map(Fixture::load).transpose() {
-        Ok(fixture) => fixture,
-        Err(error) => {
-            eprintln!("gniri: {error}");
-            return glib::ExitCode::FAILURE;
-        }
+    let Some((config, fixture)) = read_files(&cli) else {
+        return glib::ExitCode::FAILURE;
     };
 
     let app = application(role);
@@ -162,14 +177,10 @@ pub fn run_helper(
             if activated.replace(true) {
                 return;
             }
+            hold_still(&cli, fixture.as_ref());
+            // Only a scene's process can be looked into: the real lock screen
+            // and the real agent take no requests.
             if fixture.is_some() {
-                if !fixture.as_ref().is_some_and(|fixture| fixture.animations)
-                    && let Some(settings) = gtk::Settings::default()
-                {
-                    settings.set_gtk_enable_animations(false);
-                }
-                // Only a scene's process can be looked into: the real lock
-                // screen and the real agent take no requests.
                 let served = ipc::serve(role, {
                     let app = app.clone();
                     move |request| debug::inspect(&app, &request)
@@ -177,9 +188,6 @@ pub fn run_helper(
                 if let Some(served) = served {
                     kept.borrow_mut().push(Box::new(served));
                 }
-            }
-            if cli.no_pointer {
-                crate::surfaces::layer::ignore_pointer();
             }
             kept.borrow_mut().push(Box::new(style::follow(
                 config.appearance.style,
@@ -243,17 +251,7 @@ fn activate(
         return None;
     }
 
-    // A fixture is for reproducible screenshots: nothing may be half way
-    // through an animation when one is taken.
-    if fixture.as_ref().is_some_and(|fixture| !fixture.animations)
-        && let Some(settings) = gtk::Settings::default()
-    {
-        settings.set_gtk_enable_animations(false);
-    }
-
-    if cli.no_pointer {
-        crate::surfaces::layer::ignore_pointer();
-    }
+    hold_still(cli, fixture.as_ref());
     // Not under a fixture: a scene starts the agent it wants to look at.
     let polkit = fixture
         .is_none()
