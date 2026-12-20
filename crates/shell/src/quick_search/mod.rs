@@ -13,6 +13,7 @@ pub mod actions;
 pub mod menu;
 pub mod path;
 pub mod results;
+pub mod selection;
 
 use std::rc::Rc;
 

@@ -8,7 +8,8 @@ use gtk::{gdk, glib};
 
 use super::{View, with_sources};
 use crate::menus::SearchMenuKind;
-use crate::quick_search::results::{self, ShowAll, Step, Target};
+use crate::quick_search::results::{self, ShowAll, Target};
+use crate::quick_search::selection::{self, Step};
 use crate::quick_search::{self, Section};
 use crate::search_keys::{self, Along, Taker};
 use crate::widgets::set_class;
@@ -32,11 +33,11 @@ impl View {
             .with(|state| state.selected.clone());
         let targets = self.targets.borrow();
         let only: Vec<Target> = targets.iter().map(|(target, _)| target.clone()).collect();
-        let chosen = results::chosen(&only, selected.as_ref());
+        let chosen = selection::chosen(&only, selected.as_ref());
         for (index, (_, widget)) in targets.iter().enumerate() {
             set_class(widget, "selected", chosen == Some(index));
         }
-        chosen.map(|index| (index, chosen != results::first(&only)))
+        chosen.map(|index| (index, chosen != selection::first(&only)))
     }
 
     pub(super) fn reveal(&self, index: usize) {
@@ -75,12 +76,12 @@ impl View {
             .services
             .quick_search
             .with(|state| state.selected.clone());
-        let chosen = results::chosen(&targets, selected.as_ref());
+        let chosen = selection::chosen(&targets, selected.as_ref());
         let go = |step: Step| {
             let at = selected
                 .as_ref()
                 .and_then(|selected| targets.iter().position(|target| target == selected));
-            let next = results::step(&targets, self.columns, at, step);
+            let next = selection::step(&targets, self.columns, at, step);
             self.services
                 .quick_search
                 .update(|state| state.selected = next.map(|index| targets[index].clone()));
@@ -144,7 +145,7 @@ impl View {
             gdk::Key::Menu | gdk::Key::F10
                 if key == gdk::Key::Menu || modifiers.contains(gdk::ModifierType::SHIFT_MASK) =>
             {
-                let section = chosen.and_then(|index| results::section_of(&targets, index));
+                let section = chosen.and_then(|index| selection::section_of(&targets, index));
                 if let Some(section) = section
                     && let Some((_, Some(menu))) = self.header(&section)
                 {
