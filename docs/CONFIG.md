@@ -40,7 +40,7 @@ are then. A wallpaper given on the command line (`--wallpaper`) wins over
 the file's for as long as that gniri runs.
 
 If the file is a symbolic link (as dotfile managers make them), gniri
-follows it to the file it pointed to when gniri started.
+notices changes of the file it points to, and when it points to another.
 
 ## Settings
 

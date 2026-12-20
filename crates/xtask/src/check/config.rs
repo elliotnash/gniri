@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -275,6 +276,29 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
     checker.expect("and a file made later is found", |session| {
         Ok(surface(session, "gniri-wallpaper")?.is_some()
             && clock(session)?.is_some_and(|text| text.ends_with("8:28 AM")))
+    });
+
+    println!("config file: a link to a file kept elsewhere");
+    let file = checker.session.config_file();
+    let kept = |name: &str| file.with_file_name(name);
+    let point_to = |name: &str| -> Result<()> {
+        let link = kept("link");
+        symlink(kept(name), &link)?;
+        Ok(fs::rename(link, &file)?)
+    };
+    fs::write(kept("first.toml"), with_base(&START.replace("12h", "24h")))?;
+    fs::write(kept("second.toml"), with_base(START))?;
+    point_to("first.toml")?;
+    checker.expect("a link's file is read", |session| {
+        Ok(clock(session)?.is_some_and(|text| text.ends_with("08:28")))
+    });
+    point_to("second.toml")?;
+    checker.expect("so is another it is pointed to", |session| {
+        Ok(clock(session)?.is_some_and(|text| text.ends_with("8:28 AM")))
+    });
+    fs::write(kept("second.toml"), with_base(&START.replace("12h", "24h")))?;
+    checker.expect("and an edit of that one is noticed", |session| {
+        Ok(clock(session)?.is_some_and(|text| text.ends_with("08:28")))
     });
 
     checker.session.quit()?;

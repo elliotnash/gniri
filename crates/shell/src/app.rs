@@ -3,7 +3,8 @@
 //! Application setup: one `adw::Application` owning every surface.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gniri_config::Config;
@@ -85,8 +86,7 @@ struct Running {
     _ipc: Option<gio::SocketService>,
     _subscriptions: Vec<gniri_core::Subscription>,
     _polkit: Option<PolkitAgent>,
-    /// Watches the config file.
-    _config_watch: Option<Vec<gio::FileMonitor>>,
+    _config_watch: Option<Rc<ConfigWatch>>,
     _apps_watch: Option<gio::AppInfoMonitor>,
     _claude: crate::claude::Watch,
     _claude_cards: crate::claude::card::Cards,
@@ -260,7 +260,7 @@ pub fn quit_with(app: &adw::Application, status: u8) {
 }
 
 /// The config file this process reads: `--config`, else the user's.
-fn config_path(cli: &Cli) -> Option<std::path::PathBuf> {
+fn config_path(cli: &Cli) -> Option<PathBuf> {
     cli.config.clone().or_else(gniri_config::default_path)
 }
 
@@ -284,44 +284,75 @@ const CONFIG_SETTLE: std::time::Duration = std::time::Duration::from_millis(150)
 ///
 /// A file with a mistake in it changes nothing: the settings stay as they
 /// were, and a notification says what is wrong.
-fn watch_config(
-    app: &adw::Application,
-    cli: &Cli,
-    services: &Rc<Services>,
-) -> Option<Vec<gio::FileMonitor>> {
-    let path = config_path(cli)?;
-    // Every change puts the reading off, so that it happens once, after
-    // the last.
-    let settle = Rc::new(Timer::default());
-    let changed = {
-        let (app, services, path) = (app.clone(), Rc::clone(services), path.clone());
-        move || {
-            let (app, services, path) = (app.clone(), Rc::clone(&services), path.clone());
-            settle.set(CONFIG_SETTLE, move || reload_config(&app, &services, &path));
-        }
-    };
-    let watch = |file: &std::path::Path| {
+struct ConfigWatch {
+    app: adw::Application,
+    services: Rc<Services>,
+    path: PathBuf,
+    settle: Timer,
+    _monitor: Option<gio::FileMonitor>,
+    /// A config file kept elsewhere and linked into place (by a dotfile
+    /// manager, say) changes where the link points to, not where it is.
+    target: RefCell<Option<(PathBuf, gio::FileMonitor)>>,
+}
+
+impl ConfigWatch {
+    fn start(app: &adw::Application, cli: &Cli, services: &Rc<Services>) -> Option<Rc<Self>> {
+        let path = config_path(cli)?;
+        let watch = Rc::new_cyclic(|watch| Self {
+            app: app.clone(),
+            services: Rc::clone(services),
+            _monitor: Self::monitor(watch, &path),
+            path,
+            settle: Timer::default(),
+            target: RefCell::new(None),
+        });
+        watch.follow_link();
+        Some(watch)
+    }
+
+    fn monitor(watch: &Weak<Self>, file: &Path) -> Option<gio::FileMonitor> {
         // A file that is replaced, or only created later, is still this
         // file.
         let monitor = gio::File::for_path(file)
             .monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
             .inspect_err(|error| eprintln!("gniri: cannot watch {}: {error}", file.display()))
             .ok()?;
-        monitor.connect_changed({
-            let changed = changed.clone();
-            move |_, _, _, _| changed()
+        let watch = Weak::clone(watch);
+        monitor.connect_changed(move |_, _, _, _| {
+            if let Some(watch) = watch.upgrade() {
+                watch.changed();
+            }
         });
         Some(monitor)
-    };
-    let mut monitors: Vec<gio::FileMonitor> = watch(&path).into_iter().collect();
-    // A config file kept elsewhere and linked into place (by a dotfile
-    // manager, say) changes where the link points to, not where it is.
-    if let Ok(target) = std::fs::canonicalize(&path)
-        && target != path
-    {
-        monitors.extend(watch(&target));
     }
-    Some(monitors)
+
+    /// Watches what the link points to, which may be another file by now.
+    fn follow_link(self: &Rc<Self>) {
+        let target = std::fs::canonicalize(&self.path)
+            .ok()
+            .filter(|target| *target != self.path);
+        let watched = self.target.borrow().as_ref().map(|(path, _)| path.clone());
+        if target == watched {
+            return;
+        }
+        let monitor = target.and_then(|target| {
+            let monitor = Self::monitor(&Rc::downgrade(self), &target)?;
+            Some((target, monitor))
+        });
+        self.target.replace(monitor);
+    }
+
+    /// Every change puts the reading off, so that it happens once, after
+    /// the last.
+    fn changed(self: &Rc<Self>) {
+        let watch = Rc::downgrade(self);
+        self.settle.set(CONFIG_SETTLE, move || {
+            if let Some(watch) = watch.upgrade() {
+                watch.follow_link();
+                reload_config(&watch.app, &watch.services, &watch.path);
+            }
+        });
+    }
 }
 
 /// How long an installation gets to write its other files, such as icons.
@@ -378,7 +409,7 @@ fn error_summary(error: &str) -> String {
 /// one replaces it, and a file that is right again takes it away.
 const CONFIG_NOTIFICATION: &str = "config-error";
 
-fn reload_config(app: &adw::Application, services: &Rc<Services>, path: &std::path::Path) {
+fn reload_config(app: &adw::Application, services: &Rc<Services>, path: &Path) {
     match Config::load(path) {
         Ok(config) => {
             if !services.sandboxed {
@@ -470,7 +501,7 @@ fn activate(
     };
     let outputs = Outputs::start(app, &services, wallpaper_for, &ready);
     ready.arm();
-    let config_watch = watch_config(app, cli, &services);
+    let config_watch = ConfigWatch::start(app, cli, &services);
     let apps_watch = (!services.sandboxed).then(|| watch_applications(&services));
 
     let dialogs = Rc::new(dialogs::host(app, &services));
