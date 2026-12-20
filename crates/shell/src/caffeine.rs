@@ -2,11 +2,7 @@
 
 //! What Caffeine does beside its toggle: it counts its timer down, stays on
 //! while a window is fullscreen, rests while the screen is locked, and shows
-//! on the on-screen display when it is switched on or off. Port of the
-//! `Caffeine` and `InhibitorManager` classes in the GNOME extension's
-//! `extension.js`.
-//!
-//! The service keeps the screen awake; this tells it when.
+//! on the on-screen display when it is switched on or off.
 
 use std::cell::Cell;
 use std::rc::Rc;

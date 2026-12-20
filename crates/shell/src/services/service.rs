@@ -145,10 +145,9 @@ impl<M: Model> Service<M> {
             let told = Cell::new(false);
             move |command: M::Command| {
                 log.push(name, &command);
-                // The channel is unbounded: this only fails once the
-                // backend has stopped. Then nothing will happen, so the
-                // state keeps what the system last said instead of a
-                // prediction no event will ever correct.
+                // The channel is unbounded, so this fails only once the
+                // backend has stopped, and no event would correct a
+                // prediction.
                 if commands.try_send(command.clone()).is_ok() {
                     state.update(|current| current.predict(&command));
                 } else if !told.replace(true) {

@@ -385,8 +385,7 @@ impl Outputs {
         self.outputs.replace(outputs);
     }
 
-    /// Shows `content` on every output's on-screen display, as GNOME does
-    /// for the volume and brightness keys.
+    /// Shows `content` on every output's on-screen display.
     pub fn show_osd(&self, content: &osd::Content) {
         for output in self.outputs.borrow().iter() {
             output.osd.show(content);

@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `gniri polkit`: the polkit authentication agent, a process of its own,
-//! so that nothing that happens to the shell can interrupt a password
-//! being asked for.
-//!
-//! It registers with polkit for this session, waits, and shows the
-//! authentication dialog for each request in turn
-//! (crates/services/src/polkit.rs).
+//! `gniri polkit`: the polkit authentication agent, a process of its own so
+//! that nothing that happens to the shell can interrupt a password being
+//! asked for.
 
 use std::cell::RefCell;
 use std::ffi::OsStr;

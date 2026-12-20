@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `gniri msg`: requests to the running shell over a Unix socket.
-//!
-//! One request per connection: the client writes a line of JSON, the shell
-//! answers with a line of JSON and closes. [`Request::Modal`] alone is not
-//! answered: the shell holds it until the client closes. The socket is
-//! `$XDG_RUNTIME_DIR/gniri.<wayland display>.sock`, so each compositor
-//! session has its own, and `$GNIRI_SOCKET` overrides it.
-//!
-//! The lock screen and the polkit agent are processes of their own. In a
-//! test scene, and only there, each answers the requests that inspect it
-//! on a socket of its own ([`Role`]).
+//! `gniri msg`: one request per connection to a Unix socket, a line of JSON
+//! each way. [`Request::Modal`] is never answered and lasts until the client
+//! closes. In a scene the lock screen and the polkit agent have sockets of
+//! their own ([`Role`]).
 
 mod request;
 
@@ -38,7 +31,6 @@ pub enum Role {
 }
 
 impl Role {
-    /// What the socket's name starts with.
     fn socket_prefix(self) -> &'static str {
         match self {
             Self::Shell => "gniri",
@@ -51,6 +43,8 @@ impl Role {
 /// What the shell answers: the result, or why it could not be produced.
 pub type Reply = Result<serde_json::Value, String>;
 
+/// `$XDG_RUNTIME_DIR/gniri.<wayland display>.sock`, one for each session, or
+/// the shell's `$GNIRI_SOCKET`.
 pub fn socket_path(role: Role) -> Option<PathBuf> {
     if role == Role::Shell
         && let Some(path) = std::env::var_os("GNIRI_SOCKET").filter(|path| !path.is_empty())

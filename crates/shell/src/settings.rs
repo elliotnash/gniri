@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Desktop-wide settings gniri reads and writes through `GSettings`.
-//!
-//! The one exception to "direct services only": the colour scheme key is how
-//! every GTK and Qt application learns whether the desktop is dark.
+//! Desktop-wide settings gniri reads and writes through `GSettings`: the
+//! colour scheme, which is how every application learns whether the desktop
+//! is dark, and GNOME Clocks' world clocks.
 
 use gniri_core::Store;
 use gniri_services::Link;
@@ -89,7 +88,6 @@ pub fn world_clocks(store: &Store<Vec<Clock>>) -> Option<gio::Settings> {
 }
 
 /// The Dark Style toggle: `color-scheme` is `prefer-dark` or `default`.
-/// Port of `status/darkMode.js`.
 pub fn dark_style() -> Link<State> {
     let (link, events, commands) = Link::<State>::new();
 

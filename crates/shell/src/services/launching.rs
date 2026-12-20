@@ -148,8 +148,8 @@ impl Services {
     }
 
     /// Starts an installed application for one of its desktop entry's
-    /// `Actions` (`shell_app_launch_action`). Returns false if the entry
-    /// has no such action, or no way to run it.
+    /// `Actions`. Returns false if the entry has no such action, or no way
+    /// to run it.
     ///
     /// The action's own command is run where it has one, as the
     /// application's is; an entry that leaves it to the session bus
@@ -180,8 +180,7 @@ impl Services {
         }
     }
 
-    /// Whether GNOME Software is there to show an application's details
-    /// (`AppMenu._updateDetailsVisibility`).
+    /// Whether GNOME Software is there to show an application's details.
     pub fn has_software(&self) -> bool {
         const SOFTWARE: &str = "org.gnome.Software";
         self.apps.state.with(|apps| apps.app(SOFTWARE).is_some())

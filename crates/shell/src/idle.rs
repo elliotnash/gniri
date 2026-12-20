@@ -2,9 +2,6 @@
 
 //! What idleness does: the screen dims, the screens turn off, the session
 //! locks. The idle service says when; this acts on it.
-//!
-//! In GNOME the first two are gnome-settings-daemon's power plugin and the
-//! third is the screen shield (`js/ui/screenShield.js`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -48,9 +45,8 @@ pub fn start(services: &Rc<Services>, app: &adw::Application) -> Vec<Subscriptio
             idle.has_passed(Timer::Blank) || (locked && idle.has_passed(Timer::BlankLocked))
         })
     };
-    // `ScreenShield._onStatusChanged`: going idle unlocked, the screens
-    // first fade to black, and turn off once they are. Input before then
-    // takes the black away (`_onUserBecameActive`). Locked, they turn off
+    // Going idle unlocked, the screens first fade to black, and turn off once
+    // they are. Input before then takes the black away. Locked, they turn off
     // at once.
     let fade = Fade::new(app);
     let blank_when_idle = services.idle.state.select(
@@ -112,10 +108,9 @@ pub fn start(services: &Rc<Services>, app: &adw::Application) -> Vec<Subscriptio
             }
         });
 
-    // `UnlockDialog._wakeUpScreenForSource`: a notification arriving while
-    // the lock screen is on screens that are off turns them on to show it,
-    // unless Do Not Disturb is on. With nobody there they go off again
-    // when they would have.
+    // A notification arriving while the lock screen is on screens that are
+    // off turns them on to show it, unless Do Not Disturb is on. With nobody
+    // there they go off again when they would have.
     let unseen = |state: &notifications::State| -> usize {
         crate::lock::notifications::listed(state)
             .iter()

@@ -93,8 +93,7 @@ pub struct AppMenu {
     pub source: Rect,
     /// The side of the menu the icon is on.
     pub side: Side,
-    /// It was opened from the keyboard, which is then on its first item
-    /// (`AppIcon._onKeyboardPopupMenu`).
+    /// It was opened from the keyboard, which is then on its first item.
     pub keyboard: bool,
 }
 

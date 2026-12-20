@@ -283,8 +283,7 @@ fn activate(
         move |request| requests::answer(&app, &services, &outputs, request)
     });
 
-    // Layer surfaces do not count as application windows that keep the
-    // process alive on every platform; hold the application explicitly.
+    // Layer surfaces are not windows that keep an application running.
     std::mem::forget(app.hold());
 
     let mut subscriptions = vec![
