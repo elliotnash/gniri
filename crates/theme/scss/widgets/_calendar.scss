@@ -1,147 +1,86 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Date menu and calendar. Upstream: widgets/_calendar.scss.
-//
-// Widget tree (crates/shell/src/date_menu/), with the upstream selector
-// each node stands in for:
-//
-//   box.popup-menu-content.datemenu-popover     .datemenu-popover
-//     box#calendarArea                            #calendarArea
-//       box.message-list                            (see _message-list.scss)
-//       box.datemenu-calendar-column                .datemenu-calendar-column
-//         button.datemenu-today-button                .datemenu-today-button
-//           box > label.day-label, label.date-label
-//         grid.calendar                               .calendar
-//           box.calendar-month-header
-//             button.pager-button.calendar-change-month-back
-//             label.calendar-month-label
-//             button.pager-button.calendar-change-month-forward
-//           label.calendar-day-heading
-//           button.calendar-day
-//         box.datemenu-displays-box                   .datemenu-displays-box
-//           button.events-button
-//             box.events-box > label.events-title, box.events-list
-//           button.world-clocks-button > label.world-clocks-header
-//           button.weather-button > label.weather-header
-
-// Resets come first and alone, so that nothing more specific than a class
-// is needed to style these buttons afterwards (docs/DECISIONS.md, M2).
+// Bare classes, and before the rules that give these buttons anything, which
+// `all` would take away again (docs/DECISIONS.md, M2).
 .pager-button,
 .calendar-day {
     all: unset;
 }
 
-// %card_common
 @mixin card_common {
     border-radius: $base_border_radius * 1.5;
     padding: $scaled_padding * 2;
     margin: $base_margin;
-    background-color: $card_bg_color;
-    border: 1px solid $card_shadow_border_color;
+    border: 1px solid transparent;
 }
 
-// overall menu
-#calendarArea {
-    padding: $base_margin;
-}
+#calendarArea { padding: $base_margin; }
 
-.datemenu-popover {
-    border-radius: $base_border_radius * 1.5 + $base_padding * 3;
-}
+.datemenu-popover { border-radius: $base_border_radius * 1.5 + $base_padding * 3; }
 
-// calendar menu side column
 .datemenu-calendar-column {
     border-spacing: $base_padding;
     margin-left: $base_padding;
 
-    .datemenu-displays-box {
-        border-spacing: $base_padding;
-    }
+    .datemenu-displays-box { border-spacing: $base_padding; }
 }
 
-// today button (the date)
 .datemenu-today-button {
     all: unset;
-    // %card_flat
     @include card_common;
-    border: 1px solid transparent;
-    background-color: transparent;
     padding: $base_padding * 1.5;
     transition: background-color 150ms $st_transition_easing;
 
-    // weekday label
+    &:hover, &:focus-visible { background-color: bms-ink(bms-pick(0.15, 0.07)); }
+    &:active { background-color: bms-ink(bms-pick(0.3, 0.09)); }
+
     .day-label {
+        color: $bms_dim_fg_color;
         font-weight: bold;
         @include st_line_height;
     }
 
-    // date label
-    .date-label {
-        @include title_2;
-    }
+    .date-label { @include title_2; }
 }
 
-// the mini calendar
 .calendar {
-    // %card_flat
+    color: $bms_popup_fg_color;
     @include card_common;
-    border: 1px solid transparent;
-    background-color: transparent;
     margin-top: 0;
     padding: 0;
 
-    // month header
     .calendar-month-header {
-        // prev/next month icons
-        .pager-button image {
-            -gtk-icon-size: $scalable_icon_size;
-            -gtk-icon-style: symbolic;
-        }
-
-        // month label
         .calendar-month-label {
             @include heading;
-            color: $fg_color;
-            // Upstream: 8px above and below. A line of this text is a
-            // pixel shorter here (see st_line_height), so the pixel goes
-            // below it.
+            // The pixel below makes up for the shorter line (st_line_height).
             padding: 8px 0 9px;
-            // Upstream: 10em, which St rounds to 147px.
             min-width: em_at_most(147px);
             border-radius: $forced_circular_radius;
         }
 
         .pager-button {
             border-radius: $forced_circular_radius;
-            // Upstream: 2.6em, which St rounds to 38px.
             min-height: em_at_most(38px);
             min-width: em_at_most(38px);
             padding: 0;
             transition: background-color 150ms $st_transition_easing;
+
+            &:hover { background-color: bms-ink(0.13); }
+            &:focus-visible { background-color: bms-ink(0.1); }
+            &:active { background-color: bms-ink(0.19); }
+            @include bms-focus-ring;
+
+            image {
+                -gtk-icon-size: $scalable_icon_size;
+                -gtk-icon-style: symbolic;
+            }
         }
     }
 
-    // A day with events has a dot under its number; today's is the light
-    // one whatever the style, on the accent colour.
-    .calendar-day.calendar-day-with-events {
-        background-image: if($variant == 'light',
-            url("resource:///dev/gniri/theme/calendar-today-light.svg"),
-            url("resource:///dev/gniri/theme/calendar-today.svg"));
-        background-size: contain;
-        background-repeat: no-repeat;
-        background-position: center;
-    }
-
-    .calendar-day.calendar-today.calendar-day-with-events {
-        background-image: url("resource:///dev/gniri/theme/calendar-today.svg");
-    }
-
-    // day style
     .calendar-day {
-        font-feature-settings: "tnum"; // %numeric
+        font-feature-settings: "tnum";
         @include smaller;
         border-radius: $forced_circular_radius;
-        // Upstream: 3em of this font, which St rounds to 36px.
         min-height: 36px;
         min-width: 36px;
         margin: 2px;
@@ -149,26 +88,45 @@
         font-weight: bold;
         transition: background-color 150ms $st_transition_easing;
 
-        &.calendar-weekend {
-            color: $insensitive_fg_color;
-        }
+        &.calendar-weekend { color: $bms_dim_fg_color; }
 
         &.calendar-other-month {
-            color: transparentize($fg_color, 0.5);
+            color: bms-ink(bms-pick(0.5, 0.38));
             font-weight: normal;
         }
 
-        &.calendar-today {
-            // %default_button
-            background-color: st-transparentize(-st-accent-color, 0);
-            // override colors above for when today is a weekend
-            color: st-transparentize(-st-accent-fg-color, 0);
+        &:hover { background-color: bms-ink(0.13); }
+        &:focus-visible { background-color: bms-ink(0.1); }
+        @include bms-focus-ring;
+
+        &:selected, &:active {
+            color: $bms_popup_fg_color;
+            background-color: bms-ink(0.19);
+
+            &:hover { background-color: bms-ink(0.13); }
+        }
+
+        &.calendar-today, &.calendar-today:selected { @include bms-accent-button; }
+
+        // A dot under the number, the light one on the accent colour.
+        &.calendar-day-with-events {
+            background-image: bms-pick(
+                url("resource:///dev/gniri/theme/calendar-today.svg"),
+                url("resource:///dev/gniri/theme/calendar-today-light.svg")
+            );
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+        }
+
+        &.calendar-today.calendar-day-with-events {
+            background-image: url("resource:///dev/gniri/theme/calendar-today.svg");
         }
     }
 
-    // day of week heading
     .calendar-day-heading {
-        font-feature-settings: "tnum"; // %numeric
+        color: $bms_dim_fg_color;
+        font-feature-settings: "tnum";
         @include smaller;
         font-weight: bold;
         margin: $base_margin;
@@ -177,32 +135,31 @@
     }
 }
 
-// common style for the date menu widgets
 .events-button,
 .world-clocks-button,
 .weather-button {
     all: unset;
-    // %card
     @include card_common;
+    background-color: $bms_card_color;
+    border-color: $bms_card_border_color;
     transition: background-color 150ms $st_transition_easing;
+
+    &:hover { background-color: $bms_card_hover_color; }
+    &:focus-visible, &:active { background-color: $bms_card_active_color; }
 
     label { @include st_line_height; }
 }
 
-// events
 .events-button {
-    // event title
     .events-title {
+        color: $bms_dim_fg_color;
         @include heading;
-        color: $card_insensitive_fg_color;
         padding-bottom: $base_padding + 1px; // and st_line_height
     }
 
-    // list of events
     .events-list {
         border-spacing: $base_padding;
 
-        // container for an event
         .event-box {
             border-spacing: $base_padding;
             border-radius: $base_border_radius;
@@ -210,65 +167,48 @@
             .event-summary { @include heading; }
 
             .event-time {
-                font-feature-settings: "tnum"; // %numeric
+                color: $bms_dim_fg_color;
+                font-feature-settings: "tnum";
                 @include caption;
-                color: $card_insensitive_fg_color;
             }
         }
 
         .event-placeholder {
-            color: $card_insensitive_fg_color;
+            color: $bms_dim_fg_color;
             font-style: italic;
         }
     }
 }
 
-// world clocks
 .world-clocks-button {
-    // title
     .world-clocks-header {
+        color: $bms_dim_fg_color;
         @include heading;
-        color: $card_insensitive_fg_color;
 
-        // change style when no world clocks are configured
-        &.no-world-clocks { color: $fg_color; }
+        &.no-world-clocks { color: $bms_popup_fg_color; }
     }
 
-    // clocks
     .world-clocks-grid {
         border-spacing: ($base_padding * 2) $base_padding;
 
-        // the header is one line of a heading; it takes its pixel back
-        .world-clocks-header { padding-bottom: 1px; }
+        .world-clocks-header { @include st_line_height; }
 
-        // timezone time
         .world-clocks-time {
-            font-feature-settings: "tnum"; // %numeric
+            font-feature-settings: "tnum";
             font-weight: bold;
         }
 
-        // timezone offset label
         .world-clocks-timezone {
-            font-feature-settings: "tnum"; // %numeric
+            color: $bms_dim_fg_color;
+            font-feature-settings: "tnum";
             @include caption;
-            color: $card_insensitive_fg_color;
         }
     }
 }
 
-// weather
-.weather-button {
-    .weather-header {
-        @include heading;
-        color: $card_insensitive_fg_color;
+.weather-button .weather-header { @include heading; }
 
-        // change style when no location is configured
-        &.no-location { color: $fg_color; }
-    }
-}
-
-// The dot beside the panel clock while something has not been seen.
-// Upstream: `.messages-indicator` in widgets/_panel.scss.
+// The dot beside the panel's clock while something has not been seen.
 .messages-indicator {
     -gtk-icon-size: $scalable_icon_size;
     -gtk-icon-style: symbolic;
