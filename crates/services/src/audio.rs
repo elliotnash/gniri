@@ -35,17 +35,6 @@ pub const UNMUTE_DEFAULT_VOLUME: f64 = 0.25;
 /// less than one of them as silence.
 const VOLUME_UNIT: f64 = 1.0 / 65536.0;
 
-/// Where a volume slider ends. Port of `StreamSlider.getMaxLevel`:
-/// `allow_amplified` is `allow-volume-above-100-percent` in
-/// `org.gnome.desktop.sound`, which also puts a mark on the slider at 1.0.
-pub fn max_volume(allow_amplified: bool) -> f64 {
-    if allow_amplified {
-        MAX_AMPLIFIED_VOLUME
-    } else {
-        1.0
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct State {
@@ -284,16 +273,6 @@ impl State {
     pub fn shows_input(&self) -> bool {
         self.input.is_some() && self.recording
     }
-
-    /// A device menu is offered only when there is a choice
-    /// (`StreamSlider._sync`).
-    pub fn has_output_menu(&self) -> bool {
-        self.outputs.len() > 1
-    }
-
-    pub fn has_input_menu(&self) -> bool {
-        self.inputs.len() > 1
-    }
 }
 
 fn select(devices: &mut [Device], name: &str) {
@@ -404,13 +383,6 @@ mod tests {
     }
 
     #[test]
-    fn the_slider_ends_at_100_percent_unless_amplified() {
-        assert_eq!(max_volume(false), 1.0);
-        assert_eq!(max_volume(true), MAX_AMPLIFIED_VOLUME);
-        assert!((MAX_AMPLIFIED_VOLUME - 1.5252).abs() < 0.0001);
-    }
-
-    #[test]
     fn the_bottom_of_the_slider_mutes_and_the_rest_unmutes() {
         let mut state = State {
             output: Some(output(0.4, false)),
@@ -497,18 +469,11 @@ mod tests {
 
     #[test]
     fn the_input_shows_only_while_something_records() {
-        let device = |name: &str| Device {
-            name: name.to_owned(),
-            description: name.to_owned(),
-            active: false,
-        };
         let mut state = State {
             input: Some(Input {
                 volume: 0.5,
                 muted: false,
             }),
-            inputs: vec![device("mic")],
-            outputs: vec![device("speakers"), device("hdmi")],
             ..State::default()
         };
         assert!(!state.shows_input());
@@ -516,8 +481,6 @@ mod tests {
         assert!(state.shows_input());
         state.input = None;
         assert!(!state.shows_input());
-        assert!(state.has_output_menu());
-        assert!(!state.has_input_menu());
     }
 
     #[test]

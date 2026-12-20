@@ -63,11 +63,6 @@ impl State {
         }
     }
 
-    /// GNOME offers the profile menu only when there is a real choice.
-    pub fn has_profile_menu(&self) -> bool {
-        self.profiles.len() > 2
-    }
-
     fn remember(&mut self) {
         if let Some(profile) = self.profile
             && profile != Profile::Balanced
@@ -244,7 +239,6 @@ mod tests {
             active: Some(Profile::Balanced),
             available: vec![Profile::Performance, Profile::Balanced, Profile::PowerSaver],
         });
-        assert!(state.has_profile_menu());
         // GNOME's default for the last selected profile.
         assert_eq!(state.toggled_profile(), Profile::PowerSaver);
 
@@ -261,7 +255,6 @@ mod tests {
         let mut state = State::default();
         state.predict(&Command::SetProfile(Profile::Performance));
         assert_eq!(state, State::default());
-        assert!(!state.has_profile_menu());
     }
 
     #[test]
