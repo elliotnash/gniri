@@ -230,9 +230,19 @@ struct Runner {
     found: Sender<Wake>,
 }
 
+fn denied() -> AgentError {
+    AgentError::PermissionDenied("only NetworkManager may ask".to_owned())
+}
+
 impl Runner {
     async fn tell(&self, event: Event) {
         let _ = self.events.send(event).await;
+    }
+
+    /// Whoever gets an answer gets a password: only NetworkManager may ask,
+    /// as in libnm's `verify_sender`.
+    fn is_network_manager(&self, sender: &Option<String>) -> bool {
+        sender.is_some() && *sender == self.owner
     }
 
     /// Tells the NetworkManager that now owns the name, if any, about this
@@ -291,11 +301,8 @@ impl Runner {
 
     /// Port of `shell_network_agent_get_secrets`.
     async fn get(&mut self, get: Get) {
-        // Whoever gets an answer gets a password: only NetworkManager may
-        // ask, as in libnm's `verify_sender`.
-        if get.sender.is_none() || get.sender != self.owner {
-            let denied = AgentError::PermissionDenied("only NetworkManager may ask".to_owned());
-            let _ = get.reply.send(Err(denied)).await;
+        if !self.is_network_manager(&get.sender) {
+            let _ = get.reply.send(Err(denied())).await;
             return;
         }
         // "We already have a request pending for this (connection, setting).
@@ -387,10 +394,8 @@ impl Runner {
                 settings,
                 reply,
             }) => {
-                if sender.is_none() || sender != self.owner {
-                    let denied =
-                        AgentError::PermissionDenied("only NetworkManager may ask".to_owned());
-                    let _ = reply.send(Err(denied)).await;
+                if !self.is_network_manager(&sender) {
+                    let _ = reply.send(Err(denied())).await;
                     return;
                 }
                 let Some(keyring) = self.keyring.clone() else {
@@ -409,10 +414,8 @@ impl Runner {
                 settings,
                 reply,
             }) => {
-                if sender.is_none() || sender != self.owner {
-                    let denied =
-                        AgentError::PermissionDenied("only NetworkManager may ask".to_owned());
-                    let _ = reply.send(Err(denied)).await;
+                if !self.is_network_manager(&sender) {
+                    let _ = reply.send(Err(denied())).await;
                     return;
                 }
                 let Some(keyring) = self.keyring.clone() else {
@@ -435,7 +438,7 @@ impl Runner {
                 path,
                 setting_name,
             }) => {
-                if sender.is_some() && sender == self.owner {
+                if self.is_network_manager(&sender) {
                     self.withdraw(&path, &setting_name, "NetworkManager withdrew the request")
                         .await;
                 }
