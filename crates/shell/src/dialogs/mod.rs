@@ -570,15 +570,13 @@ pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
-    use gniri_core::{ImmediateScheduler, Store};
+    use gniri_core::{ManualScheduler, Store};
 
     use super::{ModalGrab, Modals};
 
     #[test]
     fn the_newest_open_dialog_is_on_top() {
-        let modals = Store::new(Modals::default(), Rc::new(ImmediateScheduler));
+        let modals = Store::new(Modals::default(), ManualScheduler::new());
         assert!(!modals.with(Modals::any));
         let first = ModalGrab::push(&modals);
         let second = ModalGrab::push(&modals);

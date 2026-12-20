@@ -7,11 +7,11 @@
 
 use std::fmt;
 
-use crate::calendar::days_in_month;
+use crate::calendar::{Weekday, days_in_month};
 use crate::i18n::{format_time, tr, tr_clock};
 
 /// A date and time of day in the user's time zone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LocalTime {
     pub year: i32,
     /// 1 to 12.
@@ -22,17 +22,6 @@ pub struct LocalTime {
     pub hour: u8,
     pub minute: u8,
     pub second: u8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Weekday {
-    Sunday,
-    Monday,
-    Tuesday,
-    Wednesday,
-    Thursday,
-    Friday,
-    Saturday,
 }
 
 /// A string that is not a `YYYY-MM-DDTHH:MM:SS` time.
@@ -97,38 +86,13 @@ impl LocalTime {
     }
 
     pub fn weekday(&self) -> Weekday {
-        // Sakamoto's method.
-        const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-        let year = if self.month < 3 {
-            self.year - 1
-        } else {
-            self.year
-        };
-        let index = (year + year / 4 - year / 100
-            + year / 400
-            + OFFSETS[usize::from(self.month) - 1]
-            + i32::from(self.day))
-        .rem_euclid(7);
-        [
-            Weekday::Sunday,
-            Weekday::Monday,
-            Weekday::Tuesday,
-            Weekday::Wednesday,
-            Weekday::Thursday,
-            Weekday::Friday,
-            Weekday::Saturday,
-        ][index as usize]
+        self.date().weekday()
     }
 }
 
 /// A source of the current local time.
 pub trait Clock {
     fn now(&self) -> LocalTime;
-
-    /// Whether time passes. A frozen clock needs no update timer.
-    fn ticks(&self) -> bool {
-        true
-    }
 }
 
 /// A clock stopped at one moment.
@@ -138,10 +102,6 @@ pub struct FixedClock(pub LocalTime);
 impl Clock for FixedClock {
     fn now(&self) -> LocalTime {
         self.0
-    }
-
-    fn ticks(&self) -> bool {
-        false
     }
 }
 
@@ -260,14 +220,6 @@ mod tests {
             assert!(LocalTime::parse(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(LocalTime::parse("2028-02-29T00:00:00").is_ok());
-    }
-
-    #[test]
-    fn weekdays() {
-        assert_eq!(time("2026-11-14T00:00:00").weekday(), Weekday::Saturday);
-        assert_eq!(time("2026-01-15T00:00:00").weekday(), Weekday::Thursday);
-        assert_eq!(time("2000-02-29T00:00:00").weekday(), Weekday::Tuesday);
-        assert_eq!(time("2024-01-01T00:00:00").weekday(), Weekday::Monday);
     }
 
     /// The exact strings GNOME Shell 51.1 showed in the reference captures

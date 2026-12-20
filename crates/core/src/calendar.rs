@@ -6,7 +6,7 @@
 //! Ports of the date arithmetic in gnome-shell's `js/ui/calendar.js`,
 //! `js/ui/dateMenu.js` and `js/misc/dateUtils.js`.
 
-use crate::clock::{LocalTime, Weekday};
+use crate::clock::LocalTime;
 use crate::i18n::{fill, format_time, names, tr, tr_in, tr_n};
 
 /// A day in the proleptic Gregorian calendar.
@@ -19,28 +19,36 @@ pub struct Date {
     pub day: u8,
 }
 
-const WEEKDAYS: [Weekday; 7] = [
-    Weekday::Sunday,
-    Weekday::Monday,
-    Weekday::Tuesday,
-    Weekday::Wednesday,
-    Weekday::Thursday,
-    Weekday::Friday,
-    Weekday::Saturday,
-];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weekday {
+    Sunday,
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+}
 
 impl Weekday {
-    /// 0 for Sunday to 6 for Saturday, as JavaScript's `getDay`.
+    const ALL: [Self; 7] = [
+        Self::Sunday,
+        Self::Monday,
+        Self::Tuesday,
+        Self::Wednesday,
+        Self::Thursday,
+        Self::Friday,
+        Self::Saturday,
+    ];
+
+    /// 0 for Sunday to 6 for Saturday.
     pub fn index(self) -> u8 {
-        WEEKDAYS
-            .iter()
-            .position(|other| *other == self)
-            .expect("every weekday is listed") as u8
+        self as u8
     }
 
     /// The weekday `days` after this one.
     pub fn plus(self, days: i64) -> Self {
-        WEEKDAYS[(i64::from(self.index()) + days).rem_euclid(7) as usize]
+        Self::ALL[(self as i64 + days).rem_euclid(7) as usize]
     }
 
     /// "Saturday".
@@ -225,10 +233,11 @@ pub struct GridDay {
 /// week of the month before, so the grid never starts flush with the 1st.
 pub fn month_grid(shown: Date, week_start: Weekday) -> Vec<GridDay> {
     let first = Date::new(shown.year, shown.month, 1);
-    let days_to_week_start =
-        (7 + i64::from(first.weekday().index()) - i64::from(week_start.index())) % 7;
-    let padding = if days_to_week_start == 0 { 7 } else { 0 };
-    let begin = first.plus_days(-(padding + days_to_week_start));
+    let days_before = match (first.weekday() as i64 - week_start as i64).rem_euclid(7) {
+        0 => 7,
+        days => days,
+    };
+    let begin = first.plus_days(-days_before);
     (0..42)
         .map(|offset| {
             let date = begin.plus_days(offset);
@@ -309,21 +318,13 @@ pub fn event_time_text(
 ) -> String {
     let day_start = day.midnight();
     let day_end = day.plus_days(1).midnight();
-    let key = |time: &LocalTime| {
-        (
-            time.date().day_number(),
-            time.hour,
-            time.minute,
-            time.second,
-        )
-    };
-    if key(start) == key(&day_start) && key(end) == key(&day_end) {
+    if *start == day_start && *end == day_end {
         return tr_in("event list time", "All Day");
     }
     let start_time = time_of_day_text(start, hour12);
     let end_time = time_of_day_text(end, hour12);
-    if key(start) < key(&day_start) || key(end) > key(&day_end) {
-        let at_midnight = |time: &LocalTime| (time.hour, time.minute, time.second) == (0, 0, 0);
+    if *start < day_start || *end > day_end {
+        let at_midnight = |time: &LocalTime| *time == time.date().midnight();
         // An event that ends at midnight ends the day before.
         let last_day = if at_midnight(end) {
             end.date().plus_days(-1)
@@ -342,7 +343,7 @@ pub fn event_time_text(
         } else {
             format!("{start_date} {start_time} {EN_DASH} {end_date} {end_time}")
         }
-    } else if key(start) == key(end) {
+    } else if start == end {
         start_time
     } else {
         format!("{start_time} {EN_DASH} {end_time}")
@@ -369,17 +370,14 @@ mod tests {
     }
 
     #[test]
-    fn weekdays_agree_with_the_clock() {
-        for (year, month, day) in [(2026, 11, 14), (2026, 1, 15), (2000, 2, 29), (1969, 7, 20)] {
-            let time = LocalTime {
-                year,
-                month,
-                day,
-                hour: 0,
-                minute: 0,
-                second: 0,
-            };
-            assert_eq!(date(year, month, day).weekday(), time.weekday());
+    fn weekdays() {
+        assert_eq!(date(2026, 11, 14).weekday(), Weekday::Saturday);
+        assert_eq!(date(2026, 1, 15).weekday(), Weekday::Thursday);
+        assert_eq!(date(2000, 2, 29).weekday(), Weekday::Tuesday);
+        assert_eq!(date(2024, 1, 1).weekday(), Weekday::Monday);
+        assert_eq!(date(1969, 7, 20).weekday(), Weekday::Sunday);
+        for weekday in Weekday::ALL {
+            assert_eq!(Weekday::ALL[usize::from(weekday.index())], weekday);
         }
         assert_eq!(Weekday::Saturday.plus(1), Weekday::Sunday);
         assert_eq!(Weekday::Sunday.plus(-1), Weekday::Saturday);

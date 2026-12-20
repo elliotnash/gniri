@@ -23,16 +23,6 @@ pub trait Scheduler {
     fn schedule(&self, task: Box<dyn FnOnce()>);
 }
 
-/// Runs each task at once. Handy for code with no main loop.
-#[derive(Default)]
-pub struct ImmediateScheduler;
-
-impl Scheduler for ImmediateScheduler {
-    fn schedule(&self, task: Box<dyn FnOnce()>) {
-        task();
-    }
-}
-
 /// Queues tasks until [`ManualScheduler::run_pending`] is called.
 #[derive(Default)]
 pub struct ManualScheduler {
@@ -116,22 +106,12 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
         read(&state)
     }
 
-    /// Changes the state. Subscribers hear about it on the next flush, and
-    /// only if the state ends up different from what they last saw.
+    /// Changes the state. Subscribers hear about it on the next flush, if it
+    /// changed anything.
     pub fn update(&self, change: impl FnOnce(&mut S)) {
-        let changed = {
-            let mut state = self.inner.state.borrow_mut();
-            let mut after = S::clone(&state);
-            change(&mut after);
-            let changed = after != **state;
-            if changed {
-                *state = Rc::new(after);
-            }
-            changed
-        };
-        if changed {
-            self.queue_flush();
-        }
+        let mut state = self.get();
+        change(&mut state);
+        self.set(state);
     }
 
     /// Replaces the whole state, as [`Store::update`] changes it.
@@ -414,15 +394,5 @@ mod tests {
         store.update(|s| s.volume = 1);
         scheduler.run_pending();
         assert!(seen.borrow().is_empty());
-    }
-
-    #[test]
-    fn immediate_scheduler_delivers_inside_update() {
-        let store = Store::new(Audio::default(), Rc::new(ImmediateScheduler));
-        let (seen, record) = recorder::<Audio>();
-        let _subscription = store.subscribe(record);
-
-        store.update(|s| s.volume = 3);
-        assert_eq!(seen.borrow().len(), 1);
     }
 }

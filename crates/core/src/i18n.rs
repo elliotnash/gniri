@@ -215,7 +215,7 @@ const FIGURE_SPACE: char = '\u{2007}';
 /// one, as GNOME's clock ends up doing. Anything else is copied.
 pub fn format_time(pattern: &str, time: &LocalTime) -> String {
     let names = names();
-    let month = usize::from(time.month.clamp(1, 12)) - 1;
+    let month = usize::from(time.month) - 1;
     let weekday = usize::from(time.weekday().index());
     let hour12 = match time.hour % 12 {
         0 => 12,
