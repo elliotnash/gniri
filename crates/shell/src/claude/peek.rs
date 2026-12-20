@@ -30,6 +30,7 @@ use gniri_services::claude::Session;
 use gtk::glib;
 
 use super::card::{self, ANIMATION_TIME, MAX_WIDTH};
+use super::menu::AGES;
 use super::window;
 use crate::menus::ClaudeMenu;
 use crate::outputs::Outputs;
@@ -71,6 +72,7 @@ struct Surface {
     /// Newest first.
     peeks: RefCell<Vec<Rc<Peek>>>,
     hovered: Cell<bool>,
+    ages: Timer,
 }
 
 struct Inner {
@@ -294,6 +296,16 @@ impl Inner {
             output: spot.output,
             peeks: RefCell::default(),
             hovered: Cell::new(false),
+            ages: Timer::default(),
+        });
+        surface.ages.repeat(AGES, {
+            let inner = Rc::downgrade(self);
+            move || {
+                if let Some(inner) = inner.upgrade() {
+                    inner.refresh();
+                }
+                glib::ControlFlow::Continue
+            }
         });
         let motion = gtk::EventControllerMotion::new();
         motion.connect_enter({

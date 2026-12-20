@@ -42,12 +42,14 @@ use gniri_services::claude::{Answer, Ask, AskKind, Command, Question, Session, S
 use gtk::{cairo, gdk, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
+use super::menu::AGES;
 use super::window;
 use crate::dialogs::Modals;
 use crate::outputs::{ClaudeSpot, Outputs};
 use crate::services::Services;
 use crate::style::pixels;
 use crate::surfaces::layer::{self, Anchor, Zone};
+use crate::timer::Timer;
 use crate::widgets::frosted::{self, Frosted, Place};
 use crate::widgets::set_class;
 
@@ -159,6 +161,7 @@ struct Inner {
     surface: RefCell<Option<Rc<Surface>>>,
     /// The card while a menu covers it, to show again after that.
     covered: RefCell<Option<Rc<Surface>>>,
+    ages: Timer,
 }
 
 /// Shows the card while there is something on it. Dropping it stops that.
@@ -177,6 +180,7 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
         focused: Cell::new(None),
         surface: RefCell::default(),
         covered: RefCell::default(),
+        ages: Timer::default(),
     });
     let weak = || {
         let inner = Rc::downgrade(&inner);
@@ -542,9 +546,16 @@ impl Inner {
         Some(surface)
     }
 
-    fn present(&self, surface: &Rc<Surface>) {
+    fn present(self: &Rc<Self>, surface: &Rc<Surface>) {
         self.surface.replace(Some(Rc::clone(surface)));
         surface.frosted.present(&surface.window);
+        let inner = Rc::downgrade(self);
+        self.ages.repeat(AGES, move || {
+            if let Some(inner) = inner.upgrade() {
+                inner.render();
+            }
+            glib::ControlFlow::Continue
+        });
     }
 
     fn asks_shown(&self, surface: &Surface) -> bool {
@@ -554,7 +565,7 @@ impl Inner {
 
     /// Shows the card that was covered again, if it is still about what is to
     /// show and goes where it was.
-    fn uncover(&self) -> Option<Rc<Surface>> {
+    fn uncover(self: &Rc<Self>) -> Option<Rc<Surface>> {
         let surface = self.covered.take()?;
         let spot = self.outputs.upgrade().and_then(|it| it.claude_indicator());
         let in_place = spot.is_some_and(|spot| {
@@ -579,6 +590,7 @@ impl Inner {
         let Some(surface) = self.surface.take() else {
             return;
         };
+        self.ages.cancel();
         surface.window.set_keyboard_mode(KeyboardMode::None);
         let frosted = surface.frosted.clone();
         let (x, y) = surface.corner;

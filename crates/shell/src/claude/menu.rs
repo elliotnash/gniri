@@ -49,7 +49,7 @@ use crate::widgets::set_class;
 /// `.popup-menu { max-width }`, as the tray's menus have it, less the frame.
 const MAX_WIDTH: i32 = 400;
 /// How often the ages shown are brought up to date.
-const AGES: Duration = Duration::from_secs(30);
+pub(super) const AGES: Duration = Duration::from_secs(30);
 /// The share of a limit used from which it shows as nearly used up.
 const HIGH: f64 = 80.0;
 
