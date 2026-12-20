@@ -11,9 +11,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
+use gtk::glib;
 
 pub struct Eased {
-    widget: gtk::Widget,
+    /// Weakly, as the widget may be what keeps this.
+    widget: glib::WeakRef<gtk::Widget>,
     value: Rc<Cell<f64>>,
     apply: Rc<dyn Fn(f64)>,
     animation: RefCell<Option<adw::TimedAnimation>>,
@@ -23,7 +25,7 @@ impl Eased {
     /// Starts at `value`; `apply` shows each value as it comes.
     pub fn new(widget: &impl IsA<gtk::Widget>, value: f64, apply: impl Fn(f64) + 'static) -> Self {
         Self {
-            widget: widget.clone().upcast(),
+            widget: widget.upcast_ref::<gtk::Widget>().downgrade(),
             value: Rc::new(Cell::new(value)),
             apply: Rc::new(apply),
             animation: RefCell::new(None),
@@ -58,13 +60,16 @@ impl Eased {
         done: impl FnOnce() + 'static,
     ) {
         self.stop();
+        let Some(widget) = self.widget.upgrade() else {
+            return;
+        };
         let (value, apply) = (Rc::clone(&self.value), Rc::clone(&self.apply));
         let target = adw::CallbackAnimationTarget::new(move |now| {
             value.set(now);
             apply(now);
         });
         let animation = adw::TimedAnimation::builder()
-            .widget(&self.widget)
+            .widget(&widget)
             .value_from(self.value.get())
             .value_to(to)
             .duration(duration_ms)
