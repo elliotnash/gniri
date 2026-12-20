@@ -63,6 +63,7 @@ use crate::menus::{SearchMenu, SearchMenuKind};
 use crate::monitors;
 use crate::overview::icon as app_icon;
 use crate::overview::search_results::highlight;
+use crate::quick_search::actions::Action;
 use crate::quick_search::results::{self, Block, ShowAll, Sources, Status, Step, Target};
 use crate::quick_search::{self, Section, section_name};
 use crate::search_keys::{self, Along, Numbers, Taker};
@@ -72,6 +73,7 @@ use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted, Place};
+use crate::widgets::keyed::Keyed;
 use crate::widgets::picture;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
 use crate::widgets::set_class;
@@ -177,43 +179,139 @@ fn symbol(name: &str) -> gtk::Widget {
         .upcast()
 }
 
-/// A provider's picture for a result: a symbolic icon goes in a badge.
-fn result_icon(icon: Option<&gniri_services::search::Image>) -> gtk::Widget {
-    let image = app_icon::image(ROW_ICON_SIZE);
-    if picture::show(&image, icon, picture::UNKNOWN_APP) {
-        image.set_pixel_size(SYMBOL_SIZE);
-        image.add_css_class("quick-search-symbol");
-    }
-    image.upcast()
+/// What a row shows. A row that goes on showing the same is kept, and with it
+/// a press on it that is not let go yet.
+#[derive(Clone, Debug, PartialEq)]
+struct Look {
+    icon: Icon,
+    title: String,
+    /// In markup.
+    description: Option<String>,
 }
 
-/// A line of a list, or a card: an icon, a title and maybe a line under
-/// it in markup.
-fn row(
-    icon: &gtk::Widget,
-    title: &str,
-    description: Option<&str>,
-    classes: &[&str],
-) -> gtk::Button {
+#[derive(Clone, Debug, PartialEq)]
+enum Icon {
+    App(Option<String>),
+    Symbol(&'static str),
+    /// As `gio::Icon` writes it.
+    File(Option<String>),
+    Provider(Option<search::Image>),
+}
+
+impl Icon {
+    fn widget(&self) -> gtk::Widget {
+        match self {
+            Self::App(icon) => {
+                let image = app_icon::image(ROW_ICON_SIZE);
+                picture::show_app(&image, icon.as_deref());
+                image.upcast()
+            }
+            Self::Symbol(name) => symbol(name),
+            Self::File(icon) => {
+                let image = app_icon::image(ROW_ICON_SIZE);
+                match icon.as_deref().map(gio::Icon::for_string) {
+                    Some(Ok(icon)) => image.set_from_gicon(&icon),
+                    _ => image.set_icon_name(Some("text-x-generic")),
+                }
+                image.upcast()
+            }
+            // A symbolic icon goes in a badge.
+            Self::Provider(icon) => {
+                let image = app_icon::image(ROW_ICON_SIZE);
+                if picture::show(&image, icon.as_ref(), picture::UNKNOWN_APP) {
+                    image.set_pixel_size(SYMBOL_SIZE);
+                    image.add_css_class("quick-search-symbol");
+                }
+                image.upcast()
+            }
+        }
+    }
+}
+
+/// A line of a list, or a card.
+fn row(look: &Look, classes: &[&str]) -> gtk::Button {
     let text = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .valign(gtk::Align::Center)
         .hexpand(true)
         .build();
-    text.append(&label(title, "quick-search-title"));
-    if let Some(markup) = description {
+    text.append(&label(&look.title, "quick-search-title"));
+    if let Some(markup) = &look.description {
         let line = label("", "quick-search-description");
         line.set_markup(markup);
         text.append(&line);
     }
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    content.append(icon);
+    content.append(&look.icon.widget());
     content.append(&text);
     gtk::Button::builder()
         .css_classes(classes)
         .child(&content)
         .focusable(false)
         .build()
+}
+
+/// A block of results as far as it shows. One that goes on showing the same
+/// is kept; a section is kept line by line.
+#[derive(Clone, Debug, PartialEq)]
+enum Part {
+    /// Each application's id, name and icon.
+    Apps(Vec<(String, String, Option<String>)>),
+    Calculation {
+        target: Target,
+        expression: String,
+        answer: String,
+    },
+    Action(Action),
+    Section(Section),
+    Status(Status),
+    /// What its row says.
+    Web(String),
+}
+
+/// A block of results on the card.
+#[derive(Clone)]
+struct Shown {
+    widget: gtk::Widget,
+    /// What the keys go through in it, but for a section's.
+    targets: Rc<[(Target, gtk::Widget)]>,
+    lines: Option<Rc<Keyed<Line, Drawn>>>,
+}
+
+impl AsRef<gtk::Widget> for Shown {
+    fn as_ref(&self) -> &gtk::Widget {
+        &self.widget
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Line {
+    Header {
+        title: String,
+        show_all: ShowAll,
+        menu: bool,
+    },
+    Row(Target, Look),
+}
+
+/// A line of a section, with its header's menu.
+#[derive(Clone)]
+struct Drawn {
+    widget: gtk::Widget,
+    menu: Option<gtk::Button>,
+}
+
+impl AsRef<gtk::Widget> for Drawn {
+    fn as_ref(&self) -> &gtk::Widget {
+        &self.widget
+    }
+}
+
+/// What the keys go through and the sections' headers, as they are shown.
+#[derive(Default)]
+struct Found {
+    targets: Vec<(Target, gtk::Widget)>,
+    headers: Vec<(Section, ShowAll, Option<gtk::Button>)>,
 }
 
 /// The card, open on one output.
@@ -228,6 +326,7 @@ struct View {
     scroll: gtk::ScrolledWindow,
     fade: ScrollFade,
     results: gtk::Box,
+    parts: Keyed<Part, Shown>,
     /// How many application tiles make a row.
     columns: usize,
     /// What the keys go through, with the widget that shows each.
@@ -352,6 +451,7 @@ impl View {
             filters,
             scroll,
             fade,
+            parts: Keyed::new(&results_box),
             results: results_box,
             columns: app_columns(width),
             targets: RefCell::default(),
@@ -654,19 +754,41 @@ impl View {
         self.without_results.set(blocks.iter().any(without_results));
         self.build_filters(sections, filter.as_ref());
 
-        while let Some(child) = self.results.first_child() {
-            self.results.remove(&child);
-        }
-        self.headers.borrow_mut().clear();
-        self.numbers.clear();
         let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
-        let mut targets = Vec::new();
-        for block in &blocks {
-            let widget = self.block(block, &query, &terms, &mut targets);
-            self.results.append(&widget);
+        let parts: Vec<(Part, &Block)> = blocks
+            .iter()
+            .map(|block| (self.part(block, &query), block))
+            .collect();
+        let found = RefCell::new(Found::default());
+        self.parts.show(
+            &parts,
+            |(part, _)| part.clone(),
+            |(part, _)| self.build(part),
+            |shown, (_, block)| match (&shown.lines, block) {
+                (
+                    Some(lines),
+                    Block::Section {
+                        section,
+                        show_all,
+                        rows,
+                    },
+                ) => self.show_lines(lines, section, *show_all, rows, &terms, &found),
+                _ => found
+                    .borrow_mut()
+                    .targets
+                    .extend(shown.targets.iter().cloned()),
+            },
+        );
+        if !blocks
+            .iter()
+            .any(|block| matches!(block, Block::Apps { .. }))
+        {
+            self.numbers.clear();
         }
+        let found = found.into_inner();
+        self.headers.replace(found.headers);
         self.scroll.set_visible(!blocks.is_empty());
-        self.targets.replace(targets);
+        self.targets.replace(found.targets);
         // Results that come for the same search leave the scroll alone, but
         // for what the keys are on.
         let built_for = Some((query, filter));
@@ -718,47 +840,73 @@ impl View {
         button.connect_clicked(move |_| quick_search::activate(&services, &target, second));
     }
 
-    fn block(
-        self: &Rc<Self>,
-        block: &Block,
-        query: &str,
-        terms: &[String],
-        targets: &mut Vec<(Target, gtk::Widget)>,
-    ) -> gtk::Widget {
+    fn part(&self, block: &Block, query: &str) -> Part {
         match block {
-            Block::Apps { apps, .. } => {
+            Block::Apps { apps, .. } => Part::Apps(self.services.apps.state.with(|state| {
+                apps.iter()
+                    .map(|id| match state.app(id) {
+                        Some(app) => (id.clone(), app.name.clone(), app.icon.clone()),
+                        None => (id.clone(), id.clone(), None),
+                    })
+                    .collect()
+            })),
+            Block::Calculation { provider, result } => Part::Calculation {
+                target: Target::Calculation {
+                    provider: provider.clone(),
+                    result: result.id.clone(),
+                },
+                expression: format!("{} =", result.name),
+                answer: result
+                    .description
+                    .as_deref()
+                    .map(|line| line.trim().trim_start_matches('=').trim())
+                    .filter(|line| !line.is_empty())
+                    .or(result.clipboard_text.as_deref())
+                    .unwrap_or_default()
+                    .to_owned(),
+            },
+            Block::Action(action) => Part::Action(*action),
+            Block::Section { section, .. } => Part::Section(section.clone()),
+            Block::Status(status) => Part::Status(*status),
+            Block::Web => Part::Web(format!("Search the web for “{}”", query.trim())),
+        }
+    }
+
+    fn build(self: &Rc<Self>, part: &Part) -> Shown {
+        let shown = |widget: &gtk::Widget, targets: Vec<(Target, gtk::Widget)>| Shown {
+            widget: widget.clone(),
+            targets: targets.into(),
+            lines: None,
+        };
+        match part {
+            Part::Apps(apps) => {
                 let grid = gtk::Grid::builder()
                     .css_classes(["quick-search-apps"])
                     .column_spacing(APP_SPACING)
                     .row_spacing(APP_SPACING)
                     .halign(gtk::Align::Center)
                     .build();
-                for (index, id) in apps.iter().enumerate() {
-                    let tile = self.app_tile(id);
+                self.numbers.clear();
+                let mut targets = Vec::new();
+                for (index, (id, name, icon)) in apps.iter().enumerate() {
+                    let tile = self.app_tile(id, name, icon.as_deref());
                     let (column, line) = (index % self.columns, index / self.columns);
                     // At most a few hundred: they fit an i32.
                     grid.attach(&tile, column as i32, line as i32, 1, 1);
                     targets.push((Target::App(id.clone()), tile.upcast()));
                 }
-                grid.upcast()
+                shown(grid.upcast_ref(), targets)
             }
-            Block::Calculation { provider, result } => {
-                let target = Target::Calculation {
-                    provider: provider.clone(),
-                    result: result.id.clone(),
-                };
-                let answer = result
-                    .description
-                    .as_deref()
-                    .map(|line| line.trim().trim_start_matches('=').trim())
-                    .filter(|line| !line.is_empty())
-                    .or(result.clipboard_text.as_deref())
-                    .unwrap_or_default();
+            Part::Calculation {
+                target,
+                expression,
+                answer,
+            } => {
                 let text = gtk::Box::builder()
                     .orientation(gtk::Orientation::Vertical)
                     .hexpand(true)
                     .build();
-                let expression = label(&format!("{} =", result.name), "quick-search-expression");
+                let expression = label(expression, "quick-search-expression");
                 let answer = label(answer, "quick-search-answer");
                 for line in [&expression, &answer] {
                     line.set_xalign(0.5);
@@ -790,57 +938,60 @@ impl View {
                 // button it holds.
                 let overlay = gtk::Overlay::builder().child(&card).build();
                 overlay.add_overlay(&open);
-                targets.push((target, card.upcast()));
-                overlay.upcast()
+                shown(overlay.upcast_ref(), vec![(target.clone(), card.upcast())])
             }
-            Block::Action(action) => {
-                let card = row(
-                    &symbol(action.icon()),
-                    &action.name(),
-                    None,
-                    &["quick-search-card", "quick-search-action"],
-                );
+            Part::Action(action) => {
+                let look = Look {
+                    icon: Icon::Symbol(action.icon()),
+                    title: action.name(),
+                    description: None,
+                };
+                let card = row(&look, &["quick-search-card", "quick-search-action"]);
                 self.on_click(&card, Target::Action(*action), false);
-                targets.push((Target::Action(*action), card.clone().upcast()));
-                card.upcast()
+                shown(
+                    card.upcast_ref(),
+                    vec![(Target::Action(*action), card.clone().upcast())],
+                )
             }
-            Block::Section {
-                section,
-                show_all,
-                rows,
-            } => self.section(section, *show_all, rows, terms, targets),
-            Block::Status(status) => {
+            Part::Section(_) => {
+                let widget = gtk::Box::builder()
+                    .css_classes(["quick-search-section"])
+                    .orientation(gtk::Orientation::Vertical)
+                    .build();
+                Shown {
+                    lines: Some(Rc::new(Keyed::new(&widget))),
+                    ..shown(widget.upcast_ref(), Vec::new())
+                }
+            }
+            Part::Status(status) => {
                 let text = match status {
                     Status::Searching => tr("Searching"),
                     Status::NoResults => tr("No results"),
                 };
                 let status = label(&text, "quick-search-status");
                 status.set_xalign(0.5);
-                status.upcast()
+                shown(status.upcast_ref(), Vec::new())
             }
-            Block::Web => {
-                let card = row(
-                    &symbol("web-browser-symbolic"),
-                    &format!("Search the web for “{}”", query.trim()),
-                    None,
-                    &["quick-search-card", "quick-search-web"],
-                );
+            Part::Web(title) => {
+                let look = Look {
+                    icon: Icon::Symbol("web-browser-symbolic"),
+                    title: title.clone(),
+                    description: None,
+                };
+                let card = row(&look, &["quick-search-card", "quick-search-web"]);
                 self.on_click(&card, Target::Web, false);
-                targets.push((Target::Web, card.clone().upcast()));
-                card.upcast()
+                shown(
+                    card.upcast_ref(),
+                    vec![(Target::Web, card.clone().upcast())],
+                )
             }
         }
     }
 
-    fn app_tile(&self, id: &str) -> gtk::Button {
-        let (name, icon) = self.services.apps.state.with(|apps| {
-            apps.app(id)
-                .map(|app| (app.name.clone(), app.icon.clone()))
-                .unwrap_or_else(|| (id.to_owned(), None))
-        });
+    fn app_tile(&self, id: &str, name: &str, icon: Option<&str>) -> gtk::Button {
         let image = app_icon::image(APP_ICON_SIZE);
-        picture::show_app(&image, icon.as_deref());
-        let name_label = label(&name, "quick-search-app-name");
+        picture::show_app(&image, icon);
+        let name_label = label(name, "quick-search-app-name");
         name_label.set_xalign(0.5);
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -857,26 +1008,92 @@ impl View {
             .width_request(APP_TILE_WIDTH)
             .focusable(false)
             .build();
-        tile.update_property(&[gtk::accessible::Property::Label(&name)]);
+        tile.update_property(&[gtk::accessible::Property::Label(name)]);
         self.on_click(&tile, Target::App(id.to_owned()), false);
         tile
     }
 
-    fn section(
+    fn show_lines(
         self: &Rc<Self>,
+        lines: &Keyed<Line, Drawn>,
         section: &Section,
         show_all: ShowAll,
         rows: &[Target],
         terms: &[String],
-        targets: &mut Vec<(Target, gtk::Widget)>,
-    ) -> gtk::Widget {
+        found: &RefCell<Found>,
+    ) {
+        let header = Line::Header {
+            title: section_name(&self.services, section),
+            show_all,
+            menu: self.has_menu(section),
+        };
+        let items: Vec<Line> =
+            std::iter::once(header)
+                .chain(rows.iter().filter_map(|target| {
+                    Some(Line::Row(target.clone(), self.look(target, terms)?))
+                }))
+                .collect();
+        lines.show(
+            &items,
+            Line::clone,
+            |line| self.draw(section, line),
+            |drawn, line| {
+                let mut found = found.borrow_mut();
+                let target = match line {
+                    Line::Header { show_all, .. } => {
+                        found
+                            .headers
+                            .push((section.clone(), *show_all, drawn.menu.clone()));
+                        Target::Header(section.clone())
+                    }
+                    Line::Row(target, _) => target.clone(),
+                };
+                found.targets.push((target, drawn.widget.clone()));
+            },
+        );
+    }
+
+    /// A provider's section has a menu: its application, and hiding it.
+    /// Files has a path that was typed even if it is no provider.
+    fn has_menu(&self, section: &Section) -> bool {
+        let Section::Provider(id) = section else {
+            return false;
+        };
+        self.services
+            .search
+            .state
+            .with(|search| search.providers.iter().any(|provider| provider.id == *id))
+    }
+
+    fn draw(self: &Rc<Self>, section: &Section, line: &Line) -> Drawn {
+        match line {
+            Line::Header {
+                title,
+                show_all,
+                menu,
+            } => self.draw_header(section, title, *show_all, *menu),
+            Line::Row(target, look) => {
+                let row = row(look, &["quick-search-row"]);
+                self.on_click(&row, target.clone(), false);
+                Drawn {
+                    widget: row.upcast(),
+                    menu: None,
+                }
+            }
+        }
+    }
+
+    fn draw_header(
+        self: &Rc<Self>,
+        section: &Section,
+        title: &str,
+        show_all: ShowAll,
+        menu: bool,
+    ) -> Drawn {
         let header = gtk::Box::builder()
             .css_classes(["quick-search-section-header"])
             .build();
-        header.append(&label(
-            &section_name(&self.services, section),
-            "quick-search-section-title",
-        ));
+        header.append(&label(title, "quick-search-section-title"));
         let toggle = match show_all {
             ShowAll::None => None,
             ShowAll::Show => Some("Show All"),
@@ -892,16 +1109,8 @@ impl View {
             self.on_click(&button, Target::Header(section.clone()), false);
             header.append(&button);
         }
-        // A provider's section has a menu: its application, and hiding it.
-        // Files has a path that was typed even if it is no provider.
-        let asked = |id: &String| {
-            self.services
-                .search
-                .state
-                .with(|search| search.providers.iter().any(|provider| provider.id == *id))
-        };
         let menu = match section {
-            Section::Provider(provider) if asked(provider) => {
+            Section::Provider(provider) if menu => {
                 let menu = gtk::Button::builder()
                     .css_classes(["quick-search-section-menu"])
                     .icon_name("view-more-symbolic")
@@ -923,31 +1132,15 @@ impl View {
             }
             _ => None,
         };
-        self.headers
-            .borrow_mut()
-            .push((section.clone(), show_all, menu));
-
-        let widget = gtk::Box::builder()
-            .css_classes(["quick-search-section"])
-            .orientation(gtk::Orientation::Vertical)
-            .build();
-        widget.append(&header);
-        targets.push((Target::Header(section.clone()), header.upcast()));
-        for target in rows {
-            let Some(row) = self.section_row(target, terms) else {
-                continue;
-            };
-            self.on_click(&row, target.clone(), false);
-            widget.append(&row);
-            targets.push((target.clone(), row.upcast()));
+        Drawn {
+            widget: header.upcast(),
+            menu,
         }
-        widget.upcast()
     }
 
-    /// A line of a section: a window, a path's file or folder, or a
-    /// provider's result.
-    fn section_row(&self, target: &Target, terms: &[String]) -> Option<gtk::Button> {
-        let classes = ["quick-search-row"];
+    /// What a line of a section shows: a window, a path's file or folder,
+    /// or a provider's result.
+    fn look(&self, target: &Target, terms: &[String]) -> Option<Look> {
         match target {
             Target::Window(id) => {
                 let window = self
@@ -959,19 +1152,16 @@ impl View {
                     .apps
                     .state
                     .with(|apps| apps.app_of_window(&window).cloned());
-                let image = app_icon::image(ROW_ICON_SIZE);
-                picture::show_app(&image, app.as_ref().and_then(|app| app.icon.as_deref()));
+                let icon = Icon::App(app.as_ref().and_then(|app| app.icon.clone()));
                 let app_name = app
                     .map(|app| app.name)
                     .or(window.app_id.clone())
                     .unwrap_or_default();
-                let title = window.title.clone().unwrap_or_else(|| app_name.clone());
-                Some(row(
-                    image.upcast_ref(),
-                    &title,
-                    Some(&highlight(&app_name, terms)),
-                    &classes,
-                ))
+                Some(Look {
+                    icon,
+                    title: window.title.clone().unwrap_or_else(|| app_name.clone()),
+                    description: Some(highlight(&app_name, terms)),
+                })
             }
             Target::Session(id) => {
                 let session = self
@@ -991,17 +1181,15 @@ impl View {
                     }
                     Attention::None => crate::claude::menu::age(session.since, now),
                 };
-                let description = format!(
-                    "{} · {}",
-                    highlight(&session.folder(), terms),
-                    glib::markup_escape_text(&what)
-                );
-                Some(row(
-                    &symbol("claude-symbolic"),
-                    &session.name,
-                    Some(&description),
-                    &classes,
-                ))
+                Some(Look {
+                    icon: Icon::Symbol("claude-symbolic"),
+                    title: session.name.clone(),
+                    description: Some(format!(
+                        "{} · {}",
+                        highlight(&session.folder(), terms),
+                        glib::markup_escape_text(&what)
+                    )),
+                })
             }
             Target::Resume(id) => {
                 let past = self
@@ -1010,44 +1198,28 @@ impl View {
                     .state
                     .with(|state| state.history.iter().find(|past| past.id == *id).cloned())?;
                 let now = self.services.unix_now();
-                let description = format!(
-                    "Resume · {} · {}",
-                    highlight(&claude::folder_name(&past.cwd), terms),
-                    crate::claude::menu::age(past.modified * 1000, now)
-                );
-                Some(row(
-                    &symbol("document-open-recent-symbolic"),
-                    &past.title,
-                    Some(&description),
-                    &classes,
-                ))
+                Some(Look {
+                    icon: Icon::Symbol("document-open-recent-symbolic"),
+                    title: past.title.clone(),
+                    description: Some(format!(
+                        "Resume · {} · {}",
+                        highlight(&claude::folder_name(&past.cwd), terms),
+                        crate::claude::menu::age(past.modified * 1000, now)
+                    )),
+                })
             }
-            Target::NewSession { project, prompt } => {
-                let title = format!("New Session in {}", claude::folder_name(project));
-                let description = glib::markup_escape_text(prompt);
-                Some(row(
-                    &symbol("list-add-symbolic"),
-                    &title,
-                    Some(&description),
-                    &classes,
-                ))
-            }
-            Target::Place(place) => {
-                let image = app_icon::image(ROW_ICON_SIZE);
-                match place.icon.as_deref().map(gio::Icon::for_string) {
-                    Some(Ok(icon)) => image.set_from_gicon(&icon),
-                    _ => image.set_icon_name(Some("text-x-generic")),
-                }
-                let description = place
+            Target::NewSession { project, prompt } => Some(Look {
+                icon: Icon::Symbol("list-add-symbolic"),
+                title: format!("New Session in {}", claude::folder_name(project)),
+                description: Some(glib::markup_escape_text(prompt).into()),
+            }),
+            Target::Place(place) => Some(Look {
+                icon: Icon::File(place.icon.clone()),
+                title: place.name(),
+                description: place
                     .description()
-                    .map(|text| glib::markup_escape_text(&text));
-                Some(row(
-                    image.upcast_ref(),
-                    &place.name(),
-                    description.as_deref(),
-                    &classes,
-                ))
-            }
+                    .map(|text| glib::markup_escape_text(&text).into()),
+            }),
             Target::Result { provider, result } => {
                 let item = self.services.search.state.with(|search| {
                     search
@@ -1067,12 +1239,11 @@ impl View {
                     .and_then(|description| description.lines().next())
                     .filter(|line| !line.is_empty())
                     .map(|line| highlight(line, terms));
-                Some(row(
-                    &result_icon(item.icon.as_ref()),
-                    &item.name,
-                    description.as_deref(),
-                    &classes,
-                ))
+                Some(Look {
+                    icon: Icon::Provider(item.icon.clone()),
+                    title: item.name.clone(),
+                    description,
+                })
             }
             _ => None,
         }
