@@ -35,6 +35,7 @@ mod tray;
 mod watchdog;
 mod widgets;
 
+use std::io::Write;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -396,7 +397,9 @@ fn main() -> glib::ExitCode {
         Some(Command::Msg { to, message }) => match ipc::send(*to, &message.request()) {
             Ok(value) => {
                 if !value.is_null() {
-                    println!("{value:#}");
+                    // `println!` panics where the output is closed early, as
+                    // `head` does.
+                    let _ = writeln!(std::io::stdout(), "{value:#}");
                 }
                 glib::ExitCode::SUCCESS
             }

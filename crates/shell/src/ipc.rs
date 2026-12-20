@@ -341,9 +341,12 @@ pub fn send(role: Role, request: &Request) -> Result<serde_json::Value, String> 
         .map_err(|error| error.to_string())?;
 
     let mut answer = String::new();
-    BufReader::new(stream)
+    let read = BufReader::new(stream)
         .read_line(&mut answer)
         .map_err(|error| error.to_string())?;
+    if read == 0 {
+        return Err("the running gniri quit without an answer".to_owned());
+    }
     let reply: Reply =
         serde_json::from_str(&answer).map_err(|error| format!("unreadable reply: {error}"))?;
     reply
