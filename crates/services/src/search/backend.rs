@@ -19,7 +19,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::Poll;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use futures_lite::future::or;
@@ -381,11 +381,21 @@ async fn ask(
     Ok((results, found))
 }
 
-/// Says what went wrong asking a provider, unless it is only not there.
-fn report(provider: &ProviderSpec, error: &zbus::Error) {
-    if !absent(error) {
-        eprintln!("gniri: search: {}: {error}", provider.info.id);
+/// What `provider` answered in time. If nothing, says why, unless the
+/// provider is only not there.
+async fn in_time<T>(
+    provider: &ProviderSpec,
+    timeout: Duration,
+    answer: impl Future<Output = zbus::Result<T>>,
+) -> Option<T> {
+    let id = &provider.info.id;
+    match bus::within(timeout, answer).await {
+        Some(Ok(answer)) => return Some(answer),
+        Some(Err(error)) if absent(&error) => {}
+        Some(Err(error)) => eprintln!("gniri: search: {id}: {error}"),
+        None => eprintln!("gniri: search: {id} did not answer in {timeout:?}"),
     }
+    None
 }
 
 /// A provider's answer to a search; a failure is an answer of nothing.
@@ -394,15 +404,11 @@ async fn answer(
     provider: ProviderSpec,
     terms: Vec<String>,
     all: bool,
+    timeout: Duration,
 ) -> Answer {
     let limit = if all { ALL_RESULTS } else { MAX_RESULTS };
-    let (results, found) = match ask(&connection, &provider, &terms, limit).await {
-        Ok(answered) => answered,
-        Err(error) => {
-            report(&provider, &error);
-            (Vec::new(), Vec::new())
-        }
-    };
+    let asked = ask(&connection, &provider, &terms, limit);
+    let (results, found) = in_time(&provider, timeout, asked).await.unwrap_or_default();
     Answer {
         provider: provider.info.id,
         results,
@@ -419,17 +425,13 @@ async fn answer_all(
     provider: ProviderSpec,
     found: Vec<String>,
     shown: Vec<ResultItem>,
+    timeout: Duration,
 ) -> Answer {
-    let results = match describe(&connection, &provider, &found, ALL_RESULTS).await {
-        Ok(results) => results,
-        Err(error) => {
-            report(&provider, &error);
-            shown
-        }
-    };
+    let described = describe(&connection, &provider, &found, ALL_RESULTS);
+    let results = in_time(&provider, timeout, described).await;
     Answer {
         provider: provider.info.id,
-        results,
+        results: results.unwrap_or(shown),
         total: found.len(),
         found,
         all: true,
@@ -471,16 +473,14 @@ enum Wake {
     /// The shell went away.
     Closed,
     Answer(Answer),
-    /// The search has run for as long as it may.
-    Late,
     /// A call nobody waited for is through.
     Told,
 }
 
 /// Announces the providers `load` finds for `options` and answers the
 /// shell's commands with them, until the shell's ends of the channels
-/// close. A provider that has not answered a search after `timeout` is
-/// taken to have found nothing.
+/// close. A provider that has not answered a search after `timeout` has
+/// found nothing.
 pub async fn serve(
     connection: zbus::Connection,
     events: Sender<Event>,
@@ -501,12 +501,10 @@ pub async fn serve(
         return Ok(());
     }
 
-    // The search that is running: when its time is up, its terms, the tasks
-    // asking each provider, and the providers that have yet to answer.
-    let mut ends: Option<Instant> = None;
+    // The search that is running: its terms and the tasks asking each
+    // provider.
     let mut terms: Vec<String> = Vec::new();
     let mut asking: Tasks<Answer> = Tasks::new();
-    let mut awaited: Vec<String> = Vec::new();
     let mut telling: Tasks<()> = Tasks::new();
     // What each provider found for the terms, and what of it was shown.
     let mut found: HashMap<String, (Vec<String>, Vec<ResultItem>)> = HashMap::new();
@@ -515,13 +513,7 @@ pub async fn serve(
 
     loop {
         let wake = or(
-            or(
-                async { commands.recv().await.map_or(Wake::Closed, Wake::Command) },
-                async {
-                    bus::until(ends).await;
-                    Wake::Late
-                },
-            ),
+            async { commands.recv().await.map_or(Wake::Closed, Wake::Command) },
             or(async { Wake::Answer(asking.next().await) }, async {
                 telling.next().await;
                 Wake::Told
@@ -562,6 +554,7 @@ pub async fn serve(
                         provider.clone(),
                         ids.clone(),
                         shown.clone(),
+                        timeout,
                     ));
                 }
                 None
@@ -593,10 +586,6 @@ pub async fn serve(
                 None
             }
             Wake::Answer(answer) => {
-                awaited.retain(|provider| *provider != answer.provider);
-                if awaited.is_empty() {
-                    ends = None;
-                }
                 // A provider expanded while its answer was on the way:
                 // the rest of what it found is asked for at once.
                 if !answer.all
@@ -611,6 +600,7 @@ pub async fn serve(
                         provider.clone(),
                         answer.found.clone(),
                         answer.results.clone(),
+                        timeout,
                     ));
                 }
                 found.insert(
@@ -628,23 +618,6 @@ pub async fn serve(
                 }
                 None
             }
-            Wake::Late => {
-                ends = None;
-                asking.clear();
-                for provider in std::mem::take(&mut awaited) {
-                    eprintln!("gniri: search: {provider} did not answer in {timeout:?}");
-                    let event = Event::Results {
-                        terms: terms.clone(),
-                        provider,
-                        results: Vec::new(),
-                        total: 0,
-                    };
-                    if events.send(event).await.is_err() {
-                        return Ok(());
-                    }
-                }
-                None
-            }
         };
 
         let Some(new_terms) = search else {
@@ -652,9 +625,7 @@ pub async fn serve(
         };
         // Whatever the last search still waits for is of no use.
         asking.clear();
-        awaited.clear();
         found.clear();
-        ends = None;
         terms = new_terms;
         if terms.is_empty() {
             continue;
@@ -666,17 +637,14 @@ pub async fn serve(
             return Ok(());
         }
         for provider in &providers {
-            awaited.push(provider.info.id.clone());
             let all = expanded.as_ref() == Some(&provider.info.id);
             asking.add(answer(
                 connection.clone(),
                 provider.clone(),
                 terms.clone(),
                 all,
+                timeout,
             ));
-        }
-        if !awaited.is_empty() {
-            ends = Some(Instant::now() + timeout);
         }
     }
 }

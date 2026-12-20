@@ -126,6 +126,17 @@ fn add_provider(bus: &mut MockBus, id: &str, initial_results: &str) {
     }
 }
 
+/// Gives a provider another way to answer one of its methods.
+fn change_method(bus: &MockBus, id: &str, (method, input, output): (&str, &str, &str), code: &str) {
+    bus.call(
+        &bus_name(id),
+        &object_path(id),
+        MOCK,
+        "AddMethod",
+        &(INTERFACE, method, input, output, code),
+    );
+}
+
 /// Runs the backend with `providers` on the test's bus.
 fn serve(
     bus: &MockBus,
@@ -608,6 +619,39 @@ fn an_expanded_provider_shows_everything_it_found() {
     search.state.predict(&command);
     search.send(command);
     assert_eq!(shown(&search.state, FILES).len(), 5);
+}
+
+#[test]
+fn one_provider_that_is_late_does_not_cut_another_short() {
+    let Some(mut bus) = MockBus::start() else {
+        return;
+    };
+    const FILES: &str = "org.example.Files";
+    const NOTES: &str = "org.example.Notes";
+    const PATIENCE: Duration = Duration::from_secs(3);
+    let installed = Installed::new("late");
+    installed.provider(FILES, "Files", "");
+    installed.provider(NOTES, "Notes", "");
+    add_provider(&mut bus, FILES, INITIAL_RESULTS);
+    add_provider(&mut bus, NOTES, "import time\ntime.sleep(8)\nret = []");
+
+    let mut search = serve(&bus, installed.load(&Options::default()), PATIENCE);
+    search.wait("the providers", |state| state.providers.len() == 2);
+    let asked = Instant::now();
+    search_for(&mut search, "calc");
+    search.wait("the answer of Files", |state| {
+        shown(state, FILES).len() == 5
+    });
+
+    // Describing the rest of what Files found takes longer than Notes has.
+    let slow = format!("import time\ntime.sleep(1.5)\n{RESULT_METAS}");
+    change_method(&bus, FILES, ("GetResultMetas", "as", "aa{sv}"), &slow);
+    std::thread::sleep(Duration::from_secs(2).saturating_sub(asked.elapsed()));
+    let command = Command::Expand(Some(FILES.to_owned()));
+    search.state.predict(&command);
+    search.send(command);
+    search.wait("Notes to be given up on", |state| !state.searching());
+    search.wait("all of Files", |state| shown(state, FILES).len() == 7);
 }
 
 #[test]
