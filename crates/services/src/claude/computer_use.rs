@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+use gniri_core::files;
 use serde::Deserialize;
 
 use super::Lease;
@@ -37,10 +38,10 @@ struct Live {
 
 /// The directory of the niri instance the shell runs under.
 pub fn dir() -> Option<PathBuf> {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let runtime = files::runtime_dir()?;
     let socket = PathBuf::from(std::env::var_os("NIRI_SOCKET")?);
     let stem = socket.file_stem()?.to_owned();
-    Some(PathBuf::from(runtime).join("niri-computer-use").join(stem))
+    Some(runtime.join("niri-computer-use").join(stem))
 }
 
 pub fn read(dir: &Path, proc: &Proc) -> Option<Lease> {

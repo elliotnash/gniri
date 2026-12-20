@@ -16,6 +16,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
+use gniri_core::files;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use serde::{Deserialize, Serialize};
@@ -320,11 +321,11 @@ pub fn socket_path(role: Role) -> Option<PathBuf> {
     {
         return Some(PathBuf::from(path));
     }
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty())?;
+    let runtime = files::runtime_dir()?;
     let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".to_owned());
     // The display may itself be a path; only its last part names it.
     let display = display.rsplit('/').next().unwrap_or("wayland-0").to_owned();
-    Some(PathBuf::from(runtime).join(format!("{}.{display}.sock", role.socket_prefix())))
+    Some(runtime.join(format!("{}.{display}.sock", role.socket_prefix())))
 }
 
 /// Sends one request to the running process of `role` and waits for the

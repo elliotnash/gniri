@@ -4,6 +4,7 @@
 
 pub mod calendar;
 pub mod clock;
+pub mod files;
 pub mod i18n;
 pub mod store;
 

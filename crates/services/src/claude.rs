@@ -24,6 +24,7 @@ pub mod registry;
 
 use std::path::{Path, PathBuf};
 
+use gniri_core::files;
 use serde::{Deserialize, Serialize};
 
 use crate::model::Model;
@@ -371,13 +372,13 @@ pub fn socket_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("GNIRI_CLAUDE_SOCKET").filter(|path| !path.is_empty()) {
         return Some(PathBuf::from(path));
     }
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let runtime = files::runtime_dir()?;
     let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".to_owned());
     let display = Path::new(&display)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or(display);
-    Some(PathBuf::from(runtime).join(format!("gniri-claude.{display}.sock")))
+    Some(runtime.join(format!("gniri-claude.{display}.sock")))
 }
 
 #[cfg(test)]

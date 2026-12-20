@@ -11,6 +11,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gniri_core::files;
 use gtk::prelude::*;
 
 #[derive(Default)]
@@ -41,12 +42,8 @@ impl State {
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
         );
-        // Write to a sibling and rename, so a reader never sees half a file.
         let path = std::path::PathBuf::from(path);
-        let partial = path.with_extension("partial");
-        let written =
-            std::fs::write(&partial, contents).and_then(|()| std::fs::rename(&partial, &path));
-        if let Err(error) = written {
+        if let Err(error) = files::replace(&path, contents) {
             eprintln!("gniri: cannot write ready file {}: {error}", path.display());
         }
     }

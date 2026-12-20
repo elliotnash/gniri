@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use gniri_core::files;
 use serde::{Deserialize, Serialize};
 
 use crate::apps::{Choices, Layout, Usage};
@@ -54,11 +55,7 @@ fn is_unused(usage: &Usage) -> bool {
 
 /// `$XDG_STATE_HOME/gniri/state.toml`, falling back to `~/.local/state`.
 pub fn default_path() -> Option<PathBuf> {
-    let base = match std::env::var_os("XDG_STATE_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var_os("HOME")?).join(".local/state"),
-    };
-    Some(base.join("gniri/state.toml"))
+    Some(files::base_dir("XDG_STATE_HOME", ".local/state")?.join("gniri/state.toml"))
 }
 
 /// Reads the file. One that is not there gives the defaults; so does one
@@ -90,16 +87,12 @@ pub fn load(path: &Path) -> Saved {
     }
 }
 
-/// Writes the file, whole or not at all: beside it first, then moved into
-/// its place.
 pub fn save(path: &Path, saved: &Saved) -> std::io::Result<()> {
     let text = toml::to_string(saved).map_err(std::io::Error::other)?;
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    let partial = path.with_extension("toml.partial");
-    std::fs::write(&partial, text)?;
-    std::fs::rename(partial, path)
+    files::replace(path, text)
 }
 
 pub type Change = Box<dyn FnOnce(&mut Saved) + Send>;

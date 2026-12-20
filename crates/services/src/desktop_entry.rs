@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
+use gniri_core::files::{self, on_path};
 use serde::Deserialize;
 
 /// One of an entry's `Actions`: something else the application can be
@@ -188,15 +189,6 @@ pub fn current_desktops() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// True if `program` is an executable on `PATH` (or a path to one).
-fn on_path(program: &str) -> bool {
-    if program.contains('/') {
-        return Path::new(program).is_file();
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
-}
-
 /// The name a desktop directory file gives a group of applications, in the
 /// user's language: `file` is "X-GNOME-Shell-Utilities.directory" or the
 /// like, looked for in the `desktop-directories` of the data directories
@@ -242,21 +234,18 @@ pub fn directory_name_in(file: &str, dirs: &[PathBuf], languages: &[String]) -> 
 /// The directories applications install their data in, most specific
 /// first (the XDG base directory specification).
 pub fn data_dirs() -> Vec<PathBuf> {
-    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    let mut dirs = Vec::new();
-    match var("XDG_DATA_HOME") {
-        Some(home) => dirs.push(PathBuf::from(home)),
-        None => {
-            if let Some(home) = var("HOME") {
-                dirs.push(PathBuf::from(home).join(".local/share"));
-            }
-        }
+    files::base_dir("XDG_DATA_HOME", ".local/share")
+        .into_iter()
+        .chain(system_data_dirs())
+        .collect()
+}
+
+/// Those of the system, without the user's own.
+pub fn system_data_dirs() -> Vec<PathBuf> {
+    match std::env::var_os("XDG_DATA_DIRS").filter(|list| !list.is_empty()) {
+        Some(list) => std::env::split_paths(&list).collect(),
+        None => ["/usr/local/share", "/usr/share"].map(PathBuf::from).into(),
     }
-    match var("XDG_DATA_DIRS") {
-        Some(list) => dirs.extend(std::env::split_paths(&list)),
-        None => dirs.extend(["/usr/local/share", "/usr/share"].map(PathBuf::from)),
-    }
-    dirs
 }
 
 /// The directories applications install their entries in.

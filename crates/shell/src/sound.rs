@@ -11,6 +11,7 @@
 
 use std::path::PathBuf;
 
+use gniri_core::files::on_path;
 use gniri_services::desktop_entry;
 use gniri_services::notifications::Sound;
 use gtk::gio;
@@ -54,11 +55,6 @@ fn theme_file(name: &str, theme: &str, data_dirs: &[PathBuf]) -> Option<PathBuf>
             })
         })
     })
-}
-
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
 /// The command that plays `sound`, if anything can.

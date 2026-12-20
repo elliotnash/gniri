@@ -64,14 +64,8 @@ pub struct ProviderSpec {
 /// `collectFromDatadirs('search-providers', false)`, which looks in the
 /// system's data directories and not in the user's own.
 pub fn provider_dirs() -> Vec<PathBuf> {
-    let dirs = match std::env::var_os("XDG_DATA_DIRS").filter(|value| !value.is_empty()) {
-        Some(list) => std::env::split_paths(&list).collect(),
-        None => vec![
-            PathBuf::from("/usr/local/share"),
-            PathBuf::from("/usr/share"),
-        ],
-    };
-    dirs.into_iter()
+    desktop_entry::system_data_dirs()
+        .into_iter()
         .map(|dir| dir.join("gnome-shell/search-providers"))
         .collect()
 }

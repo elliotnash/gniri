@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gniri_config::Config;
+use gniri_core::files::on_path;
 use gniri_core::{Clock, LocalTime, Scheduler, Store};
 use gniri_services::desktop_entry::DesktopEntry;
 use gniri_services::keyboard::LayoutNames;
@@ -1397,15 +1398,6 @@ fn canned_search(canned: search::State, options: search::Options) -> Link<search
         }
     });
     link
-}
-
-/// True if `program` is an executable on `PATH` (or a path to one).
-fn on_path(program: &str) -> bool {
-    if program.contains('/') {
-        return std::path::Path::new(program).is_file();
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
 /// Keeps a clock's time current.

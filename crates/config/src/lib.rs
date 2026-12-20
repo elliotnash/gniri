@@ -11,7 +11,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use gniri_core::ClockFormat;
+use gniri_core::{ClockFormat, files};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -598,11 +598,7 @@ impl Config {
 
 /// `$XDG_CONFIG_HOME/gniri/config.toml`, falling back to `~/.config`.
 pub fn default_path() -> Option<PathBuf> {
-    let base = match std::env::var_os("XDG_CONFIG_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var_os("HOME")?).join(".config"),
-    };
-    Some(base.join("gniri/config.toml"))
+    Some(files::base_dir("XDG_CONFIG_HOME", ".config")?.join("gniri/config.toml"))
 }
 
 #[cfg(test)]
