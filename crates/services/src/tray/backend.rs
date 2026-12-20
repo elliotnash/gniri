@@ -291,7 +291,9 @@ impl Worker {
     /// Has the item registered once more after a while: its application may
     /// have been busy starting.
     fn look_again(&mut self, key: String) {
-        self.unread.push(key);
+        if !self.unread.contains(&key) {
+            self.unread.push(key);
+        }
         self.look_at = Some(Instant::now() + LOOK_AGAIN);
     }
 
