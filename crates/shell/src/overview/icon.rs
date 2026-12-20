@@ -72,6 +72,14 @@ pub fn image(size: i32) -> gtk::Image {
         .build()
 }
 
+/// Shows in `copy` what `image` shows: an icon of the theme or a picture.
+fn show_same(copy: &gtk::Image, image: &gtk::Image) {
+    match image.icon_name() {
+        Some(name) => copy.set_icon_name(Some(&name)),
+        None => copy.set_paintable(image.paintable().as_ref()),
+    }
+}
+
 /// The dot under the icon of an application that runs.
 fn running_dot() -> gtk::Box {
     gtk::Box::builder()
@@ -120,6 +128,15 @@ impl FolderIcon {
         for image in &self.images {
             image.set_pixel_size(sub_size);
         }
+    }
+
+    fn copy(&self, size: i32) -> Self {
+        let copy = Self::new(size);
+        for (image, copy) in self.images.iter().zip(&copy.images) {
+            show_same(copy, image);
+            copy.set_child_visible(image.is_child_visible());
+        }
+        copy
     }
 
     /// Shows the first four of these icons; the rest of the square stays
@@ -240,26 +257,11 @@ impl Tile {
     pub fn drag_image(&self, size: i32) -> gtk::Widget {
         match &self.icon {
             TileIcon::App(image) => {
-                let copy = super::icon::image(size);
-                match image.paintable() {
-                    Some(paintable) if image.icon_name().is_none() => {
-                        copy.set_paintable(Some(&paintable));
-                    }
-                    _ => copy.set_icon_name(image.icon_name().as_deref()),
-                }
+                let copy = self::image(size);
+                show_same(&copy, image);
                 copy.upcast()
             }
-            TileIcon::Folder(folder) => {
-                let copy = FolderIcon::new(size);
-                let icons: Vec<Option<String>> = folder
-                    .images
-                    .iter()
-                    .filter(|image| image.is_child_visible())
-                    .map(|image| image.icon_name().map(String::from))
-                    .collect();
-                copy.set_icons(&icons);
-                copy.grid.upcast()
-            }
+            TileIcon::Folder(folder) => folder.copy(size).grid.upcast(),
         }
     }
 
