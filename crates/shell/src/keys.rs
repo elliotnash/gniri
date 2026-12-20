@@ -60,7 +60,11 @@ mod tests {
     #[test]
     fn brightness_needs_a_backlight() {
         assert_eq!(brightness_osd(&brightness::State::default()), None);
-        let shown = brightness_osd(&brightness::State { level: Some(0.4) }).unwrap();
+        let state = brightness::State {
+            level: Some(0.4),
+            ..brightness::State::default()
+        };
+        let shown = brightness_osd(&state).unwrap();
         assert_eq!(shown.level, Some((0.4, 1.0)));
     }
 }

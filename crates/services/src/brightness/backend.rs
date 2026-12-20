@@ -82,8 +82,11 @@ pub async fn run(
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
     let backlight = Backlight::find(Path::new("/sys/class/backlight"));
-    let level = || backlight.as_ref().and_then(Backlight::level);
-    if events.send(Event::Level(level())).await.is_err() {
+    let level = || Event::Level {
+        level: backlight.as_ref().and_then(Backlight::level),
+        max: backlight.as_ref().map_or(0, |backlight| backlight.max),
+    };
+    if events.send(level()).await.is_err() {
         return Ok(());
     }
     // Without a backlight nothing is ever set, but the backend runs on all
@@ -115,7 +118,7 @@ pub async fn run(
             }
         }
         // After a set, and on Refresh: report what the kernel now says.
-        if events.send(Event::Level(level())).await.is_err() {
+        if events.send(level()).await.is_err() {
             break;
         }
     }
