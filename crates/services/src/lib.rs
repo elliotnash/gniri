@@ -24,6 +24,7 @@ pub mod fixture;
 pub mod idle;
 pub mod keyboard;
 pub mod logind;
+pub mod lyrics;
 pub mod model;
 pub mod mpris;
 pub mod network;
