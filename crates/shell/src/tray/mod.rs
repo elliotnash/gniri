@@ -192,23 +192,27 @@ fn texture(pixmap: &tray::Pixmap) -> gdk::Texture {
     .upcast()
 }
 
+/// What an indicator's icon is chosen from: its icon, and its own directory
+/// of icons.
+type Source = (tray::Icon, Option<String>);
+
 /// An indicator's icon. It is chosen anew when the scale it is drawn at
 /// changes, as a picture is too small or too large then: a widget that is not
 /// in a window yet goes by the scale of the first output.
 pub struct Icon {
     pub image: gtk::Image,
-    shown: Rc<RefCell<Option<Item>>>,
+    shown: Rc<RefCell<Option<Source>>>,
 }
 
 impl Icon {
     pub fn new(classes: &[&str]) -> Self {
         let image = gtk::Image::builder().css_classes(classes).build();
-        let shown = Rc::new(RefCell::new(None));
+        let shown: Rc<RefCell<Option<Source>>> = Rc::default();
         image.connect_scale_factor_notify({
             let shown = Rc::clone(&shown);
             move |image| {
-                if let Some(item) = shown.borrow().as_ref() {
-                    show_icon(image, item);
+                if let Some((icon, directory)) = shown.borrow().as_ref() {
+                    show_icon(image, icon, directory.as_deref());
                 }
             }
         });
@@ -216,22 +220,29 @@ impl Icon {
     }
 
     pub fn show(&self, item: &Item) {
-        show_icon(&self.image, item);
-        self.shown.replace(Some(item.clone()));
+        let (icon, directory) = (item.shown_icon(), &item.icon_theme_path);
+        let same = self
+            .shown
+            .borrow()
+            .as_ref()
+            .is_some_and(|shown| shown.0 == *icon && shown.1 == *directory);
+        if !same {
+            show_icon(&self.image, icon, directory.as_deref());
+            self.shown.replace(Some((icon.clone(), directory.clone())));
+        }
     }
 }
 
-/// Shows `item`'s icon in `image`: its icon theme name, as the symbolic
-/// icon of that name where the theme has one, so that it is drawn as the
-/// bar's own icons are; else the picture it sent.
-fn show_icon(image: &gtk::Image, item: &Item) {
-    let symbolic = set_icon(image, item);
+/// Shows `icon` in `image`: its icon theme name, as the symbolic icon of that
+/// name where the theme has one, so that it is drawn as the bar's own icons
+/// are; else the picture it has.
+fn show_icon(image: &gtk::Image, icon: &tray::Icon, directory: Option<&str>) {
+    let symbolic = set_icon(image, icon, directory);
     set_class(image, "symbolic", symbolic);
 }
 
 /// Returns whether the icon is a symbolic one.
-fn set_icon(image: &gtk::Image, item: &Item) -> bool {
-    let icon = item.shown_icon();
+fn set_icon(image: &gtk::Image, icon: &tray::Icon, directory: Option<&str>) -> bool {
     let display = image.display();
     let size = ICON_SIZE * image.scale_factor();
     if let Some(name) = icon.name.as_deref() {
@@ -248,7 +259,7 @@ fn set_icon(image: &gtk::Image, item: &Item) -> bool {
             };
             let theme = gtk::IconTheme::for_display(&display);
             // Its own directory first: that is where it means to be found.
-            if let Some(directory) = item.icon_theme_path.as_deref() {
+            if let Some(directory) = directory {
                 let own = theme_with(&display, directory);
                 for (candidate, symbolic) in [(symbolic.as_str(), true), (name, false)] {
                     if own.has_icon(candidate) && !theme.has_icon(candidate) {
