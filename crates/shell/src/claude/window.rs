@@ -37,6 +37,12 @@ pub fn titled(title: &str) -> &str {
     }
 }
 
+/// The title of `window`, without what changes in it all the while a session
+/// works there.
+pub fn name(window: &niri::Window) -> Option<String> {
+    window.title.as_deref().map(titled).map(str::to_owned)
+}
+
 /// The window that shows `session`, as far as can be told without asking.
 pub fn find(session: &Session, niri: &niri::State, learned: &Learned) -> Option<u64> {
     if let Some(window) = session.surface.and_then(|surface| learned.get(&surface))

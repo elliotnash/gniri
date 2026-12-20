@@ -151,7 +151,7 @@ fn follow_focus(services: &Rc<Services>) -> Vec<Subscription> {
             niri.windows
                 .iter()
                 .find(|window| window.focused)
-                .map(|window| (window.id, window.title.clone()))
+                .map(|window| (window.id, window::name(window)))
         },
         {
             let check = check.clone();
@@ -222,7 +222,7 @@ fn mark_wanting(services: &Rc<Services>) -> Vec<Subscription> {
             let windows: Vec<_> = niri
                 .windows
                 .iter()
-                .map(|window| (window.id, window.title.clone(), window.focused))
+                .map(|window| (window.id, window::name(window), window.focused))
                 .collect();
             let active: Vec<_> = niri
                 .workspaces

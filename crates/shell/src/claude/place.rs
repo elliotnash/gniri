@@ -154,7 +154,7 @@ pub fn follow(
                 let windows: Vec<_> = niri
                     .windows
                     .iter()
-                    .map(|window| (window.id, window.workspace_id, window.title.clone()))
+                    .map(|window| (window.id, window.workspace_id, window::name(window)))
                     .collect();
                 let workspaces: Vec<_> = niri
                     .workspaces

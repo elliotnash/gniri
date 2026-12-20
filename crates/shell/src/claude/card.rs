@@ -195,13 +195,13 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
                 niri.windows
                     .iter()
                     .find(|window| window.focused)
-                    .map(|window| (window.id, window.title.clone()))
+                    .map(|window| window.id)
             },
             {
                 let inner = weak();
                 move |focused| {
                     if let Some(inner) = inner()
-                        && let Some((window, _)) = focused
+                        && let Some(window) = focused
                         && inner.focused.replace(Some(*window)) != Some(*window)
                     {
                         inner.leave_for_terminal();
