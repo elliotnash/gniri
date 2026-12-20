@@ -19,11 +19,10 @@
     min-width: 20px;
     min-height: 20px;
     margin: 4px;
-    border-radius: 999px;
+    border-radius: $forced_circular_radius;
     font-weight: bold;
     @include fontsize(9pt);
-    color: st-transparentize(-st-accent-fg-color, 0);
-    background-color: st-transparentize(-st-accent-color, 0);
+    @include bms-accent;
     // Where it lies on an icon of its own colour.
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
     animation: search-number 100ms ease-out 150ms backwards;

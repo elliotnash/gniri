@@ -1,45 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The quick search (`gniri msg search`). Not GNOME Shell's: it follows
-// GNOME's design for its search (os-mockups/search/shell-search.svg).
-//
-// Widget tree (crates/shell/src/surfaces/quick_search.rs):
-//
-//   box.quick-search-stage
-//     box.quick-search                      the card
-//       box.quick-search-content
-//         box.quick-search-bar
-//           box.quick-search-entry
-//           button.quick-search-help
-//         box.quick-search-filters
-//           button.quick-search-filter
-//         scrolledwindow.quick-search-scroll
-//           box.quick-search-results
-//             grid.quick-search-apps
-//               button.quick-search-app
-//                 label.search-number        (_search-number.scss)
-//             button.quick-search-card.quick-search-calculation
-//             button.quick-search-card.quick-search-action
-//             box.quick-search-section
-//               box.quick-search-section-header
-//               button.quick-search-row
-//             label.quick-search-status
-//             button.quick-search-card.quick-search-web
-//
-// The card's padding, the tiles' width and their spacing are in the code,
-// which counts with them. Only the geometry is here; the colours are
-// blur-my-shell's popup's (_bms-popup.scss).
+// The card's padding, the tiles' width and their spacing are in
+// crates/shell/src/surfaces/quick_search.rs, which counts with them.
 
 $quick_search_radius: 18px;
 $quick_search_item_radius: 12px;
 $quick_search_spacing: 10px;
 
 .quick-search {
-    padding: 12px;
+    color: $bms_popup_fg_color;
+    background-color: bms-fold($bms_popup_tint);
+    border: 1px solid $bms_dialog_border_color;
     border-radius: $quick_search_radius;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, bms-pick(0.35, 0.18));
+    padding: 12px;
 
-    // A popup's fade, with a short drop instead of its scale: a blurred
-    // widget must not be scaled (docs/DECISIONS.md, S3).
+    // Not scaled, as a blurred widget must not be (docs/DECISIONS.md, S3).
     opacity: 0;
     transform: translateY(-8px);
     transition: opacity $popup_animation_time $ease_out_quad,
@@ -56,157 +32,188 @@ $quick_search_spacing: 10px;
     }
 
     label { @include st_line_height; }
-}
 
-.quick-search-content { border-spacing: $quick_search_spacing; }
+    .quick-search-content { border-spacing: $quick_search_spacing; }
 
-.quick-search-bar { border-spacing: 8px; }
+    .quick-search-bar { border-spacing: 8px; }
 
-.quick-search-entry {
-    min-height: 40px;
-    padding: 0 14px;
-    border-radius: 999px;
-    border-spacing: 8px;
-    @include fontsize(12pt);
-}
+    .quick-search-entry {
+        color: $bms_popup_fg_color;
+        background-color: bms-ink(0.1);
+        box-shadow: inset 0 0 0 2px $bms_focus_ring_color;
+        min-height: 40px;
+        padding: 0 14px;
+        border-radius: $forced_circular_radius;
+        border-spacing: 8px;
+        @include fontsize(12pt);
 
-.quick-search .quick-search-help,
-.quick-search .quick-search-section-menu,
-.quick-search .quick-search-card-button {
-    min-width: 36px;
-    min-height: 36px;
-    border-radius: 999px;
+        image, > text > placeholder { color: $bms_dim_fg_color; }
+    }
 
-    image { -gtk-icon-size: 16px; }
-}
+    .quick-search-help,
+    .quick-search-card-button {
+        @include bms-button(0.1, 0.15, 0.3);
+        min-width: 36px;
+        min-height: 36px;
+        border-radius: $forced_circular_radius;
 
-.quick-search .quick-search-section-menu {
-    min-width: 28px;
-    min-height: 28px;
-}
+        image { -gtk-icon-size: 16px; }
+    }
 
-.quick-search-filters { border-spacing: 6px; }
+    .quick-search-filters { border-spacing: 6px; }
 
-.quick-search .quick-search-filter {
-    padding: 5px 14px;
-    border-radius: 999px;
-    font-weight: bold;
-}
+    .quick-search-filter {
+        @include bms-button(0.1, 0.15, 0.3);
+        padding: 5px 14px;
+        border-radius: $forced_circular_radius;
+        font-weight: bold;
 
-.quick-search-results { border-spacing: $quick_search_spacing; }
+        &.selected { @include bms-accent-button; }
+    }
 
-.quick-search-scroll { background: none; }
+    .quick-search-scroll { background: none; }
 
-.quick-search .quick-search-app {
-    padding: 10px 4px 8px;
-    border-radius: $quick_search_item_radius;
+    .quick-search-results { border-spacing: $quick_search_spacing; }
 
-    box { border-spacing: 6px; }
-}
+    .quick-search-app {
+        padding: 10px 4px 8px;
+        border-radius: $quick_search_item_radius;
 
-.quick-search .quick-search-card {
-    padding: 10px 14px;
-    border-radius: $quick_search_item_radius;
+        box { border-spacing: 6px; }
+    }
 
-    > box { border-spacing: 14px; }
-}
+    .quick-search-card,
+    .quick-search-section {
+        background-color: $bms_card_color;
+        border: 1px solid $bms_card_border_color;
+        border-radius: $quick_search_item_radius;
+    }
 
-.quick-search .quick-search-calculation {
-    padding: 14px;
+    .quick-search-card {
+        padding: 10px 14px;
 
-    .quick-search-answer {
-        @include title_1;
+        > box { border-spacing: 14px; }
+
+        &:hover { background-color: $bms_card_hover_color; }
+    }
+
+    .quick-search-calculation {
+        padding: 14px;
+
+        .quick-search-answer { @include title_1; }
+    }
+
+    .quick-search-symbol {
+        background-color: bms-ink(0.1);
+        min-width: 36px;
+        min-height: 36px;
+        border-radius: $forced_circular_radius;
+    }
+
+    .quick-search-section-header {
+        padding: 6px 8px 6px 14px;
+        border-spacing: 4px;
+        border-radius: $quick_search_item_radius $quick_search_item_radius 0 0;
+
+        .quick-search-section-title { font-weight: bold; }
+    }
+
+    .quick-search-show-all,
+    .quick-search-section-menu {
+        @include bms-button(0, bms-pick(0.13, 0.15), bms-pick(0.19, 0.3));
+        border-radius: $forced_circular_radius;
+    }
+
+    .quick-search-show-all { padding: 4px 10px; }
+
+    .quick-search-section-menu {
+        min-width: 28px;
+        min-height: 28px;
+
+        image { -gtk-icon-size: 16px; }
+    }
+
+    // Enter takes the header's button.
+    .quick-search-section-header.selected {
+        background-color: bms-ink(0.08);
+
+        .quick-search-show-all { color: bms-accent-state(-st-accent-color, 10%); }
+    }
+
+    .quick-search-row {
+        border-top: 1px solid $bms_card_border_color;
+        padding: 8px 14px;
+
+        > box { border-spacing: 14px; }
+
+        &:last-child {
+            border-radius: 0 0 $quick_search_item_radius $quick_search_item_radius;
+        }
+    }
+
+    .quick-search-app,
+    .quick-search-row {
+        &:hover { background-color: bms-ink(0.08); }
+    }
+
+    .quick-search-app,
+    .quick-search-card,
+    .quick-search-row {
+        &.selected { background-color: bms-ink(0.13); }
+        &:active, &.selected:active { background-color: bms-ink(0.19); }
+    }
+
+    .quick-search-description { @include fontsize(10pt); }
+
+    .quick-search-status {
+        padding: 14px;
+        @include title_4;
+    }
+
+    .quick-search-description,
+    .quick-search-expression,
+    .quick-search-status {
+        color: $bms_dim_fg_color;
     }
 }
 
-.quick-search .quick-search-symbol {
-    min-width: 36px;
-    min-height: 36px;
-    border-radius: 999px;
-}
-
-.quick-search-section {
-    border-radius: $quick_search_item_radius;
-}
-
-.quick-search-section-header {
-    padding: 6px 8px 6px 14px;
-    border-spacing: 4px;
-    border-radius: $quick_search_item_radius $quick_search_item_radius 0 0;
-
-    .quick-search-section-title { font-weight: bold; }
-}
-
-.quick-search .quick-search-show-all {
-    padding: 4px 10px;
-    border-radius: 999px;
-}
-
-.quick-search .quick-search-row {
-    padding: 8px 14px;
-
-    > box { border-spacing: 14px; }
-
-    &:last-child {
-        border-radius: 0 0 $quick_search_item_radius $quick_search_item_radius;
+.quick-search-menu {
+    .quick-search-help-menu {
+        padding: 6px 10px 10px;
+        border-spacing: 8px;
+        min-width: 280px;
     }
-}
 
-.quick-search-description { @include fontsize(10pt); }
+    .quick-search-menu-heading {
+        font-weight: bold;
+        margin-top: 4px;
+    }
 
-.quick-search .quick-search-status {
-    padding: 14px;
-    @include title_4;
-}
+    .quick-search-keycaps { border-spacing: 4px; }
 
-// Its menus, on the stage (crates/shell/src/quick_search/menu.rs):
-//
-//   box.popup-menu-content.quick-search-menu
-//     box.quick-search-menu-items
-//       button.popup-menu-item                      a section's
-//       label.quick-search-menu-heading              the help's
-//       grid.quick-search-keys
-//         box.quick-search-keycaps
-//           label.quick-search-keycap
-//           label.quick-search-key-joint            "+", "/" and "–"
-//       box.quick-search-hidden
-//         box.quick-search-hidden-category
-//           button.quick-search-show-category
+    .quick-search-keycap {
+        background-color: bms-ink(0.12);
+        min-width: 14px;
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-weight: bold;
+        @include fontsize(9pt);
+    }
 
-.quick-search-help-menu {
-    padding: 6px 10px 10px;
-    border-spacing: 8px;
-    min-width: 280px;
-}
+    .quick-search-key-joint { color: $bms_dim_fg_color; }
 
-.quick-search-menu-heading {
-    font-weight: bold;
-    margin-top: 4px;
-}
+    .quick-search-hidden { border-spacing: 4px; }
 
-.quick-search-keys {
-    // Its spacing is in the code: a grid takes none from here.
-}
+    .quick-search-hidden-category { border-spacing: 12px; }
 
-.quick-search-keycaps { border-spacing: 4px; }
-
-.quick-search-keycap {
-    min-width: 14px;
-    padding: 2px 7px;
-    border-radius: 6px;
-    font-weight: bold;
-    @include fontsize(9pt);
-}
-
-.quick-search-hidden { border-spacing: 4px; }
-
-.quick-search-hidden-category { border-spacing: 12px; }
-
-.quick-search-show-category {
-    all: unset;
-    padding: 4px 12px;
-    border-radius: 999px;
-    font-weight: bold;
+    .quick-search-show-category {
+        all: unset;
+        @include bms-button(0.1, 0.15, 0.3);
+        @include bms-focus-ring;
+        padding: 4px 12px;
+        border-radius: $forced_circular_radius;
+        font-weight: bold;
+    }
 }
 
 :root {
