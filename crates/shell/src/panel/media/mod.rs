@@ -21,7 +21,7 @@ mod accent;
 mod cover;
 mod words;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,10 +41,6 @@ use words::{Motion, Pace, Words};
 /// needs half the frames that scrolling does.
 const FRAME: Duration = Duration::from_micros(1_000_000 / 30);
 
-/// About how long a frame of a line that scrolls shows, in microseconds. It is
-/// always a whole number of the screen's, as uneven ones would stutter.
-const SCROLL_FRAME: f64 = 1_000_000.0 / 60.0;
-
 struct Inner {
     services: Rc<Services>,
     pill: gtk::Box,
@@ -59,14 +55,6 @@ struct Inner {
     better: RefCell<Option<(Duration, Arc<Lyrics>)>>,
     tick: RefCell<Option<gtk::TickCallbackId>>,
     wake: RefCell<Option<glib::SourceId>>,
-}
-
-/// Whether a line that scrolls is drawn in the frame at `now` when it last was
-/// in the one at `drawn`, on a screen with one every `refresh` microseconds.
-fn is_due(drawn: Option<i64>, now: i64, refresh: i64) -> bool {
-    let refresh = refresh.max(1) as f64;
-    let frames = (SCROLL_FRAME / refresh).round().max(1.0);
-    drawn.is_none_or(|drawn| (now - drawn) as f64 > (frames - 0.5) * refresh)
 }
 
 /// A song, for telling one from the next.
@@ -236,14 +224,8 @@ impl Inner {
             return;
         }
         let inner = Rc::downgrade(self);
-        let drawn = Cell::new(None);
-        let tick = self.pill.add_tick_callback(move |_, clock| {
-            let now = clock.frame_time();
-            let (refresh, _) = clock.refresh_info(now);
-            if is_due(drawn.get(), now, refresh)
-                && let Some(inner) = inner.upgrade()
-            {
-                drawn.set(Some(now));
+        let tick = self.pill.add_tick_callback(move |_, _| {
+            if let Some(inner) = inner.upgrade() {
                 inner.follow();
             }
             glib::ControlFlow::Continue
@@ -421,36 +403,4 @@ fn connect_input(inner: &Rc<Inner>, cover: &gtk::Button) {
         }
     });
     inner.pill.add_controller(click);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scrolling_leaves_out_whole_frames_of_fast_screens() {
-        let drawn_in_a_second = |rate: i64| {
-            let mut drawn = None;
-            (0..rate)
-                .map(|frame| frame * 1_000_000 / rate)
-                .filter(|&now| {
-                    let due = is_due(drawn, now, 1_000_000 / rate);
-                    if due {
-                        drawn = Some(now);
-                    }
-                    due
-                })
-                .count()
-        };
-        for (rate, drawn) in [
-            (60, 60),
-            (75, 75),
-            (100, 50),
-            (120, 60),
-            (144, 72),
-            (240, 60),
-        ] {
-            assert_eq!(drawn_in_a_second(rate), drawn, "at {rate} Hz");
-        }
-    }
 }

@@ -1336,12 +1336,8 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   node for copy and paste. One for the background does not help.
 - **What is left is frames.** One costs about the same whatever moves in it, so
   what counts is how many there are: 30 a second while words light up, and as
-  many as the screen shows while a line gives way to the next. niri draws the
-  screen again for each, which costs it about as much as gniri. Nothing is
-  drawn while the player is paused.
-- **Scrolling is drawn at about 60 frames a second** on faster screens, by
-  leaving out whole frames: 60 at 120 Hz, and 50 at 100 Hz, where 60 would be
-  uneven and stutter.
+  many as the screen shows while a line scrolls or gives way to the next.
+  Nothing is drawn while the player is paused.
 
 ## Lyrics
 
