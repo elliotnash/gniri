@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// OSD. Upstream: widgets/_osd.scss.
-//
-// Widget tree (crates/shell/src/surfaces/osd.rs):
-//
-//   box.osd-window                .osd-window
-//     image                         StIcon
-//     box
-//       label                       StLabel
-//       GniriCanvas.level           .level
-
-// osdWindow.js FADE_TIME
-$osd_fade_time: 100ms;
 $osd_radius: 48px;
 
 .osd-window {
@@ -24,13 +12,10 @@ $osd_radius: 48px;
     font-weight: bold;
     border-spacing: $base_padding * 2;
     padding: ($base_padding * 2) ($base_padding * 3);
-    // Upstream: 4em, which is 58.67px; St rounds that to 59px and GTK
-    // would round it down.
     margin-bottom: to_em(59px);
 
-    // `OsdWindow.show` and `_hide`
     opacity: 0;
-    transition: opacity $osd_fade_time $ease_out_quad;
+    transition: opacity 100ms $ease_out_quad;
 
     &.open { opacity: 1; }
 

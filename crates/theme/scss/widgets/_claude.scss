@@ -48,9 +48,6 @@ $claude_waiting_color: $privacy_indicator_color;
 
 $claude_hover_time: 120ms;
 
-// A workspace dot (panel/activities.rs) turns orange while a session there
-// waits for the user, and takes the accent colour while one has a finished
-// turn nobody has seen. How it moves meanwhile is in panel/marker.rs.
 .gniri-panel .panel-button#panelActivities .workspace-dot {
     transition: color $claude_hover_time $ease_out_quad;
 
@@ -58,10 +55,9 @@ $claude_hover_time: 120ms;
     &.claude-finished { color: $accent_color; }
 }
 
-// An arrow has a dot's colours. The margins leave it the button's whole
-// padding on its outer side and the dots' distance on the other. The icon is
-// one for every way, turned: those that point sideways flip in right-to-left
-// languages.
+// The margins leave an arrow the button's whole padding on its outer side and
+// the dots' distance on the other. One icon is turned every way, as those that
+// point sideways flip in right-to-left languages.
 .gniri-panel .panel-button#panelActivities {
     .claude-arrow {
         -gtk-icon-size: $scalable_icon_size;

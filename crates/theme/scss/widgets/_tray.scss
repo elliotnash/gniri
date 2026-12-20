@@ -1,56 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The applications' indicators: in the bar (crates/shell/src/panel/tray.rs),
-// their menus (crates/shell/src/tray/menu.rs) and what they say under the
-// bar (crates/shell/src/surfaces/tooltip.rs). GNOME has no tray; this is
-// what its AppIndicator extension makes of GNOME's own widgets.
-//
-//   .gniri-panel
-//     box.tray-box
-//       button.panel-button.tray-button          IndicatorStatusIcon
-//         box
-//           image.system-status-icon               AppIndicatorsIconActor
-//           label.tray-label                       its label
-//       button.panel-button.tray-overflow        (gniri's own)
-//
-//   GniriFrosted.popup-menu-content.tray-menu    the menu's box pointer and bin
-//     clamp
-//       box.tray-menu-items                        PopupMenu.box
-//         button.popup-menu-item.popup-ornamented-menu-item   PopupMenuItem
-//           box.popup-menu-box
-//             image.popup-menu-ornament
-//             label
-//             image.popup-menu-icon                its own icon, at the end
-//         box.popup-separator-menu-item
-//         button.popup-menu-item.popup-submenu-menu-item      PopupSubMenuMenuItem
-//             (.popup-ornamented-menu-item)        where it is an entry's
-//           box.popup-menu-box
-//             image.popup-menu-ornament            an entry's, as above
-//             (image.popup-menu-icon.tray-menu-icon)   or the overflow's rows' icon
-//             label
-//             image.popup-menu-arrow
-//         revealer
-//           box.popup-sub-menu                       PopupSubMenu
-//             box.popup-sub-menu-box                   its box
-//
-//   box.tray-drag-ghost                          a row dragged out of the
-//     image.system-status-icon                   overflow's menu, on the stage
-
-// The gap to what follows stays as wide as it was with AppIndicator's
-// padding.
 .gniri-panel .tray-box {
     &:dir(ltr) { margin-right: 4px; }
     &:dir(rtl) { margin-left: 4px; }
 }
 
 .gniri-panel .panel-button {
-    // indicatorStatusIcon.js has `-natural-hpadding: 10px`; these are closer.
     &.tray-button,
     &.tray-overflow {
         @include compact_panel_button;
     }
 
-    // A text an indicator shows beside its icon (`XAyatanaLabel`).
+    // A text an indicator shows beside its icon.
     .tray-label {
         &:dir(ltr) { margin-left: $base_margin; }
         &:dir(rtl) { margin-right: $base_margin; }
@@ -67,8 +28,6 @@
     }
 }
 
-// The bar is transparent over the overview, its buttons in the system's
-// colours.
 .gniri-panel.overview .panel-button {
     &.tray-dragging,
     &.tray-drop-target {
@@ -76,8 +35,7 @@
     }
 }
 
-// An indicator dragged out of the overflow's menu follows the pointer in
-// a pill like the dash's label.
+// An indicator dragged out of the overflow's menu.
 .tray-drag-ghost {
     background-color: transparentize(black, 0.1);
     border: 1px solid transparentize($light_1, 0.9);
@@ -89,8 +47,6 @@
     .system-status-icon:not(.symbolic) { -gtk-icon-style: regular; }
 }
 
-// popupMenu.js `PopupSubMenuMenuItem`: the arrow turns down as its
-// submenu unfolds, in the time the submenu takes.
 .popup-menu-arrow {
     -gtk-icon-size: $scalable_icon_size;
     transition: -gtk-icon-transform 250ms $ease_out_expo;
@@ -107,7 +63,6 @@
 }
 
 .tray-menu {
-    // `.popup-menu { min-width: 15em }`, as the application menus have it.
     .tray-menu-items { min-width: em_at_most($app_menu_min_width); }
 
     // The overflow's rows show each application's own icon, in colour
@@ -117,8 +72,6 @@
         -gtk-icon-style: regular;
     }
 
-    // An open submenu's row has `:checked`'s look, and its corners
-    // meet the submenu.
     .popup-submenu-menu-item.open {
         border-radius: $menuitem_border_radius $menuitem_border_radius 0 0;
     }
@@ -141,7 +94,7 @@
             }
         }
 
-        // separators in submenus, which leave the ornament's room
+        // As wide as the entries' names.
         .popup-separator-menu-item {
             &:dir(ltr) { margin-right: 2.5em; }
             &:dir(rtl) { margin-left: 2.5em; }

@@ -1,48 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Global values. Upstream: the "Global Values" block of _common.scss, with
-// the same names so widget files read like their upstream counterparts.
-
-$base_font_size: 11pt;      // font size
-$base_padding: 6px;         // internal padding of elements
-$base_margin: 4px;          // margin between elements
-$base_border_radius: 8px;   // radii on all elements
-
-// Radius used to make sure elements that have rounded corners stay as such.
+$base_font_size: 11pt;
+$base_padding: 6px;
+$base_margin: 4px;
+$base_border_radius: 8px;
 $forced_circular_radius: 999px;
-
-// radii of things that display over other things, e.g. popovers
 $modal_radius: $base_border_radius * 2;
-
-// radii of dialogs
 $alert_radius: 18px;
 
-// Fixed icon sizes
 $base_icon_size: 16px;
-$medium_icon_size: $base_icon_size * 1.5; // 24px
-$large_icon_size: $base_icon_size * 2; // 32px
+$medium_icon_size: $base_icon_size * 1.5;
+$large_icon_size: $base_icon_size * 2;
 
-// Scaled values: follow the text size.
-$scaled_padding: to_em(6px); // same as $base_padding
-
-// Used for symbolic icons that scale
+// These follow the text's size.
+$scaled_padding: to_em(6px);
 $scalable_icon_size: to_em(16px);
 $medium_scalable_icon_size: $scalable_icon_size * 1.5;
 $large_scalable_icon_size: $scalable_icon_size * 2;
 
-// animation definition
 $ease_out_quad: cubic-bezier(0.25, 0.46, 0.45, 0.94);
-// Clutter's EASE_IN_QUAD, as Penner's curve is usually written in CSS.
 $ease_in_quad: cubic-bezier(0.55, 0.085, 0.68, 0.53);
-// Clutter's EASE_OUT_EXPO, as Penner's curve is usually written in CSS.
 $ease_out_expo: cubic-bezier(0.19, 1, 0.22, 1);
-
-// St cross-fades between two styles with an ease-in-out-quad timeline when a
-// rule sets `transition-duration` (st-theme-node-transition.c). This is the
-// CSS timing function for the same curve.
+// Ease-in-out-quad, which St fades between two styles with.
 $st_transition_easing: cubic-bezier(0.455, 0.03, 0.515, 0.955);
 
-// Typography. Upstream: the "Text Styles" block of _common.scss.
 @mixin title_1 { font-weight: 800; @include fontsize(20pt); }
 @mixin title_2 { font-weight: 800; @include fontsize(15pt); }
 @mixin title_3 { font-weight: 700; @include fontsize(15pt); }
@@ -52,11 +33,8 @@ $st_transition_easing: cubic-bezier(0.455, 0.03, 0.515, 0.955);
 @mixin caption { font-weight: 400; @include fontsize(9pt); }
 @mixin smaller { font-weight: 400; @include fontsize(9pt); }
 
-// St lays a line of the interface font out one pixel taller than Pango does
-// under GTK (19px against 18px at 11pt; docs/DECISIONS.md, M1) and widgets
-// sized by their text inherit the difference. A label that must be as tall
-// as St's gets the pixel back as bottom padding, which also keeps its
-// glyphs where St puts them.
+// St lays a line of the interface font out one pixel taller than GTK does
+// (docs/DECISIONS.md, M1). Under the text, the pixel keeps the glyphs in place.
 @mixin st_line_height {
     padding-bottom: 1px;
 }
