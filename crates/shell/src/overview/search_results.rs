@@ -38,11 +38,10 @@
 //! The applications are found by the shell itself; everything else by the
 //! applications that answer searches over D-Bus.
 
-use gniri_core::tr;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gniri_core::Subscription;
+use gniri_core::{Subscription, fill, tr, tr_n};
 use gniri_services::apps;
 use gniri_services::search::{self, Provider, ResultItem};
 use gtk::prelude::*;
@@ -210,7 +209,11 @@ impl Inner {
         name.set_valign(gtk::Align::Center);
         details.append(&name);
         if provider.more() > 0 {
-            details.append(&label(&format!("{} more", provider.more())));
+            let more = provider.more();
+            details.append(&label(&fill(
+                &tr_n("%d more", "%d more", more as u64),
+                &[&more],
+            )));
         }
         let content = gtk::Box::builder()
             .css_classes(["list-search-provider-content"])
