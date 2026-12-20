@@ -178,7 +178,10 @@ struct Worker {
     playing: HashMap<String, Position>,
     /// The players that did not answer in time, by bus name.
     late: HashSet<String>,
-    /// When to look at the two above again.
+    /// The players whose play button was pressed, by bus name. One that did
+    /// nothing says nothing, and the shell has shown what it guessed.
+    commanded: HashSet<String>,
+    /// When to look at the three above again.
     check_at: Option<Instant>,
 }
 
@@ -229,11 +232,13 @@ impl Worker {
         self.check_at = Some(Instant::now() + wait);
     }
 
-    /// Asks the late players once more, and reports those that play and are
-    /// not where they were thought to be.
+    /// Reads the late and the commanded players once more, and reports those
+    /// that play and are not where they were thought to be.
     async fn check(&mut self) -> bool {
         self.check_at = None;
-        for bus_name in self.late.clone() {
+        let mut again = std::mem::take(&mut self.commanded);
+        again.extend(self.late.iter().cloned());
+        for bus_name in again {
             if !self.read(&bus_name).await {
                 return false;
             }
@@ -291,6 +296,7 @@ impl Worker {
                 self.sandboxes.remove(&bus_name);
                 self.playing.remove(&bus_name);
                 self.late.remove(&bus_name);
+                self.commanded.remove(&bus_name);
                 self.events.send(Event::Gone(bus_name)).await.is_ok()
             }
             Work::Changed(owner) => {
@@ -317,6 +323,10 @@ impl Worker {
                     eprintln!("gniri: mpris: {command:?} failed: {error}");
                     // Undo the shell's prediction.
                     return self.read(&bus_name.clone()).await;
+                }
+                if matches!(command, Command::PlayPause(_)) {
+                    self.commanded.insert(bus_name.clone());
+                    self.check_after(CHECK_AFTER_CHANGE);
                 }
                 true
             }
@@ -368,6 +378,7 @@ pub async fn run(
         sandboxes: HashMap::new(),
         playing: HashMap::new(),
         late: HashSet::new(),
+        commanded: HashSet::new(),
         check_at: None,
     };
     bus::queued(streams, async |queue| {

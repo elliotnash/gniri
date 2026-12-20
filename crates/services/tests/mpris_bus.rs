@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
+use gniri_services::Model;
 use gniri_services::bus::{PATIENCE, within};
 use gniri_services::mpris::{self, Command, Status};
 use zbus::Variant;
@@ -211,6 +212,9 @@ impl Jumpy {
         self.micros.load(Ordering::Relaxed)
     }
 
+    /// Does nothing, and says nothing of it.
+    fn play_pause(&self) {}
+
     #[zbus(signal)]
     async fn seeked(emitter: &SignalEmitter<'_>, position: i64) -> zbus::Result<()>;
 }
@@ -269,6 +273,23 @@ fn a_player_that_jumps() {
         state
             .current()
             .is_some_and(|player| !player.position.runs())
+    });
+}
+
+#[test]
+fn a_play_button_that_does_nothing_is_put_right() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let _connection = Jumpy::playing().start(&bus);
+    let mut players: Follower<mpris::State> = Follower::new(bus.run(mpris::backend::run));
+    players.wait("the player", |state| !state.players.is_empty());
+    let command = Command::PlayPause(BUS_NAME.to_owned());
+    players.state.predict(&command);
+    assert_eq!(players.state.players[0].status, Status::Paused);
+    players.send(command);
+    players.wait("what the player really does", |state| {
+        state.players[0].status == Status::Playing
     });
 }
 
