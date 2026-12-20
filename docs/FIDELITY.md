@@ -59,6 +59,8 @@ lists everything known to fall outside that, and why.
 
 ## Text
 
+- **The text cursor blinks**, and stops ten seconds after the last key, as in
+  GTK applications. GNOME Shell's stands still.
 - **Optical size.** GNOME Shell sets Adwaita Sans tighter than GTK does by
   default. The theme asks for the optical size that reproduces GNOME's
   widths, fitted for the default font (Adwaita Sans 11) at scale 1.25; with
