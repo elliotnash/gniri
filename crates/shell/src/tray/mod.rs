@@ -2,8 +2,7 @@
 
 //! The applications' indicators: which application each belongs to, which
 //! show in the bar and which in the overflow's menu, and how their icons
-//! are drawn. GNOME Shell has no tray; this follows its AppIndicator
-//! extension, in gniri's dress (docs/FIDELITY.md, "App indicators").
+//! are drawn.
 //!
 //! The bar shows them (`panel/tray.rs`); the stage shows their menus
 //! ([`menu`]).
@@ -211,8 +210,7 @@ pub fn move_to(services: &Services, id: &str, spot: Spot) {
     });
 }
 
-/// A token the application may raise a window with
-/// (`AppIndicator.provideActivationToken`).
+/// A token the application may raise a window with.
 pub fn activation_token() -> Option<String> {
     let context = gdk::Display::default()?.app_launch_context();
     context

@@ -1,30 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The applications' indicators in the bar: as many as `[tray] max_icons`
-//! says, left of the system status button, and a "⋯" button whose menu
-//! has the others. Port of `IndicatorStatusIcon` in GNOME's AppIndicator
-//! extension, in compact mode, its default.
-//!
-//! ```text
-//! box.tray-box
-//!   button.panel-button.tray-button       one indicator
-//!     box
-//!       image.system-status-icon            its icon
-//!       label.tray-label                    its text, where it has one
-//!   button.panel-button.tray-overflow     "⋯"
-//! ```
-//!
-//! A click activates an indicator (it shows its application's window,
-//! say), or opens its menu where it is only a menu or cannot be
-//! activated; a secondary click opens its menu; a middle click is its
-//! secondary activation; the wheel scrolls it. While the pointer rests on
-//! one, what it says about itself shows under the bar.
+//! says, and a "⋯" button whose menu has the others.
 //!
 //! An indicator dragged along the bar moves among the others as the
 //! pointer goes, and one let go of on "⋯" goes to the head of the
 //! overflow; the "⋯" shows for as long as the drag lasts. One dragged out
 //! of the overflow's menu shows in the bar where it would go
-//! ([`preview`]). Where each goes is kept in the state file.
+//! ([`preview`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -194,8 +177,6 @@ impl Inner {
         }
     }
 
-    /// A primary click (`IndicatorStatusIcon.vfunc_button_press_event`,
-    /// with the single click activating).
     fn primary(&self, key: &str, button: &gtk::Button) {
         let Some(item) = self.item(key) else {
             return;
@@ -499,7 +480,6 @@ impl Inner {
             self.tips.left(gone.button.upcast_ref());
             sliding::remove(&self.row, &gone.button);
         }
-        // In order, the overflow's button last.
         let mut previous: Option<gtk::Widget> = None;
         for indicator in &new {
             sliding::put_after(&self.row, &indicator.button, previous.as_ref());

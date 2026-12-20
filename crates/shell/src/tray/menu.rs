@@ -2,26 +2,11 @@
 
 //! The menu of an application's indicator, and the overflow's.
 //!
-//! An indicator's menu is its DBusMenu drawn as GNOME's menus are, which is
-//! what `dbusMenu.js` makes of it: its entries, a line between parts, a
-//! check mark or a dot after what is on, and submenus that unfold in place
-//! under their entry (`PopupSubMenuMenuItem`), one at a time. The
-//! overflow's menu has a row for each indicator the bar has no room for,
-//! which unfolds that indicator's menu in the same way.
-//!
-//! Widget tree, with the actors it stands for:
-//!
-//! ```text
-//! GniriFrosted.popup-menu-content.tray-menu      the menu's box pointer and bin
-//!   clamp
-//!     box.tray-menu-items                          PopupMenu.box
-//!       button.popup-menu-item                       an entry
-//!       box.popup-separator-menu-item                a line
-//!       button.popup-menu-item.popup-submenu-menu-item   PopupSubMenuMenuItem
-//!       revealer                                       its submenu, unfolding
-//!         box.popup-sub-menu                           PopupSubMenu
-//!           box.popup-sub-menu-box                       its box
-//! ```
+//! An indicator's menu is its DBusMenu: its entries, a line between parts,
+//! a check mark or a dot by what is on, and submenus that unfold in place
+//! under their entry, one at a time. The overflow's menu has a row for each
+//! indicator the bar has no room for, which unfolds that indicator's menu in
+//! the same way.
 //!
 //! The menu follows its indicator while it shows: an application that
 //! changes an entry, or fills its menu in only once asked
@@ -52,7 +37,7 @@ use crate::widgets::popup_menu;
 use crate::widgets::press_drag::press_to_drag;
 use crate::widgets::set_class;
 
-/// popupMenu.js: a submenu unfolds and folds in this long.
+/// A submenu unfolds and folds in this long.
 const SUBMENU_ANIMATION: u32 = 250;
 /// Something unfolded: an indicator (by its key), and the entry of its
 /// menu; 0 is its row in the overflow's menu.
@@ -113,7 +98,7 @@ struct View {
     icons: RefCell<HashMap<String, Icon>>,
     items: gtk::Box,
     /// What is unfolded, from the outermost in: at most one in each
-    /// submenu, as in GNOME.
+    /// submenu.
     open: RefCell<Vec<Place>>,
     folds: RefCell<HashMap<Place, Fold>>,
     /// Every entry's row, to give the keyboard back to after a rebuild.
@@ -189,8 +174,7 @@ impl View {
         });
     }
 
-    /// Chooses an entry: the application is told, and the menu closes
-    /// (`PopupMenuBase.itemActivated`).
+    /// Chooses an entry: the application is told, and the menu closes.
     fn choose(&self, key: &str, id: i32) {
         self.send(Command::Click {
             key: key.to_owned(),
@@ -431,10 +415,8 @@ impl View {
             if entry.separator {
                 container.append(&popup_menu::separator(None));
             } else if entry.is_submenu() {
-                // `PopupSubMenuMenuItem`, which inherits the ornament at
-                // the start of every item, and which the extension sets
-                // as it sets any entry's: so its label lines up with
-                // theirs. It has no icon.
+                // An ornament as an entry has, so that its label lines up
+                // with theirs, but no icon.
                 let lead = ornament(entry.toggle);
                 let fold = self.fold_row(&place, depth, lead, &entry.text(), container);
                 fold.row.add_css_class("popup-ornamented-menu-item");
@@ -540,8 +522,8 @@ impl View {
                 }
             }
         });
-        // The right arrow goes into a submenu (`PopupSubMenuMenuItem`),
-        // the left one back out to its row (`PopupSubMenu._onKeyPress`).
+        // The right arrow goes into a submenu, the left one back out to
+        // its row.
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed({
             let (view, place, content) = (Rc::downgrade(self), place.clone(), content.clone());
@@ -640,10 +622,8 @@ fn entry_icon(entry: &MenuItem) -> Option<gtk::Widget> {
     })
 }
 
-/// An entry that is chosen, as the AppIndicator extension makes it of a
-/// `PopupMenuItem`: the ornament that says whether it is on first, kept
-/// empty when there is none (`Ornament.NONE`); then its label; then its
-/// own icon, at the end.
+/// An entry that is chosen: first the ornament that says whether it is on,
+/// kept empty when there is none; then its label; then its own icon.
 fn entry_button(entry: &MenuItem) -> gtk::Button {
     let mut children = vec![ornament(entry.toggle).upcast(), label(&entry.text())];
     children.extend(entry_icon(entry));
@@ -664,8 +644,7 @@ fn entry_button(entry: &MenuItem) -> gtk::Button {
     button
 }
 
-/// The extension's `_updateOrnament`: a check mark or a dot where the
-/// entry is on, else the room for one, empty (`Ornament.NONE`).
+/// A check mark or a dot where the entry is on, else the room for one.
 fn ornament(toggle: Toggle) -> gtk::Image {
     let name = match toggle {
         Toggle::Check(true) => Some("ornament-check-symbolic"),
