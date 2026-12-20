@@ -291,8 +291,9 @@ mod tests {
             .collect()
     }
 
-    /// Every text gniri asks a translation for is one GNOME has: written
-    /// as GNOME writes it, to the ellipsis and the kind of dash, and asked
+    /// Every text gniri asks a translation for is one GNOME has, or is in
+    /// `OWN`: gniri has no catalogs of its own. GNOME's are written
+    /// as GNOME writes them, to the ellipsis and the kind of dash, and asked
     /// for with GNOME's context. A text that is a little off is simply
     /// never translated, which nobody reading English would notice.
     ///
@@ -432,7 +433,8 @@ mod tests {
         assert!(checked > 100, "only {checked} texts were found to check");
         assert!(
             unknown.is_empty(),
-            "GNOME has no such text (a \\u{{4}} follows a context): {unknown:#?}"
+            "not in GNOME's catalogs, so never translated; if the text is meant to be gniri's \
+             own, add it to OWN (a \\u{{4}} follows a context): {unknown:#?}"
         );
     }
 

@@ -20,8 +20,12 @@
 
 ## Design
 
-- Match GNOME Shell's look and behaviour unless asked otherwise. Record
-  deliberate differences in `docs/FIDELITY.md`.
+- gniri has a style of its own. Choose what looks and works best and fits the
+  rest of gniri. GNOME Shell, which it grew out of, is a reference and not a
+  rule: being unlike it is no reason to change something.
+- Record differences from GNOME Shell in `docs/FIDELITY.md`.
+- Some tests still compare gniri with GNOME. If a better choice breaks one,
+  change the test with it (`docs/TESTING.md`, "Going another way than GNOME").
 
 ## Style
 

@@ -1,10 +1,14 @@
 # Where gniri differs from GNOME Shell
 
-The goal is GNOME Shell 51 with blur-my-shell v78 at default settings.
-Its dark style is what was captured and is compared; see "Light style" for
-the other. "Identical" means: theme values equal, layout within half a pixel, and
-pixels within the thresholds in `tests/visual/thresholds.toml`. This file
-lists everything known to fall outside that, and why.
+gniri started as a close copy of GNOME Shell 51 with blur-my-shell v78 at
+default settings, and what is not listed here is still much the same. Copying
+it is no longer the goal: where something else looks or works better, gniri
+does that. This file records the differences and the reasons for them. It is
+not a list of things to fix.
+
+Where it says that something is compared, its theme values, layout and pixels
+are tested against a capture of GNOME's dark style (docs/TESTING.md). See
+"Light style" for the other.
 
 ## Blur
 

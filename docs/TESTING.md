@@ -128,6 +128,10 @@ providers for "calc", which starts them, as GNOME Shell's search does.
 
 The pass marks are in `tests/visual/thresholds.toml`.
 
+The reference is GNOME Shell as it was captured, which gniri was built to match.
+The comparison stays because it catches changes nobody meant to make, not to
+hold gniri to GNOME's look.
+
 The reference is in `tests/visual/reference/gnome-51.1/`: `metrics/` holds
 actor trees with their boxes and computed styles, `shots/` the matching
 screenshot crops, both cut from a capture of the running GNOME Shell by
@@ -153,6 +157,24 @@ the nested window must not show up as a hovered button.
 serves notifications on the nested session's own bus and `notify-send` is
 run as any application would run it. That session reads the state of the
 real system (battery, network) but changes nothing.
+
+### Going another way than GNOME
+
+A change that makes something look different from GNOME on purpose also changes
+what it is compared with, in the same commit:
+
+- **A box:** give its pair a `tolerance_px` in `tests/visual/map/`, or remove
+  the pair.
+- **Pixels:** give the region a `real_rmse_percent` or the map a
+  `flat_differing_percent`, or remove the region.
+- **A theme value:** change the test in `crates/theme/tests/`.
+- **A text:** one that is gniri's own goes into `OWN` in
+  `crates/xtask/src/main.rs`. It stays English, as gniri has no translations of
+  its own.
+
+Say why beside it, and record the difference in `docs/FIDELITY.md`. Leave
+`thresholds.toml` alone: it counts for every part. Once a part has little left
+in common with GNOME's, remove its map and keep its scene and checks.
 
 ### What depends on the size of the screen
 
@@ -413,7 +435,10 @@ functions have names in it only where its debug symbols are installed.
 `gniri msg debug frames` gives the same count of frames from any shell, since
 it was last asked.
 
-## Adding a component
+## Comparing another part with GNOME
+
+Only for a part that is meant to look like GNOME's. One of gniri's own needs a
+scene (step 2) and a check.
 
 1. Add it to `EXTRACTS` in `tools/gnome-ref/extract.py`, run the script,
    look at the files it wrote and commit them. Text that is private (a

@@ -885,11 +885,11 @@ was unlocked by `loginctl unlock-session`.
 - **State the shell writes has a file of its own** (`state.toml`), so
   that the config file is never written by the shell. One that cannot be
   read is set aside, never overwritten.
-- **Texts are looked up by GNOME's English** in GNOME's catalogs, so
-  gniri's texts have to be GNOME's character for character, ellipsis and
-  dashes included: a test reads every one out of the source and finds it
-  in the installed catalogs. Writing it took one fix (the Wi-Fi menu's
-  heading has an en dash).
+- **Texts are looked up by GNOME's English** in GNOME's catalogs, so a
+  text that is to be translated has to be GNOME's character for character,
+  ellipsis and dashes included: a test reads every one out of the source and
+  finds it in the installed catalogs. Writing it took one fix (the Wi-Fi
+  menu's heading has an en dash). gniri's own texts stay English.
 - **Dates are written with strftime formats, which are texts like any
   other**, and with the C library's names for months and weekdays.
 - **The lock screen asks the shell for the notifications, and waits.**
@@ -1464,6 +1464,18 @@ are neither on the web nor files still go to GIO.
 - **Windows titled like the sessions stand in for their terminals.** A
   window opened on an empty workspace takes the focus, which marks its
   session seen; the test niri config opens them without it.
+
+## A style of its own
+
+- **GNOME is no longer the measure**, since December 2026. Matching it to the
+  pixel gave the core of gniri its shape. Now that the core is there, what looks
+  and works best decides. Above, "as GNOME does" is often the whole reason for
+  something: that held then, and is no reason to keep it.
+- **Differences are still recorded** (docs/FIDELITY.md), and the comparisons with
+  GNOME stay for as long as they catch mistakes (docs/TESTING.md).
+- **The text cursor blinks.** GNOME Shell's does not (`clutter-text.c`, 51).
+  GTK fades it in and out and draws the surface for each step of that, which adds
+  about a fifth to what the quick search costs. It is worth that.
 
 ## Standing rules
 
