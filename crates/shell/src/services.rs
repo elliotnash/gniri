@@ -415,8 +415,8 @@ impl Services {
     }
 
     /// Asks for the lyrics of the song the bar shows, while it shows them.
-    fn follow_songs(self: &Rc<Self>) -> Vec<Subscription> {
-        let look = {
+    fn follow_songs(self: &Rc<Self>) -> [Subscription; 2] {
+        let look: Rc<dyn Fn()> = Rc::new({
             let services = Rc::downgrade(self);
             let asked = RefCell::new(lyrics::Command::Stop);
             move || {
@@ -438,9 +438,8 @@ impl Services {
                     services.lyrics.send(command);
                 }
             }
-        };
-        let look: Rc<dyn Fn()> = Rc::new(look);
-        vec![
+        });
+        [
             self.mpris
                 .state
                 .select(|state| state.current().and_then(lyrics::Song::of), {
@@ -515,31 +514,22 @@ impl Services {
 
     pub fn set_screens(&self, mut screens: Vec<niri::Screen>) {
         screens.extend(self.other_screens.iter().map(|other| other.screen.clone()));
-        if self.screens.with(|current| *current != screens) {
-            self.screens.set(screens);
-        }
+        self.screens.set(screens);
     }
 
-    /// Now, in seconds since the epoch, by the shell's clock: a scene's
-    /// stands still.
-    pub fn now(&self) -> i64 {
-        SystemClock::unix_of(&self.time.get())
-    }
-
-    /// The same to the second, which [`Services::time`] only is while the
-    /// clock shows seconds.
+    /// Seconds since the epoch. A scene's clock stands still.
     pub fn unix_now(&self) -> i64 {
         if self.sandboxed {
-            self.now()
+            SystemClock::unix_of(&self.time.get())
         } else {
-            unix_now()
+            glib::real_time() / 1_000_000
         }
     }
 
     /// Counts a use of an application, for the recent applications and
     /// the order of a search's matches.
     pub fn note_used(&self, id: &str) {
-        let now = self.now();
+        let now = self.unix_now();
         self.usage.update(|usage| usage.note(id, now));
     }
 
@@ -548,14 +538,14 @@ impl Services {
     /// file says not to.
     pub fn note_chosen(&self, query: &str, id: &str) {
         if self.config.with(|config| config.search.learn) {
-            let now = self.now();
+            let now = self.unix_now();
             self.choices.update(|choices| choices.note(query, id, now));
         }
     }
 
     /// What the searches order applications by.
     pub fn with_habits<R>(&self, read: impl FnOnce(apps::Habits<'_>) -> R) -> R {
-        let now = self.now();
+        let now = self.unix_now();
         self.usage.with(|usage| {
             self.choices.with(|choices| {
                 read(apps::Habits {
@@ -622,11 +612,6 @@ impl Maker<'_> {
             None => self.live(name, backend()),
         }
     }
-}
-
-/// The system's time, in seconds since the epoch.
-fn unix_now() -> i64 {
-    glib::DateTime::now_utc().map_or(0, |now| now.to_unix())
 }
 
 /// The `[search]` settings as the search service takes them, with the
