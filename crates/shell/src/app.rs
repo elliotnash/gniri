@@ -294,6 +294,7 @@ fn activate(
             |config| config.appearance.style,
             move |style| appearance.set_style(*style),
         ),
+        crate::quick_settings::scan_while_open(&services),
     ];
     subscriptions.extend(searching::start(&services));
     if !services.sandboxed {

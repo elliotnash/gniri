@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::time::Duration;
+
 use anyhow::Result;
 use niri_ipc::Action;
 
 use super::{
     Checker, Tally, click, click_status_button, commands, has_state, key, on_stage, panel, sent,
-    surface, text_of, texts,
+    surface, text_of, texts, times_sent,
 };
 use crate::session::Session;
 use crate::tree;
@@ -168,6 +170,14 @@ pub(super) fn quick_settings(tally: &mut Tally) -> Result<()> {
     checker
         .session
         .gniri_msg(&["debug", "open-submenu", "wifi"])?;
+    checker.expect("opening the Wi-Fi menu looks for networks", |session| {
+        Ok(times_sent(session, "network: ScanWifi")? == 1)
+    });
+    checker.expect_within(
+        "and it looks again every 15 s while it is open",
+        Duration::from_secs(20),
+        |session| Ok(times_sent(session, "network: ScanWifi")? == 2),
+    );
     key(&checker.session, "Escape")?;
     checker.expect("Escape closes the submenu first", |session| {
         Ok(on_stage(session, ".quick-toggle-menu")?.is_none()

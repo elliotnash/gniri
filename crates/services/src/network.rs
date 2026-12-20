@@ -23,8 +23,7 @@ use crate::model::Model;
 /// [`Wifi::visible_networks`] and [`State::visible_vpns`].
 pub const MAX_VISIBLE_NETWORKS: usize = 8;
 
-/// How often GNOME asks for a scan while the Wi-Fi menu is open
-/// (`WIFI_SCAN_FREQUENCY`); it also asks once as the menu opens.
+/// How often to ask for a scan while the Wi-Fi menu is open.
 pub const WIFI_SCAN_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

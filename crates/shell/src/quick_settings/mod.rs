@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use gniri_core::Subscription;
 use gniri_services::{audio, bluetooth, brightness, caffeine, network, power, rfkill, toggles};
+use gtk::glib;
 use gtk::prelude::*;
 
 use self::grid::QuickGrid;
@@ -23,6 +24,7 @@ use self::toggle::Toggle;
 use crate::menus::Submenu;
 use crate::services::{Service, Services};
 use crate::style::pixels;
+use crate::timer::Timer;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::set_class;
 
@@ -62,6 +64,28 @@ fn toggle_submenu(services: &Rc<Services>, submenu: Submenu) -> impl Fn() + 'sta
             menus.toggle_submenu(submenu);
         });
     }
+}
+
+/// Keeps the list of Wi-Fi networks fresh while their menu is open.
+pub fn scan_while_open(services: &Rc<Services>) -> Subscription {
+    let timer = Timer::default();
+    let scanner = Rc::clone(services);
+    services.menus.select(
+        |menus| menus.submenu() == Some(Submenu::Wifi),
+        move |open| {
+            if !open {
+                timer.cancel();
+                return;
+            }
+            let services = Rc::clone(&scanner);
+            let scan = move || services.network.send(network::Command::ScanWifi);
+            scan();
+            timer.repeat(network::WIFI_SCAN_INTERVAL, move || {
+                scan();
+                glib::ControlFlow::Continue
+            });
+        },
+    )
 }
 
 /// Closes the submenu after one of its entries was chosen
@@ -405,19 +429,7 @@ fn wifi_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Ve
                 .send(network::Command::SetWifiEnabled(!enabled));
         }
     });
-    toggle.connect_menu_clicked({
-        let services = Rc::clone(services);
-        move || {
-            let mut opened = false;
-            services
-                .menus
-                .update(|menus| opened = menus.toggle_submenu(Submenu::Wifi));
-            // The list in the menu should be fresh.
-            if opened {
-                services.network.send(network::Command::ScanWifi);
-            }
-        }
-    });
+    toggle.connect_menu_clicked(toggle_submenu(services, Submenu::Wifi));
 
     let menu = ToggleMenu::new("network-wireless-symbolic", &tr("Wi–Fi"));
     add_settings_action(services, &menu, &tr("All Networks"), "wifi");
