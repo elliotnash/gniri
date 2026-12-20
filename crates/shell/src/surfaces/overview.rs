@@ -161,7 +161,7 @@ impl Inner {
     /// the fill the entry has on it there. Nothing while the cover is
     /// behind the entry, where its fill is the theme's own whatever the
     /// picture, and nothing on the light style, whose entry reads over
-    /// anything (_bms-overview.scss).
+    /// anything (_search-entry.scss).
     fn behind_target(&self) -> Option<(String, capture::Rect, behind::Fill)> {
         if self.services.overview.with(overview::Overview::covered) {
             return None;
@@ -274,7 +274,7 @@ impl Inner {
             self.set_cover_visible(true);
         }
         // The entry and the dash change their tint as the cover fades in
-        // behind them or out (_bms-overview.scss).
+        // behind them or out.
         for part in [self.entry.widget.upcast_ref(), &self.dash.background()] {
             icon::set_class(part, "covered", apps || searching);
         }
@@ -964,7 +964,7 @@ pub fn build(
                 let inner = Rc::clone(&inner);
                 move |_| inner.show_view()
             }),
-        // What passes behind the dash sets its tint (_bms-overview.scss).
+        // What passes behind the dash sets its tint (_dash.scss).
         services.niri.select(
             {
                 let output = monitor.connector().map(String::from);

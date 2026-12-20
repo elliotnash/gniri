@@ -7,7 +7,7 @@
 //! window of the workspace above it is white on white. So the shell looks
 //! at the screen where the entry is, takes the entry's own fill out of
 //! what it sees there, and the theme darkens the fill while a good part
-//! of the rest is light (`.light-behind`, _bms-overview.scss).
+//! of the rest is light (`.light-behind`, _search-entry.scss).
 //!
 //! niri does not say what is behind the entry. It names the active
 //! workspace, but only once a scroll to another has ended, and not what

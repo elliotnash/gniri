@@ -40,6 +40,3 @@
 @import 'widgets/tray';
 @import 'widgets/claude';
 @import 'widgets/tooltip';
-
-// Last, so it overrides the stock look above.
-@import 'bms-overview';

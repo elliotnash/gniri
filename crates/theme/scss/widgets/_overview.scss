@@ -1,44 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The overview's surface. Upstream: widgets/_overview.scss, and the
-// animations of js/ui/overviewControls.js.
-//
-// Widget tree (crates/shell/src/overview/controls.rs):
-//
-//   GniriControls.controls-manager      ControlsManager
-//     picture | box .overview-cover       gniri's own: see below
-//     box.search-entry                    SearchEntry
-//     box.app-display                     AppDisplay
-//     box#searchResults                   SearchResultsView
-//     box#dash                            Dash
-//
-// Upstream paints `#overviewGroup` in $system_base_color; blur-my-shell
-// puts the blurred wallpaper there instead, and so does gniri: it is the
-// backdrop surface niri draws behind its workspaces
-// (crates/shell/src/surfaces/wallpaper.rs).
+// The overview lies on the blurred and dimmed wallpaper
+// (crates/shell/src/surfaces/wallpaper.rs), dark in both styles. A card on it
+// (the entry, a section of results, an arrow) is a sheet of white: faint on
+// the dark style, nearly opaque on the light one.
 
-// overviewControls.js SIDE_CONTROLS_ANIMATION_TIME
 $overview_controls_time: 250ms;
+
+$overview_hover: rgba(255, 255, 255, 0.13);
+$overview_active: rgba(255, 255, 255, bms-pick(0.19, 0.25));
+$overview_card_color: rgba(255, 255, 255, bms-pick(0.07, 0.58));
+$overview_card_border_color: bms-pick(rgba(255, 255, 255, 0.05), rgba(0, 0, 0, 0.05));
+$overview_card_fg_color: bms-pick($system_fg_color, rgba(0, 0, 0, 0.85));
+
+// An application or a result, with the keys on it, pointed at or pressed.
+@mixin overview-item($hover, $active, $selected_active) {
+    &:hover, &.selected, &.menu-open { background-color: $hover; }
+    &:active, &.selected:hover { background-color: $active; }
+    &.selected:active { background-color: $selected_active; }
+}
+
+@mixin overview-item-on-card {
+    @include overview-item(bms-ink(0.13), bms-ink(0.19), bms-ink(bms-pick(0.24, 0.19)));
+}
 
 .controls-manager {
     color: $system_fg_color;
 
-    // Its tint changes with the cover behind it (_bms-overview.scss).
-    > .search-entry {
-        transition: background-color $overview_controls_time $ease_out_quad;
+    // What GTK blurs of the cover, behind the entry and the dash.
+    .search-entry-glass,
+    .dash-glass {
+        backdrop-filter: blur(10px);
     }
 }
 
-// What stands in front of niri's workspaces while the app grid or a
-// search shows (crates/shell/src/overview/controls.rs). With a wallpaper
-// of gniri's it is that wallpaper, blurred and dimmed: the very pixels of
-// the backdrop behind the workspaces. Without one there is nothing of
-// gniri's to show, and it is upstream's `#overviewGroup` colour, which
-// niri's own default backdrop is within a shade of.
-.overview-cover-plain {
-    background-color: $system_base_color;
-}
-
-:root {
-    --gniri-overview-controls-time: #{$overview_controls_time};
-}
+// Without a wallpaper of gniri's: within a shade of niri's own backdrop.
+.overview-cover-plain { background-color: $system_base_color; }
