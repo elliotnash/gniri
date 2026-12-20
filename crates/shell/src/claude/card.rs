@@ -510,7 +510,9 @@ impl Inner {
             .css_classes(["claude-card-area"])
             .build();
         area.append(&frosted);
-        window.set_child(Some(&area));
+        let layers = gtk::Overlay::builder().child(&area).build();
+        layers.add_overlay(&layer::ink());
+        window.set_child(Some(&layers));
 
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);

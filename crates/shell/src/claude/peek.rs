@@ -37,6 +37,7 @@ use crate::outputs::Outputs;
 use crate::quick_search::QuickSearch;
 use crate::services::Services;
 use crate::style::pixels;
+use crate::surfaces::layer;
 use crate::timer::Timer;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted, Place};
@@ -295,7 +296,9 @@ impl Inner {
             .css_classes(["claude-card-area"])
             .build();
         area.append(&clamp);
-        window.set_child(Some(&area));
+        let layers = gtk::Overlay::builder().child(&area).build();
+        layers.add_overlay(&layer::ink());
+        window.set_child(Some(&layers));
 
         let surface = Rc::new(Surface {
             window: window.clone(),
