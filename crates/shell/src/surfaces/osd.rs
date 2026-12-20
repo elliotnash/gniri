@@ -15,10 +15,10 @@ use gtk::gdk;
 use gtk4_layer_shell::Layer;
 
 use super::layer::{self, Anchor, Zone};
-use crate::style::pixels;
+use crate::style::{colour, pixels};
 use crate::timer::Timer;
 use crate::widgets::frosted::{self, Frosted, Place};
-use crate::widgets::level::{Colours, LevelBar, token_colour};
+use crate::widgets::level::{Colours, LevelBar};
 
 /// osdWindow.js `HIDE_TIMEOUT`.
 const HIDE_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -69,9 +69,9 @@ pub fn build(app: &adw::Application, monitor: &gdk::Monitor) -> Osd {
     let icon = gtk::Image::new();
     let label = gtk::Label::builder().visible(false).build();
     let level = LevelBar::new(LEVEL_HEIGHT, SEPARATOR_WIDTH, || Colours {
-        trough: token_colour("osd-level-trough-color"),
-        active: token_colour("osd-level-active-color"),
-        overdrive: token_colour("destructive-color"),
+        trough: colour("osd-level-trough-color"),
+        active: colour("osd-level-active-color"),
+        overdrive: colour("destructive-color"),
     });
     let column = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)

@@ -20,6 +20,7 @@ use super::media::MediaCard;
 use super::message::Message;
 use super::{age, notification_message, show_notification};
 use crate::services::Services;
+use crate::style::pixels;
 use crate::widgets::motion::Eased;
 use crate::widgets::scale_bin::ScaleBin;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
@@ -498,10 +499,6 @@ impl MessageList {
             .build();
         root.add_overlay(&placeholder);
 
-        let radius = gniri_theme::token("message-list-radius")
-            .and_then(|value| value.strip_suffix("px"))
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(18.0);
         let inner = Rc::new(Inner {
             services: Rc::clone(services),
             view,
@@ -509,7 +506,7 @@ impl MessageList {
             clear,
             groups: RefCell::default(),
             players: RefCell::default(),
-            radius,
+            radius: pixels("message-list-radius") as f32,
             items: RefCell::default(),
             clearing: Cell::new(false),
         });

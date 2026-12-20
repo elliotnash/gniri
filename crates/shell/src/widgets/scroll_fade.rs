@@ -13,6 +13,8 @@ use adw::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 
+use crate::style::pixels;
+
 /// `ensureActorVisibleInScrollView`'s `SCROLL_TIME`.
 const SCROLL_TIME_MS: u32 = 100;
 /// Straight pieces a smooth fade is drawn with.
@@ -42,14 +44,6 @@ impl Curve {
             Self::Smooth => SMOOTH_STEPS,
         }
     }
-}
-
-/// How long the fade is: `-st-vfade-offset`.
-pub fn offset() -> f64 {
-    gniri_theme::token("vfade-offset")
-        .and_then(|value| value.strip_suffix("px"))
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(68.0)
 }
 
 mod imp {
@@ -139,7 +133,7 @@ glib::wrapper! {
 }
 
 impl ScrollFade {
-    /// Makes `child` what `scrolled` scrolls, faded over [`offset`].
+    /// Makes `child` what `scrolled` scrolls, faded at its ends.
     pub fn wrap(
         scrolled: &gtk::ScrolledWindow,
         child: &impl IsA<gtk::Widget>,
@@ -149,7 +143,7 @@ impl ScrollFade {
         child.set_parent(&fade);
         let imp = fade.imp();
         imp.child.replace(Some(child.clone().upcast()));
-        imp.offset.set(offset());
+        imp.offset.set(f64::from(pixels("vfade-offset")));
         imp.curve.set(curve);
         let adjustment = scrolled.vadjustment();
         let redraw = {

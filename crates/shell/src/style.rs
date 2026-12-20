@@ -33,15 +33,24 @@ thread_local! {
     static THEME: RefCell<Option<(Variant, gtk::CssProvider)>> = const { RefCell::new(None) };
 }
 
-/// A design token of the theme in use (of the dark one before any is).
-/// The token `name`, a length in pixels.
+/// The length `name` of the theme. Both themes have the same lengths.
 pub fn pixels(name: &str) -> i32 {
-    gniri_theme::token(name)
-        .and_then(|value| value.strip_suffix("px"))
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0)
+    token(name).and_then(length).unwrap_or(0)
 }
 
+fn length(token: &str) -> Option<i32> {
+    token.strip_suffix("px")?.parse().ok()
+}
+
+/// The colour `name` of the theme in use. The theme can change under a
+/// widget, so this is for when something is drawn.
+pub fn colour(name: &str) -> gdk::RGBA {
+    token(name)
+        .and_then(|value| gdk::RGBA::parse(value).ok())
+        .unwrap_or(gdk::RGBA::WHITE)
+}
+
+/// A design token of the theme in use (of the dark one before any is).
 pub fn token(name: &str) -> Option<&'static str> {
     match THEME.with_borrow(|theme| theme.as_ref().map(|(variant, _)| *variant)) {
         Some(Variant::Light) => gniri_theme::light_token(name),
@@ -218,7 +227,50 @@ pub fn set_rule(name: &str, css: &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+
+    fn read_sources(directory: &Path, sources: &mut String) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                read_sources(&path, sources);
+            } else {
+                sources.push_str(&std::fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn the_themes_have_every_length_and_colour_the_code_names() {
+        let mut sources = String::new();
+        read_sources(
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            &mut sources,
+        );
+        let names_given_to = |function: &str| -> Vec<&str> {
+            let names: Vec<&str> = sources
+                .split(&format!("{function}("))
+                .skip(1)
+                .filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next())
+                .collect();
+            assert!(!names.is_empty(), "nothing calls {function}");
+            names
+        };
+        for name in names_given_to("pixels") {
+            let dark = gniri_theme::token(name).and_then(length);
+            let light = gniri_theme::light_token(name).and_then(length);
+            assert!(dark.is_some(), "no length {name}");
+            assert_eq!(dark, light, "{name}");
+        }
+        for name in names_given_to("colour") {
+            for token in [gniri_theme::token(name), gniri_theme::light_token(name)] {
+                let colour = token.map(gdk::RGBA::parse);
+                assert!(matches!(colour, Some(Ok(_))), "no colour {name}");
+            }
+        }
+    }
 
     #[test]
     fn the_shell_follows_the_style_setting_and_the_colour_scheme() {

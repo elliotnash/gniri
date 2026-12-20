@@ -11,7 +11,8 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 use super::canvas::Canvas;
-use super::level::{self, Colours, Level, token_colour};
+use super::level::{self, Colours, Level};
+use crate::style::colour;
 
 /// slider.js `SLIDER_SCROLL_STEP`.
 const SCROLL_STEP: f64 = 0.02;
@@ -38,10 +39,10 @@ pub struct Slider {
 fn draw(widget: &Canvas, snapshot: &gtk::Snapshot, level: &Level) {
     let (width, height) = (f64::from(widget.width()), f64::from(widget.height()));
     let colours = Colours {
-        trough: token_colour("slider-trough-color"),
+        trough: colour("slider-trough-color"),
         // `-st-accent-color`, which follows the system setting.
         active: adw::StyleManager::default().accent_color_rgba(),
-        overdrive: token_colour("destructive-color"),
+        overdrive: colour("destructive-color"),
     };
     // The handle is drawn in the widget's CSS `color`, which is how the theme
     // brightens it on hover.

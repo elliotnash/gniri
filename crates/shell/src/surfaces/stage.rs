@@ -32,6 +32,7 @@ use crate::menus::{AppMenu, ClaudeMenu, Menu, SearchMenu};
 use crate::quick_search;
 use crate::quick_settings::{self, QuickSettings};
 use crate::services::Services;
+use crate::style::pixels;
 use crate::tray;
 use crate::widgets::boxpointer::{self, Rect, Side};
 use crate::widgets::frosted::{self, Frosted, Place};
@@ -39,9 +40,12 @@ use crate::widgets::frosted::{self, Frosted, Place};
 /// boxpointer.js `POPUP_ANIMATION_TIME`: how long a menu takes to fade in or
 /// out. The theme's transition on `.popup-menu-content` lasts as long.
 const POPUP_ANIMATION: Duration = Duration::from_millis(150);
-/// `.popup-menu-boxpointer { -arrow-rise }`: the gap between a menu and the
-/// panel, and between a menu and the screen edge.
-const ARROW_RISE: i32 = 6;
+
+/// The gap between a menu and the panel, and between a menu and the screen
+/// edge.
+fn gap() -> i32 {
+    pixels("popup-arrow-rise")
+}
 
 struct Inner {
     window: gtk::ApplicationWindow,
@@ -81,12 +85,12 @@ impl Inner {
             widget.set_halign(align);
             widget.set_valign(gtk::Align::Start);
             if align == gtk::Align::End {
-                widget.set_margin_end(ARROW_RISE);
+                widget.set_margin_end(gap());
             }
             self.root.append(widget);
         }
         widget.set_visible(true);
-        widget.set_margin_top((self.panel_height)() + ARROW_RISE);
+        widget.set_margin_top((self.panel_height)() + gap());
     }
 
     /// Puts `widget` beside `source`, which is on its `side`, in place of the
@@ -118,7 +122,7 @@ impl Inner {
             width: screen.width(),
             height: screen.height() - top,
         };
-        let placed = boxpointer::place(side, source, (width, height), work_area, ARROW_RISE);
+        let placed = boxpointer::place(side, source, (width, height), work_area, gap());
         if placed.side != side {
             widget.remove_css_class(side.class());
             widget.add_css_class(placed.side.class());

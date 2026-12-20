@@ -14,18 +14,6 @@ use gtk::{gdk, graphene, gsk};
 
 use super::canvas::Canvas;
 
-/// A colour from the token table of the theme in use
-/// (crates/theme/scss/_tokens.scss). Looked up when something is drawn:
-/// the theme can change under a widget.
-pub fn token_colour(name: &str) -> gdk::RGBA {
-    crate::style::token(name)
-        .and_then(|value| gdk::RGBA::parse(value).ok())
-        .unwrap_or_else(|| {
-            eprintln!("gniri: the theme has no colour token {name:?}");
-            gdk::RGBA::WHITE
-        })
-}
-
 #[derive(Clone, Copy)]
 pub struct Colours {
     /// `-barlevel-background-color`

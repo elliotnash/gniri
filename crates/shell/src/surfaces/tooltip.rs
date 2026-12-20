@@ -17,13 +17,11 @@ use gtk::gdk;
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
 use super::layer::{self, Anchor, Zone};
+use crate::style::pixels;
 use crate::widgets::frosted::{self, Frosted, Place};
 
 /// The theme's transition on `.gniri-tooltip` lasts as long.
 const HIDE_TIME: Duration = Duration::from_millis(100);
-/// How far under the bar the bubble floats: as far as a menu does
-/// (`.popup-menu-boxpointer { -arrow-rise }`).
-pub const OFFSET: i32 = 6;
 
 pub struct Tooltip {
     window: gtk::ApplicationWindow,
@@ -74,9 +72,11 @@ impl Tooltip {
         let (_, width, _, _) = self.bubble.measure(gtk::Orientation::Horizontal, -1);
         let screen = self.monitor.geometry().width();
         let left = (centre - width / 2).clamp(0, (screen - width).max(0));
-        self.corner.set((left, top + OFFSET));
+        // As far under the bar as a menu.
+        let top = top + pixels("popup-arrow-rise");
+        self.corner.set((left, top));
         self.window.set_margin(Edge::Left, left);
-        self.window.set_margin(Edge::Top, top + OFFSET);
+        self.window.set_margin(Edge::Top, top);
         self.bubble.present(&self.window);
     }
 
@@ -96,18 +96,5 @@ impl Tooltip {
 impl Drop for Tooltip {
     fn drop(&mut self) {
         self.window.destroy();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_bubble_floats_as_far_under_the_bar_as_a_menu() {
-        assert_eq!(
-            gniri_theme::token("popup-arrow-rise"),
-            Some(format!("{OFFSET}px").as_str())
-        );
     }
 }
