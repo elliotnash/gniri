@@ -33,6 +33,7 @@ use gniri_services::app_actions::{self, NEW_WINDOW, QUIT, Remote};
 use gniri_services::apps::App;
 
 use crate::services::Services;
+use crate::style::pixels;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
@@ -384,7 +385,10 @@ pub fn build(services: &Rc<Services>, id: &str, side: Side) -> Option<Frosted> {
         .tightening_threshold(limit.floor() as i32)
         .child(&items)
         .build();
-    let menu = Frosted::new(&["popup-menu-content", "app-menu", side.class()]);
+    let menu = Frosted::new(
+        &["popup-menu-content", "app-menu", side.class()],
+        pixels("popup-menu-radius"),
+    );
     menu.append(&clamp);
     Some(menu)
 }

@@ -22,6 +22,7 @@ use self::slider::SliderRow;
 use self::toggle::Toggle;
 use crate::menus::Submenu;
 use crate::services::{Service, Services};
+use crate::style::pixels;
 use crate::widgets::frosted::Frosted;
 
 /// `.quick-settings-grid`: `spacing-rows` and `spacing-columns`,
@@ -166,7 +167,10 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
 
     // While a submenu is open everything else in the menu is dimmed
     // (`QuickSettingsMenu._setDimmed`).
-    let widget = Frosted::new(&["popup-menu-content", "quick-settings"]);
+    let widget = Frosted::new(
+        &["popup-menu-content", "quick-settings"],
+        pixels("quick-settings-radius"),
+    );
     widget.append(&grid);
     subscriptions.push(services.menus.select(|menus| menus.submenu().is_some(), {
         let (widget, grid) = (widget.clone(), grid.clone());

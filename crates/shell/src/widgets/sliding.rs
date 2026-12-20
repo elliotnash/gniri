@@ -471,17 +471,11 @@ fn layout(widget: &gtk::Widget) -> Option<Sliding> {
 /// An empty row with `spacing` pixels between its children. The style
 /// sheet's `border-spacing` does nothing in one.
 pub fn row(spacing: i32) -> gtk::Box {
-    let row = gtk::Box::default();
-    arrange(&row, spacing);
-    row
-}
-
-/// Makes `row` one like [`row`]'s.
-pub fn arrange(row: &impl IsA<gtk::Widget>, spacing: i32) {
     let layout: Sliding = glib::Object::new();
     layout.imp().row.borrow_mut().spacing = f64::from(spacing);
-    row.set_layout_manager(Some(layout.clone()));
+    let row = gtk::Box::builder().layout_manager(&layout).build();
     row.connect_map(move |_| layout.imp().since.set(Some(Instant::now())));
+    row
 }
 
 /// A row that takes its time over each change.

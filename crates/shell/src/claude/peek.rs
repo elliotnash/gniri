@@ -35,6 +35,7 @@ use crate::menus::ClaudeMenu;
 use crate::outputs::Outputs;
 use crate::quick_search::QuickSearch;
 use crate::services::Services;
+use crate::style::pixels;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted};
 
@@ -398,7 +399,10 @@ impl Inner {
             .build();
         content.append(&header);
         content.append(&answer);
-        let frosted = Frosted::new(&["popup-menu-content", "claude-card", "claude-peek"]);
+        let frosted = Frosted::new(
+            &["popup-menu-content", "claude-card", "claude-peek"],
+            pixels("popup-menu-radius"),
+        );
         frosted.append(&content);
         let first = surface.peeks.borrow().is_empty();
         let revealer = gtk::Revealer::builder()

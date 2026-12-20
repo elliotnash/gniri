@@ -176,7 +176,7 @@ impl Message {
 
         // A message that is a banner is blurred behind, and fades out
         // with its blur.
-        let root = Frosted::new(&["message"]);
+        let root = Frosted::clear(&["message"]);
         root.set_orientation(gtk::Orientation::Vertical);
         root.set_hexpand(true);
         root.set_focusable(true);

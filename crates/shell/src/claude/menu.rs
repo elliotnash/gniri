@@ -39,6 +39,7 @@ use gtk::{gdk, glib};
 
 use super::{card, window};
 use crate::services::Services;
+use crate::style::pixels;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
@@ -254,7 +255,10 @@ pub fn build(services: &Rc<Services>, unfold: Option<u32>) -> (Frosted, Live) {
         .tightening_threshold(MAX_WIDTH)
         .child(&items)
         .build();
-    let widget = Frosted::new(&["popup-menu-content", "claude-menu", Side::Top.class()]);
+    let widget = Frosted::new(
+        &["popup-menu-content", "claude-menu", Side::Top.class()],
+        pixels("popup-menu-radius"),
+    );
     widget.append(&clamp);
     (
         widget,

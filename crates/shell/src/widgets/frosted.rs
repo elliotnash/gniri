@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A box the compositor blurs behind (`backdrop-filter` in the theme) that
-//! can fade away with its blur: a menu, a banner, the OSD, a dialog's
-//! shade.
+//! A box the compositor blurs behind that can fade away with its blur: a
+//! menu, a banner, the OSD, a dialog's shade.
 //!
 //! The compositor draws the blur at full strength wherever the surface
 //! says, whatever the opacity of what is drawn there, and GTK says where
@@ -23,7 +22,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
-use super::isolation::isolated;
+use super::backdrop;
+pub use super::backdrop::PILL;
 
 /// How long a picture may take to come before the box closes without one.
 /// One of a menu takes about 5 ms and one of a whole output about 30 ms.
@@ -78,6 +78,8 @@ mod imp {
 
     #[derive(Default)]
     pub struct Frosted {
+        /// How round the corners of the blur are. No blur without.
+        pub(super) corner: Cell<Option<i32>>,
         /// Drawn instead of the box's own content while it closes.
         pub(super) shot: RefCell<Option<Shot>>,
         /// When the box last began to open.
@@ -100,7 +102,15 @@ mod imp {
                 // to the box's rounded corners (its overflow is hidden
                 // meanwhile).
                 Some(shot) => snapshot.append_texture(&shot.texture, &shot.bounds),
-                None => isolated(snapshot, |snapshot| self.parent_snapshot(snapshot)),
+                None => {
+                    let obj = self.obj();
+                    if let (Some(corner), Some(bounds)) =
+                        (self.corner.get(), obj.compute_bounds(&*obj))
+                    {
+                        backdrop::blur(snapshot, &bounds, corner);
+                    }
+                    self.parent_snapshot(snapshot);
+                }
             }
         }
     }
@@ -115,9 +125,16 @@ glib::wrapper! {
 }
 
 impl Frosted {
-    /// A horizontal box with the CSS `classes`, one of which the theme
-    /// gives a `backdrop-filter` (`bms-blur`).
-    pub fn new(classes: &[&str]) -> Self {
+    /// A horizontal box with the CSS `classes`, blurred behind. `corner` is
+    /// the `border-radius` the theme gives it.
+    pub fn new(classes: &[&str], corner: i32) -> Self {
+        let frosted = Self::clear(classes);
+        frosted.frost(corner);
+        frosted
+    }
+
+    /// One that is not blurred behind until [`Frosted::frost`] is called.
+    pub fn clear(classes: &[&str]) -> Self {
         let frosted: Self = glib::Object::new();
         for class in classes {
             frosted.add_css_class(class);
@@ -125,11 +142,15 @@ impl Frosted {
         frosted
     }
 
+    pub fn frost(&self, corner: i32) {
+        self.imp().corner.set(Some(corner));
+        self.queue_draw();
+    }
+
     /// Draws the box itself again, blurred behind, if a picture stood in
     /// for it.
     pub fn show_live(&self) {
         if self.imp().shot.take().is_some() {
-            self.remove_css_class("ghost");
             self.set_overflow(gtk::Overflow::Visible);
             self.queue_draw();
         }
@@ -150,8 +171,6 @@ impl Frosted {
     pub fn close(&self, shot: Option<Shot>) {
         if let Some(shot) = shot {
             self.imp().shot.replace(Some(shot));
-            // `.ghost` takes the `backdrop-filter` away.
-            self.add_css_class("ghost");
             self.set_overflow(gtk::Overflow::Hidden);
             self.queue_draw();
         }

@@ -742,6 +742,7 @@ pub fn build(
             app_display: app_display.widget.clone().upcast(),
             search_results: search_results.widget.clone().upcast(),
             dash: dash.widget.clone().upcast(),
+            dash_plate: dash.plate(),
             dash_label: dash.label().upcast(),
             folder: folder.widget.clone(),
             drag_layer: drag_layer.clone().upcast(),

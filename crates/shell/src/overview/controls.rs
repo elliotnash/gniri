@@ -20,14 +20,22 @@
 //! blurred wallpaper that is behind niri's workspaces is drawn once more
 //! in front of them, in exactly the same place, and the grid goes on
 //! that.
+//!
+//! What is behind the entry and the dash is blurred: by the compositor, or
+//! by GTK while the cover is there. GTK would blur the same part of the same
+//! cover again for every frame, so once nothing moves there a picture of it
+//! is drawn instead.
 
 use std::cell::{Cell, RefCell};
 
-use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
+use gtk::{glib, graphene};
 
 use super::layout;
+use crate::style::pixels;
+use crate::widgets::backdrop;
+use crate::widgets::still::{self, Picture, Still};
 
 /// The parts, in the order they are drawn.
 pub struct Parts {
@@ -36,6 +44,8 @@ pub struct Parts {
     pub app_display: gtk::Widget,
     pub search_results: gtk::Widget,
     pub dash: gtk::Widget,
+    /// The part of the dash that is blurred behind.
+    pub dash_plate: gtk::Widget,
     pub dash_label: gtk::Widget,
     pub folder: gtk::Widget,
     pub drag_layer: gtk::Widget,
@@ -65,11 +75,63 @@ type DashRoom = Box<dyn Fn(i32, i32)>;
 /// width and its top.
 type LabelAnchor = Box<dyn Fn() -> Option<(i32, i32, i32)>>;
 
+/// A part that is blurred behind.
+struct Glass {
+    over: gtk::Widget,
+    /// Has GTK blur what is behind it. Laid out at the corner, and drawn
+    /// where `over` is.
+    blur: gtk::Widget,
+    corner: i32,
+}
+
+impl Glass {
+    fn new(over: &gtk::Widget, class: &str, corner: i32) -> Self {
+        Self {
+            over: over.clone(),
+            blur: gtk::Box::builder()
+                .css_classes([class])
+                .can_target(false)
+                .build()
+                .upcast(),
+            corner,
+        }
+    }
+
+    fn place(&self, controls: &Controls) -> Option<graphene::Rect> {
+        self.over.compute_bounds(controls)
+    }
+
+    fn snapshot(&self, controls: &Controls, snapshot: &gtk::Snapshot) {
+        if let Some(place) = self.place(controls) {
+            snapshot.save();
+            snapshot.translate(&graphene::Point::new(place.x(), place.y()));
+            controls.snapshot_child(&self.blur, snapshot);
+            snapshot.restore();
+        }
+    }
+}
+
+/// All that says what is behind the parts once the cover is in place and
+/// nothing moves over it.
+#[derive(Clone, Copy, PartialEq)]
+struct Behind {
+    places: [graphene::Rect; 2],
+    scale: f64,
+    /// How many times the cover has changed.
+    cover: u64,
+}
+
 mod imp {
     use super::*;
 
     #[derive(Default)]
     pub struct Controls {
+        /// Behind the entry and behind the dash.
+        pub(super) glass: RefCell<Option<[Glass; 2]>>,
+        pub(super) behind: Still<Behind, [Picture; 2]>,
+        /// Says when the cover has changed.
+        pub(super) cover: RefCell<Option<gtk::WidgetPaintable>>,
+        pub(super) cover_changes: Cell<u64>,
         pub(super) parts: RefCell<Option<Parts>>,
         /// How far above the surface the output starts: the panel's
         /// height. The cover is the output's size, not the surface's.
@@ -99,6 +161,9 @@ mod imp {
                 for part in parts.all() {
                     part.unparent();
                 }
+            }
+            for glass in self.glass.take().into_iter().flatten() {
+                glass.blur.unparent();
             }
         }
     }
@@ -166,6 +231,59 @@ mod imp {
                 let y = top - label_height - DASH_LABEL_OFFSET;
                 label.size_allocate(&gtk::Allocation::new(x, y, label_width, label_height), -1);
             }
+
+            for glass in self.glass.borrow().iter().flatten() {
+                if let Some(bounds) = glass.over.compute_bounds(&glass.over) {
+                    let (width, height) = (bounds.width() as i32, bounds.height() as i32);
+                    glass
+                        .blur
+                        .size_allocate(&gtk::Allocation::new(0, 0, width, height), -1);
+                }
+            }
+        }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let obj = self.obj();
+            obj.snapshot_behind_folder(snapshot);
+            if let Some(parts) = self.parts.borrow().as_ref() {
+                obj.snapshot_child(&parts.folder, snapshot);
+                obj.snapshot_child(&parts.drag_layer, snapshot);
+            }
+        }
+    }
+
+    impl Controls {
+        /// Nothing while the cover fades or the grid passes over it.
+        pub(super) fn look(&self, parts: &Parts, glass: &[Glass; 2]) -> Option<Behind> {
+            let obj = self.obj();
+            let moves = parts.cover.opacity() < 1.0
+                || (self.grid.get() < 1.0 && parts.app_display.is_visible());
+            if moves {
+                return None;
+            }
+            Some(Behind {
+                places: [glass[0].place(&obj)?, glass[1].place(&obj)?],
+                scale: still::scale(&*obj)?,
+                cover: self.cover_changes.get(),
+            })
+        }
+
+        /// The cover where each glass is, blurred.
+        pub(super) fn pictures(
+            &self,
+            parts: &Parts,
+            glass: &[Glass; 2],
+            look: &Behind,
+        ) -> Option<[Picture; 2]> {
+            let obj = self.obj();
+            let take = |index: usize| {
+                let place = &look.places[index];
+                Picture::take(&*obj, place, look.scale, |picture| {
+                    obj.snapshot_child(&parts.cover, picture);
+                    glass[index].snapshot(&obj, picture);
+                })
+            };
+            Some([take(0)?, take(1)?])
         }
     }
 }
@@ -192,6 +310,29 @@ impl Controls {
         for part in parts.all() {
             part.set_parent(&controls);
         }
+        let glass = [
+            Glass::new(&parts.entry, "search-entry-glass", backdrop::PILL),
+            Glass::new(
+                &parts.dash_plate,
+                "dash-glass",
+                pixels("dash-background-radius"),
+            ),
+        ];
+        for glass in &glass {
+            glass.blur.set_parent(&controls);
+        }
+        controls.imp().glass.replace(Some(glass));
+        let cover = gtk::WidgetPaintable::new(Some(&parts.cover));
+        cover.connect_invalidate_contents({
+            let controls = controls.downgrade();
+            move |_| {
+                if let Some(controls) = controls.upgrade() {
+                    let changes = &controls.imp().cover_changes;
+                    changes.set(changes.get() + 1);
+                }
+            }
+        });
+        controls.imp().cover.replace(Some(cover));
         controls
             .imp()
             .label_anchor
@@ -206,6 +347,37 @@ impl Controls {
             .on_folder_room
             .replace(Some(Box::new(folder_room)));
         controls
+    }
+
+    /// Draws all that is under a folder's dialog.
+    pub fn snapshot_behind_folder(&self, snapshot: &gtk::Snapshot) {
+        let imp = self.imp();
+        let (parts, glass) = (imp.parts.borrow(), imp.glass.borrow());
+        let (Some(parts), Some(glass)) = (parts.as_ref(), glass.as_ref()) else {
+            return;
+        };
+        self.snapshot_child(&parts.cover, snapshot);
+        let covered = parts.cover.is_drawable();
+        let look = covered.then(|| imp.look(parts, glass)).flatten();
+        let pictures = imp
+            .behind
+            .pictures(look, || imp.pictures(parts, glass, &look?));
+        let blur = |index: usize| match &pictures {
+            Some(pictures) => pictures[index].draw(snapshot),
+            None if covered => glass[index].snapshot(self, snapshot),
+            None => {
+                if let Some(place) = glass[index].place(self) {
+                    backdrop::blur(snapshot, &place, glass[index].corner);
+                }
+            }
+        };
+        blur(0);
+        self.snapshot_child(&parts.entry, snapshot);
+        self.snapshot_child(&parts.app_display, snapshot);
+        self.snapshot_child(&parts.search_results, snapshot);
+        blur(1);
+        self.snapshot_child(&parts.dash, snapshot);
+        self.snapshot_child(&parts.dash_label, snapshot);
     }
 
     /// How far the app grid has come up: 0 below the screen, 1 in place.

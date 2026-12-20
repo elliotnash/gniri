@@ -6,20 +6,24 @@
 //! below the panel, so while the app grid or a search shows, the part of
 //! the blurred wallpaper that belongs behind the bar is drawn here, where
 //! GNOME has its overview's background behind the panel.
+//!
+//! While the overview is open the bar is clear, and not blurred behind.
 
 use std::rc::Rc;
 
 use adw::prelude::*;
+use gniri_core::Subscription;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, glib, graphene};
 use gtk4_layer_shell::Layer;
 
 use super::layer::{self, Anchor, Zone};
 use crate::panel::{self, Bar};
 use crate::services::Services;
+use crate::widgets::backdrop;
 
 mod imp {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
 
@@ -31,6 +35,7 @@ mod imp {
         pub(super) cover: RefCell<Option<gtk::Widget>>,
         pub(super) monitor: RefCell<Option<gdk::Monitor>>,
         pub(super) on_geometry: RefCell<Option<glib::SignalHandlerId>>,
+        pub(super) blurred: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -85,6 +90,15 @@ mod imp {
                 bar.allocate(width, height, baseline, None);
             }
         }
+
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            if self.blurred.get() {
+                let obj = self.obj();
+                let (width, height) = (obj.width() as f32, obj.height() as f32);
+                backdrop::blur(snapshot, &graphene::Rect::new(0.0, 0.0, width, height), 0);
+            }
+            self.parent_snapshot(snapshot);
+        }
     }
 }
 
@@ -115,6 +129,11 @@ impl Frame {
         frame
     }
 
+    fn set_blurred(&self, blurred: bool) {
+        self.imp().blurred.set(blurred);
+        self.queue_draw();
+    }
+
     fn set_cover(&self, cover: &gtk::Widget) {
         let imp = self.imp();
         if let Some(old) = imp.cover.replace(Some(cover.clone())) {
@@ -131,6 +150,7 @@ pub struct Panel {
     pub window: gtk::ApplicationWindow,
     frame: Frame,
     bar: Bar,
+    _blur: Subscription,
 }
 
 impl Panel {
@@ -168,7 +188,16 @@ pub fn build(app: &adw::Application, monitor: &gdk::Monitor, services: &Rc<Servi
     let output = monitor.connector();
     let bar = panel::build(services, output.as_deref());
     let frame = Frame::new(&bar.widget, monitor);
+    let blur = services.niri.select(|niri| niri.overview_open, {
+        let frame = frame.clone();
+        move |open| frame.set_blurred(!open)
+    });
     window.set_child(Some(&frame));
     window.present();
-    Panel { window, frame, bar }
+    Panel {
+        window,
+        frame,
+        bar,
+        _blur: blur,
+    }
 }

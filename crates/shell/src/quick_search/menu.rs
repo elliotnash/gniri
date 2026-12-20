@@ -13,6 +13,7 @@ use gtk::prelude::*;
 use super::{QuickSearch, Section, close, section_name};
 use crate::menus::SearchMenuKind;
 use crate::services::Services;
+use crate::style::pixels;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
@@ -41,7 +42,10 @@ pub fn build(services: &Rc<Services>, kind: &SearchMenuKind) -> Frosted {
         SearchMenuKind::Section(provider) => section(services, provider, &items),
         SearchMenuKind::Help => help(services, &items),
     }
-    let menu = Frosted::new(&["popup-menu-content", "quick-search-menu", Side::Top.class()]);
+    let menu = Frosted::new(
+        &["popup-menu-content", "quick-search-menu", Side::Top.class()],
+        pixels("popup-menu-radius"),
+    );
     menu.append(&items);
     menu
 }

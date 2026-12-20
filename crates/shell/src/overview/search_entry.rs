@@ -30,10 +30,9 @@ use gtk::prelude::*;
 use super::icon::set_class;
 use crate::search_keys;
 use crate::services::Services;
-use crate::widgets::frosted::Frosted;
 
 pub struct SearchEntry {
-    pub widget: Frosted,
+    pub widget: gtk::Box,
     text: gtk::Text,
     _subscriptions: Vec<Subscription>,
 }
@@ -82,9 +81,11 @@ pub fn build(services: &Rc<Services>) -> SearchEntry {
     let clear = icon("edit-clear-symbolic");
     clear.set_visible(false);
 
-    let widget = Frosted::new(&["st-entry", "search-entry"]);
-    widget.set_halign(gtk::Align::Center);
-    widget.set_valign(gtk::Align::Start);
+    let widget = gtk::Box::builder()
+        .css_classes(["st-entry", "search-entry"])
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Start)
+        .build();
     widget.append(&icon("edit-find-symbolic"));
     widget.append(&text);
     widget.append(&clear);

@@ -6,9 +6,8 @@
 //! in the overview, which opens beside the icon (`app_menu.rs`), and the
 //! quick search's, which open under their buttons (`quick_search::menu`).
 //!
-//! The menu is an ordinary widget on it; the compositor blurs behind the
-//! menu alone because GTK reports the `backdrop-filter` region of that
-//! widget (docs/DECISIONS.md, S2). As a menu closes, a picture of the
+//! The menu is an ordinary widget on it, and the compositor blurs behind the
+//! menu alone (docs/DECISIONS.md, S2). As a menu closes, a picture of the
 //! screen stands in for it and its blur, so that the blur fades with it
 //! ([`Frosted`]). The rest of the surface is transparent
 //! and catches the click that closes the menu. The strip over the panel is

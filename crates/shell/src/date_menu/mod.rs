@@ -14,6 +14,7 @@ use gtk::prelude::*;
 use self::calendar::Calendar;
 use crate::messages::MessageList;
 use crate::services::{Services, SystemClock};
+use crate::style::pixels;
 use crate::widgets::frosted::Frosted;
 
 /// The applications the cards under the calendar start, by desktop entry.
@@ -353,7 +354,10 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
     area.append(&messages.root);
     area.append(&column);
 
-    let widget = Frosted::new(&["popup-menu-content", "datemenu-popover"]);
+    let widget = Frosted::new(
+        &["popup-menu-content", "datemenu-popover"],
+        pixels("datemenu-radius"),
+    );
     widget.append(&area);
 
     // The selected day decides the events card's title and whether the

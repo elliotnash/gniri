@@ -11,7 +11,7 @@
 // behind niri's workspaces, so what sits on it needs no dimming folded
 // into its colours: they are the extension's own, as written.
 //
-// The entry and the dash blur what is really behind them
+// The compositor blurs what is really behind the entry and the dash
 // (data/niri/gniri.kdl). That is mostly the backdrop, but niri's overview
 // also passes the workspace above the active one behind the entry and the
 // one below behind the dash, and nothing has dimmed those or their
@@ -64,8 +64,17 @@ $bms_dash_hover: bms-ink(0.13);
 $bms_dash_active: bms-ink(0.19);
 $bms_dash_checked_hover: bms-ink(0.25);
 
+// What GTK blurs of the cover, behind the entry and the dash
+// (crates/shell/src/overview/controls.rs).
+.search-entry-glass,
+.dash-glass {
+    backdrop-filter: blur(10px);
+}
+
+.search-entry-glass { border-radius: $forced_circular_radius; }
+.dash-glass { border-radius: $dash_border_radius; }
+
 #dash .dash-background {
-    @include bms-blur;
     background-color: $bms_dash_tint;
     border: 1px solid $bms_dash_border;
     transition: background-color $overview_controls_time $ease_out_quad;
@@ -105,7 +114,6 @@ $bms_dash_checked_hover: bms-ink(0.25);
 // The entry is not blurred by the extension: nothing of GNOME's overview
 // passes behind it. One of niri's workspaces can, so here it is.
 .search-entry {
-    @include bms-blur;
     color: $bms_overview_entry_fg;
     background-color: $bms_overview_fill;
 

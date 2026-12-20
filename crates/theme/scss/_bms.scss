@@ -25,16 +25,6 @@ $bms_brightness: 0.6;
     @return rgba(red($tint) * $scale, green($tint) * $scale, blue($tint) * $scale, $folded_alpha);
 }
 
-// GTK only sends a blur region to the compositor for a backdrop blur of at
-// least 10px (docs/DECISIONS.md, S2). The compositor sets the real strength.
-@mixin bms-blur {
-    backdrop-filter: blur(10px);
-
-    // While it closes, a picture of the screen stands in for the widget
-    // and for the blur behind it (crates/shell/src/widgets/frosted.rs).
-    &.ghost { backdrop-filter: none; }
-}
-
 // The extension styles each component "automatically" by default: light
 // where the shell's stylesheet is the light one, else dark. Its blur stays
 // the same either way (a pipeline of its own for the light style exists,
@@ -69,17 +59,14 @@ $bms_panel_tint: bms-pick($bms_dark_tint, $bms_light_tint);
 $bms_panel_transition_duration: 500ms;
 
 .gniri-panel {
-    @include bms-blur;
     background-color: bms-fold($bms_panel_tint);
     transition-duration: $bms_panel_transition_duration;
 
     // stylesheet.css `#panel.transparent-panel`: with the default "unblur
     // in overview" the extension removes the panel blur while the overview
     // is open, leaving the bar clear over the overview's own background.
-    &.overview {
-        backdrop-filter: none;
-        background-color: transparent;
-    }
+    // The blur itself is the shell's (crates/shell/src/surfaces/panel.rs).
+    &.overview { background-color: transparent; }
 }
 
 :root {

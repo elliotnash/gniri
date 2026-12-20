@@ -46,6 +46,7 @@ use super::{activation_token, point_under, show_icon};
 use crate::menus::TrayMenu;
 use crate::panel;
 use crate::services::Services;
+use crate::style::pixels;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
@@ -838,7 +839,10 @@ pub fn build(
         .tightening_threshold(limit.floor() as i32)
         .child(&items)
         .build();
-    let widget = Frosted::new(&["popup-menu-content", "tray-menu", Side::Top.class()]);
+    let widget = Frosted::new(
+        &["popup-menu-content", "tray-menu", Side::Top.class()],
+        pixels("popup-menu-radius"),
+    );
     widget.append(&clamp);
     Some((
         widget,

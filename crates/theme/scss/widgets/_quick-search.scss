@@ -208,3 +208,7 @@ $quick_search_spacing: 10px;
     border-radius: 999px;
     font-weight: bold;
 }
+
+:root {
+    --gniri-quick-search-radius: #{$quick_search_radius};
+}

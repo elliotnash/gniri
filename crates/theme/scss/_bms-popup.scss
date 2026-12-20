@@ -33,14 +33,12 @@ $bms_menu_backdrop: $bms_brightness * (1 - alpha($shadow_color));
 
 .popup-menu-content,
 .quick-settings {
-    @include bms-blur;
     color: $bms_popup_fg_color;
     background-color: bms-fold($bms_popup_tint, $bms_menu_backdrop);
     border-color: $bms_popup_border_color;
 }
 
 .osd-window {
-    @include bms-blur;
     color: $bms_popup_fg_color;
     background-color: bms-fold($bms_popup_tint);
     border-color: $bms_popup_border_color;
@@ -225,7 +223,6 @@ $bms_submenu_white: bms-pick(0.08, alpha($bms_popup_tint));
 // A banner is a blurred surface of its own, like a menu, and like a menu's
 // its shadow is painted under it too.
 .notification-banner {
-    @include bms-blur;
     color: $bms_popup_fg_color;
     background-color: bms-fold($bms_popup_tint, $bms_menu_backdrop);
     border-color: $bms_popup_border_color;
@@ -412,7 +409,6 @@ $bms_lower_in_stack_color: rgba(255, 255, 255, bms-pick(0.02, 0.44));
 // own. So the shade here is a blurred surface too, and the dimming is
 // folded into the shade's black.
 .modal-dialog-lightbox {
-    @include bms-blur;
     background-image: radial-gradient(
         farthest-corner at center,
         lightbox-shade(0, $bms_brightness),
@@ -472,7 +468,6 @@ $bms_dialog_border_color: bms-ink(0.1);
 $tooltip_backdrop: 0.75;
 
 .gniri-tooltip {
-    @include bms-blur;
     color: $bms_popup_fg_color;
     background-color: bms-fold($bms_popup_tint, $tooltip_backdrop);
     border: 1px solid $bms_dialog_border_color;
@@ -483,7 +478,6 @@ $tooltip_backdrop: 0.75;
 // of white as the messages in the list are. What the keys are on is
 // filled as the overview's results are.
 .quick-search {
-    @include bms-blur;
     color: $bms_popup_fg_color;
     background-color: bms-fold($bms_popup_tint);
     border: 1px solid $bms_dialog_border_color;

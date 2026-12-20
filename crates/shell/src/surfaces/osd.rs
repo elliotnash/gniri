@@ -15,6 +15,7 @@ use adw::prelude::*;
 use gtk::{cairo, gdk, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
+use crate::style::pixels;
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
 use crate::widgets::level::{Colours, LevelBar, token_colour};
 
@@ -82,7 +83,7 @@ pub fn build(app: &adw::Application, monitor: &gdk::Monitor) -> Osd {
     column.append(&label);
     column.append(&level.widget);
 
-    let bubble = Frosted::new(&["osd-window"]);
+    let bubble = Frosted::new(&["osd-window"], pixels("bms-osd-radius"));
     bubble.append(&icon);
     bubble.append(&column);
     window.set_child(Some(&bubble));

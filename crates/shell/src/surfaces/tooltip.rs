@@ -59,7 +59,7 @@ impl Tooltip {
         let label = gtk::Label::builder()
             .justify(gtk::Justification::Center)
             .build();
-        let bubble = Frosted::new(&["gniri-tooltip"]);
+        let bubble = Frosted::new(&["gniri-tooltip"], frosted::PILL);
         bubble.set_can_target(false);
         bubble.append(&label);
         frosted::prepare();

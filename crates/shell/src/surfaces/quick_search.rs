@@ -65,6 +65,7 @@ use crate::quick_search::results::{self, Block, ShowAll, Sources, Status, Step, 
 use crate::quick_search::{self, Section, section_name};
 use crate::search_keys::{self, Along, Numbers, Taker};
 use crate::services::Services;
+use crate::style::pixels;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
@@ -319,7 +320,7 @@ impl View {
         content.append(&filters);
         content.append(&scroll);
 
-        let card = Frosted::new(&["quick-search"]);
+        let card = Frosted::new(&["quick-search"], pixels("quick-search-radius"));
         card.set_halign(gtk::Align::Center);
         card.set_valign(gtk::Align::Start);
         card.set_size_request(width, -1);

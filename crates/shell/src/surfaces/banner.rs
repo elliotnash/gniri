@@ -22,6 +22,7 @@ use super::layer;
 use crate::menus::Menu;
 use crate::messages::{self, Message};
 use crate::services::Services;
+use crate::style::pixels;
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
 
 /// messageTray.js `ANIMATION_TIME`. The theme's transition on
@@ -324,6 +325,9 @@ impl Inner {
 
         let message = messages::notification_message(&self.services, shown.id, || false, || {});
         message.root().add_css_class("notification-banner");
+        if let Some(root) = message.root().downcast_ref::<Frosted>() {
+            root.frost(pixels("bms-banner-radius"));
+        }
         message.set_expand_button_visible(false);
         let now = self.services.time.get();
         messages::show_notification(&message, &source, &notification, &now);

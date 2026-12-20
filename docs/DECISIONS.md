@@ -45,8 +45,9 @@ Script: `spikes/gjs/s2_blur.js`, config `tests/visual/niri/test.kdl`.
   settings do.
 - The region is in surface-local logical coordinates and follows layout.
 
-Consequence: the full-screen stage design stands. Bubbles are plain widgets
-with `backdrop-filter`; no per-bubble surfaces and no niri blur rules needed.
+Consequence: the full-screen stage design stands. Bubbles are plain widgets; no
+per-bubble surfaces and no niri blur rules needed. What asks for the blur is no
+longer the CSS ("Drawing").
 
 ## S4: real blur behind popups (pass)
 
@@ -1003,9 +1004,9 @@ The picture was chosen, for menus, banners, the OSD and dialogs.
 
 - **`Frosted`** (`crates/shell/src/widgets/frosted.rs`) is the box each
   of them is. As it starts to close it asks for a picture of the screen
-  where it is, draws that in place of its content, and loses its
-  `backdrop-filter` (the `ghost` class) in the same frame. The theme's
-  transition then fades and moves the box as before.
+  where it is, draws that in place of its content, and stops asking for
+  the blur in the same frame. The theme's transition then fades and
+  moves the box as before.
 - **The picture comes over `wlr-screencopy`**, without the pointer, from
   a client on a connection of its own
   (`crates/services/src/capture.rs`). About 5 ms for a menu and 30 ms
@@ -1323,15 +1324,22 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
 
 ## Drawing
 
-- **What is in a blurred box is isolated** (`crates/shell/src/widgets/isolation.rs`).
-  For every frame of a widget with a `backdrop-filter`, whatever moved, GTK 4.24
-  works out anew where to blur: it walks through all that is drawn in the widget
-  and traces each icon and each round corner with cairo, in case some of it
-  copies the background too. GTK skips what is in an isolation node for copy and
-  paste. One for the background does not help. The node has to be made by hand:
-  `gtk_snapshot_push_isolation` leaves it out where nothing is copied. `Frosted`
-  does this for its contents, so whatever the theme blurs behind and has contents
-  should be one.
+- **The shell asks for a blur without drawing one**
+  (`crates/shell/src/widgets/backdrop.rs`). The theme's `backdrop-filter` cost
+  25 to 80% of what a menu took to draw. GTK 4.24 blurs the nothing behind the
+  surface as well as asking the compositor to, and to know where, it follows all
+  that is drawn in the widget and traces each icon and round corner with cairo,
+  for every frame. It finds the same region in a copy of the background that is
+  pasted back blurred inside a composite node whose operator keeps what is there.
+  It never draws such a node. Only the ends of a box have round clips there, as
+  those are traced pixel by pixel.
+- **GTK does blur the overview's cover behind the entry and the dash**
+  (`crates/shell/src/overview/controls.rs`). Once the cover is in place and the
+  grid has passed over it, a picture of that blur is drawn, and no region asked
+  for.
+- **Pictures stand in only for what stays the same**
+  (`crates/shell/src/widgets/still.rs`): one is taken when a second frame needs
+  the same thing.
 
 ## Media control
 

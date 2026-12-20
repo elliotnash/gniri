@@ -20,11 +20,13 @@ $popup_animation_time: 150ms;
 // .popup-menu-boxpointer { -arrow-rise }: distance from the panel & screen edge
 $popup_arrow_rise: $base_padding;
 
+$popup_menu_radius: $modal_radius * 1.25;
+
 // popover content
 .popup-menu-content {
     padding: $base_padding;
     background-color: $bg_color;
-    border-radius: $modal_radius * 1.25;
+    border-radius: $popup_menu_radius;
     border: 1px solid $outer_borders_color;
     box-shadow: st-shadow(0, 2px, 4px, $shadow_color);
 
@@ -157,6 +159,7 @@ $app_menu_min_width: 220px - 2 * ($base_padding + 1px);
 :root {
     --gniri-popup-arrow-rise: #{$popup_arrow_rise};
     --gniri-popup-animation-time: #{$popup_animation_time};
+    --gniri-popup-menu-radius: #{$popup_menu_radius};
     --gniri-popup-menu-item-padding: #{$base_padding * 1.5} #{$base_padding * 2};
     --gniri-popup-menu-item-radius: #{$menuitem_border_radius};
     --gniri-popup-menu-item-spacing: #{$base_padding};

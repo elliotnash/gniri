@@ -655,6 +655,13 @@ impl Dash {
             .ancestor(gtk::Overlay::static_type())
             .expect("the dash's items are in its overlay")
     }
+
+    /// The box that is drawn behind the items.
+    pub fn plate(&self) -> gtk::Widget {
+        self.background()
+            .first_child()
+            .expect("the dash's overlay has its background first")
+    }
 }
 
 pub fn build(services: &Rc<Services>) -> Dash {

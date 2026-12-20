@@ -192,7 +192,7 @@ impl Modal {
         dialog.append(&content);
         dialog.append(&buttons);
 
-        let lightbox = Frosted::new(&["modal-dialog-lightbox"]);
+        let lightbox = Frosted::new(&["modal-dialog-lightbox"], 0);
         lightbox.append(&dialog);
         window.set_child(Some(&lightbox));
         frosted::prepare();

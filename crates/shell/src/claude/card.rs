@@ -46,6 +46,7 @@ use super::window;
 use crate::dialogs::Modals;
 use crate::outputs::{ClaudeSpot, Outputs};
 use crate::services::Services;
+use crate::style::pixels;
 use crate::surfaces::layer;
 use crate::widgets::frosted::{self, Frosted, Place};
 
@@ -477,7 +478,10 @@ impl Inner {
             .tightening_threshold(MAX_WIDTH)
             .child(&content)
             .build();
-        let frosted = Frosted::new(&["popup-menu-content", "claude-card"]);
+        let frosted = Frosted::new(
+            &["popup-menu-content", "claude-card"],
+            pixels("popup-menu-radius"),
+        );
         frosted.append(&clamp);
         let area = gtk::Box::builder()
             .css_classes(["claude-card-area"])
@@ -674,8 +678,8 @@ pub(super) fn under_indicator(
     spot: &ClaudeSpot,
     namespace: &str,
 ) -> (gtk::ApplicationWindow, (i32, i32)) {
-    let room = crate::style::pixels("claude-card-room");
-    let gap = crate::style::pixels("claude-card-gap");
+    let room = pixels("claude-card-room");
+    let gap = pixels("claude-card-gap");
 
     let window = gtk::ApplicationWindow::builder()
         .application(app)
