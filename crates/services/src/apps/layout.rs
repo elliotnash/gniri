@@ -523,7 +523,7 @@ impl State {
     }
 
     /// Takes an application out of the dash and puts it into the grid at
-    /// `index`, or with none where its name puts it.
+    /// `index`, or with none into its folder or where its name puts it.
     pub fn unpin(&self, app: &str, index: Option<usize>, config: &[String]) -> Layout {
         let app = bare_id(app);
         let now: Vec<String> = self
@@ -537,9 +537,8 @@ impl State {
             None => self.layout.clone(),
         };
         if let Some(index) = index {
-            layout
-                .grid
-                .retain(|entry| *entry != Entry::App(app.to_owned()));
+            // A folder keeps the applications that go into the dash.
+            self.lift(&mut layout, app, &now);
             layout
                 .grid
                 .insert(index.min(layout.grid.len()), Entry::App(app.to_owned()));
@@ -869,6 +868,27 @@ mod tests {
         let state = after(&state, state.unpin("org.gnome.Maps", None, &config));
         assert!(state.favorites(&config).is_empty());
         assert_eq!(shown(&state, NONE)[6], "Maps");
+    }
+
+    #[test]
+    fn dragged_from_the_dash_into_the_grid_it_leaves_its_folder() {
+        let config = ["org.gnome.Maps".to_owned(), "org.gnome.Logs".to_owned()];
+        let state = state(Layout {
+            folders: vec![
+                folder("tools", "Tools", &["org.gnome.Maps", "org.gnome.Boxes"]),
+                folder("logs", "Logs", &["org.gnome.Logs"]),
+            ],
+            ..empty()
+        });
+        let state = after(&state, state.unpin("org.gnome.Maps", Some(1), &config));
+        let grid = shown(&state, &state.favorites(&config));
+        assert_eq!(grid[..3], ["Calculator", "Maps", "Disk Usage Analyzer"]);
+        assert!(grid.contains(&"Tools[Boxes]".to_owned()), "{grid:?}");
+
+        // Without a place it goes back to where it was.
+        let state = after(&state, state.unpin("org.gnome.Logs", None, &config));
+        let grid = shown(&state, &state.favorites(&config));
+        assert!(grid.contains(&"Logs[Logs]".to_owned()), "{grid:?}");
     }
 
     #[test]
