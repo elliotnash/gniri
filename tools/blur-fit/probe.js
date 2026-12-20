@@ -5,7 +5,7 @@
 // tools/blur-fit/fit.py screenshots this under different niri blur settings.
 //
 // Run inside nested niri:
-//   LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0 gjs -m spikes/gjs/s5_probe.js WALLPAPER.png
+//   LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0 gjs -m tools/blur-fit/probe.js WALLPAPER.png
 
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';

@@ -268,7 +268,7 @@ mod tests {
 
         let root = crate::session::workspace_root();
         let mut missing = Vec::new();
-        for directory in ["crates", "tools", "spikes"] {
+        for directory in ["crates", "tools"] {
             visit(&root.join(directory), &root, &mut missing);
         }
         assert!(

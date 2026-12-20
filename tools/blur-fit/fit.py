@@ -13,7 +13,7 @@ Two fits:
 
   gaussian  the Gaussian sigma that reproduces GNOME's blur (ImageMagick only).
             gniri pre-blurs its overview backdrop itself, so it needs this.
-  niri      niri's `passes`/`offset`, by screenshotting spikes/gjs/s5_probe.js
+  niri      niri's `passes`/`offset`, by screenshotting tools/blur-fit/probe.js
             in nested niri. Needs an unlocked screen.
 
 Needs the raw GNOME reference set (tools/gnome-ref/capture.py) and ImageMagick.
@@ -32,7 +32,7 @@ REPO = Path(__file__).resolve().parents[2]
 WORK = REPO / "target/visual/blur-fit"
 REFERENCE = REPO / "tests/visual/reference/gnome-51.1/raw/real/search.png"
 WALLPAPER = Path("/usr/share/backgrounds/f45/default/f45-01-night.jxl")
-PROBE = REPO / "spikes/gjs/s5_probe.js"
+PROBE = Path(__file__).with_name("probe.js")
 LAYER_SHELL = "/usr/lib64/libgtk4-layer-shell.so.0"
 SRGB_PROFILE = "/usr/share/color/icc/colord/sRGB.icc"
 

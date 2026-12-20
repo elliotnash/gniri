@@ -5,7 +5,7 @@ measured to find out. The sections called S and M were the early experiments and
 milestones. They keep those names because the code points to them.
 
 Measured with niri 26.04, GTK 4.24.1 and libadwaita 1.10, unless a section says
-otherwise. `spikes/` has the scripts of the experiments.
+otherwise. The scripts of the experiments are in git history, in `spikes/`.
 
 ## A style of its own
 
