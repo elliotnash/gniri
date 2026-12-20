@@ -382,18 +382,19 @@ impl DesktopEntry {
         Some(entry)
     }
 
-    /// Finds `<id>.desktop` in `dirs`; the first directory that has it wins.
+    /// Finds `<id>.desktop` in `dirs`. The first directory that has it
+    /// counts, also where its file says that there is no such application.
     pub fn find_in(id: &str, dirs: &[PathBuf]) -> Option<Self> {
+        let id = bare_id(id);
         // An id is a file name, never a path.
         if id.is_empty() || id.contains('/') {
             return None;
         }
-        let id = bare_id(id);
-        dirs.iter().find_map(|dir| {
-            let path: &Path = dir;
-            let text = std::fs::read_to_string(path.join(format!("{id}.desktop"))).ok()?;
-            Self::parse(id, &text)
-        })
+        let file = format!("{id}.desktop");
+        let text = dirs
+            .iter()
+            .find_map(|dir| std::fs::read_to_string(dir.join(&file)).ok())?;
+        Self::parse(id, &text)
     }
 
     /// Finds an installed application's entry.
@@ -939,6 +940,12 @@ Categories=GNOME;GTK;Utility;Core;FileManager;
         );
         std::fs::write(first.join("app.desktop"), "[Desktop Entry]\nName=First").unwrap();
         assert_eq!(DesktopEntry::find_in("app", &dirs).unwrap().name, "First");
+        std::fs::write(
+            first.join("app.desktop"),
+            "[Desktop Entry]\nName=First\nHidden=true",
+        )
+        .unwrap();
+        assert_eq!(DesktopEntry::find_in("app", &dirs), None, "taken away");
         assert_eq!(DesktopEntry::find_in("../app", &dirs), None);
         assert_eq!(DesktopEntry::find_in("missing", &dirs), None);
         std::fs::remove_dir_all(root).unwrap();
