@@ -26,9 +26,9 @@ Nothing of yours is read or changed. Each session has a D-Bus session bus and an
 `XDG_RUNTIME_DIR` of its own (`gniri-test-<pid>-<n>` in yours, which goes when
 the session ends), and in that its config, state and data directories. It uses
 `tests/visual/scenes/config.toml`, a fixture in place of the system, and
-American English, as the reference does. Set `GNIRI_CLAUDE_DIR` to show Claude
-Code sessions. The sessions without a fixture (in `panel`, `notifications-bus`,
-`caffeine` and `config`) read the real system's state.
+American English, as the reference does. A few sessions have no fixture, and read
+the real system's state. Set `GNIRI_CLAUDE_DIR` to show Claude Code sessions in
+those.
 
 ## Backends
 
@@ -311,10 +311,10 @@ runs there.
 `nest` prints the sockets of the nested session: with its `GNIRI_SOCKET`,
 `gniri msg` reaches that shell. To run something in the session, give it the
 `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` too. Without `--scene` the nested shell
-uses the real services: what you click there happens. It is then also an agent of the
-real NetworkManager and BlueZ for as long as it runs: joining a Wi-Fi
-network from its menu asks for the password in its window, and a
-Bluetooth pairing question may come up there.
+uses the real services: what you click there happens. It is then also an agent
+of the real NetworkManager and BlueZ for as long as it runs: joining a Wi-Fi
+network from its menu asks for the password in its window, and a Bluetooth
+pairing question may come up there.
 
 ## Testing in a real session
 
