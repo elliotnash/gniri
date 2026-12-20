@@ -899,8 +899,10 @@ struct View {
     options: RefCell<Vec<gtk::Button>>,
     revealer: gtk::Revealer,
     entry: gtk::Text,
+    footer: gtk::Box,
+    /// One for each step, if there are several.
+    dots: Vec<gtk::Box>,
     send: gtk::Button,
-    dots: gtk::Box,
     page: gtk::Box,
 }
 
@@ -924,11 +926,24 @@ impl View {
             .transition_duration(ANIMATION_TIME.as_millis() as u32)
             .child(&frame)
             .build();
-        let dots = gtk::Box::builder()
+        let steps = steps(&ask.kind);
+        let progress = gtk::Box::builder()
             .css_classes(["claude-card-steps"])
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
+        let dots: Vec<gtk::Box> = steps
+            .iter()
+            .filter(|_| steps.len() > 1)
+            .map(|_| {
+                gtk::Box::builder()
+                    .css_classes(["claude-card-step"])
+                    .build()
+            })
+            .collect();
+        for dot in &dots {
+            progress.append(dot);
+        }
         let send = gtk::Button::builder()
             .css_classes(["claude-card-send"])
             .label("Send")
@@ -936,13 +951,12 @@ impl View {
         let footer = gtk::Box::builder()
             .css_classes(["claude-card-footer"])
             .build();
-        footer.append(&dots);
+        footer.append(&progress);
         footer.append(&send);
         root.append(&page);
         root.append(&revealer);
         root.append(&footer);
 
-        let steps = steps(&ask.kind);
         let view = Rc::new(Self {
             inner: Rc::downgrade(inner),
             ask,
@@ -954,8 +968,9 @@ impl View {
             options: RefCell::default(),
             revealer,
             entry,
-            send,
+            footer,
             dots,
+            send,
             page,
         });
         let weak = Rc::downgrade(&view);
@@ -1097,23 +1112,9 @@ impl View {
         self.entry.set_text("");
         self.entry.set_placeholder_text(Some(self.current().words));
         self.revealer.set_reveal_child(false);
-        self.revealer.set_visible(false);
-
-        while let Some(child) = self.dots.first_child() {
-            self.dots.remove(&child);
-        }
-        if self.steps.len() > 1 {
-            for index in 0..self.steps.len() {
-                let dot = gtk::Box::builder()
-                    .css_classes(["claude-card-step"])
-                    .build();
-                if index < self.step.get() {
-                    dot.add_css_class("done");
-                } else if index == self.step.get() {
-                    dot.add_css_class("current");
-                }
-                self.dots.append(&dot);
-            }
+        for (index, dot) in self.dots.iter().enumerate() {
+            set_class(dot, "done", index < self.step.get());
+            set_class(dot, "current", index == self.step.get());
         }
         let multiple = self.current().multiple;
         self.send.set_visible(multiple);
@@ -1124,9 +1125,7 @@ impl View {
             } else {
                 "Send"
             });
-        self.dots
-            .parent()
-            .inspect(|footer| footer.set_visible(multiple || self.steps.len() > 1));
+        self.footer.set_visible(multiple || self.steps.len() > 1);
         if self.has_keyboard() {
             self.focus();
         }
@@ -1164,7 +1163,6 @@ impl View {
 
     fn close_words(&self) {
         self.revealer.set_reveal_child(false);
-        self.revealer.set_visible(false);
         self.focus();
     }
 
@@ -1187,7 +1185,6 @@ impl View {
             }
             Then::Choose(_) => self.answered(label),
             Then::Words => {
-                self.revealer.set_visible(true);
                 self.revealer.set_reveal_child(true);
                 self.engage();
                 self.entry.grab_focus();
