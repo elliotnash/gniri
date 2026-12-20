@@ -1,21 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The audio backend against a private sound server.
-//!
-//! Each test starts its own `pipewire`, `wireplumber` and `pipewire-pulse`
-//! in a fresh runtime directory, with two null sinks and two null sources
-//! and no hardware, and points the backend at that server's socket. Nothing
-//! here can reach the sound server of whoever runs the tests: the children
-//! get an empty environment, a home of their own and no D-Bus, and every
-//! client is given the private socket by name.
-//!
-//! Without those three programs the tests pass with a note. The parts that
-//! look at the server from outside (`pactl`) or record from it (`parec`)
-//! are skipped the same way when those are missing.
-//!
-//! The server has no sound cards, so the devices that are ports of a card,
-//! and switching ports and profiles, are covered by the unit tests of
-//! `audio/mixer.rs` only.
+//! The audio backend against a private sound server. Each test starts its
+//! own `pipewire`, `wireplumber` and `pipewire-pulse` with null devices, an
+//! empty environment and no D-Bus, so nothing reaches the user's server.
+//! Without those programs, or `pactl` and `parec`, the tests pass with a
+//! note. Cards, ports and profiles are left to the unit tests of the mixer.
 
 mod common;
 

@@ -1,20 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The mixer model: from what the server has to what the shell shows.
-//!
-//! GNOME Shell does not look at the PulseAudio server itself.
-//! `status/volume.js` sits on libgnome-volume-control ("gvc"), which turns
-//! the server's cards, ports, sinks and sources into the devices of the two
-//! menus and decides what choosing one of them does. gvc's source was not at
-//! hand when this was written: whatever reproduces it here does so **from
-//! memory** of `gvc-mixer-control.c` and `gvc-mixer-ui-device.c` and is not
-//! a line by line port. What follows `volume.js` is a port, and names the
-//! function.
-//!
-//! Everything is a pure function of a [`Snapshot`], the server's objects
-//! reduced to the fields that matter, so it is tested without a server:
-//! [`Snapshot::state`] is what the shell is told, and [`Snapshot::actions`]
-//! is what a command asks of the server.
+//! From what the PulseAudio server has to what the shell shows, and from a
+//! command to what it asks of the server: functions of a [`Snapshot`], so
+//! that they are tested without a server.
 
 use libpulse_binding::volume::{ChannelVolumes, Volume};
 
@@ -33,8 +21,8 @@ pub struct Snapshot {
     pub default_source: Option<String>,
     pub cards: Vec<Card>,
     pub sinks: Vec<Stream>,
-    /// Without the monitors of the sinks: gvc ignores them, so they are
-    /// never a device and never the input.
+    /// Without the monitors of the sinks: they are never a device and never
+    /// the input.
     pub sources: Vec<Stream>,
     pub source_outputs: Vec<SourceOutput>,
 }
@@ -69,7 +57,7 @@ pub struct Profile {
     pub priority: u32,
 }
 
-/// A sink or a source; gvc calls both a stream.
+/// A sink or a source.
 #[derive(Clone, Debug)]
 pub struct Stream {
     pub name: String,
@@ -137,8 +125,8 @@ pub fn volume(level: f64) -> Volume {
     Volume(volume.min(Volume::ui_max().0))
 }
 
-/// The line in a device menu. Port of `StreamSlider._addDevice`; gvc gives a
-/// port's description and, as the origin, its card's.
+/// The line in a device menu: a port's description and, as the origin, its
+/// card's.
 pub fn label(description: &str, origin: &str) -> String {
     if origin.is_empty() {
         description.to_owned()
@@ -147,23 +135,19 @@ pub fn label(description: &str, origin: &str) -> String {
     }
 }
 
-/// Port of `OutputStreamSlider._findHeadphones`.
 pub fn has_headphones(sink: &Stream) -> bool {
-    // "This only works for external headphones (e.g. bluetooth)".
+    // Only external headphones, such as Bluetooth ones, say so.
     if matches!(sink.form_factor.as_deref(), Some("headset" | "headphone")) {
         return true;
     }
-    // "A bit hackish, but ALSA/PulseAudio have a number of different
-    // identifiers for headphones".
+    // ALSA and PulseAudio have many names for a headphone socket.
     sink.active_port
         .as_deref()
         .is_some_and(|port| port.to_lowercase().contains("headphone"))
 }
 
-/// Whether a recording stream is an application recording. `volume.js`
-/// (`_maybeShowInput`) skips GNOME Settings and pavucontrol, "which appear as
-/// recording because they show the input level". Level meters of other
-/// mixers are skipped here as well, which upstream does not do.
+/// Whether a recording stream is an application recording, not a mixer that
+/// shows the input level.
 pub fn counts_as_recording(output: &SourceOutput) -> bool {
     const SKIPPED_APPS: [&str; 2] = ["org.gnome.VolumeControl", "org.PulseAudio.pavucontrol"];
     let skipped = output
@@ -175,7 +159,7 @@ pub fn counts_as_recording(output: &SourceOutput) -> bool {
 
 /// A profile's name without the parts for one direction:
 /// `output:analog-stereo+input:analog-stereo` without `input:` is
-/// `output:analog-stereo`. gvc's `get_profile_canonical_name`.
+/// `output:analog-stereo`.
 fn canonical_profile(name: &str, skip_prefix: &str) -> String {
     let parts: Vec<&str> = name
         .split('+')
@@ -189,8 +173,7 @@ fn canonical_profile(name: &str, skip_prefix: &str) -> String {
 }
 
 /// The profile to switch `card` to so that `port` can be used; `None` when
-/// the port is in no profile at all. gvc's
-/// `gvc_mixer_ui_device_get_best_profile`.
+/// the port is in no profile at all.
 fn best_profile<'a>(card: &'a Card, port: &'a Port) -> Option<&'a str> {
     let current = card.active_profile.as_deref().unwrap_or_default();
     // Maybe nothing has to change.
@@ -267,7 +250,7 @@ impl Snapshot {
     }
 
     /// The sink or source that plays to or records from a port, if the
-    /// card's profile has one. gvc's `match_stream_with_devices`.
+    /// card's profile has one.
     fn stream_of(&self, direction: Direction, card: &Card, port: &Port) -> Option<&Stream> {
         self.streams(direction)
             .iter()
@@ -283,18 +266,13 @@ impl Snapshot {
             .any(|port| port.direction == direction && stream.ports.contains(&port.name))
     }
 
-    /// The device menu, as gvc builds it (`create_ui_device_from_port`,
-    /// `sync_devices`). There is one device for each port of each card
-    /// unless the port is known to have nothing plugged in, whether or not
-    /// the card's profile includes the port right now: "Headphones –
-    /// Built-in Audio" beside "Speakers – Built-in Audio" are two ports of
-    /// one sink, and "HDMI – Built-in Audio" may need the profile changed.
-    /// A sink or source without a card (virtual or on the network) is a
-    /// device under its own description.
-    ///
-    /// Departure from gvc: so is one whose card has no such ports (the
-    /// sinks of PipeWire's Pro Audio profile), which gvc hangs on some
-    /// other port of the card.
+    /// The device menu: a device for each port of each card unless the port
+    /// is known to have nothing plugged in, whether or not the card's profile
+    /// includes the port right now. "Headphones – Built-in Audio" beside
+    /// "Speakers – Built-in Audio" are two ports of one sink, and "HDMI –
+    /// Built-in Audio" may need the profile changed. A sink or source without
+    /// a card (virtual or on the network), or whose card has no such ports
+    /// (PipeWire's Pro Audio profile), is a device under its own description.
     fn entries(&self, direction: Direction) -> Vec<Entry<'_>> {
         let default = self.default_stream(direction);
         let mut entries = Vec::new();
@@ -336,8 +314,6 @@ impl Snapshot {
             .collect()
     }
 
-    /// Port of `InputStreamSlider._maybeShowInput`: "only show input widgets
-    /// if any application is recording audio".
     fn is_recording(&self) -> bool {
         self.sources.iter().any(|source| source.running)
             && self.source_outputs.iter().any(counts_as_recording)
@@ -346,7 +322,7 @@ impl Snapshot {
     /// What the shell is told.
     pub fn state(&self) -> State {
         let output = self.default_stream(Direction::Output).map(|sink| Output {
-            // The loudest channel, as `gvc_mixer_stream_get_volume` gives.
+            // The loudest channel.
             volume: level(sink.volume.max()),
             muted: sink.muted,
             headphones: has_headphones(sink),
@@ -364,8 +340,8 @@ impl Snapshot {
         }
     }
 
-    /// gvc's `gvc_mixer_stream_set_volume` and `push_volume`: every channel
-    /// is scaled so that the loudest is at `level`, which keeps the balance.
+    /// Every channel is scaled so that the loudest is at `level`, which keeps
+    /// the balance.
     fn set_volume(&self, direction: Direction, level: f64) -> Vec<Action> {
         let Some(stream) = self.default_stream(direction) else {
             return Vec::new();
@@ -394,9 +370,8 @@ impl Snapshot {
             .collect()
     }
 
-    /// Choosing a line of a device menu. gvc's
-    /// `gvc_mixer_control_change_output` and `change_input`: switch the sink
-    /// to the port, then make the sink the default. A port outside the
+    /// Choosing a line of a device menu: switch the sink to the port, then
+    /// make the sink the default. A port outside the
     /// card's profile has no sink yet; then the card changes profile, and
     /// the device is to be chosen again once its sink is there (see
     /// [`Snapshot::waits_for_profile`]).

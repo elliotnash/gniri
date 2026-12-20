@@ -2,14 +2,9 @@
 
 //! Sound: the default output and input, and the devices to choose from.
 //!
-//! [`backend`] talks to the PulseAudio server (pipewire-pulse on Fedora) and
-//! `mixer` turns what the server says into the [`State`] here. The logic in
-//! this file is what GNOME Shell's `status/volume.js` does with that state.
-//!
-//! The commands are the server's primitives: setting the volume does not
-//! touch the mute switch. What a slider or its icon does on top of that
-//! (the bottom of the slider mutes) is in [`State::slide_output`] and
-//! friends, which return the commands to send.
+//! The commands are the server's own: setting the volume leaves the mute
+//! switch alone. What a slider or its icon does on top of that is in
+//! [`State::slide_output`] and the like, which return the commands to send.
 
 pub mod backend;
 mod mixer;
@@ -18,35 +13,28 @@ use serde::Deserialize;
 
 use crate::model::Model;
 
-/// How far one press of a volume key moves the volume
-/// (gnome-settings-daemon's `VOLUME_STEP`, 6%).
 pub const VOLUME_STEP: f64 = 0.06;
 
-/// The loudest an amplified volume goes: PulseAudio's `PA_VOLUME_UI_MAX`
-/// (+11 dB, about 153%), which is gvc's `get_vol_max_amplified`. The backend
-/// never sets more.
+/// PulseAudio's `PA_VOLUME_UI_MAX` (+11 dB, about 153%). The backend never
+/// sets more.
 pub const MAX_AMPLIFIED_VOLUME: f64 = 99957.0 / 65536.0;
 
-/// What unmuting a silent device sets it to (`UNMUTE_DEFAULT_VOLUME` in
-/// `status/volume.js`).
+/// What unmuting a silent device sets it to.
 pub const UNMUTE_DEFAULT_VOLUME: f64 = 0.25;
 
-/// The server counts volume in 65536ths (`PA_VOLUME_NORM`); upstream treats
-/// less than one of them as silence.
+/// The server counts volume in 65536ths (`PA_VOLUME_NORM`); less than one of
+/// them is silence.
 const VOLUME_UNIT: f64 = 1.0 / 65536.0;
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct State {
-    /// The default output, if there is one.
     pub output: Option<Output>,
     /// Every output device, for the menu beside the slider.
     pub outputs: Vec<Device>,
-    /// The default input, if there is one.
     pub input: Option<Input>,
     pub inputs: Vec<Device>,
-    /// Some application is recording from an input. GNOME shows the input
-    /// slider and the microphone indicator only then.
+    /// Some application records from an input.
     pub recording: bool,
 }
 
@@ -57,8 +45,7 @@ pub struct Output {
     pub volume: f64,
     #[serde(default)]
     pub muted: bool,
-    /// The sound comes out of headphones or a headset: GNOME swaps the
-    /// slider icon.
+    /// The sound comes out of headphones or a headset.
     #[serde(default)]
     pub headphones: bool,
 }
@@ -105,9 +92,8 @@ pub enum Command {
     SelectInput(String),
 }
 
-/// Port of `StreamSlider.getIcon`: the first icon is for silence, the next
-/// three share out the volume in thirds, and a fifth, where there is one, is
-/// for volumes above 100%.
+/// The first icon is for silence, the next three share out the volume in
+/// thirds, and a fifth, where there is one, is for volumes above 100%.
 fn level_icon(icons: &[&'static str], volume: f64, muted: bool) -> &'static str {
     if muted || volume <= 0.0 {
         return icons[0];
@@ -116,14 +102,12 @@ fn level_icon(icons: &[&'static str], volume: f64, muted: bool) -> &'static str 
     icons[step.clamp(1, icons.len() - 1)]
 }
 
-/// Port of `StreamSlider._updateVolume`: a muted stream shows an empty
-/// slider, whatever its volume.
+/// A muted stream shows an empty slider, whatever its volume.
 fn slider_value(volume: f64, muted: bool) -> f64 {
     if muted { 0.0 } else { volume }
 }
 
-/// Port of `StreamSlider._sliderChanged`: the bottom of the slider mutes and
-/// anywhere else unmutes.
+/// The bottom of the slider mutes and anywhere else unmutes.
 fn slide(
     value: f64,
     muted: bool,
@@ -138,8 +122,8 @@ fn slide(
     commands
 }
 
-/// Port of the `icon-clicked` handler in `StreamSlider`: the mute switch,
-/// except that unmuting a silent stream also makes it audible.
+/// The mute switch, except that unmuting a silent stream also makes it
+/// audible.
 fn click_icon(
     volume: f64,
     muted: bool,
@@ -155,8 +139,7 @@ fn click_icon(
 }
 
 impl Output {
-    /// The panel and OSD icon. Port of `StreamSlider.getIcon` in
-    /// `status/volume.js`.
+    /// The panel and OSD icon.
     pub fn icon_name(&self) -> &'static str {
         const ICONS: [&str; 5] = [
             "audio-volume-muted-symbolic",
@@ -168,9 +151,8 @@ impl Output {
         level_icon(&ICONS, self.volume, self.muted)
     }
 
-    /// The icon on the slider's mute button. Port of
-    /// `OutputStreamSlider._updateIcon`: with headphones it is the
-    /// headphones at any volume, muted or not.
+    /// The icon on the slider's mute button: with headphones, the headphones
+    /// at any volume, muted or not.
     pub fn slider_icon_name(&self) -> &'static str {
         if self.headphones {
             "audio-headphones-symbolic"
@@ -186,7 +168,6 @@ impl Output {
 }
 
 impl Input {
-    /// Port of `InputStreamSlider`'s icons in `status/volume.js`.
     pub fn icon_name(&self) -> &'static str {
         const ICONS: [&str; 4] = [
             "microphone-sensitivity-muted-symbolic",
@@ -268,8 +249,8 @@ impl State {
         })
     }
 
-    /// GNOME shows the input slider and the microphone indicator only while
-    /// something records (`InputStreamSlider._shouldBeVisible`).
+    /// The input slider and the microphone indicator show only while
+    /// something records.
     pub fn shows_input(&self) -> bool {
         self.input.is_some() && self.recording
     }
@@ -363,7 +344,6 @@ mod tests {
         output.headphones = true;
         assert_eq!(output.slider_icon_name(), "audio-headphones-symbolic");
         assert_eq!(output.icon_name(), "audio-volume-medium-symbolic");
-        // Upstream keeps the headphones on the slider even when muted.
         output.muted = true;
         assert_eq!(output.slider_icon_name(), "audio-headphones-symbolic");
         assert_eq!(output.icon_name(), "audio-volume-muted-symbolic");

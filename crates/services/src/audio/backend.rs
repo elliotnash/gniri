@@ -1,32 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The PulseAudio backend.
-//!
-//! One thread owns everything: a standard (poll-based) libpulse main loop,
-//! the connection, and the last snapshot of the server (what `mixer` makes
-//! the state from). The thread runs the loop itself, one iteration at a
-//! time, and does its own work between two iterations.
-//!
-//! Commands come from the shell's thread on an `async_channel`. The loop
-//! polls that channel with a waker that writes a byte into a pipe the loop
-//! watches, so a command wakes the loop out of `poll(2)` at once. That needs
-//! neither a second thread nor a lock (with libpulse's threaded main loop,
-//! every call from outside has to take the loop's lock, and the closures
-//! shared with its callbacks are not `Send`).
-//!
-//! libpulse's callbacks only write down what the server said (into
-//! `Shared`). Every request is made from the loop's body, so no callback
-//! re-enters libpulse and nothing is borrowed twice.
-//!
-//! A change on the server only marks the snapshot as out of date. A moment
-//! (`REFRESH_DELAY`) after the first such mark, everything is asked for
-//! again in one round: a slider dragged in another mixer costs one round and
-//! one report every 30 ms however many events it makes, and each report is
-//! one consistent picture rather than a new default beside an old list.
-//!
-//! Without a server (not started yet, or pipewire-pulse restarting) the
-//! state is the default one, and the connection is tried again every five
-//! seconds (`RECONNECT_DELAY`).
+//! The PulseAudio backend. One thread runs a standard libpulse main loop, an
+//! iteration at a time, and works between them; a command wakes it through a
+//! pipe the loop watches. The threaded main loop would need its lock around
+//! every call, and the closures its callbacks share are not `Send`.
 
 use std::cell::RefCell;
 use std::convert::Infallible;
@@ -63,8 +40,7 @@ use crate::model::Link;
 /// to follow a volume changed elsewhere.
 const REFRESH_DELAY: Duration = Duration::from_millis(30);
 
-/// How long to wait before looking for the server again (gvc's
-/// `RECONNECT_DELAY`).
+/// How long to wait before looking for the server again.
 const RECONNECT_DELAY: Duration = Duration::from_secs(5);
 
 /// A server that has not answered a round of queries after this long is
@@ -280,7 +256,8 @@ impl Backend {
     }
 }
 
-/// What libpulse's callbacks leave for the loop.
+/// What libpulse's callbacks leave for the loop. They make no requests: none
+/// re-enters libpulse, and nothing is borrowed twice.
 #[derive(Default)]
 struct Shared {
     /// The server announced a change.
@@ -491,8 +468,7 @@ impl Connection {
     }
 
     /// Finishes choosing a device once its card has changed profile and its
-    /// sink or source is there. gvc does the same when the new sink appears
-    /// (`profile_swapping_device_id`).
+    /// sink or source is there.
     fn resume_selection(&mut self, now: Instant) {
         let Some(awaited) = &self.awaited else {
             return;
@@ -609,7 +585,6 @@ fn card(info: &CardInfo) -> Option<Card> {
     Some(Card {
         index: info.index,
         name: owned(&info.name)?,
-        // What gvc calls the card's name.
         description: info
             .proplist
             .get_str("device.description")
@@ -626,7 +601,7 @@ fn port(info: &CardPortInfo) -> Option<Port> {
     Some(Port {
         name: owned(&info.name)?,
         description: owned(&info.description).unwrap_or_default(),
-        // As gvc sorts them: whatever is not purely an output is an input.
+        // Whatever is not purely an output is an input.
         direction: if info.direction == PortDirection::OUTPUT {
             Direction::Output
         } else {
@@ -665,8 +640,7 @@ fn sink(info: &SinkInfo) -> Option<Stream> {
     })
 }
 
-/// `None` for the monitor of a sink, which gvc "completely ignores":
-/// monitors are "not real sources".
+/// `None` for the monitor of a sink, which is not a real source.
 fn source(info: &SourceInfo) -> Option<Stream> {
     if info.monitor_of_sink.is_some() {
         return None;
