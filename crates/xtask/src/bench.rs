@@ -150,15 +150,6 @@ const SCENARIOS: &[Scenario] = &[
         },
     },
     Scenario {
-        name: "claude-desktop",
-        scene: "claude-desktop",
-        prepare: ready,
-        round: |stage| {
-            stage.rest(4000);
-            Ok(())
-        },
-    },
-    Scenario {
         name: "claude-menu",
         scene: "claude",
         prepare: ready,
@@ -171,12 +162,34 @@ const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "workspaces",
-        scene: "claude",
-        prepare: ready,
+        scene: "panel",
+        prepare: |stage| {
+            stage.session.spawn_window("#f6f5f4")?;
+            stage.act(Action::FocusWorkspaceDown {}, 400)?;
+            stage.session.spawn_window("#f6f5f4")?;
+            stage.act(Action::FocusWorkspaceUp {}, 400)
+        },
         round: |stage| {
             for _ in 0..4 {
                 stage.act(Action::FocusWorkspaceDown {}, 400)?;
                 stage.act(Action::FocusWorkspaceUp {}, 400)?;
+            }
+            Ok(())
+        },
+    },
+    Scenario {
+        name: "focus",
+        scene: "app-grid",
+        prepare: |stage| {
+            for _ in 0..3 {
+                stage.session.spawn_window("#f6f5f4")?;
+            }
+            stage.act(Action::CloseOverview {}, 600)
+        },
+        round: |stage| {
+            for _ in 0..10 {
+                stage.act(Action::FocusColumnLeft {}, 100)?;
+                stage.act(Action::FocusColumnRight {}, 100)?;
             }
             Ok(())
         },
