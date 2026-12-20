@@ -27,11 +27,10 @@ use std::task::{Context, Poll};
 
 use async_channel::{Receiver, Sender};
 use futures_lite::{Stream, StreamExt};
-use zbus::names::BusName;
 use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use super::{Adapter, Command, Device, Event, State, Status};
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, PROPERTIES, Wakes, merge};
 use crate::rfkill;
 use crate::values::{Properties, read};
 
@@ -39,7 +38,6 @@ const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
 const BATTERY: &str = "org.bluez.Battery1";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
 
 type Interfaces = HashMap<String, Properties>;
@@ -458,12 +456,8 @@ fn icon(device: &DeviceRecord) -> String {
 
 /// What a call that ran beside the loop came back with.
 enum Finished {
-    /// BlueZ's objects, read from scratch. `owner` is the connection that
-    /// holds the `org.bluez` name, if BlueZ runs.
-    Loaded {
-        owner: Option<String>,
-        objects: HashMap<OwnedObjectPath, Interfaces>,
-    },
+    /// BlueZ's objects, read from scratch.
+    Loaded(HashMap<OwnedObjectPath, Interfaces>),
     Power {
         result: zbus::Result<()>,
     },
@@ -580,7 +574,6 @@ enum Wake {
 
 struct Backend {
     connection: zbus::Connection,
-    bus: zbus::fdo::DBusProxy<'static>,
     manager: ObjectManagerProxy<'static>,
     rfkill: PathBuf,
     events: Sender<Event>,
@@ -605,24 +598,13 @@ impl Backend {
     /// Reads everything again, beside the loop.
     fn load(&mut self) {
         self.held = Some(Vec::new());
-        let bus = self.bus.clone();
         let manager = self.manager.clone();
         self.calls.start(async move {
-            let name = BusName::from_static_str(BLUEZ).expect("a valid bus name");
-            // No BlueZ is an ordinary answer: it is not installed, or is
-            // only started when an adapter appears.
-            let owner = bus.get_name_owner(name).await.ok();
-            let objects = match &owner {
-                Some(_) => manager.get_managed_objects().await.unwrap_or_else(|error| {
-                    eprintln!("gniri: bluetooth: cannot list BlueZ's objects: {error}");
-                    HashMap::new()
-                }),
-                None => HashMap::new(),
-            };
-            Finished::Loaded {
-                owner: owner.map(|owner| owner.to_string()),
-                objects,
-            }
+            let objects = manager.get_managed_objects().await;
+            Finished::Loaded(objects.unwrap_or_else(|error| {
+                eprintln!("gniri: bluetooth: cannot list BlueZ's objects: {error}");
+                HashMap::new()
+            }))
         });
     }
 
@@ -726,8 +708,7 @@ impl Backend {
 
     fn finished(&mut self, finished: Finished) {
         match finished {
-            Finished::Loaded { owner, objects } => {
-                self.owner = owner;
+            Finished::Loaded(objects) => {
                 self.objects.clear();
                 for (path, interfaces) in &objects {
                     for (interface, properties) in interfaces {
@@ -808,37 +789,22 @@ pub async fn run_with(
     commands: Receiver<Command>,
     rfkill: &Path,
 ) -> zbus::Result<()> {
-    let bus = zbus::fdo::DBusProxy::new(&connection).await?;
     let manager = ObjectManagerProxy::new(&connection).await?;
-    let owners = bus
-        .receive_name_owner_changed_with_args(&[(0, BLUEZ)])
-        .await?
-        .filter_map(|signal| {
-            let arguments = signal.args().ok()?;
-            let owner = arguments.new_owner().as_ref().map(ToString::to_string);
-            Some(Wake::Owner(owner))
-        });
+    let owners = bus::follow_owner(&connection, BLUEZ).await?;
     // One stream for all of BlueZ's signals keeps them in the order BlueZ
     // sent them: a device removed and added again must not arrive as added
     // and then removed.
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender(BLUEZ)
-        .build()?;
-    let signals = zbus::MessageStream::for_match_rule(rule, &connection, None)
-        .await?
-        .filter_map(|message| message.ok().map(Wake::Signal));
+    let signals = bus::receive(&connection, bus::signals().sender(BLUEZ)).await?;
 
     let streams: Vec<Wakes<Wake>> = vec![
-        Box::pin(owners),
-        Box::pin(signals),
+        Box::pin(owners.map(Wake::Owner)),
+        Box::pin(signals.map(Wake::Signal)),
         Box::pin(commands.map(Wake::Command)),
     ];
     let mut wakes = merge(streams);
 
     let mut backend = Backend {
         connection,
-        bus,
         manager,
         rfkill: rfkill.to_owned(),
         events,
@@ -851,7 +817,6 @@ pub async fn run_with(
         next_id: 0,
         reported: None,
     };
-    backend.load();
 
     loop {
         let next = futures_lite::future::or(async { Next::Wake(wakes.next().await) }, async {
@@ -865,14 +830,12 @@ pub async fn run_with(
             // The bus went away.
             Next::Wake(None) => break,
             Next::Wake(Some(Wake::Owner(owner))) => {
-                // The same owner again is a change the last read already
-                // knew of; forgetting BlueZ for it would make it flicker.
-                if owner != backend.owner {
-                    backend.forget();
-                    backend.owner = owner;
-                    if backend.owner.is_some() {
-                        backend.load();
-                    }
+                backend.forget();
+                backend.owner = owner;
+                // No BlueZ is an ordinary answer: it is not installed, or is
+                // only started when an adapter appears.
+                if backend.owner.is_some() {
+                    backend.load();
                 }
                 false
             }
@@ -890,7 +853,7 @@ pub async fn run_with(
             Next::Finished(finished) => {
                 // A request that failed leaves the state as it was, which
                 // is not what the shell predicted.
-                let always = !matches!(finished, Finished::Loaded { .. });
+                let always = !matches!(finished, Finished::Loaded(_));
                 backend.finished(finished);
                 always
             }

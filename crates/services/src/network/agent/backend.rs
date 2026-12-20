@@ -16,16 +16,14 @@ use std::collections::{HashMap, VecDeque};
 
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
-use zbus::fdo::DBusProxy;
 use zbus::message::Header;
-use zbus::names::BusName;
 use zbus::{OwnedObjectPath, OwnedVariant, Variant, proxy::CacheProperties};
 
 use super::keyring::{self, Keyring};
 use super::{
     ALLOW_INTERACTION, Command, Event, REQUEST_NEW, Request, Settings, request, secrets, text,
 };
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, Wakes, merge};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 /// Where NetworkManager looks for an agent: the path is not negotiable.
@@ -471,9 +469,6 @@ impl Runner {
                 self.end(Ok(answer)).await;
             }
             Wake::Owner(owner) => {
-                if owner == self.owner {
-                    return;
-                }
                 // Its requests went with it.
                 let gone = || AgentError::AgentCanceled("NetworkManager went away".to_owned());
                 for waiting in std::mem::take(&mut self.waiting) {
@@ -516,15 +511,7 @@ pub async fn run_with(
     let (found, founds) = async_channel::unbounded();
     connection.object_server().at(PATH, Agent { calls }).await?;
 
-    let bus = DBusProxy::new(&connection).await?;
-    let owners = bus
-        .receive_name_owner_changed_with_args(&[(0, SERVICE)])
-        .await?
-        .filter_map(|signal| {
-            let arguments = signal.args().ok()?;
-            let owner = arguments.new_owner().as_ref().map(ToString::to_string);
-            Some(Wake::Owner(owner))
-        });
+    let owners = bus::follow_owner(&connection, SERVICE).await?;
     let manager = AgentManagerProxy::builder(&connection)
         .cache_properties(CacheProperties::No)
         .build()
@@ -533,13 +520,7 @@ pub async fn run_with(
     let mut runner = Runner {
         manager,
         events,
-        // Asking does not start NetworkManager, so this fails while it is
-        // not running.
-        owner: bus
-            .get_name_owner(BusName::try_from(SERVICE)?)
-            .await
-            .ok()
-            .map(|owner| owner.to_string()),
+        owner: None,
         active: None,
         waiting: VecDeque::new(),
         keyring,
@@ -547,12 +528,11 @@ pub async fn run_with(
         looked_up: 0,
         found,
     };
-    runner.register().await;
 
     let mut wakes = merge(vec![
         Box::pin(incoming.map(Wake::Call)) as Wakes<Wake>,
         Box::pin(commands.map(Wake::Command)),
-        Box::pin(owners),
+        Box::pin(owners.map(Wake::Owner)),
         Box::pin(founds),
     ]);
     while let Some(wake) = wakes.next().await {

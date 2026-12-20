@@ -32,8 +32,10 @@ serde_json = "1"
 toml = "1"
 async-channel = "2"
 roxmltree = "0.21"
-# The default runtime (async-io), never tokio.
+# The default runtime (zruntime), never tokio.
 zbus = "6"
+# zbus's own runtime, for its clock.
+zruntime = { version = "0.2", default-features = false, features = ["helper"] }
 futures-lite = "2"
 # A second Wayland connection of our own, for protocols GTK does not speak
 # (gamma control). Never GTK's connection: see docs/DECISIONS.md.

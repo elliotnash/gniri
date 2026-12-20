@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use common::{Follower, MockBus, TIMEOUT};
 use gniri_services::Link;
-use gniri_services::app_actions::backend::{self, PATIENCE};
+use gniri_services::app_actions::backend;
 use gniri_services::app_actions::{self, Command, NEW_WINDOW, Parameter, QUIT, Remote};
+use gniri_services::bus::PATIENCE;
 
 const ACTIONS: &str = "org.gtk.Actions";
 const APPLICATION: &str = "org.freedesktop.Application";

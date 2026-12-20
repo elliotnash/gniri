@@ -15,7 +15,7 @@ use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
 use gniri_core::LocalTime;
 use zbus::OwnedVariant;
-use zbus::fdo::{DBusProxy, RequestNameFlags, RequestNameReply};
+use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Header;
 use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
@@ -23,7 +23,7 @@ use zbus::object_server::SignalEmitter;
 use super::{
     Action, ClosedReason, Command, Event, Image, Incoming, Notification, Sound, State, Urgency,
 };
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, Wakes, merge};
 use crate::desktop_entry::DesktopEntry;
 use crate::model::Model;
 use crate::process_app;
@@ -76,12 +76,9 @@ impl Server {
     ) -> zbus::fdo::Result<u32> {
         let sender = header.sender().map(|sender| sender.to_string());
         // Asked here, not in `run`: that loop must never wait for the bus.
-        let pid = match (&sender, DBusProxy::new(connection).await) {
-            (Some(sender), Ok(bus)) => match BusName::try_from(sender.as_str()) {
-                Ok(name) => bus.get_connection_unix_process_id(name).await.ok(),
-                Err(_) => None,
-            },
-            _ => None,
+        let pid = match &sender {
+            Some(sender) => bus::process_id(connection, sender).await,
+            None => None,
         };
         let (reply, id) = async_channel::bounded(1);
         let call = NotifyCall {
@@ -382,20 +379,13 @@ pub async fn run(
         )));
     }
 
-    let bus = DBusProxy::new(&connection).await?;
-    let vanished = bus
-        .receive_name_owner_changed()
+    let vanished = bus::owner_changes(&connection)
         .await?
-        .filter_map(|signal| {
-            let arguments = signal.args().ok()?;
-            let name = arguments.name().to_string();
-            (name.starts_with(':') && arguments.new_owner().is_none())
-                .then_some(Wake::Vanished(name))
-        });
+        .filter(|(name, owner)| name.starts_with(':') && owner.is_none());
     let mut wakes = merge(vec![
         Box::pin(incoming_requests.map(Wake::Request)) as Wakes<Wake>,
         Box::pin(commands.map(Wake::Command)),
-        Box::pin(vanished),
+        Box::pin(vanished.map(|(name, _)| Wake::Vanished(name))),
     ]);
 
     let mut daemon = Daemon {

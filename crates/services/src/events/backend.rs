@@ -12,12 +12,11 @@ use futures_lite::stream::StreamExt;
 use zbus::OwnedVariant as OwnedValue;
 
 use super::{CalendarEvent, Command, Event};
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, PROPERTIES, Wakes};
 
 const NAME: &str = "org.gnome.Shell.CalendarServer";
 const PATH: &str = "/org/gnome/Shell/CalendarServer";
 const INTERFACE: &str = "org.gnome.Shell.CalendarServer";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 /// What the backend has to do next.
 enum Work {
@@ -87,44 +86,16 @@ pub async fn run(
     events: Sender<Event>,
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .path(PATH)
-        .build()?;
-    let signals = zbus::MessageStream::for_match_rule(rule, &connection, None)
+    let signals = bus::receive(&connection, bus::signals().path(PATH)).await?;
+    let owners = bus::owner_changes(&connection)
         .await?
-        .filter_map(|message| message.ok().map(Work::Signal));
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .interface("org.freedesktop.DBus")
-        .member("NameOwnerChanged")
-        .arg(0, NAME)
-        .build()?;
-    let owners = zbus::MessageStream::for_match_rule(rule, &connection, None)
-        .await?
-        .filter_map(|message| {
-            let message = message.ok()?;
-            let (_, _, new): (String, String, String) = message.body().deserialize().ok()?;
-            Some(Work::Owner(!new.is_empty()))
-        });
-
-    let (queue, queued) = async_channel::unbounded();
-    let mut wakes = merge(vec![
-        Box::pin(signals) as Wakes<Work>,
-        Box::pin(owners),
+        .filter(|(name, _)| name == NAME);
+    let streams: Vec<Wakes<Work>> = vec![
+        Box::pin(signals.map(Work::Signal)),
+        Box::pin(owners.map(|(_, owner)| Work::Owner(owner.is_some()))),
         Box::pin(commands.map(Work::Command)),
-    ]);
-    // Moves what arrives into the queue, so that no signal waits while a
-    // call is answered (docs/DECISIONS.md, M2).
-    let pump = async {
-        while let Some(work) = wakes.next().await {
-            if queue.try_send(work).is_err() {
-                break;
-            }
-        }
-    };
-    let work = async {
+    ];
+    bus::queued(streams, async |queue| {
         // Asking starts the server; one that is not installed answers
         // with an error, and nothing is shown.
         match has_calendars(&connection).await {
@@ -136,7 +107,7 @@ pub async fn run(
             Err(error) => eprintln!("gniri: calendar events: {error}"),
         }
         let mut range = None;
-        while let Ok(work) = queued.recv().await {
+        while let Ok(work) = queue.recv().await {
             let event = match work {
                 Work::Signal(message) => event_of(&message),
                 Work::Owner(false) => Some(Event::Vanished),
@@ -169,8 +140,8 @@ pub async fn run(
                 return;
             }
         }
-    };
-    futures_lite::future::or(pump, work).await;
+    })
+    .await;
     Ok(())
 }
 

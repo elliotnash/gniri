@@ -23,6 +23,7 @@ wayland-protocols.workspace = true
 wayland-protocols-wlr.workspace = true
 yaml_serde.workspace = true
 zbus.workspace = true
+zruntime.workspace = true
 
 [dev-dependencies]
 # Already among the dependencies; named again so the integration tests can

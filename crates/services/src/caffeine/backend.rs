@@ -13,7 +13,7 @@ use async_channel::{Receiver, Sender};
 use futures_lite::stream::StreamExt;
 
 use super::{Command, Event, State};
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, Wakes};
 use crate::model::Model;
 
 const NAME: &str = "org.freedesktop.ScreenSaver";
@@ -50,75 +50,28 @@ async fn uninhibit(connection: &zbus::Connection, cookie: u32) -> zbus::Result<(
         .map(|_| ())
 }
 
-/// Who has the name at the start. Nobody is started for it.
-async fn owner(connection: &zbus::Connection) -> Option<String> {
-    let reply = connection
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "GetNameOwner",
-            &(NAME,),
-        )
-        .await
-        .ok()?;
-    reply.body().deserialize().ok()
-}
-
 pub async fn run(
     connection: zbus::Connection,
     events: Sender<Event>,
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .interface("org.freedesktop.DBus")
-        .member("NameOwnerChanged")
-        .arg(0, NAME)
-        .build()?;
-    let owners = zbus::MessageStream::for_match_rule(rule, &connection, None)
-        .await?
-        .filter_map(|message| {
-            let message = message.ok()?;
-            let (_, _, new): (String, String, String) = message.body().deserialize().ok()?;
-            Some(Work::Owner(Some(new).filter(|new| !new.is_empty())))
-        });
-
-    let (queue, queued) = async_channel::unbounded();
-    let mut wakes = merge(vec![
-        Box::pin(owners) as Wakes<Work>,
+    let owners = bus::follow_owner(&connection, NAME).await?;
+    let streams: Vec<Wakes<Work>> = vec![
+        Box::pin(owners.map(Work::Owner)),
         Box::pin(commands.map(Work::Command)),
-    ]);
-    // Moves what arrives into the queue, so that no signal waits while a
-    // call is answered (docs/DECISIONS.md, M2).
-    let pump = async {
-        while let Some(work) = wakes.next().await {
-            if queue.try_send(work).is_err() {
-                break;
-            }
-        }
-    };
-    let work = async {
+    ];
+    bus::queued(streams, async |queue| {
         let mut state = State::default();
-        // Who is asked, and what it answered to the last `Inhibit`.
-        let mut asked: Option<String> = None;
+        // What the name's owner answered to the last `Inhibit`.
         let mut cookie: Option<u32> = None;
-        let mut next = Work::Owner(owner(&connection).await);
-        loop {
-            match next {
+        while let Ok(work) = queue.recv().await {
+            match work {
                 Work::Owner(owner) => {
-                    if owner != asked {
-                        // Another one knows nothing of it.
-                        cookie = None;
-                        asked = owner;
-                    }
-                    state.available = asked.is_some();
-                    if events
-                        .send(Event::Available(state.available))
-                        .await
-                        .is_err()
-                    {
+                    // Another one knows nothing of it.
+                    cookie = None;
+                    state.available = owner.is_some();
+                    let available = Event::Available(state.available);
+                    if events.send(available).await.is_err() {
                         return;
                     }
                 }
@@ -142,12 +95,8 @@ pub async fn run(
                     }
                 }
             }
-            next = match queued.recv().await {
-                Ok(work) => work,
-                Err(_) => return,
-            };
         }
-    };
-    futures_lite::future::or(pump, work).await;
+    })
+    .await;
     Ok(())
 }

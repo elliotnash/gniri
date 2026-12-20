@@ -12,15 +12,11 @@
 //! if it goes.
 //!
 //! Each item's properties and its menu are read when it registers and
-//! again when it says they changed. As for the applications' actions, one
-//! half only drains the bus's signals and the shell's commands into a
-//! queue, the other works the queue off and waits for the items' answers;
-//! an item that does not answer is given up on after a while
-//! ([`PATIENCE`]).
+//! again when it says they changed. An item that does not answer is given
+//! up on after a while ([`PATIENCE`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
@@ -34,21 +30,15 @@ use super::{
     Command, Event, Icon, Item, Menu, MenuItem, Pixmap, Point, Status, Toggle, Tooltip,
     command_name, locate,
 };
-use crate::bus::{Wakes, merge, within};
+use crate::bus::{self, Object, PATIENCE, PROPERTIES, Wakes};
 use crate::process_app;
 use crate::values::{boolean, bytes, integer, plain, text, texts};
 
-const BUS: &str = "org.freedesktop.DBus";
-const BUS_PATH: &str = "/org/freedesktop/DBus";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
 pub const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 pub const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 pub const ITEM: &str = "org.kde.StatusNotifierItem";
 pub const MENU: &str = "com.canonical.dbusmenu";
-
-/// How long an item has to answer.
-pub const PATIENCE: Duration = Duration::from_secs(2);
 
 /// What the watcher object passes on.
 enum Request {
@@ -436,25 +426,20 @@ struct Worker {
 }
 
 impl Worker {
-    /// Calls a method of an item and waits for its answer, but no longer
-    /// than [`PATIENCE`].
     async fn call<B>(
         &self,
-        (bus_name, path, interface): (&str, &str, &str),
+        object: Object<'_>,
         method: &str,
         body: &B,
-    ) -> Option<zbus::Result<zbus::Message>>
+    ) -> zbus::Result<zbus::Message>
     where
         B: serde::Serialize + zbus::DynamicType,
     {
-        let call = self
-            .connection
-            .call_method(Some(bus_name), path, Some(interface), method, body);
-        within(PATIENCE, call).await
+        bus::call(&self.connection, object, method, body, PATIENCE).await
     }
 
     /// Calls a method for its effect, and says so if that fails.
-    async fn tell<B>(&self, tracked: &Tracked, interface: &str, method: &str, body: &B) -> bool
+    async fn tell<B>(&self, tracked: &Tracked, interface: &str, method: &str, body: &B)
     where
         B: serde::Serialize + zbus::DynamicType,
     {
@@ -463,29 +448,16 @@ impl Worker {
         } else {
             tracked.path.as_str()
         };
-        match self
-            .call((&tracked.bus_name, path, interface), method, body)
-            .await
-        {
-            Some(Ok(_)) => true,
-            Some(Err(error)) => {
-                eprintln!("gniri: tray: {}: {method}: {error}", tracked.key);
-                false
-            }
-            None => {
-                eprintln!(
-                    "gniri: tray: {}: {method}: no answer in {PATIENCE:?}",
-                    tracked.key
-                );
-                false
-            }
+        let object = (tracked.bus_name.as_str(), path, interface);
+        if let Err(error) = self.call(object, method, body).await {
+            eprintln!("gniri: tray: {}: {method}: {error}", tracked.key);
         }
     }
 
     async fn properties(&self, bus_name: &str, path: &str) -> Option<Properties> {
         let reply = self
             .call((bus_name, path, PROPERTIES), "GetAll", &(ITEM))
-            .await?
+            .await
             .ok()?;
         let body = reply.body();
         match body.deserialize::<Properties>() {
@@ -505,7 +477,7 @@ impl Worker {
                 "GetLayout",
                 &(0i32, -1i32, no_properties),
             )
-            .await?
+            .await
             .ok()?;
         let body = reply.body();
         let (_revision, root): Layout = body.deserialize().ok()?;
@@ -564,13 +536,7 @@ impl Worker {
         let owner = if bus_name.starts_with(':') {
             Some(bus_name.clone())
         } else {
-            match self
-                .call((BUS, BUS_PATH, BUS), "GetNameOwner", &(bus_name.as_str()))
-                .await
-            {
-                Some(Ok(reply)) => reply.body().deserialize::<String>().ok(),
-                _ => None,
-            }
+            bus::owner(&self.connection, &bus_name).await
         };
         let Some(owner) = owner else {
             return true; // Gone before it could be looked at.
@@ -579,26 +545,14 @@ impl Worker {
             eprintln!("gniri: tray: {key}: its properties cannot be read");
             return true;
         };
-        let introspection = match self
+        let introspection: String = self
             .call((&bus_name, &path, INTROSPECTABLE), "Introspect", &())
             .await
-        {
-            Some(Ok(reply)) => reply.body().deserialize::<String>().unwrap_or_default(),
-            _ => String::new(),
-        };
+            .and_then(|reply| reply.body().deserialize())
+            .unwrap_or_default();
         let methods = methods(&introspection, ITEM);
         let has = |method: &str| methods.iter().any(|name| name == method);
-        let pid = match self
-            .call(
-                (BUS, BUS_PATH, BUS),
-                "GetConnectionUnixProcessID",
-                &(owner.as_str()),
-            )
-            .await
-        {
-            Some(Ok(reply)) => reply.body().deserialize::<u32>().ok(),
-            _ => None,
-        };
+        let pid = bus::process_id(&self.connection, &owner).await;
 
         let menu_path = menu_path(&properties);
         let mut item = item_of(&key, properties);
@@ -696,22 +650,17 @@ impl Worker {
                 &(self.host.as_str()),
             )
             .await;
-        let listed = match self
+        let listed = self
             .call(
                 (WATCHER, WATCHER_PATH, PROPERTIES),
                 "Get",
                 &(WATCHER, "RegisteredStatusNotifierItems"),
             )
             .await
-        {
-            Some(Ok(reply)) => reply
-                .body()
-                .deserialize::<OwnedVariant>()
-                .ok()
-                .and_then(|value| texts(&value))
-                .unwrap_or_default(),
-            _ => Vec::new(),
-        };
+            .and_then(|reply| reply.body().deserialize::<OwnedVariant>())
+            .ok()
+            .and_then(|value| texts(&value))
+            .unwrap_or_default();
         for service in listed {
             if !self.register(&service, None).await {
                 return false;
@@ -766,7 +715,7 @@ impl Worker {
                         &(x, y),
                     )
                     .await;
-                if let Some(Err(zbus::Error::FDO(error))) = answer
+                if let Err(zbus::Error::FDO(error)) = answer
                     && matches!(*error, zbus::fdo::Error::UnknownMethod(_))
                 {
                     self.items[index].reported.activates = false;
@@ -798,13 +747,11 @@ impl Worker {
                     return true;
                 };
                 // Some fill their menus in only now (Qt's `aboutToShow`).
-                let update = match self
+                let update: bool = self
                     .call((&tracked.bus_name, &path, MENU), "AboutToShow", &(id))
                     .await
-                {
-                    Some(Ok(reply)) => reply.body().deserialize::<bool>().unwrap_or(false),
-                    _ => false,
-                };
+                    .and_then(|reply| reply.body().deserialize())
+                    .unwrap_or(false);
                 let data = Variant::from(0i32);
                 self.tell(tracked, MENU, "Event", &(id, "opened", data, 0u32))
                     .await;
@@ -905,22 +852,6 @@ fn hints(pid: Option<u32>, item: &Item) -> Vec<String> {
     hints
 }
 
-/// A stream of the signals that match `rule`, each made into work.
-async fn signals(
-    connection: &zbus::Connection,
-    rule: zbus::MatchRule<'static>,
-    work: impl Fn(&zbus::Message) -> Option<Work> + 'static,
-) -> zbus::Result<Wakes<Work>> {
-    let stream = zbus::MessageStream::for_match_rule(rule, connection, None).await?;
-    Ok(Box::pin(
-        stream.filter_map(move |message| work(&message.ok()?)),
-    ))
-}
-
-fn signal_rule() -> zbus::match_rule::Builder<'static> {
-    zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal)
-}
-
 /// Whose signal it is, and where it was sent from.
 fn origin(message: &zbus::Message) -> Option<(String, String)> {
     let header = message.header();
@@ -950,62 +881,31 @@ pub async fn run(
     let _ = connection.request_name(host.as_str()).await;
     let own_name = connection.unique_name().map(ToString::to_string);
 
-    let names = signals(
-        &connection,
-        signal_rule()
-            .sender(BUS)
-            .interface(BUS)
-            .member("NameOwnerChanged")
-            .build()?,
-        |message| {
-            let (name, _old, new): (String, String, String) = message.body().deserialize().ok()?;
-            Some(Work::Owner {
-                name,
-                owned: !new.is_empty(),
-            })
-        },
-    )
-    .await?;
-    let item_signals = signals(
-        &connection,
-        signal_rule().interface(ITEM).build()?,
-        |message| {
-            let (owner, path) = origin(message)?;
-            Some(Work::Refresh { owner, path })
-        },
-    )
-    .await?;
-    let item_properties = signals(
-        &connection,
-        signal_rule()
-            .interface(PROPERTIES)
-            .member("PropertiesChanged")
-            .arg(0, ITEM)
-            .build()?,
-        |message| {
-            let (owner, path) = origin(message)?;
-            Some(Work::Refresh { owner, path })
-        },
-    )
-    .await?;
-    let menu_signals = signals(
-        &connection,
-        signal_rule().interface(MENU).build()?,
-        |message| {
+    let names = bus::owner_changes(&connection).await?;
+    let items = bus::receive(&connection, bus::signals().interface(ITEM)).await?;
+    let rule = bus::signals()
+        .interface(PROPERTIES)
+        .member("PropertiesChanged")
+        .arg(0, ITEM);
+    let item_properties = bus::receive(&connection, rule).await?;
+    let refresh = |message: zbus::Message| {
+        let (owner, path) = origin(&message)?;
+        Some(Work::Refresh { owner, path })
+    };
+    let menus = bus::receive(&connection, bus::signals().interface(MENU))
+        .await?
+        .filter_map(|message| {
             let member = message.header().member()?.to_string();
             if member != "LayoutUpdated" && member != "ItemsPropertiesUpdated" {
                 return None;
             }
-            let (owner, path) = origin(message)?;
+            let (owner, path) = origin(&message)?;
             Some(Work::RefreshMenu { owner, path })
-        },
-    )
-    .await?;
+        });
     // Another watcher's, while gniri follows it; gniri's own are not news.
-    let watcher_signals = signals(
-        &connection,
-        signal_rule().interface(WATCHER).build()?,
-        move |message| {
+    let watcher = bus::receive(&connection, bus::signals().interface(WATCHER))
+        .await?
+        .filter_map(move |message| {
             let sender = message.header().sender()?.to_string();
             if own_name.as_deref() == Some(sender.as_str()) {
                 return None;
@@ -1020,30 +920,22 @@ pub async fn run(
                 "StatusNotifierItemUnregistered" => Some(Work::Unregister(service)),
                 _ => None,
             }
-        },
-    )
-    .await?;
+        });
 
-    let (queue, queued) = async_channel::unbounded();
-    let mut wakes = merge(vec![
+    let streams: Vec<Wakes<Work>> = vec![
         Box::pin(incoming.map(|request| match request {
             Request::Item { service, sender } => Work::Register { service, sender },
-        })) as Wakes<Work>,
+        })),
         Box::pin(commands.map(Work::Command)),
-        names,
-        item_signals,
-        item_properties,
-        menu_signals,
-        watcher_signals,
-    ]);
-    let pump = async {
-        while let Some(work) = wakes.next().await {
-            if queue.try_send(work).is_err() {
-                break;
-            }
-        }
-    };
-
+        Box::pin(names.map(|(name, owner)| Work::Owner {
+            name,
+            owned: owner.is_some(),
+        })),
+        Box::pin(items.filter_map(refresh)),
+        Box::pin(item_properties.filter_map(refresh)),
+        Box::pin(menus),
+        Box::pin(watcher),
+    ];
     let mut worker = Worker {
         connection: connection.clone(),
         events,
@@ -1052,7 +944,7 @@ pub async fn run(
         watching: false,
         host,
     };
-    let work = async {
+    bus::queued(streams, async |queue| {
         worker.take_name().await;
         if !worker.watching {
             eprintln!(
@@ -1062,22 +954,15 @@ pub async fn run(
                 return;
             }
         }
-        while let Ok(first) = queued.recv().await {
-            // What came meanwhile, without what repeats something earlier.
-            let mut batch = vec![first];
-            while let Ok(next) = queued.try_recv() {
-                if !batch.iter().any(|earlier| earlier.repeats(&next)) {
-                    batch.push(next);
-                }
-            }
+        while let Some(batch) = bus::batch(&queue, Work::repeats).await {
             for work in batch {
                 if !worker.work(work).await {
                     return; // The shell went away.
                 }
             }
         }
-    };
-    futures_lite::future::or(pump, work).await;
+    })
+    .await;
     Ok(())
 }
 
