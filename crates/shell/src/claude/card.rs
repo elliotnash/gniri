@@ -157,9 +157,9 @@ struct Inner {
     outputs: std::rc::Weak<Outputs>,
     /// Every ask seen so far, to tell the new ones.
     known: RefCell<HashSet<u64>>,
-    /// The window that last had the focus. A surface such as the card
-    /// takes it away from every window for a while, and gives it back.
-    focused: Cell<Option<u64>>,
+    /// The window that last had the focus, with its title. A surface such as
+    /// the card takes it away from every window for a while, and gives it back.
+    focused: RefCell<Option<(u64, Option<String>)>>,
     surface: RefCell<Option<Rc<Surface>>>,
     /// The card while a menu covers it, to show again after that.
     covered: RefCell<Option<Rc<Surface>>>,
@@ -179,7 +179,7 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
         services: Rc::clone(services),
         outputs: Rc::downgrade(outputs),
         known: RefCell::default(),
-        focused: Cell::new(None),
+        focused: RefCell::default(),
         surface: RefCell::default(),
         covered: RefCell::default(),
         ages: Timer::default(),
@@ -202,14 +202,14 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
                 niri.windows
                     .iter()
                     .find(|window| window.focused)
-                    .map(|window| window.id)
+                    .map(|window| (window.id, window::name(window)))
             },
             {
                 let inner = weak();
-                move |focused| {
+                move |focused: &Option<(u64, Option<String>)>| {
                     if let Some(inner) = inner()
-                        && let Some(window) = focused
-                        && inner.focused.replace(Some(*window)) != Some(*window)
+                        && focused.is_some()
+                        && inner.focused.replace(focused.clone()) != *focused
                     {
                         inner.leave_for_terminal();
                     }
