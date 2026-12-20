@@ -59,7 +59,9 @@ impl Pace {
             Self::Still => 0.0,
             Self::Sung(sung) => (sung * width - (width - beyond) / 2.0).clamp(0.0, beyond),
             Self::Round(shown) => {
-                let round = 5.0 + beyond * 0.06;
+                // By the line alone: its place must not jump as the room
+                // changes.
+                let round = 5.0 + (width - WIDEST).max(0.0) * 0.06;
                 let at = shown.as_secs_f64() % round / round;
                 beyond
                     * match at {
@@ -131,6 +133,8 @@ mod imp {
         /// from there to the line's own.
         pub(super) width_before: Cell<f64>,
         pub(super) widened: Cell<f64>,
+        /// The width to keep, whatever the line.
+        pub(super) held: Cell<Option<f64>>,
         /// How far the line has made way for the buttons.
         pub(super) covered: Cell<f64>,
     }
@@ -143,6 +147,7 @@ mod imp {
                 swap: Cell::new(1.0),
                 width_before: Cell::new(NARROWEST),
                 widened: Cell::new(1.0),
+                held: Cell::new(None),
                 covered: Cell::new(0.0),
             }
         }
@@ -208,10 +213,11 @@ mod imp {
             snapshot.push_clip(&graphene::Rect::new(0.0, 0.0, width as f32, height as f32));
             if swap < 1.0 {
                 let up = -swap * SWAP_RISE * height;
-                self.draw(snapshot, self.line_before(), up, 1.0 - swap);
+                let room = self.width_before.get();
+                self.draw(snapshot, self.line_before(), room, up, 1.0 - swap);
             }
             let up = (1.0 - swap) * SWAP_RISE * height;
-            self.draw(snapshot, self.line(), up, swap);
+            self.draw(snapshot, self.line(), self.width(), up, swap);
             snapshot.pop();
         }
     }
@@ -223,7 +229,13 @@ mod imp {
 
         pub(super) fn width(&self) -> f64 {
             let (before, widened) = (self.width_before.get(), self.widened.get());
-            before + (room(natural_width(&self.line().label)) - before) * widened
+            before + (self.width_at_rest() - before) * widened
+        }
+
+        pub(super) fn width_at_rest(&self) -> f64 {
+            self.held
+                .get()
+                .unwrap_or_else(|| room(natural_width(&self.line().label)))
         }
 
         pub(super) fn line(&self) -> &Line {
@@ -234,7 +246,8 @@ mod imp {
             &self.pair()[usize::from(self.first.get())]
         }
 
-        fn draw(&self, snapshot: &gtk::Snapshot, line: &Line, y: f64, opacity: f64) {
+        /// Draws `line` scrolled as far as it is in `room`.
+        fn draw(&self, snapshot: &gtk::Snapshot, line: &Line, room: f64, y: f64, opacity: f64) {
             let widget = self.obj();
             if !line.label.is_visible() || opacity <= 0.0 {
                 return;
@@ -244,7 +257,7 @@ mod imp {
             let leftwards = reads_leftwards(&line.label);
             let mirrored = widget.direction() == gtk::TextDirection::Rtl;
             let pace = line.pace.get();
-            let scroll = pace.scroll(natural, natural - room(natural));
+            let scroll = pace.scroll(natural, natural - room);
             let x = match (natural > width, leftwards, mirrored) {
                 (true, true, _) => width - natural + scroll,
                 (true, false, _) => -scroll,
@@ -352,16 +365,16 @@ impl Words {
                 let widget = self.widget.clone();
                 move || widget.imp().line_before().label.set_visible(false)
             });
-            self.widened.jump(0.0);
-            self.widened
-                .ease(1.0, WIDTH_MS, adw::Easing::EaseOutCubic, || {});
+            if imp.held.get().is_none() {
+                self.widen();
+            }
         }
         let line = imp.line();
         let natural = natural_width(&line.label);
         if line.pace.replace(pace) != pace {
             self.widget.queue_draw();
         }
-        let beyond = natural - room(natural);
+        let beyond = natural - imp.width_at_rest();
         let scroll = pace.scroll(natural, beyond);
         match pace {
             _ if scroll > 0.0 && scroll < beyond => Motion::Scrolls,
@@ -371,11 +384,39 @@ impl Words {
         }
     }
 
-    /// Takes the line that shows to its place at once.
+    fn widen(&self) {
+        self.widened.jump(0.0);
+        self.widened
+            .ease(1.0, WIDTH_MS, adw::Easing::EaseOutCubic, || {});
+    }
+
+    /// Keeps the width there is now from line to line, or takes the line's
+    /// own again.
+    pub fn hold(&self, hold: bool) {
+        let imp = self.widget.imp();
+        if hold == imp.held.get().is_some() {
+            return;
+        }
+        let width = imp.width();
+        imp.width_before.set(width);
+        if hold {
+            imp.held.set(Some(width.round()));
+            self.widened.jump(1.0);
+        } else {
+            imp.held.set(None);
+            self.widen();
+        }
+    }
+
+    /// Takes the line that shows to its place at once, held or not.
     pub fn settle(&self) {
+        let imp = self.widget.imp();
+        if imp.held.take().is_some() {
+            imp.held.set(Some(imp.width_at_rest()));
+        }
         self.swap.jump(1.0);
         self.widened.jump(1.0);
-        self.widget.imp().line_before().label.set_visible(false);
+        imp.line_before().label.set_visible(false);
     }
 
     /// Makes way for the buttons over the end of the line, or takes the
@@ -411,6 +452,9 @@ mod tests {
         assert!((scroll(9.24) - 50.0).abs() < 1.0);
         assert_eq!(scroll(11.0), 0.0);
         assert_eq!(Pace::Still.scroll(300.0, 100.0), 0.0);
+
+        let narrower = Pace::Round(Duration::from_secs_f64(9.24)).scroll(300.0, 200.0);
+        assert!((narrower - 100.0).abs() < 2.0, "as far, in less room");
     }
 
     #[test]

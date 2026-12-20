@@ -61,7 +61,7 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
         _ => gtk::TextDirection::Rtl,
     });
     centre.append(&clock::build(services, output, &mut subscriptions));
-    centre.append(&media::build(services, &mut subscriptions));
+    centre.append(&media::build(services, &centre, &mut subscriptions));
     right.append(&tray::build(services, output, &mut subscriptions));
     right.append(&screencast::build(services, &mut subscriptions));
     right.append(&computer_use::build(services, output, &mut subscriptions));

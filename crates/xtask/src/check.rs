@@ -6392,7 +6392,44 @@ fn media() -> Result<(usize, usize)> {
         Ok(clock.is_some_and(|clock| has_state(&clock, "hover"))
             && pill(session)?.is_some_and(|pill| !has_state(&pill, "hover")))
     });
+    let place = |session: &Session, selector: &str| -> Result<[f64; 4]> {
+        tree::rect(tree::select(&panel(session)?, selector)?, "box")
+    };
+    let both = |session: &Session| -> Result<[[f64; 4]; 2]> {
+        Ok([place(session, PILL)?, place(session, CLOCK)?])
+    };
+    let held = both(&checker.session)?;
+    go(&checker.session, &["paused", "--at", "2.5"])?;
+    checker.expect(
+        "with the pointer there, a short title moves neither",
+        |session| Ok(line(session)? == TITLE && both(session)? == held),
+    );
+    hover(&mut pointer, &checker.session, PILL)?;
+    checker.expect("nor does the way from one to the other", |session| {
+        Ok(both(session)? == held)
+    });
     pointer.move_to(away)?;
+    checker.expect(
+        "with the pointer gone, the title takes its own room",
+        |session| Ok(both(session)?[0][2] < held[0][2] - 50.0),
+    );
+    const BUTTON: &str = ".media-controls GtkButton:2";
+    hover(&mut pointer, &checker.session, BUTTON)?;
+    checker.session.settle()?;
+    let (held, button) = (both(&checker.session)?, place(&checker.session, BUTTON)?);
+    go(&checker.session, &["paused", "--at", "8"])?;
+    checker.expect(
+        "a long line leaves the button under the pointer",
+        |session| {
+            Ok(line(session)? != TITLE
+                && both(session)? == held
+                && place(session, BUTTON)? == button)
+        },
+    );
+    pointer.move_to(away)?;
+    checker.expect("and gets its room once the pointer is gone", |session| {
+        Ok(both(session)?[0][2] > held[0][2] + 50.0)
+    });
 
     println!("media: as the song goes on");
     go(&checker.session, &["paused", "--at", "2.5"])?;

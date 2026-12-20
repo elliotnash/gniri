@@ -294,9 +294,12 @@ bar, and `[panel] media = false` leaves it out.
   or lights up.
 - **The lyrics are made up.** Every song has the same ones
   (`crates/services/src/lyrics.rs`) until gniri looks real ones up.
-- **Its buttons** fade in under the pointer over the end of the words, so the
-  bar keeps still. A click on the cover plays or pauses, and one on the words
-  does what one on the player's card does.
+- **Its width** is the words', from 92 to 200px, so the clock moves a little
+  from line to line. With the pointer on either, both keep still until it
+  leaves.
+- **Its buttons** fade in under the pointer over the end of the words. A click
+  on the cover plays or pauses, and one on the words does what one on the
+  player's card does.
 
 ## On-screen display
 

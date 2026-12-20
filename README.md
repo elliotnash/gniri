@@ -158,9 +158,10 @@ notifications and music.
 
 **Music:** while something plays, its cover and title sit left of the clock, and
 the ring around the cover fills as the song goes on. Point at it for the
-buttons, click the cover to pause, or click the title to open the player. The
-title gives way to lyrics, but they're made up for now: gniri doesn't look up
-real ones yet. To hide all of this, set `media = false` under `[panel]`.
+buttons, click the cover to pause, or click the title to open the player. It
+changes width to fit the words, but keeps still while you point at it or the
+clock. The title gives way to lyrics, but they're made up for now: gniri doesn't
+look up real ones yet. To hide all of this, set `media = false` under `[panel]`.
 
 Every monitor gets a bar. To choose which ones do, set `outputs` under `[panel]`.
 

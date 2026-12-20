@@ -210,7 +210,13 @@ fn control(controls: &gtk::Box, icon: &str, label: &str) -> gtk::Button {
     button
 }
 
-pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> gtk::Box {
+/// Builds it for `row`, which it shares with the clock. While the pointer is
+/// on either, neither moves for a line of another width.
+pub fn build(
+    services: &Rc<Services>,
+    row: &gtk::Box,
+    subscriptions: &mut Vec<Subscription>,
+) -> gtk::Box {
     let (cover, words) = (Cover::new(), Words::new());
     let cover_button = gtk::Button::builder()
         .css_classes(["media-cover"])
@@ -257,6 +263,17 @@ pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> 
         wake: RefCell::default(),
     });
     connect_input(&inner, &cover_button);
+    let pointer = gtk::EventControllerMotion::new();
+    pointer.connect_contains_pointer_notify({
+        let inner = Rc::downgrade(&inner);
+        move |pointer| {
+            if let Some(inner) = inner.upgrade() {
+                inner.words.hold(pointer.contains_pointer());
+                inner.follow();
+            }
+        }
+    });
+    row.add_controller(pointer);
 
     let show = {
         let inner = Rc::clone(&inner);
