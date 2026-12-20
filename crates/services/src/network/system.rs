@@ -535,8 +535,11 @@ impl System {
             }
             // Port of `NMWirelessToggle._scanDevices`.
             Command::ScanWifi => {
-                let (path, _) = wifi()?;
-                Ok(self.manager.wireless_enabled.then(|| Request::Scan {
+                let (path, device) = wifi()?;
+                // NetworkManager refuses while the adapter is unavailable, as
+                // it is behind a hardware switch.
+                let can_scan = self.manager.wireless_enabled && device.state >= DISCONNECTED;
+                Ok(can_scan.then(|| Request::Scan {
                     device: path.to_owned(),
                 }))
             }
@@ -1379,6 +1382,12 @@ mod tests {
         system.scan = Some((text(WLAN), 2000));
         system.manager.wireless_enabled = false;
         assert!(!wifi(&system).scanning);
+        assert_eq!(system.plan(&Command::ScanWifi), Ok(None));
+
+        // Nor with a hardware switch holding the radio off.
+        let mut system = neighbourhood();
+        system.manager.wireless_hardware_enabled = false;
+        system.devices.get_mut(WLAN).unwrap().state = UNAVAILABLE;
         assert_eq!(system.plan(&Command::ScanWifi), Ok(None));
     }
 
