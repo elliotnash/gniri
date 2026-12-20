@@ -11,6 +11,7 @@ pub mod motion;
 pub mod password_entry;
 pub mod picture;
 pub mod popup_menu;
+pub mod press_drag;
 pub mod scale_bin;
 pub mod scroll_fade;
 pub mod slider;

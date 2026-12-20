@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gniri_core::Subscription;
 use gniri_services::apps;
 use gniri_services::niri::Window;
 use gniri_services::tray::{self, Item, Placed};
@@ -49,7 +50,7 @@ pub fn app_of(item: &Item, apps: &apps::State, windows: &[Window]) -> String {
 
 /// The indicators that show, each with the id it is arranged by: its
 /// application's, and a number after it for an application's second.
-pub fn identify(services: &Services) -> Vec<(String, Item)> {
+fn identify(services: &Services) -> Vec<(String, Item)> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut identified = |item: &Item, apps: &apps::State, windows: &[Window]| {
         let app = app_of(item, apps, windows);
@@ -74,22 +75,18 @@ pub fn identify(services: &Services) -> Vec<(String, Item)> {
     })
 }
 
-/// Where the indicators that show go, as items, and the ids they were
-/// placed by.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Where the indicators that show go, each with the id it is arranged by.
+#[derive(Debug, Default, PartialEq)]
 pub struct Placement {
     pub bar: Vec<(String, Item)>,
     pub overflow: Vec<(String, Item)>,
 }
 
-impl Placement {
-    /// The ids alone, as the arrangement takes them.
-    pub fn ids(&self) -> Placed {
-        Placed {
-            bar: self.bar.iter().map(|(id, _)| id.clone()).collect(),
-            overflow: self.overflow.iter().map(|(id, _)| id.clone()).collect(),
-        }
-    }
+/// A place among the other indicators of the bar, or of the overflow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Bar(usize),
+    Overflow(usize),
 }
 
 /// How many indicators the bar has room for.
@@ -101,7 +98,6 @@ pub fn room(services: &Services) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-/// Where the indicators that show go now.
 pub fn place(services: &Services) -> Placement {
     let shown = identify(services);
     let ids: Vec<String> = shown.iter().map(|(id, _)| id.clone()).collect();
@@ -117,6 +113,72 @@ pub fn place(services: &Services) -> Placement {
         bar: take(placed.bar),
         overflow: take(placed.overflow),
     }
+}
+
+/// Calls `changed` with where the indicators go, now and whenever that, or
+/// something about one of them, changes.
+pub fn follow(
+    services: &Rc<Services>,
+    changed: impl Fn(&Placement) + 'static,
+) -> Vec<Subscription> {
+    let look = Rc::new({
+        let services = Rc::downgrade(services);
+        let last = RefCell::new(None);
+        move || {
+            let Some(services) = services.upgrade() else {
+                return;
+            };
+            let now = Rc::new(place(&services));
+            if last.borrow().as_ref() != Some(&now) {
+                last.replace(Some(Rc::clone(&now)));
+                changed(&now);
+            }
+        }
+    });
+    look();
+    vec![
+        services.tray.state.subscribe(calls(&look)),
+        services.tray_arrangement.subscribe(calls(&look)),
+        services
+            .config
+            .select(|config| config.tray.clone(), calls(&look)),
+        services
+            .apps
+            .state
+            .select(|apps| apps.installed.clone(), calls(&look)),
+        services.niri.select(
+            |niri| {
+                niri.windows
+                    .iter()
+                    .map(|window| (window.pid, window.app_id.clone()))
+                    .collect::<Vec<_>>()
+            },
+            calls(&look),
+        ),
+    ]
+}
+
+fn calls<T, F: Fn() + 'static>(look: &Rc<F>) -> impl Fn(&T) + use<T, F> {
+    let look = Rc::clone(look);
+    move |_| look()
+}
+
+/// Writes down that the indicator arranged as `id` was let go of at `spot`.
+pub fn move_to(services: &Services, id: &str, spot: Spot) {
+    let placement = place(services);
+    let ids = |placed: &[(String, Item)]| placed.iter().map(|(id, _)| id.clone()).collect();
+    let placed = Placed {
+        bar: ids(&placement.bar),
+        overflow: ids(&placement.overflow),
+    };
+    let (to_bar, index) = match spot {
+        Spot::Bar(index) => (true, index),
+        Spot::Overflow(index) => (false, index),
+    };
+    let room = room(services);
+    services.tray_arrangement.update(|arrangement| {
+        *arrangement = arrangement.moved(&placed, id, to_bar, index, room);
+    });
 }
 
 /// A token the application may raise a window with
