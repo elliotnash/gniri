@@ -36,7 +36,6 @@ fn spawn_for(dirs: Vec<PathBuf>, desktops: Vec<String>) -> Link<State> {
             }
             // Whatever is asked, the answer is another look; several
             // requests may have queued up, and one look answers all.
-            // (How the applications are arranged is not kept here.)
             loop {
                 match commands.recv_blocking() {
                     Ok(Command::Refresh) => break,

@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Which applications were opened from a search, by what was typed: the
-//! next search for the same puts them first.
-//!
-//! GNOME Shell keeps nothing like it. A choice is counted as
-//! [`Usage`] counts a use, so another application takes the first place
-//! once it has been chosen more, and what was chosen long ago counts for
-//! little. It counts for what was typed on the way to it and for what is
-//! typed on from it, too, if nothing was chosen for exactly that: the
-//! order stays as it is while the same words are typed.
+//! next search for the same, or for more or less of it, puts them first. A
+//! choice is counted, and fades, as [`Usage`] counts a use.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;

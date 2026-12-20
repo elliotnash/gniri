@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Installed applications: what the dash, the app grid and the search
-//! show. Port of the parts of `ShellAppSystem`, `ShellWindowTracker` and
-//! GIO's desktop file index that the overview uses.
-//!
-//! The list comes from the desktop entries ([`crate::desktop_entry`]).
-//! Which applications run is not kept here: the compositor says which
+//! show. Which applications run is not kept here: the compositor says which
 //! windows are open, and [`State::dash`] puts the two together.
 
 pub mod backend;
@@ -49,7 +45,7 @@ impl DashItem {
 }
 
 /// What the dash shows: the favourites, then the other running
-/// applications (`Dash._redisplay`).
+/// applications.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dash {
     pub favorites: Vec<DashItem>,
@@ -104,8 +100,8 @@ impl Model for State {
     }
 }
 
-/// Orders applications as GNOME's app grid does before anyone has moved an
-/// icon: by name, whatever the case.
+/// By name, whatever the case: the app grid's order before anyone has
+/// moved an icon.
 fn sort_by_name(apps: &mut [App]) {
     apps.sort_by(|a, b| (a.name.to_lowercase(), &a.id).cmp(&(b.name.to_lowercase(), &b.id)));
 }
@@ -117,9 +113,8 @@ impl State {
     }
 
     /// The application a window with this Wayland application id belongs
-    /// to (`ShellWindowTracker`'s `get_app_from_window_wmclass` and
-    /// `get_app_from_id`): the entry of that name, else the entry that
-    /// names it as its window class, else either of those in another case.
+    /// to: the entry of that name, else the entry that names it as its
+    /// window class, else either of those in another case.
     pub fn app_for_window(&self, app_id: &str) -> Option<&App> {
         let app_id = bare_id(app_id);
         let by_id = |app: &&App| app.id == app_id;
@@ -140,7 +135,7 @@ impl State {
     }
 
     /// The application `window` belongs to: by its application id, else
-    /// by the Flatpak it runs in (`ShellWindowTracker.get_app_for_window`).
+    /// by the Flatpak it runs in.
     pub fn app_of_window(&self, window: &Window) -> Option<&App> {
         window
             .app_id
@@ -152,9 +147,7 @@ impl State {
     /// The dash for these favourites and open windows.
     ///
     /// A favourite that is not installed is left out. The other running
-    /// applications follow in the order their first windows opened; GNOME
-    /// orders them by when they were started, which comes to the same
-    /// until one is restarted.
+    /// applications follow in the order their first windows opened.
     pub fn dash(&self, favorites: &[String], windows: &[Window]) -> Dash {
         // Windows by application, most recently focused first.
         let mut running: Vec<(String, Vec<&Window>)> = Vec::new();
@@ -215,7 +208,7 @@ impl State {
             dash.running.push(match self.app(id) {
                 Some(app) => item(&app.id, &app.name, app.icon.as_ref(), Some(windows)),
                 // No entry: the window's own title is the best name there
-                // is, as in GNOME's window-backed applications.
+                // is.
                 None => {
                     let title = windows
                         .first()
@@ -230,7 +223,7 @@ impl State {
     }
 
     /// What the app grid shows: every application but the favourites, which
-    /// are in the dash already (`AppDisplay._loadApps`).
+    /// are in the dash already.
     pub fn grid(&self, favorites: &[String]) -> Vec<&App> {
         self.installed
             .iter()

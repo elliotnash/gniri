@@ -32,9 +32,8 @@ impl Used {
 }
 
 /// How much each application has been used: for the quick search's row of
-/// recent applications, and to order equally good matches of a search, as
-/// GNOME's `ShellAppUsage` does with the time each has had the focus.
-/// Here a use is a start or a switch to it from the shell.
+/// recent applications, and to order equally good matches of a search. A
+/// use is a start or a switch to it from the shell.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Usage(pub BTreeMap<String, Used>);

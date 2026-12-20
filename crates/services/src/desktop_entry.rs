@@ -1,15 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Desktop entries: the name, icon and command of an installed application.
-//!
-//! A notification or a media player names its application by desktop entry;
-//! GNOME Shell shows that application's name and icon and starts it on a
-//! click. This reads the few keys that takes straight from the `.desktop`
-//! file, in the user's language where the file has it.
-//!
-//! The overview lists every installed application ([`DesktopEntry::all`]),
-//! which takes a few more keys: whether an entry is meant to be shown, and
-//! what a search looks at.
+//! Desktop entries: the name, icon and command of an installed application,
+//! read from its `.desktop` file in the user's language where it has one.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
@@ -51,7 +43,6 @@ pub struct DesktopEntry {
     /// finds the application by either.
     pub english_name: Option<String>,
     pub icon: Option<String>,
-    /// The `Exec` key, for [`split_exec`].
     pub exec: Option<String>,
     /// The folder its commands run in.
     pub path: Option<String>,
@@ -224,8 +215,7 @@ pub fn current_desktops() -> Vec<String> {
 
 /// The name a desktop directory file gives a group of applications, in the
 /// user's language: `file` is "X-GNOME-Shell-Utilities.directory" or the
-/// like, looked for in the `desktop-directories` of the data directories
-/// (`shell_util_get_translated_folder_name`).
+/// like, looked for in the `desktop-directories` of the data directories.
 pub fn directory_name(file: &str) -> Option<String> {
     directory_name_in(file, &data_dirs(), languages())
 }
@@ -455,12 +445,10 @@ impl DesktopEntry {
     }
 
     /// Whether the entry belongs in a list of applications on a desktop
-    /// called any of `desktops`: `g_app_info_should_show`, and GIO's rule
-    /// that an entry whose `TryExec` program is missing does not exist.
-    ///
-    /// gniri stands in for GNOME Shell and starts GNOME's own programs
-    /// (Settings is `OnlyShowIn=GNOME`), so an entry made for GNOME alone
-    /// is shown as well. `NotShowIn` goes by the real desktop names only.
+    /// called any of `desktops`. One whose `TryExec` program is missing does
+    /// not. One made for GNOME alone does, as GNOME's own programs (Settings
+    /// is `OnlyShowIn=GNOME`) are started; `NotShowIn` goes by the real
+    /// desktop names only.
     pub fn should_show(&self, desktops: &[String]) -> bool {
         let named = |list: &[String]| list.iter().any(|name| desktops.contains(name));
         !self.no_display

@@ -5,8 +5,7 @@
 //!
 //! An application in a Flatpak often calls itself what it would outside
 //! one, such as "spotify" for `com.spotify.Client`, so its sandbox is what
-//! finds its desktop entry, as mutter's `meta_window_get_sandboxed_app_id`
-//! does for a window.
+//! finds its desktop entry.
 
 use crate::key_file;
 

@@ -5,8 +5,8 @@
 use super::choices::Chosen;
 use super::{App, Choices, State, Usage};
 
-/// Where in an entry a search term was found, best first
-/// (`desktop_key_match_category` in GIO's gdesktopappinfo.c).
+/// Where in an entry a search term was found, best first, as GLib ranks
+/// them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Field {
     Name,
@@ -18,7 +18,7 @@ enum Field {
 
 /// How well an application matches a search: how its worst term matched.
 /// A term at the start of a word beats one inside a word, whatever the
-/// field (GIO 2.80's match types).
+/// field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Rank {
     inside_a_word: bool,
