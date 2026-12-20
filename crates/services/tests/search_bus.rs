@@ -80,15 +80,22 @@ impl Installed {
         .unwrap();
     }
 
-    /// What the backend finds installed.
+    /// What the backend finds installed, looked for afresh each time.
+    fn finder(&self) -> impl Fn(&Options) -> Vec<ProviderSpec> + Send + 'static {
+        let root = self.root.clone();
+        move |options| {
+            let applications = [root.join("applications")];
+            load_providers(
+                &[root.join("providers")],
+                |id| DesktopEntry::find_in(id, &applications),
+                &["niri".to_owned()],
+                options,
+            )
+        }
+    }
+
     fn load(&self, options: &Options) -> Vec<ProviderSpec> {
-        let applications = [self.root.join("applications")];
-        load_providers(
-            &[self.root.join("providers")],
-            |id| DesktopEntry::find_in(id, &applications),
-            &["niri".to_owned()],
-            options,
-        )
+        self.finder()(options)
     }
 }
 
@@ -138,10 +145,10 @@ fn change_method(bus: &MockBus, id: &str, (method, input, output): (&str, &str, 
     );
 }
 
-/// Runs the backend with `providers` on the test's bus.
-fn serve(
+/// Runs the backend on the test's bus with the providers `find` finds.
+fn serve_with(
     bus: &MockBus,
-    providers: Vec<ProviderSpec>,
+    find: impl Fn(&Options) -> Vec<ProviderSpec> + Send + 'static,
     timeout: Duration,
 ) -> Follower<search::State> {
     let link: Link<search::State> = bus.run(move |connection, events, commands| {
@@ -149,12 +156,21 @@ fn serve(
             connection,
             events,
             commands,
-            move |_: &Options| providers.clone(),
+            find,
             Options::default(),
             timeout,
         )
     });
     Follower::new(link)
+}
+
+/// Runs the backend with `providers`, whatever it is told to ask.
+fn serve(
+    bus: &MockBus,
+    providers: Vec<ProviderSpec>,
+    timeout: Duration,
+) -> Follower<search::State> {
+    serve_with(bus, move |_| providers.clone(), timeout)
 }
 
 fn terms(text: &str) -> Vec<String> {
@@ -515,27 +531,7 @@ fn the_choice_of_providers_can_change_while_running() {
             .map(|provider| provider.id.clone())
             .collect()
     };
-    let root = installed.root.clone();
-    let link: Link<search::State> = bus.run(move |connection, events, commands| {
-        let load = move |options: &Options| {
-            let applications = [root.join("applications")];
-            load_providers(
-                &[root.join("providers")],
-                |id| DesktopEntry::find_in(id, &applications),
-                &["niri".to_owned()],
-                options,
-            )
-        };
-        backend::serve(
-            connection,
-            events,
-            commands,
-            load,
-            Options::default(),
-            PROVIDER_TIMEOUT,
-        )
-    });
-    let mut search = Follower::new(link);
+    let mut search = serve_with(&bus, installed.finder(), PROVIDER_TIMEOUT);
     search.wait("both providers", |state| ids(state) == [FILES, NOTES]);
 
     // One is left out; the other still answers.
@@ -691,27 +687,7 @@ fn a_provider_left_out_mid_search_takes_only_its_own_results_away() {
     add_provider(&mut bus, FILES, INITIAL_RESULTS);
     add_provider(&mut bus, NOTES, INITIAL_RESULTS);
 
-    let root = installed.root.clone();
-    let link: Link<search::State> = bus.run(move |connection, events, commands| {
-        let load = move |options: &Options| {
-            let applications = [root.join("applications")];
-            load_providers(
-                &[root.join("providers")],
-                |id| DesktopEntry::find_in(id, &applications),
-                &["niri".to_owned()],
-                options,
-            )
-        };
-        backend::serve(
-            connection,
-            events,
-            commands,
-            load,
-            Options::default(),
-            PROVIDER_TIMEOUT,
-        )
-    });
-    let mut search = Follower::new(link);
+    let mut search = serve_with(&bus, installed.finder(), PROVIDER_TIMEOUT);
     search.wait("both providers", |state| state.providers.len() == 2);
     search_for(&mut search, "report");
     search.wait("both answers", |state| {
