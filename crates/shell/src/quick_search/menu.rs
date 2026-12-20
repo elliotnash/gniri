@@ -170,12 +170,17 @@ fn help(services: &Rc<Services>, items: &gtk::Box) {
         show.connect_clicked({
             let (services, row, list, title) = (
                 Rc::clone(services),
-                row.clone(),
-                list.clone(),
-                title.clone(),
+                row.downgrade(),
+                list.downgrade(),
+                title.downgrade(),
             );
             move |_| {
                 services.set_search_hidden(&provider, false);
+                let (Some(row), Some(list), Some(title)) =
+                    (row.upgrade(), list.upgrade(), title.upgrade())
+                else {
+                    return;
+                };
                 list.remove(&row);
                 if list.first_child().is_none() {
                     list.set_visible(false);
