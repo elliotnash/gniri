@@ -723,13 +723,6 @@ pub fn build(
         .css_classes(["drag-layer"])
         .can_target(false)
         .build();
-    // Behind the folder's dialog: what is drawn under it, blurred.
-    folder.set_backdrop(vec![
-        cover.clone(),
-        entry.widget.clone().upcast(),
-        app_display.widget.clone().upcast(),
-        dash.widget.clone().upcast(),
-    ]);
     folder.on_focus_back(entry.focuser());
     folder.on_source({
         let view = Rc::clone(&app_display);
@@ -775,6 +768,15 @@ pub fn build(
         },
     );
     window.set_child(Some(&controls));
+    folder.set_backdrop(
+        &controls,
+        &[
+            cover.clone(),
+            entry.widget.clone().upcast(),
+            app_display.widget.clone().upcast(),
+            dash.widget.clone().upcast(),
+        ],
+    );
 
     let dragging = drag::Dragging::new(
         services,

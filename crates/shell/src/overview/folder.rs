@@ -25,6 +25,10 @@
 //! cannot blur under another part of the same surface, so
 //! `GniriBlurBehind` draws the overview's parts again behind the dialog,
 //! blurred and dimmed as the extension's blur would have them.
+//!
+//! The blur is of a picture of the overview while nothing there changes, and
+//! the dialog is a picture of itself while it zooms: GTK would draw each
+//! letter anew for every size on the way.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -36,7 +40,9 @@ use gtk::subclass::prelude::*;
 use gtk::{glib, graphene, gsk};
 
 use super::app_grid::{self, AppView, View};
+use super::controls::Controls;
 use crate::services::Services;
+use crate::widgets::still::{self, Picture, Still};
 
 /// appDisplay.js `FOLDER_DIALOG_ANIMATION_TIME`; the theme's transitions
 /// last as long.
@@ -121,11 +127,25 @@ mod imp {
 
     #[derive(Default)]
     pub struct BlurBehind {
-        /// What is behind the dialog, drawn again under it, each with a
-        /// paintable that says when it has changed.
-        pub(super) backdrop: RefCell<Vec<(gtk::Widget, gtk::WidgetPaintable)>>,
+        /// What is behind the dialog, drawn again under it.
+        pub(super) controls: glib::WeakRef<Controls>,
+        /// Those say when what is behind it has changed, and when the dialog
+        /// has.
+        pub(super) watched: RefCell<Vec<gtk::WidgetPaintable>>,
+        pub(super) behind_changes: Cell<u64>,
+        pub(super) own_changes: Cell<u64>,
+        pub(super) behind: Still<(u64, f64), Picture>,
+        pub(super) own: Still<(u64, f64), Picture>,
         /// The shade over those is the lighter one.
         pub(super) lighter: Cell<bool>,
+    }
+
+    /// Where the overview's corner is in the dialog's coordinates, and how
+    /// large its pixels are there: while the dialog zooms, what is behind
+    /// it stays put.
+    struct Placed {
+        corner: graphene::Point,
+        scale: (f32, f32),
     }
 
     #[glib::object_subclass]
@@ -150,52 +170,15 @@ mod imp {
     impl WidgetImpl for BlurBehind {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let obj = self.obj();
-            let (width, height) = (obj.width() as f32, obj.height() as f32);
-            if width > 0.0 && height > 0.0 {
-                let bounds = graphene::Rect::new(0.0, 0.0, width, height);
+            let bounds = graphene::Rect::new(0.0, 0.0, obj.width() as f32, obj.height() as f32);
+            let placed = self.placed();
+            if bounds.area() > 0.0 {
                 let corner = graphene::Size::new(DIALOG_RADIUS, DIALOG_RADIUS);
                 let rounded = gsk::RoundedRect::new(bounds, corner, corner, corner, corner);
                 snapshot.push_rounded_clip(&rounded);
-                snapshot.push_blur(f64::from(BLUR_RADIUS));
-                for (widget, paintable) in self.backdrop.borrow().iter() {
-                    if !widget.is_drawable() {
-                        continue;
-                    }
-                    // Where it is on screen, in this widget's coordinates:
-                    // while the dialog zooms, what is behind it stays put.
-                    let full = graphene::Rect::new(
-                        0.0,
-                        0.0,
-                        widget.width() as f32,
-                        widget.height() as f32,
-                    );
-                    let placed = (|| {
-                        let origin =
-                            widget.compute_point(&*obj, &graphene::Point::new(0.0, 0.0))?;
-                        let corner = widget.compute_point(
-                            &*obj,
-                            &graphene::Point::new(full.width(), full.height()),
-                        )?;
-                        Some(graphene::Rect::new(
-                            origin.x(),
-                            origin.y(),
-                            corner.x() - origin.x(),
-                            corner.y() - origin.y(),
-                        ))
-                    })();
-                    let Some(placed) = placed else {
-                        continue;
-                    };
-                    snapshot.save();
-                    snapshot.translate(&graphene::Point::new(placed.x(), placed.y()));
-                    paintable.snapshot(
-                        snapshot,
-                        f64::from(placed.width()),
-                        f64::from(placed.height()),
-                    );
-                    snapshot.restore();
+                if let Some(placed) = &placed {
+                    self.snapshot_behind(snapshot, placed);
                 }
-                snapshot.pop();
                 // The shade over the overview, then the blur's dimming.
                 let shade = if self.lighter.get() {
                     SHADE_LIGHTER
@@ -206,7 +189,61 @@ mod imp {
                 snapshot.append_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 1.0 - kept), &bounds);
                 snapshot.pop();
             }
-            self.parent_snapshot(snapshot);
+
+            let zooms = placed.is_some_and(|placed| placed.scale != (1.0, 1.0));
+            let look = zooms
+                .then(|| Some((self.own_changes.get(), still::scale(&*obj)?)))
+                .flatten();
+            let own = self.own.pictures(look, || {
+                Picture::take(&*obj, &bounds, look?.1, |picture| {
+                    self.parent_snapshot(picture);
+                })
+            });
+            match own {
+                Some(own) => own.draw(snapshot),
+                None => self.parent_snapshot(snapshot),
+            }
+        }
+    }
+
+    impl BlurBehind {
+        fn placed(&self) -> Option<Placed> {
+            let (obj, controls) = (self.obj(), self.controls.upgrade()?);
+            let (width, height) = (controls.width() as f32, controls.height() as f32);
+            let corner = controls.compute_point(&*obj, &graphene::Point::zero())?;
+            let end = controls.compute_point(&*obj, &graphene::Point::new(width, height))?;
+            (width > 0.0 && height > 0.0).then(|| Placed {
+                corner,
+                scale: (
+                    (end.x() - corner.x()) / width,
+                    (end.y() - corner.y()) / height,
+                ),
+            })
+        }
+
+        fn snapshot_behind(&self, snapshot: &gtk::Snapshot, placed: &Placed) {
+            let Some(controls) = self.controls.upgrade() else {
+                return;
+            };
+            let blurred = |snapshot: &gtk::Snapshot| {
+                snapshot.push_blur(f64::from(BLUR_RADIUS));
+                controls.snapshot_behind_folder(snapshot);
+                snapshot.pop();
+            };
+            let look = still::scale(&controls).map(|scale| (self.behind_changes.get(), scale));
+            let behind = self.behind.pictures(look, || {
+                let (width, height) = (controls.width() as f32, controls.height() as f32);
+                let all = graphene::Rect::new(0.0, 0.0, width, height);
+                Picture::take(&controls, &all, look?.1, blurred)
+            });
+            snapshot.save();
+            snapshot.translate(&placed.corner);
+            snapshot.scale(placed.scale.0, placed.scale.1);
+            match behind {
+                Some(behind) => behind.draw(snapshot),
+                None => blurred(snapshot),
+            }
+            snapshot.restore();
         }
     }
 }
@@ -251,25 +288,38 @@ impl BlurBehind {
         widget
     }
 
-    /// Draws `widgets` behind the dialog, again whenever one of them is
+    /// Draws `controls` behind the dialog, again whenever one of `parts` is
     /// drawn anew: GTK would otherwise keep the blur as it first drew it.
-    fn set_backdrop(&self, widgets: Vec<gtk::Widget>) {
-        let backdrop = widgets
-            .into_iter()
-            .map(|widget| {
-                let paintable = gtk::WidgetPaintable::new(Some(&widget));
-                paintable.connect_invalidate_contents({
-                    let blur = self.downgrade();
-                    move |_| {
-                        if let Some(blur) = blur.upgrade() {
-                            blur.queue_draw();
-                        }
-                    }
-                });
-                (widget, paintable)
+    fn set_backdrop(&self, controls: &Controls, parts: &[gtk::Widget]) {
+        let imp = self.imp();
+        imp.controls.set(Some(controls));
+        let watch = |widget: &gtk::Widget, changed: fn(&Self)| {
+            let paintable = gtk::WidgetPaintable::new(Some(widget));
+            let blur = self.downgrade();
+            paintable.connect_invalidate_contents(move |_| {
+                if let Some(blur) = blur.upgrade() {
+                    changed(&blur);
+                }
+            });
+            paintable
+        };
+        let mut watched: Vec<_> = parts
+            .iter()
+            .map(|part| {
+                watch(part, |blur| {
+                    let changes = &blur.imp().behind_changes;
+                    changes.set(changes.get() + 1);
+                    blur.queue_draw();
+                })
             })
             .collect();
-        self.imp().backdrop.replace(backdrop);
+        watched.extend(self.first_child().map(|dialog| {
+            watch(&dialog, |blur| {
+                let changes = &blur.imp().own_changes;
+                changes.set(changes.get() + 1);
+            })
+        }));
+        imp.watched.replace(watched);
         self.queue_draw();
     }
 }
@@ -515,10 +565,10 @@ impl FolderDialog {
         self.inner.edit.set_active(false);
     }
 
-    /// What is drawn behind the dialog, blurred: the overview's parts, in
-    /// the order they are drawn.
-    pub fn set_backdrop(&self, widgets: Vec<gtk::Widget>) {
-        self.inner.blur.set_backdrop(widgets);
+    /// What is drawn behind the dialog, blurred: the `parts` of `controls`
+    /// that are under it.
+    pub fn set_backdrop(&self, controls: &Controls, parts: &[gtk::Widget]) {
+        self.inner.blur.set_backdrop(controls, parts);
     }
 
     /// Gives the icon of a folder, by its id, for the dialog to grow out

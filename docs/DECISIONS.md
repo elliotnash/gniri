@@ -1339,7 +1339,8 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   for.
 - **Pictures stand in only for what stays the same**
   (`crates/shell/src/widgets/still.rs`): one is taken when a second frame needs
-  the same thing.
+  the same thing. A folder's dialog blurs a picture of the overview, and zooms as
+  a picture of itself. GTK rasterises a letter anew for every size it is drawn at.
 
 ## Media control
 
