@@ -78,13 +78,13 @@ fn lerp(from: f64, to: f64, amount: f64) -> f64 {
 struct Dot {
     workspace: u64,
     widget: Marker,
+    active: Cell<bool>,
     /// 0 for an inactive workspace, 1 for the active one, between while
     /// switching.
-    expansion: Cell<f64>,
+    expansion: Eased,
     /// Where `multiplier` is going.
     target_multiplier: Cell<f64>,
     multiplier: Eased,
-    animation: RefCell<Option<adw::TimedAnimation>>,
     hovered: Cell<bool>,
     /// 1 under the pointer, 0 elsewhere, between on the way.
     hover: Eased,
@@ -105,8 +105,8 @@ impl Dot {
             };
             Self {
                 workspace,
-                expansion: Cell::new(if active { 1.0 } else { 0.0 }),
-                animation: RefCell::new(None),
+                active: Cell::new(active),
+                expansion: eased(if active { 1.0 } else { 0.0 }),
                 target_multiplier: Cell::new(multiplier),
                 multiplier: eased(multiplier),
                 hover: eased(0.0),
@@ -121,7 +121,7 @@ impl Dot {
     /// Sizes the dot and its slot for the current expansion
     /// (`WorkspaceDot.vfunc_get_preferred_width` and `_updateVisuals`).
     fn apply(&self) {
-        let expansion = self.expansion.get();
+        let expansion = self.expansion.value();
         let slot = (DOT_SIZE * lerp(1.0, self.multiplier.value(), expansion)).round() as i32;
         let scale = lerp(INACTIVE_SCALE, 1.0, expansion);
         let width = (f64::from(slot) * scale).round() as i32;
@@ -188,43 +188,17 @@ impl Dot {
         }
     }
 
-    /// Animates towards active or inactive.
-    fn set_active(self: &Rc<Self>, active: bool) {
+    fn set_active(&self, active: bool) {
         set_class(&self.widget, "active", active);
         self.widget.set_vigour(if active { CALM } else { LIVELY });
-        let target = if active { 1.0 } else { 0.0 };
-        let previous = self.animation.borrow_mut().take();
-        let already_heading_there = previous
-            .as_ref()
-            .is_some_and(|animation| animation.value_to() == target);
-        if let Some(animation) = previous {
-            if already_heading_there {
-                *self.animation.borrow_mut() = Some(animation);
-                return;
-            }
-            animation.pause();
+        if self.active.replace(active) != active {
+            self.expansion.ease(
+                if active { 1.0 } else { 0.0 },
+                SWITCH_DURATION_MS,
+                adw::Easing::EaseOutCubic,
+                || {},
+            );
         }
-        if self.expansion.get() == target {
-            return;
-        }
-
-        let dot = Rc::downgrade(self);
-        let callback = adw::CallbackAnimationTarget::new(move |value| {
-            if let Some(dot) = dot.upgrade() {
-                dot.expansion.set(value);
-                dot.apply();
-            }
-        });
-        let animation = adw::TimedAnimation::builder()
-            .widget(&self.widget)
-            .value_from(self.expansion.get())
-            .value_to(target)
-            .duration(SWITCH_DURATION_MS)
-            .easing(adw::Easing::EaseOutCubic)
-            .target(&callback)
-            .build();
-        animation.play();
-        *self.animation.borrow_mut() = Some(animation);
     }
 }
 
@@ -325,7 +299,7 @@ impl Contents {
         self.dots
             .borrow()
             .iter()
-            .any(|dot| dot.workspace == workspace && dot.widget.has_css_class("active"))
+            .any(|dot| dot.workspace == workspace && dot.active.get())
     }
 }
 
@@ -366,7 +340,6 @@ pub fn build(
 
     let button = button(&row);
     button.set_widget_name("panelActivities");
-    button.set_tooltip_text(None);
     button.update_property(&[gtk::accessible::Property::Label(&tr("Activities"))]);
 
     // A button does not say where it was clicked.
