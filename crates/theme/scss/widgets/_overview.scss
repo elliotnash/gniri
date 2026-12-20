@@ -23,27 +23,9 @@ $overview_controls_time: 250ms;
 .controls-manager {
     color: $system_fg_color;
 
-    // `ControlsManager.animateToOverview`: the dash comes up from the
-    // screen edge. GNOME fades the entry in; a blurred widget is blurred
-    // at full strength however faint it is drawn (docs/DECISIONS.md, S3),
-    // so here it comes out from under the panel instead.
-    > .search-entry,
-    > #dash {
-        transition: transform $overview_controls_time $ease_out_quad;
-    }
-
     // Its tint changes with the cover behind it (_bms-overview.scss).
     > .search-entry {
-        transition: transform $overview_controls_time $ease_out_quad,
-            background-color $overview_controls_time $ease_out_quad;
-    }
-
-    > .search-entry { transform: translateY(-64px); }
-    > #dash { transform: translateY(126px); }
-
-    &.open > .search-entry,
-    &.open > #dash {
-        transform: none;
+        transition: background-color $overview_controls_time $ease_out_quad;
     }
 }
 

@@ -45,11 +45,6 @@ impl Picture {
     }
 }
 
-/// The scale of the surface `widget` is on.
-pub fn scale(widget: &impl IsA<gtk::Widget>) -> Option<f64> {
-    Some(widget.as_ref().native()?.surface()?.scale())
-}
-
 /// Pictures `P` of something that looks the same while its `look` is.
 pub struct Still<L, P> {
     look: Cell<Option<L>>,

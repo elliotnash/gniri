@@ -4781,8 +4781,17 @@ fn overview() -> Result<(usize, usize)> {
         Ok(count_on(session, SURFACE, ".icon-grid", "overview-tile")? > 0)
     });
     checker.expect("the dash and the entry have slid into place", |session| {
-        Ok(on(session, ".controls-manager")?
-            .is_some_and(|controls| tree::classes(&controls).contains(&"open")))
+        let (Some(controls), Some(entry), Some(dash)) = (
+            on(session, ".controls-manager")?,
+            on(session, ".search-entry")?,
+            on(session, "#dash")?,
+        ) else {
+            return Ok(false);
+        };
+        let [_, _, _, height] = tree::rect(&controls, "box")?;
+        let [_, entry_top, _, _] = tree::rect(&entry, "box")?;
+        let [_, dash_top, _, dash_height] = tree::rect(&dash, "box")?;
+        Ok(entry_top >= 0.0 && dash_top + dash_height <= height)
     });
     checker.session.action(Action::CloseOverview {})?;
     checker.expect("and the surface goes once they have slid away", |session| {

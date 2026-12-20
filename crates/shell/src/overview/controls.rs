@@ -30,12 +30,13 @@ use std::cell::{Cell, RefCell};
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, graphene};
+use gtk::{glib, graphene, gsk};
 
 use super::layout;
 use crate::style::pixels;
 use crate::widgets::backdrop;
-use crate::widgets::still::{self, Picture, Still};
+use crate::widgets::snap;
+use crate::widgets::still::{Picture, Still};
 
 /// The parts, in the order they are drawn.
 pub struct Parts {
@@ -69,6 +70,11 @@ impl Parts {
 /// `.dash-label { -y-offset }`: how far above its item the label floats.
 const DASH_LABEL_OFFSET: i32 = 8;
 
+/// How far the entry is above its place, and the dash below its own, while the
+/// overview is closed.
+const ENTRY_AWAY: f64 = 64.0;
+const DASH_AWAY: f64 = 126.0;
+
 /// Told the width and height the dash may take.
 type DashRoom = Box<dyn Fn(i32, i32)>;
 /// Says where the dash item is that the label names: its left edge, its
@@ -78,8 +84,8 @@ type LabelAnchor = Box<dyn Fn() -> Option<(i32, i32, i32)>>;
 /// A part that is blurred behind.
 struct Glass {
     over: gtk::Widget,
-    /// Has GTK blur what is behind it. Laid out at the corner, and drawn
-    /// where `over` is.
+    /// Has GTK blur what is behind it. Laid out at the corner, a little
+    /// larger than `over`, and drawn where that is.
     blur: gtk::Widget,
     corner: i32,
 }
@@ -101,13 +107,34 @@ impl Glass {
         self.over.compute_bounds(controls)
     }
 
-    fn snapshot(&self, controls: &Controls, snapshot: &gtk::Snapshot) {
+    /// Where the blur is drawn, which is cut off at `place`.
+    fn blurred(controls: &Controls, place: &graphene::Rect) -> graphene::Rect {
+        snap::grown(place, snap::scale(controls).unwrap_or(1.0))
+    }
+
+    fn allocate(&self, controls: &Controls) {
         if let Some(place) = self.place(controls) {
-            snapshot.save();
-            snapshot.translate(&graphene::Point::new(place.x(), place.y()));
-            controls.snapshot_child(&self.blur, snapshot);
-            snapshot.restore();
+            let blurred = Self::blurred(controls, &place);
+            let (width, height) = (blurred.width() as i32, blurred.height() as i32);
+            self.blur
+                .size_allocate(&gtk::Allocation::new(0, 0, width, height), -1);
         }
+    }
+
+    fn snapshot(&self, controls: &Controls, snapshot: &gtk::Snapshot) {
+        let Some(place) = self.place(controls) else {
+            return;
+        };
+        let corner = (self.corner as f32)
+            .min(place.width() / 2.0)
+            .min(place.height() / 2.0);
+        let blurred = Self::blurred(controls, &place);
+        snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(place, corner));
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(blurred.x(), blurred.y()));
+        controls.snapshot_child(&self.blur, snapshot);
+        snapshot.restore();
+        snapshot.pop();
     }
 }
 
@@ -146,6 +173,8 @@ mod imp {
         /// comes or goes: the grid rises from below the screen
         /// (`_getAppDisplayBoxForState`, interpolated).
         pub(super) grid: Cell<f64>,
+        /// 1 with the entry and the dash in place, 0 with them away.
+        pub(super) shown: Cell<f64>,
     }
 
     #[glib::object_subclass]
@@ -184,22 +213,30 @@ mod imp {
                     widget.size_allocate(&gtk::Allocation::new(0, y, width, height), -1);
                 }
             };
+            let scale = snap::scale(&*self.obj()).unwrap_or(1.0);
+            let place_away = |widget: &gtk::Widget, y: i32, height: i32, away: f64| {
+                if widget.should_layout() {
+                    let y = f64::from(y) + snap::whole(away, scale);
+                    widget.allocate(width, height, -1, Some(snap::shift(0.0, y)));
+                }
+            };
+            let hidden = 1.0 - self.shown.get();
 
             let (_, search_height, _, _) = parts.entry.measure(gtk::Orientation::Vertical, width);
-            place(&parts.entry, 0, search_height);
+            place_away(&parts.entry, 0, search_height, -hidden * ENTRY_AWAY);
 
             if let Some(dash_room) = self.on_dash_room.borrow().as_ref() {
                 dash_room(width, layout::max_dash_height(height));
             }
             let (_, dash_height, _, _) = parts.dash.measure(gtk::Orientation::Vertical, width);
             let boxes = layout::controls(height, search_height, dash_height);
-            place(&parts.dash, boxes.dash.y, boxes.dash.height);
+            let dash = boxes.dash;
+            place_away(&parts.dash, dash.y, dash.height, hidden * DASH_AWAY);
             // `ControlsState.WINDOW_PICKER` has the grid's top at the
             // bottom of the box.
-            let grid = self.grid.get();
-            let grid_y =
-                (f64::from(height) + grid * f64::from(boxes.app_display.y - height)).round() as i32;
-            place(&parts.app_display, grid_y, boxes.app_display.height);
+            let grid = boxes.app_display;
+            let below = (1.0 - self.grid.get()) * f64::from(height - grid.y);
+            place_away(&parts.app_display, grid.y, grid.height, below);
             place(
                 &parts.search_results,
                 boxes.search_results.y,
@@ -233,12 +270,7 @@ mod imp {
             }
 
             for glass in self.glass.borrow().iter().flatten() {
-                if let Some(bounds) = glass.over.compute_bounds(&glass.over) {
-                    let (width, height) = (bounds.width() as i32, bounds.height() as i32);
-                    glass
-                        .blur
-                        .size_allocate(&gtk::Allocation::new(0, 0, width, height), -1);
-                }
+                glass.allocate(&self.obj());
             }
         }
 
@@ -263,7 +295,7 @@ mod imp {
             }
             Some(Behind {
                 places: [glass[0].place(&obj)?, glass[1].place(&obj)?],
-                scale: still::scale(&*obj)?,
+                scale: snap::scale(&*obj)?,
                 cover: self.cover_changes.get(),
             })
         }
@@ -383,6 +415,16 @@ impl Controls {
     /// How far the app grid has come up: 0 below the screen, 1 in place.
     pub fn set_grid(&self, grid: f64) {
         if self.imp().grid.replace(grid) != grid {
+            self.queue_allocate();
+        }
+    }
+
+    /// How much of the way the entry and the dash have slid in
+    /// (`ControlsManager.animateToOverview`). GNOME fades the entry in; a
+    /// blurred widget is blurred at full strength however faint it is drawn
+    /// (docs/DECISIONS.md, S3), so here it comes out from under the panel.
+    pub fn set_shown(&self, shown: f64) {
+        if self.imp().shown.replace(shown) != shown {
             self.queue_allocate();
         }
     }

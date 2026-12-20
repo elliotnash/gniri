@@ -852,8 +852,7 @@ was unlocked by `loginctl unlock-session`.
 - **The compositor cannot blur part of a surface under another part of
   it.** blur-my-shell blurs the app grid behind an open folder; the grid
   and the dialog are on the same surface here. The dialog draws the
-  overview's parts again behind itself (`GtkWidgetPaintable`), through a
-  GSK blur, dimmed by the extension's brightness and the shade: since
+  overview's parts again behind itself, through a GSK blur, dimmed by the extension's brightness and the shade: since
   the blur is linear, the shade's black is one more factor.
 - **A widget that is not blurred may be scaled.** The rule of S3 is for
   blurred widgets: an icon that shows it would become a folder shrinks
@@ -1342,6 +1341,12 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   the same thing. A folder's dialog blurs a picture of the overview, and zooms as
   a picture of itself from the first frame: GTK rasterises letters and SVG icons
   anew for every size they are drawn at.
+- **What slides moves by whole pixels of the screen**
+  (`crates/shell/src/widgets/snap.rs`). GTK also rasterises an icon anew for each
+  32nd of a pixel it is off the last one, and forgets it 15 seconds after its
+  last use, so on an output with a fractional scale each frame of the overview's
+  opening drew every icon with cairo. The theme's `transform` cannot round, so the
+  overview's layout slides the entry and the dash.
 
 ## Media control
 

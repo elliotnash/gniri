@@ -16,5 +16,6 @@ pub mod scale_bin;
 pub mod scroll_fade;
 pub mod slider;
 pub mod sliding;
+pub mod snap;
 pub mod square;
 pub mod still;

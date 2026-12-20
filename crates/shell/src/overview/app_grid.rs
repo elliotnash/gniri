@@ -37,6 +37,7 @@ use gtk::subclass::prelude::*;
 use super::icon::{Tile, set_class};
 use super::layout::{self, DropTarget, Grid, GridKind, GridStyle};
 use crate::services::Services;
+use crate::widgets::snap;
 
 /// `.icon-grid` in the theme (crates/theme/scss/widgets/_app-grid.scss).
 /// St reads these lengths from the style; GTK has no such properties.
@@ -211,6 +212,7 @@ mod imp {
             let moving = self.moving.borrow();
             let mut placed = vec![None; tiles.len()];
             let mut laid_out = vec![false; tiles.len()];
+            let scale = snap::scale(&*obj).unwrap_or(1.0);
             for (slot_index, slot) in self.slots().into_iter().enumerate() {
                 let Slot::Tile(index) = slot else {
                     continue;
@@ -224,25 +226,23 @@ mod imp {
                 // Through every page, as if they lay side by side.
                 let target = (f64::from(x) + page as f64 * size.0, f64::from(y));
                 placed[index] = Some(target);
-                let (x, y) = match moving.get(index).copied().flatten() {
+                // How far it still is from there.
+                let away = match moving.get(index).copied().flatten() {
                     Some((from, delay)) => {
-                        let progress = ease((moved_for - delay) / ICON_MOVE_TIME_MS);
-                        (
-                            from.0 + (target.0 - from.0) * progress,
-                            from.1 + (target.1 - from.1) * progress,
-                        )
+                        let left = 1.0 - ease((moved_for - delay) / ICON_MOVE_TIME_MS);
+                        ((from.0 - target.0) * left, (from.1 - target.1) * left)
                     }
-                    None => target,
+                    None => (0.0, 0.0),
                 };
-                let x = x - position * size.0;
+                let turned = (page as f64 - position) * size.0;
+                let x = f64::from(x) + snap::whole(turned + away.0, scale);
+                let y = f64::from(y) + snap::whole(away.1, scale);
                 // Only what is on the grid, of the page that shows or one
                 // being turned from, is drawn or takes the pointer.
                 tile.button
                     .set_child_visible(x + f64::from(child) > 0.0 && x < size.0);
-                tile.button.size_allocate(
-                    &gtk::Allocation::new(x.round() as i32, y.round() as i32, child, child),
-                    -1,
-                );
+                tile.button
+                    .allocate(child, child, -1, Some(snap::shift(x, y)));
             }
             for (tile, laid_out) in tiles.iter().zip(laid_out) {
                 if !laid_out {

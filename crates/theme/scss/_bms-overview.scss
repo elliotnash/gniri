@@ -71,9 +71,6 @@ $bms_dash_checked_hover: bms-ink(0.25);
     backdrop-filter: blur(10px);
 }
 
-.search-entry-glass { border-radius: $forced_circular_radius; }
-.dash-glass { border-radius: $dash_border_radius; }
-
 #dash .dash-background {
     background-color: $bms_dash_tint;
     border: 1px solid $bms_dash_border;

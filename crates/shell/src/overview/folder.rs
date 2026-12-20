@@ -43,7 +43,8 @@ use gtk::{glib, graphene, gsk};
 use super::app_grid::{self, AppView, View};
 use super::controls::Controls;
 use crate::services::Services;
-use crate::widgets::still::{self, Picture, Still};
+use crate::widgets::snap;
+use crate::widgets::still::{Picture, Still};
 
 /// appDisplay.js `FOLDER_DIALOG_ANIMATION_TIME`; the theme's transitions
 /// last as long.
@@ -183,7 +184,7 @@ mod imp {
                 controls.snapshot_behind_folder(snapshot);
                 snapshot.pop();
             };
-            let look = still::scale(&controls).map(|scale| (self.behind_changes.get(), scale));
+            let look = snap::scale(&controls).map(|scale| (self.behind_changes.get(), scale));
             let behind = self.behind.pictures(look, || {
                 let (width, height) = (controls.width() as f32, controls.height() as f32);
                 let all = graphene::Rect::new(0.0, 0.0, width, height);
@@ -235,7 +236,7 @@ mod imp {
                 .and_downcast::<super::Zoom>()
                 .is_some_and(|zoom| zoom.imp().zooms());
             let look = zooms
-                .then(|| Some((self.changes.get(), still::scale(&*obj)?)))
+                .then(|| Some((self.changes.get(), snap::scale(&*obj)?)))
                 .flatten();
             let picture = self.picture.at_once(look, || {
                 let all = graphene::Rect::new(0.0, 0.0, obj.width() as f32, obj.height() as f32);

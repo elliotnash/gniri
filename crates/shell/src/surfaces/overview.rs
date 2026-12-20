@@ -93,6 +93,8 @@ struct Inner {
     /// Counts opens and closes, so a close that was overtaken by a new
     /// open does not unmap the surface.
     generation: Cell<u64>,
+    /// The entry and the dash sliding in and out.
+    sliding: Eased,
     /// The grid rising (`_stateAdjustment`), and the opacities of the
     /// cover, the grid and the search results (`_onSearchChanged`).
     rising: Eased,
@@ -329,16 +331,21 @@ impl Inner {
         self.entry.grab_focus();
         self.show_view();
         self.watch_behind(generation);
-        // The surface must be on screen with its parts in their closed
-        // look before the class that starts the transitions is added.
+        // Once the surface is on screen, with the two away.
         glib::idle_add_local_once({
             let inner = Rc::clone(self);
             move || {
                 if inner.generation.get() == generation {
-                    inner.controls.add_css_class("open");
+                    inner.slide(1.0);
                 }
             }
         });
+    }
+
+    fn slide(&self, shown: f64) {
+        let time = CONTROLS_ANIMATION.as_millis() as u32;
+        self.sliding
+            .ease(shown, time, adw::Easing::EaseOutQuad, || {});
     }
 
     fn close(self: &Rc<Self>) {
@@ -347,7 +354,7 @@ impl Inner {
         if !self.window.is_visible() {
             return;
         }
-        self.controls.remove_css_class("open");
+        self.slide(0.0);
         let unmap = {
             let inner = Rc::clone(self);
             move || {
@@ -786,6 +793,14 @@ pub fn build(
         &folder,
         &dash,
     );
+    let sliding = Eased::new(&controls, 0.0, {
+        let controls = controls.downgrade();
+        move |shown| {
+            if let Some(controls) = controls.upgrade() {
+                controls.set_shown(shown);
+            }
+        }
+    });
     let rising = Eased::new(&controls, 1.0, {
         let controls = controls.downgrade();
         move |grid| {
@@ -817,6 +832,7 @@ pub fn build(
         folder,
         dragging,
         search_results,
+        sliding,
         rising,
         covering,
         grid_fade,
