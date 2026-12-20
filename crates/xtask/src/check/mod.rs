@@ -29,6 +29,7 @@ mod quick_settings;
 mod tray;
 mod vpn;
 
+use std::fs;
 use std::process::Command;
 use std::time::Duration;
 
@@ -37,7 +38,7 @@ use serde_json::Value;
 
 use crate::scene::Scene;
 use crate::session::{self, Session, SessionOptions, wait_until_within};
-use crate::tree;
+use crate::tree::{self, texts};
 
 pub const WALLPAPER: &str = "#808080";
 
@@ -95,6 +96,15 @@ impl<'a> Checker<'a> {
         Self::with_fixture(tally, &Scene::load(scene)?.fixture(None)?)
     }
 
+    /// Keeps a picture to look at, as `target/visual/<part>/<name>.png`.
+    fn picture(&self, name: &str) -> Result<()> {
+        let directory = session::visual_dir()?.join(self.tally.part);
+        fs::create_dir_all(&directory)?;
+        self.session.sync()?;
+        self.session
+            .screenshot(&directory.join(format!("{name}.png")))
+    }
+
     /// Records one check: polls `done` and reports what it was waiting for.
     fn expect(&mut self, what: &str, done: impl FnMut(&Session) -> Result<bool>) {
         self.expect_within(what, Duration::from_secs(3), done);
@@ -130,16 +140,13 @@ fn panel(session: &Session) -> Result<Value> {
 
 /// One entry per workspace dot, true for the active one (the pill).
 fn dots(session: &Session) -> Result<Vec<bool>> {
-    let panel = panel(session)?;
-    let mut dots = Vec::new();
-    tree::walk(&panel, &mut |node| {
-        if tree::classes(node).contains(&"workspace-dot")
-            && let Ok([_, _, width, height]) = tree::rect(node, "box")
-        {
-            dots.push(width > height);
-        }
-    });
-    Ok(dots)
+    tree::with_class(&panel(session)?, "workspace-dot")
+        .into_iter()
+        .map(|dot| {
+            let [_, _, width, height] = tree::rect(dot, "box")?;
+            Ok(width > height)
+        })
+        .collect()
 }
 
 fn has_state(node: &Value, state: &str) -> bool {
@@ -196,10 +203,13 @@ pub fn surface(session: &Session, namespace: &str) -> Result<Option<Value>> {
         .map(|index| surfaces.swap_remove(index)))
 }
 
+fn has_keyboard(session: &Session, namespace: &str) -> Result<bool> {
+    Ok(surface(session, namespace)?.is_some_and(|surface| surface["keyboard"] == true))
+}
+
 /// True while the quick settings menu is open and has the keyboard.
 fn menu_has_keyboard(session: &Session) -> Result<bool> {
-    Ok(on_stage(session, ".quick-settings")?.is_some()
-        && surface(session, "gniri-stage")?.is_some_and(|stage| stage["keyboard"] == true))
+    Ok(on_stage(session, ".quick-settings")?.is_some() && has_keyboard(session, "gniri-stage")?)
 }
 
 /// Clicks the widget `selector` picks on the stage.
@@ -255,7 +265,7 @@ pub fn spot(session: &Session, namespace: &str, selector: &str) -> Result<(f64, 
 /// the compositor has the surface under the pointer, which takes it a moment
 /// for one just mapped, a click goes to what is behind.
 fn hover_on(session: &Session, namespace: &str, selector: &str) -> Result<(f64, f64)> {
-    session.gniri_msg(&["debug", "sync"])?;
+    session.sync()?;
     let mut at = (0.0, 0.0);
     wait_until_within(
         &format!("the pointer to be on {selector}"),
@@ -298,39 +308,48 @@ fn on_surface(session: &Session, namespace: &str, selector: &str) -> Result<Opti
     Ok(tree::select(&surface["tree"], selector).ok().cloned())
 }
 
+/// The text of the label `selector` picks, if it shows.
+fn text_on(session: &Session, namespace: &str, selector: &str) -> Result<Option<String>> {
+    Ok(on_surface(session, namespace, selector)?
+        .and_then(|label| label["text"].as_str().map(str::to_owned)))
+}
+
+/// The texts in the widget `selector` picks; none while it does not show.
+fn texts_on(session: &Session, namespace: &str, selector: &str) -> Result<Vec<String>> {
+    Ok(on_surface(session, namespace, selector)?
+        .map(|widget| texts(&widget))
+        .unwrap_or_default())
+}
+
+/// The texts in the widgets with `class` on a surface, in order.
+fn texts_with_class(session: &Session, namespace: &str, class: &str) -> Result<Vec<String>> {
+    Ok(surface(session, namespace)?
+        .map(|surface| {
+            tree::with_class(&surface["tree"], class)
+                .into_iter()
+                .flat_map(texts)
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 /// How many nodes of the stage carry `class`.
 fn count_on_stage(session: &Session, class: &str) -> Result<usize> {
-    count_on(session, "gniri-stage", "", class)
+    Ok(surface(session, "gniri-stage")?
+        .map_or(0, |stage| tree::with_class(&stage["tree"], class).len()))
 }
 
-/// How many nodes carry `class` below the node `within` picks on the
-/// surface called `namespace` (anywhere on it for an empty `within`).
+/// How many nodes carry `class` in the widget `within` picks.
 fn count_on(session: &Session, namespace: &str, within: &str, class: &str) -> Result<usize> {
-    let Some(surface) = surface(session, namespace)? else {
-        return Ok(0);
-    };
-    let root = if within.is_empty() {
-        &surface["tree"]
-    } else {
-        match tree::select(&surface["tree"], within) {
-            Ok(root) => root,
-            Err(_) => return Ok(0),
-        }
-    };
-    let mut count = 0;
-    tree::walk(root, &mut |node| {
-        if tree::classes(node).contains(&class) {
-            count += 1;
-        }
-    });
-    Ok(count)
+    Ok(on_surface(session, namespace, within)?
+        .map_or(0, |widget| tree::with_class(&widget, class).len()))
 }
 
-/// Presses and releases one key in the nested session.
-fn key(session: &Session, name: &str) -> Result<()> {
+/// Runs `wtype`, the nested session's keyboard.
+fn wtype(session: &Session, arguments: &[&str]) -> Result<()> {
     let status = session
         .client_command("wtype")
-        .args(["-k", name])
+        .args(arguments)
         .status()
         .context("running wtype")?;
     if !status.success() {
@@ -339,51 +358,90 @@ fn key(session: &Session, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Presses a key that a surface which was only just mapped is to get.
+fn key(session: &Session, name: &str) -> Result<()> {
+    wtype(session, &["-k", name])
+}
+
+/// Presses `name` with `modifier` (`ctrl`, `shift`) held.
+fn key_with(session: &Session, modifier: &str, name: &str) -> Result<()> {
+    wtype(session, &["-M", modifier, "-k", name, "-m", modifier])
+}
+
+fn type_text(session: &Session, text: &str) -> Result<()> {
+    wtype(session, &[text])
+}
+
+/// Holds Ctrl for a while, in which `during` is to see what it wants.
+/// Only its own key: what Ctrl does to others is `key_with`'s.
+fn holding_ctrl(session: &Session, during: impl FnOnce() -> Result<()>) -> Result<()> {
+    let mut held = session
+        .client_command("wtype")
+        .args(["-P", "Control_L", "-s", "2500", "-p", "Control_L"])
+        .spawn()
+        .context("running wtype")?;
+    let seen = during();
+    if !held.wait()?.success() {
+        bail!("wtype failed");
+    }
+    seen
+}
+
+/// Does `act` until `done` says that it arrived, a few times at most, and
+/// returns whether it did.
 ///
-/// The compositor gives a new surface the keyboard a moment after it is
-/// mapped, and a key sent before that goes elsewhere. So the key is
-/// pressed again, a few times at most, until `done` shows it arrived.
+/// The compositor gives a new surface the keyboard and the pointer a moment
+/// after it is mapped, and what is pressed before that goes elsewhere.
+fn until_arrived(
+    session: &Session,
+    mut act: impl FnMut() -> Result<()>,
+    mut done: impl FnMut(&Session) -> Result<bool>,
+) -> Result<bool> {
+    for _ in 0..4 {
+        session.sync()?;
+        act()?;
+        let arrived =
+            wait_until_within("it to arrive", Duration::from_millis(700), || done(session));
+        if arrived.is_ok() {
+            session.sync()?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Presses a key that a surface which was only just mapped is to get. That
+/// it never did is for the check that follows to say.
 fn key_until(
     session: &Session,
     name: &str,
-    mut done: impl FnMut(&Session) -> Result<bool>,
+    done: impl FnMut(&Session) -> Result<bool>,
 ) -> Result<()> {
-    for _ in 0..4 {
-        session.gniri_msg(&["debug", "sync"])?;
-        key(session, name)?;
-        let arrived = wait_until_within("the key to arrive", Duration::from_millis(700), || {
-            done(session)
-        });
-        if arrived.is_ok() {
-            break;
-        }
-    }
-    Ok(())
+    until_arrived(session, || key(session, name), done).map(drop)
 }
 
-/// Types `text` in the nested session, as a keyboard would.
-fn type_text(session: &Session, text: &str) -> Result<()> {
-    let status = session
-        .client_command("wtype")
-        .arg(text)
-        .status()
-        .context("running wtype")?;
-    if !status.success() {
-        bail!("wtype failed");
+/// Types `text` into the entry of a surface which may only just be mapped.
+/// `emptied_by` is the `gniri msg debug` command that sets the entry.
+fn type_into(
+    session: &Session,
+    (namespace, entry): (&str, &str),
+    emptied_by: &str,
+    text: &str,
+) -> Result<()> {
+    let arrived = until_arrived(
+        session,
+        || {
+            // What arrived of the time before.
+            if text_on(session, namespace, entry)?.is_some_and(|text| !text.is_empty()) {
+                session.gniri_msg(&["debug", emptied_by, ""])?;
+            }
+            type_text(session, text)
+        },
+        |session| Ok(text_on(session, namespace, entry)?.as_deref() == Some(text)),
+    )?;
+    if !arrived {
+        bail!("{namespace} never took {text:?} from the keyboard");
     }
     Ok(())
-}
-
-/// The text of every label below `node`, in order.
-fn texts(node: &Value) -> Vec<String> {
-    let mut texts = Vec::new();
-    tree::walk(node, &mut |node| {
-        if let Some(text) = node["text"].as_str().filter(|text| !text.is_empty()) {
-            texts.push(text.to_owned());
-        }
-    });
-    texts
 }
 
 /// Every command the shell has sent to a service so far.
@@ -401,10 +459,25 @@ fn commands(session: &Session) -> Result<Vec<String>> {
         .collect()
 }
 
-fn sent(session: &Session, prefix: &str) -> Result<bool> {
+/// How many commands starting with `prefix` the shell has sent.
+fn times_sent(session: &Session, prefix: &str) -> Result<usize> {
     Ok(commands(session)?
         .iter()
-        .any(|command| command.starts_with(prefix)))
+        .filter(|command| command.starts_with(prefix))
+        .count())
+}
+
+fn sent(session: &Session, prefix: &str) -> Result<bool> {
+    Ok(times_sent(session, prefix)? > 0)
+}
+
+/// The commands sent to `service`, without its name.
+fn sent_to(session: &Session, service: &str) -> Result<Vec<String>> {
+    Ok(commands(session)?
+        .iter()
+        .filter_map(|command| command.strip_prefix(service)?.strip_prefix(": "))
+        .map(str::to_owned)
+        .collect())
 }
 
 fn text_of(node: &Value, selector: &str) -> Option<String> {
@@ -414,50 +487,25 @@ fn text_of(node: &Value, selector: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The middle of the node called `name` below the node `within` picks on
-/// the overview's surface, on the output.
-fn overview_spot(session: &Session, within: &str, name: &str) -> Result<(f64, f64)> {
-    let found =
-        surface(session, "gniri-overview")?.ok_or_else(|| anyhow!("the overview is not mapped"))?;
-    let (left, top) = surface_origin(session, &found)?;
-    let root = tree::select(&found["tree"], within)?;
-    let mut spot = None;
-    tree::walk(root, &mut |node| {
-        if spot.is_none() && node["name"] == name {
-            spot = tree::rect(node, "box").ok();
-        }
-    });
-    let [x, y, width, height] = spot.ok_or_else(|| anyhow!("nothing called {name:?} shows"))?;
-    Ok((left + x + width / 2.0, top + y + height / 2.0))
+/// The selector of the tile called `name` in the widget `within` picks.
+fn tile(within: &str, name: &str) -> String {
+    format!("{within} #\"{name}\".overview-tile")
 }
 
-/// The names of the tiles below the node `within` picks on the overview,
-/// in their order.
+/// The names of the tiles in the widget `within` picks on the overview.
 fn tile_names(session: &Session, within: &str) -> Result<Vec<String>> {
-    let Some(found) = surface(session, "gniri-overview")? else {
-        return Ok(Vec::new());
-    };
-    let Ok(root) = tree::select(&found["tree"], within) else {
-        return Ok(Vec::new());
-    };
-    let mut names = Vec::new();
-    tree::walk(root, &mut |node| {
-        if tree::classes(node).contains(&"overview-tile")
-            && let Some(name) = node["name"].as_str()
-        {
-            names.push(name.to_owned());
-        }
-    });
-    Ok(names)
+    Ok(on_surface(session, "gniri-overview", within)?
+        .map(|widget| {
+            tree::with_class(&widget, "overview-tile")
+                .into_iter()
+                .filter_map(|tile| tile["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// Longer than a banner stays up by itself.
 const BANNER_TIME: Duration = Duration::from_secs(7);
-
-/// Whether niri's overview is open.
-fn checker_overview_open(session: &Session) -> Result<bool> {
-    session.overview_is_open()
-}
 
 /// Whether `chosen` is out of the fade at an edge of `scroll` that
 /// `content` scrolls past (the theme's `vfade-offset`), where
@@ -470,34 +518,6 @@ fn out_of_fade(scroll: &Value, content: &Value, chosen: &Value) -> Result<bool> 
     let above = FADE.min(top - content_top);
     let below = FADE.min(content_top + content_height - top - height);
     Ok(y >= top + above - 0.5 && y + chosen_height <= top + height - below + 0.5)
-}
-
-/// Presses `name` with `modifier` (`ctrl`, `shift`) held.
-fn key_with(session: &Session, modifier: &str, name: &str) -> Result<()> {
-    let status = session
-        .client_command("wtype")
-        .args(["-M", modifier, "-k", name, "-m", modifier])
-        .status()
-        .context("running wtype")?;
-    if !status.success() {
-        bail!("wtype failed");
-    }
-    Ok(())
-}
-
-/// Holds Ctrl for a while, in which `during` is to see what it wants.
-/// Only its own key: what Ctrl does to others is `key_with`'s.
-fn holding_ctrl(session: &Session, during: impl FnOnce() -> Result<()>) -> Result<()> {
-    let mut held = session
-        .client_command("wtype")
-        .args(["-P", "Control_L", "-s", "2500", "-p", "Control_L"])
-        .spawn()
-        .context("running wtype")?;
-    let seen = during();
-    if !held.wait()?.success() {
-        bail!("wtype failed");
-    }
-    seen
 }
 
 type Part = fn(&mut Tally) -> Result<()>;

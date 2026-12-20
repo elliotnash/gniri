@@ -9,10 +9,10 @@ use niri_ipc::Action;
 use serde_json::Value;
 
 use super::{
-    Checker, TOOLTIP, Tally, WINDOW, click, click_on, commands, count_on, holding_ctrl, hover_on,
-    key, key_until, key_with, on_stage, on_surface, out_of_fade, sent, surface, texts, type_text,
+    Checker, TOOLTIP, Tally, WINDOW, click, click_on, commands, count_on, has_keyboard,
+    holding_ctrl, hover_on, key, key_until, key_with, on_stage, on_surface, out_of_fade, sent,
+    surface, text_on, texts, texts_on, texts_with_class, type_into, type_text, wtype,
 };
-use crate::session;
 use crate::session::{Session, wait_until_within};
 use crate::tree;
 
@@ -26,9 +26,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     let on = |session: &Session, selector: &str| on_surface(session, SURFACE, selector);
     let is_open = |session: &Session| Ok(surface(session, SURFACE)?.is_some());
     let is_closed = |session: &Session| Ok(surface(session, SURFACE)?.is_none());
-    let entry_text = |session: &Session| -> Result<Option<String>> {
-        Ok(on(session, ENTRY)?.and_then(|entry| entry["text"].as_str().map(str::to_owned)))
-    };
+    let entry_text = |session: &Session| text_on(session, SURFACE, ENTRY);
     // What is said under the button `selector` picks.
     let tip_under = |session: &Session, selector: &str| -> Result<Option<String>> {
         let (Some(button), Some(tip)) = (on(session, selector)?, surface(session, TOOLTIP)?) else {
@@ -43,28 +41,10 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         Ok((centred && under && open).then(|| texts(&tip["tree"]).concat()))
     };
     let no_tip = |session: &Session| Ok(surface(session, TOOLTIP)?.is_none());
-    let has_keyboard = |session: &Session, namespace: &str| -> Result<bool> {
-        Ok(surface(session, namespace)?.is_some_and(|found| found["keyboard"] == true))
-    };
     // What the keys are on: the texts of the result that is marked.
-    let selected = |session: &Session| -> Result<Vec<String>> {
-        Ok(on(session, ".quick-search-results .selected")?
-            .map(|node| texts(&node))
-            .unwrap_or_default())
-    };
-    // The texts of every node with `class` on the card, in order.
-    let all = |session: &Session, class: &str| -> Result<Vec<String>> {
-        let Some(found) = surface(session, SURFACE)? else {
-            return Ok(Vec::new());
-        };
-        let mut found_texts = Vec::new();
-        tree::walk(&found["tree"], &mut |node| {
-            if tree::classes(node).contains(&class) {
-                found_texts.extend(texts(node));
-            }
-        });
-        Ok(found_texts)
-    };
+    let selected =
+        |session: &Session| texts_on(session, SURFACE, ".quick-search-results .selected");
+    let all = |session: &Session, class: &str| texts_with_class(session, SURFACE, class);
     let clear_of_fade = |session: &Session| -> Result<bool> {
         let (Some(scroll), Some(results), Some(chosen)) = (
             on(session, ".quick-search-scroll")?,
@@ -77,35 +57,18 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     };
     let titles = |session: &Session| all(session, "quick-search-section-title");
     let filter = |session: &Session| -> Result<Option<String>> {
-        Ok(on(session, ".quick-search-filter.selected")?
-            .and_then(|node| texts(&node).into_iter().next()))
+        Ok(texts_on(session, SURFACE, ".quick-search-filter.selected")?
+            .into_iter()
+            .next())
     };
-    // Opens it, and types `text` once it has the keyboard: what is typed
-    // before then goes elsewhere, so it is emptied and typed again until
-    // it has all of it.
     let open_with = |session: &Session, text: &str| -> Result<()> {
-        if surface(session, SURFACE)?.is_none() {
+        if is_closed(session)? {
             session.gniri_msg(&["search"])?;
         }
-        for _ in 0..4 {
-            session.gniri_msg(&["debug", "sync"])?;
-            type_text(session, text)?;
-            let arrived =
-                wait_until_within("the text to arrive", Duration::from_millis(700), || {
-                    Ok(entry_text(session)?.as_deref() == Some(text))
-                });
-            if arrived.is_ok() {
-                return Ok(());
-            }
-            session.gniri_msg(&["debug", "quick-search", ""])?;
-        }
-        bail!("the quick search never took {text:?} from the keyboard")
+        type_into(session, (SURFACE, ENTRY), "quick-search", text)
     };
 
     let mut checker = Checker::with_scene(tally, "quick-search")?;
-    // Pictures of its menus, to look at.
-    let shots = session::visual_dir()?.join("quick-search");
-    fs::create_dir_all(&shots)?;
     checker
         .session
         .spawn_app_window(WINDOW, Some("org.gnome.TextEditor"))?;
@@ -156,8 +119,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         "and scrolls it clear of the fade at the results' edge",
         clear_of_fade,
     );
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    checker.session.screenshot(&shots.join("scrolled.png"))?;
+    checker.picture("scrolled")?;
     key(&checker.session, "Return")?;
     checker.expect(
         "Enter on Show All shows the section alone, with its filter chosen",
@@ -217,7 +179,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
             break;
         }
         key(&checker.session, "Down")?;
-        checker.session.gniri_msg(&["debug", "sync"])?;
+        checker.session.sync()?;
     }
     key(&checker.session, "Return")?;
     checker.expect("Enter there opens the browser on the search", |session| {
@@ -229,7 +191,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     checker.expect("(closed)", is_closed);
 
     println!("quick-search: paths");
-    let files = shots.join("a folder");
+    let files = checker.session.runtime_dir().join("a folder");
     fs::create_dir_all(&files)?;
     fs::write(files.join("notes.txt"), "")?;
     let files = files.display().to_string();
@@ -252,7 +214,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
             )
         },
     );
-    checker.session.screenshot(&shots.join("path.png"))?;
+    checker.picture("path")?;
     key(&checker.session, "Return")?;
     checker.expect("Enter opens it", |session| {
         sent(session, &format!("launch: [\"gio\", \"open\", \"{uri}\"]"))
@@ -294,9 +256,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
             Ok(selected(session)? == ["a folder", "“old/notes.txt” was not found in this folder"])
         },
     );
-    checker
-        .session
-        .screenshot(&shots.join("path-missing.png"))?;
+    checker.picture("path-missing")?;
     type_path(&checker.session, "a folder/notes.txt")?;
     checker.expect("a path from nowhere in particular is a search", |session| {
         Ok(titles(session)? == ["Settings", "Files"]
@@ -333,7 +293,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         |session| Ok(selected(session)? == ["Settings"]),
     );
     key(&checker.session, "Right")?;
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     checker.expect("where Right moves the cursor", |session| {
         Ok(selected(session)? == ["Settings"])
     });
@@ -355,7 +315,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     });
     key_with(&checker.session, "shift", "Left")?;
     key(&checker.session, "Right")?;
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     checker.expect(
         "Shift+Left selects text, which Right then only lets go of",
         |session| Ok(selected(session)? == ["Settings"]),
@@ -370,14 +330,14 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         .is_ok();
         // Once they have faded in.
         std::thread::sleep(Duration::from_millis(400));
-        session.screenshot(&shots.join("numbers.png"))
+        checker.picture("numbers")
     })?;
     checker.expect("Ctrl shows their numbers", |_| Ok(held));
     checker.expect("and they go as it is let go", |session| {
         Ok(numbers(session)?.is_empty())
     });
     key_with(&checker.session, "ctrl", "4")?;
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     checker.expect("a number that none of them has does nothing", |session| {
         Ok(is_open(session)? && entry_text(session)?.as_deref() == Some("s"))
     });
@@ -404,16 +364,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         Ok(has_keyboard(session, SURFACE)? && selected(session)? == ["Files"])
     });
     while_stopped(&checker.session, || {
-        let status = checker
-            .session
-            .client_command("wtype")
-            .args(["c", "-k", "Return"])
-            .status()
-            .context("running wtype")?;
-        if !status.success() {
-            bail!("wtype failed");
-        }
-        Ok(())
+        wtype(&checker.session, &["c", "-k", "Return"])
     })?;
     checker.expect("(closed)", is_closed);
     checker.expect("Enter opens what was typed just before it", |session| {
@@ -439,9 +390,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         "which has the keyboard, the quick search letting go",
         |session| Ok(has_keyboard(session, "gniri-stage")? && !has_keyboard(session, SURFACE)?),
     );
-    checker
-        .session
-        .screenshot(&shots.join("section-menu.png"))?;
+    checker.picture("section-menu")?;
     key(&checker.session, "Down")?;
     key(&checker.session, "Return")?;
     checker.expect("Hide Search Category takes the section away", |session| {
@@ -472,10 +421,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
             Ok(tip_under(session, button)?.as_deref() == Some(does))
         });
     }
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    checker
-        .session
-        .screenshot(&shots.join("tooltip-help.png"))?;
+    checker.picture("tooltip-help")?;
     click_on(&checker.session, SURFACE, ".quick-search-help")?;
     checker.expect("a click takes that away", no_tip);
     checker.expect(
@@ -491,7 +437,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
             )
         },
     );
-    checker.session.screenshot(&shots.join("help.png"))?;
+    checker.picture("help")?;
     click(&checker.session, ".quick-search-show-category")?;
     checker.expect("Show puts the category back", |session| {
         Ok(titles(session)? == ["Windows", "Settings", "Files"])
@@ -594,8 +540,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         Ok(tip_under(session, ".quick-search-card-button")?.as_deref()
             == Some("Open in Calculator"))
     });
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    checker.session.screenshot(&shots.join("tooltip.png"))?;
+    checker.picture("tooltip")?;
     checker
         .session
         .gniri_msg(&["debug", "quick-search", "(708-32)/8"])?;

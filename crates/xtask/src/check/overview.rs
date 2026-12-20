@@ -2,14 +2,14 @@
 
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use niri_ipc::Action;
 
 use super::{
     Checker, Tally, WALLPAPER, WINDOW, click_on, count_on, has_state, holding_ctrl, hover_on, key,
-    key_until, key_with, on_surface, out_of_fade, sent, surface, texts, type_text,
+    key_until, key_with, on_surface, out_of_fade, sent, surface, text_on, texts, texts_on,
+    type_into,
 };
-use crate::session;
 use crate::session::{Session, SessionOptions, wait_until_within};
 use crate::tree;
 
@@ -26,32 +26,14 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     let is_closed = |session: &Session| {
         Ok(surface(session, SURFACE)?.is_none() && !session.overview_is_open()?)
     };
-    let entry_text = |session: &Session| -> Result<Option<String>> {
-        Ok(on(session, ENTRY)?.and_then(|entry| entry["text"].as_str().map(str::to_owned)))
-    };
+    let entry_text = |session: &Session| text_on(session, SURFACE, ENTRY);
     // The text of the label in the first node that carries `class` and is
     // selected.
     let selected = |session: &Session| -> Result<Option<String>> {
-        Ok(on(session, ".selected")?.and_then(|node| texts(&node).into_iter().next()))
+        Ok(texts_on(session, SURFACE, ".selected")?.into_iter().next())
     };
-    // Types into the overview. The surface gets the keyboard a moment
-    // after it is mapped, and what is typed before then goes nowhere: the
-    // entry is emptied and the text typed again until it has all of it.
-    let type_search = |session: &Session, text: &str| -> Result<()> {
-        for _ in 0..4 {
-            session.gniri_msg(&["debug", "sync"])?;
-            type_text(session, text)?;
-            let arrived =
-                wait_until_within("the text to arrive", Duration::from_millis(700), || {
-                    Ok(entry_text(session)?.as_deref() == Some(text))
-                });
-            if arrived.is_ok() {
-                return Ok(());
-            }
-            session.gniri_msg(&["debug", "search", ""])?;
-        }
-        bail!("the overview never took {text:?} from the keyboard")
-    };
+    let type_search =
+        |session: &Session, text: &str| type_into(session, (SURFACE, ENTRY), "search", text);
 
     let mut checker = Checker::with_scene(tally, "search")?;
 
@@ -144,7 +126,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     });
     key(&checker.session, "Left")?;
     key(&checker.session, "Right")?;
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     checker.expect(
         "Left from there is the text's, and so is Right within it",
         |session| Ok(selected(session)?.as_deref() == Some("Calculator")),
@@ -153,9 +135,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     checker.expect("until it is at the end again", |session| {
         Ok(selected(session)?.as_deref() == Some("KiCad PCB Calculator"))
     });
-    let numbers = |session: &Session| -> Result<usize> {
-        count_on(session, SURFACE, "#searchResults", "search-number")
-    };
+    let numbers = |session: &Session| count_on(session, SURFACE, "#searchResults", "search-number");
     let session = &checker.session;
     let mut held = false;
     holding_ctrl(session, || {
@@ -165,7 +145,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
         .is_ok();
         // A picture of them, once they have faded in.
         std::thread::sleep(Duration::from_millis(400));
-        session.screenshot(&session::visual_dir()?.join("search-numbers.png"))
+        checker.picture("numbers")
     })?;
     checker.expect("Ctrl shows the applications' numbers", |_| Ok(held));
     checker.expect("and they go as it is let go", |session| {
@@ -452,7 +432,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
             break;
         }
         key(&checker.session, "Down")?;
-        checker.session.gniri_msg(&["debug", "sync"])?;
+        checker.session.sync()?;
     }
     checker.expect(
         "Down scrolls a result below the others into sight, clear of the fade",
@@ -470,10 +450,8 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
             )
         },
     );
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    checker
-        .session
-        .screenshot(&session::visual_dir()?.join("search-scrolled.png"))?;
+    checker.session.sync()?;
+    checker.picture("scrolled")?;
     checker.session.quit()?;
     // The real thing: no fixture, so the applications are the ones
     // installed here and the surface comes and goes with its animations.

@@ -6,10 +6,10 @@ use anyhow::{Result, anyhow};
 use niri_ipc::Action;
 
 use super::{
-    Checker, Tally, commands, key, on_surface, overview_spot, surface, surface_origin, tile_names,
+    Checker, Tally, key, on_surface, spot, surface, surface_origin, tile, tile_names, times_sent,
     type_text,
 };
-use crate::session::{self, Session};
+use crate::session::Session;
 use crate::tree;
 
 /// App folders, and dragging icons in the overview.
@@ -26,11 +26,9 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     let grid = |session: &Session| tile_names(session, GRID);
     let dialog = |session: &Session| tile_names(session, DIALOG);
     let dash = |session: &Session| tile_names(session, DASH);
-    let arranged = |session: &Session| -> Result<usize> {
-        Ok(commands(session)?
-            .iter()
-            .filter(|command| command.starts_with("apps: Arrange"))
-            .count())
+    let arranged = |session: &Session| times_sent(session, "apps: Arrange");
+    let tile_spot = |session: &Session, within: &str, name: &str| {
+        spot(session, "gniri-overview", &tile(within, name))
     };
     checker.session.action(Action::OpenOverview {})?;
     checker.session.gniri_msg(&["debug", "show-apps"])?;
@@ -48,8 +46,8 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
             .iter()
             .any(|name| name == "Fonts" || name == "Writer"))
     });
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    let spot = overview_spot(&checker.session, GRID, "Utilities")?;
+    checker.session.sync()?;
+    let spot = tile_spot(&checker.session, GRID, "Utilities")?;
     checker.session.pointer()?.click(spot)?;
     checker.expect("a click on a folder opens it", |session| {
         Ok(dialog(session)?
@@ -75,10 +73,10 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     });
 
     println!("dragging in the grid");
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     let (camera, characters) = (
-        overview_spot(&checker.session, GRID, "Camera")?,
-        overview_spot(&checker.session, GRID, "Characters")?,
+        tile_spot(&checker.session, GRID, "Camera")?,
+        tile_spot(&checker.session, GRID, "Characters")?,
     );
     // Held over the other one a moment: it shows the folder it would
     // make. The picture is for looking at
@@ -91,9 +89,7 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     checker.expect("held over another, that one shows the folder", |session| {
         Ok(on_surface(session, "gniri-overview", ".overview-tile.drop")?.is_some())
     });
-    checker
-        .session
-        .screenshot(&session::visual_dir()?.join("drag-folder-preview.png"))?;
+    checker.picture("drag-folder-preview")?;
     checker.session.pointer()?.release()?;
     checker.expect(
         "an application dropped on another makes a folder of the two",
@@ -109,9 +105,9 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
         Ok(arranged(session)? == 1)
     });
 
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    let maps = overview_spot(&checker.session, GRID, "Maps")?;
-    let boxes = overview_spot(&checker.session, GRID, "Boxes")?;
+    checker.session.sync()?;
+    let maps = tile_spot(&checker.session, GRID, "Maps")?;
+    let boxes = tile_spot(&checker.session, GRID, "Boxes")?;
     // Beside Boxes, towards the icon after it: the place after it.
     let tile = 145.0_f64.min(f64::from(width) / 10.0);
     checker.session.pointer()?.move_to(maps)?;
@@ -123,9 +119,7 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
         .glide_to((boxes.0 + tile * 0.45, boxes.1))?;
     std::thread::sleep(REST);
     // Room made where it would go (target/visual/drag-room.png).
-    checker
-        .session
-        .screenshot(&session::visual_dir()?.join("drag-room.png"))?;
+    checker.picture("drag-room")?;
     checker.session.pointer()?.release()?;
     checker.expect("one dropped beside another goes there", |session| {
         Ok(grid(session)?.starts_with(&[
@@ -135,9 +129,9 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
         ]))
     });
 
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    let clocks = overview_spot(&checker.session, GRID, "Clocks")?;
-    let office = overview_spot(&checker.session, GRID, "Office")?;
+    checker.session.sync()?;
+    let clocks = tile_spot(&checker.session, GRID, "Clocks")?;
+    let office = tile_spot(&checker.session, GRID, "Office")?;
     checker.session.pointer()?.drag(clocks, office, REST)?;
     checker.expect("one dropped on a folder goes into it", |session| {
         Ok(!grid(session)?.iter().any(|name| name == "Clocks"))
@@ -150,9 +144,9 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     });
 
     println!("a folder's dialog");
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    let spreadsheets = overview_spot(&checker.session, DIALOG, "Spreadsheets")?;
-    let writer = overview_spot(&checker.session, DIALOG, "Writer")?;
+    checker.session.sync()?;
+    let spreadsheets = tile_spot(&checker.session, DIALOG, "Spreadsheets")?;
+    let writer = tile_spot(&checker.session, DIALOG, "Writer")?;
     checker
         .session
         .pointer()?
@@ -160,8 +154,8 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     checker.expect("its applications are put in another order", |session| {
         Ok(dialog(session)? == ["Spreadsheets", "Writer", "Presentations", "Clocks"])
     });
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    let presentations = overview_spot(&checker.session, DIALOG, "Presentations")?;
+    checker.session.sync()?;
+    let presentations = tile_spot(&checker.session, DIALOG, "Presentations")?;
     // Out of the dialog, long enough for it to close, and into the grid.
     checker.session.pointer()?.move_to(presentations)?;
     checker.session.pointer()?.press()?;
@@ -182,7 +176,7 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     checker
         .session
         .gniri_msg(&["debug", "open-folder", "folder-1"])?;
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     let edit = {
         let found = surface(&checker.session, "gniri-overview")?
             .ok_or_else(|| anyhow!("the overview is not mapped"))?;
@@ -208,10 +202,10 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
         Ok(dialog(session)?.is_empty() && grid(session)?.iter().any(|name| name == "Work"))
     });
     println!("the dash");
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     let favorites = dash(&checker.session)?.len();
-    let help = overview_spot(&checker.session, GRID, "Help")?;
-    let first = overview_spot(&checker.session, DASH, "Zen Browser")?;
+    let help = tile_spot(&checker.session, GRID, "Help")?;
+    let first = tile_spot(&checker.session, DASH, "Zen Browser")?;
     checker
         .session
         .pointer()?
@@ -226,8 +220,8 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     checker.expect("and is no longer in the grid", |session| {
         Ok(!grid(session)?.iter().any(|name| name == "Help"))
     });
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    let pinned = overview_spot(&checker.session, DASH, "Help")?;
+    checker.session.sync()?;
+    let pinned = tile_spot(&checker.session, DASH, "Help")?;
     let show_apps = {
         let found = surface(&checker.session, "gniri-overview")?
             .ok_or_else(|| anyhow!("the overview is not mapped"))?;
@@ -241,10 +235,10 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     });
 
     println!("a drag let go of nowhere");
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     let before = arranged(&checker.session)?;
     let order = grid(&checker.session)?;
-    let boxes = overview_spot(&checker.session, GRID, "Boxes")?;
+    let boxes = tile_spot(&checker.session, GRID, "Boxes")?;
     // The search entry takes nothing.
     checker
         .session

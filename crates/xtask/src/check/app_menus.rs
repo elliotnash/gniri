@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::fs;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
@@ -8,12 +7,11 @@ use niri_ipc::Action;
 use serde_json::Value;
 
 use super::{
-    Checker, Tally, WINDOW, area, checker_overview_open, commands, count_on, count_on_stage,
-    has_state, key, key_until, on_stage, overview_spot, sent, surface, surface_origin, texts,
-    tile_names, type_text,
+    Checker, Tally, WINDOW, area, click, count_on, count_on_stage, has_state, key, key_until,
+    on_stage, sent, spot, surface, texts, texts_on, tile, tile_names, times_sent, type_into,
+    until_arrived,
 };
-use crate::session;
-use crate::session::{Session, wait_until_within};
+use crate::session::Session;
 use crate::tree;
 
 /// The menus of the applications' icons, with the `app-menu` scene's
@@ -31,97 +29,36 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
 
     let mut checker = Checker::with_scene(tally, "app-menu")?;
     let (_, height) = checker.session.output_size()?;
-    let shots = session::visual_dir()?.join("app-menus");
-    fs::create_dir_all(&shots)?;
-
     let dash = |session: &Session| tile_names(session, DASH);
     let grid = |session: &Session| tile_names(session, GRID);
     // What the open menu says, top to bottom; nothing while none is open.
     let menu = |session: &Session| -> Result<Vec<String>> {
-        Ok(on_stage(session, MENU)?
-            .map(|menu| texts(&menu))
-            .unwrap_or_default()
-            .into_iter()
-            // The scene's windows all have the one title.
-            .filter(|text| text != "gniri debug window")
-            .collect())
+        let mut entries = texts_on(session, "gniri-stage", MENU)?;
+        // The scene's windows all have the one title.
+        entries.retain(|text| text != "gniri debug window");
+        Ok(entries)
     };
     let is = |found: Vec<String>, wanted: &[&str]| found == wanted;
-    // The item called `label` of the open menu.
-    let item = |session: &Session, label: &str| -> Result<Value> {
-        let stage = surface(session, "gniri-stage")?.ok_or_else(|| anyhow!("no menu is open"))?;
-        let mut found = None;
-        tree::walk(&stage["tree"], &mut |node| {
-            if found.is_none()
-                && tree::classes(node).contains(&"popup-menu-item")
-                && texts(node) == [label]
-            {
-                found = Some(node.clone());
-            }
-        });
-        found.ok_or_else(|| anyhow!("the menu has no {label:?}"))
-    };
-    // The tile called `name` below `within`, on the output.
-    let tile = |session: &Session, within: &str, name: &str| -> Result<[f64; 4]> {
-        let found =
-            surface(session, OVERVIEW)?.ok_or_else(|| anyhow!("the overview is not mapped"))?;
-        let (left, top) = surface_origin(session, &found)?;
-        let root = tree::select(&found["tree"], within)?;
-        let mut found_box = None;
-        tree::walk(root, &mut |node| {
-            if found_box.is_none()
-                && node["name"] == name
-                && tree::classes(node).contains(&"overview-tile")
-            {
-                found_box = tree::rect(node, "box").ok();
-            }
-        });
-        let [x, y, width, height] =
-            found_box.ok_or_else(|| anyhow!("no tile called {name:?} shows"))?;
-        Ok([left + x, top + y, width, height])
+    let item = |label: &str| format!(".popup-menu-item=\"{label}\"");
+    let item_has_focus = |session: &Session, label: &str| -> Result<bool> {
+        Ok(on_stage(session, &item(label))?.is_some_and(|item| has_state(&item, "focus")))
     };
     let marked = |session: &Session| count_on(session, OVERVIEW, "", "menu-open");
-    let logged = |session: &Session, prefix: &str| -> Result<usize> {
-        Ok(commands(session)?
-            .iter()
-            .filter(|command| command.starts_with(prefix))
-            .count())
-    };
-    // Right-clicks the icon called `name`, until its menu shows: a click
-    // on a surface that was only just laid out can miss.
     let open = |session: &Session, within: &str, name: &str| -> Result<()> {
-        for _ in 0..3 {
-            session.gniri_msg(&["debug", "sync"])?;
-            let icon = overview_spot(session, within, name)?;
-            session.pointer()?.right_click(icon)?;
-            let shown = wait_until_within("the menu to show", Duration::from_secs(1), || {
-                Ok(on_stage(session, MENU)?.is_some())
-            });
-            if shown.is_ok() {
-                session.gniri_msg(&["debug", "sync"])?;
-                return Ok(());
-            }
-        }
-        bail!("a right click on {name:?} opened no menu")
-    };
-    // Clicks the item called `label` of the open menu, once the item has
-    // the pointer: the stage was only just mapped, and until the
-    // compositor has it under the pointer a click goes to what is behind.
-    let choose = |session: &Session, label: &str| -> Result<()> {
-        session.gniri_msg(&["debug", "sync"])?;
-        let [x, y, width, height] = tree::rect(&item(session, label)?, "box")?;
-        let spot = (x + width / 2.0, y + height / 2.0);
-        wait_until_within(
-            "the pointer to reach the item",
-            Duration::from_secs(3),
+        let shown = until_arrived(
+            session,
             || {
-                session.pointer()?.nudge_to(spot)?;
-                std::thread::sleep(Duration::from_millis(50));
-                Ok(has_state(&item(session, label)?, "hover"))
+                let icon = spot(session, OVERVIEW, &tile(within, name))?;
+                session.pointer()?.right_click(icon)
             },
+            |session| Ok(on_stage(session, MENU)?.is_some()),
         )?;
-        session.pointer()?.click(spot)
+        if !shown {
+            bail!("a right click on {name:?} opened no menu");
+        }
+        Ok(())
     };
+    let choose = |session: &Session, label: &str| click(session, &item(label));
 
     for app in [
         "app.zen_browser.zen",
@@ -167,14 +104,14 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     });
     checker.expect("above the item, the rise away, and centred", |session| {
         let [x, y, width, height] = area(session, "gniri-stage", MENU)?;
-        let [item_x, item_y, item_width, _] = tile(session, DASH, "Zen Browser")?;
+        let [item_x, item_y, item_width, _] = area(session, OVERVIEW, &tile(DASH, "Zen Browser"))?;
         Ok((y + height - (item_y - RISE)).abs() < 1.0
             && (x + width / 2.0 - (item_x + item_width / 2.0)).abs() <= 1.0)
     });
     checker.expect("the item looks pointed at meanwhile", |session| {
         Ok(marked(session)? == 1)
     });
-    checker.session.screenshot(&shots.join("dash.png"))?;
+    checker.picture("dash")?;
 
     // A separator is no item: GNOME makes it with `reactive: false`, and
     // the pointer over it lights nothing up. The menu's box having the
@@ -182,13 +119,10 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     // the pointer, so a separator that took it would have it too.
     let separators = |session: &Session| -> Result<Vec<Value>> {
         let menu = on_stage(session, MENU)?.ok_or_else(|| anyhow!("no menu is open"))?;
-        let mut found = Vec::new();
-        tree::walk(&menu, &mut |node| {
-            if tree::classes(node).contains(&"popup-separator-menu-item") {
-                found.push(node.clone());
-            }
-        });
-        Ok(found)
+        Ok(tree::with_class(&menu, "popup-separator-menu-item")
+            .into_iter()
+            .cloned()
+            .collect())
     };
     let lines = separators(&checker.session)?;
     checker.expect(
@@ -211,9 +145,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
             Ok(pointed && !has_state(&separators(session)?[index], "hover"))
         });
     }
-    checker
-        .session
-        .screenshot(&shots.join("dash-separator.png"))?;
+    checker.picture("dash-separator")?;
 
     checker
         .session
@@ -222,7 +154,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     checker.expect("a click beside the menu closes it", |session| {
         Ok(on_stage(session, MENU)?.is_none() && marked(session)? == 0)
     });
-    checker.expect("and leaves the overview open", checker_overview_open);
+    checker.expect("and leaves the overview open", Session::overview_is_open);
 
     open(&checker.session, DASH, "Zen Browser")?;
     choose(&checker.session, "Unpin")?;
@@ -285,7 +217,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
             "app-actions: Activate { app: \"org.gnome.Settings\", action: \"quit\"",
         )
     });
-    checker.expect("and the overview stays", checker_overview_open);
+    checker.expect("and the overview stays", Session::overview_is_open);
 
     open(&checker.session, DASH, "Ghostty")?;
     checker.expect(
@@ -308,9 +240,9 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     );
 
     println!("app menus: a long press");
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    let started = logged(&checker.session, "launch-app")?;
-    let calendar = overview_spot(&checker.session, DASH, "Calendar")?;
+    checker.session.sync()?;
+    let started = times_sent(&checker.session, "launch-app")?;
+    let calendar = spot(&checker.session, OVERVIEW, &tile(DASH, "Calendar"))?;
     checker.session.pointer()?.move_to(calendar)?;
     std::thread::sleep(Duration::from_millis(60));
     checker.session.pointer()?.press()?;
@@ -319,7 +251,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     });
     checker.session.pointer()?.release()?;
     checker.expect("and letting go does not start it", |session| {
-        Ok(logged(session, "launch-app")? == started && on_stage(session, MENU)?.is_some())
+        Ok(times_sent(session, "launch-app")? == started && on_stage(session, MENU)?.is_some())
     });
     key_until(&checker.session, "Escape", |session| {
         Ok(on_stage(session, MENU)?.is_none())
@@ -344,12 +276,13 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
         "beside the icon, the rise away, and level with it",
         |session| {
             let [x, y, _, height] = area(session, "gniri-stage", MENU)?;
-            let [icon_x, icon_y, icon_width, icon_height] = tile(session, GRID, "Maps")?;
+            let [icon_x, icon_y, icon_width, icon_height] =
+                area(session, OVERVIEW, &tile(GRID, "Maps"))?;
             Ok((x - (icon_x + icon_width + RISE)).abs() < 1.0
                 && (y + height / 2.0 - (icon_y + icon_height / 2.0)).abs() <= 1.0)
         },
     );
-    checker.session.screenshot(&shots.join("grid.png"))?;
+    checker.picture("grid")?;
     choose(&checker.session, "Pin to Dash")?;
     checker.expect(
         "Pin to Dash moves it from the grid to the dash",
@@ -377,7 +310,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
             &["New Window", "Pin to Dash", "App Details"],
         ))
     });
-    checker.session.screenshot(&shots.join("search.png"))?;
+    checker.picture("search")?;
     key_until(&checker.session, "Escape", |session| {
         Ok(on_stage(session, MENU)?.is_none())
     })?;
@@ -385,18 +318,12 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
         Ok(on_stage(session, MENU)?.is_none() && tile_names(session, RESULTS)? == ["Notes"])
     });
     // Typed, so that the result is the keyboard's to act on.
-    checker.session.gniri_msg(&["debug", "search", ""])?;
-    for _ in 0..4 {
-        checker.session.gniri_msg(&["debug", "sync"])?;
-        type_text(&checker.session, "notes")?;
-        let arrived = wait_until_within("the text to arrive", Duration::from_millis(700), || {
-            Ok(tile_names(&checker.session, RESULTS)? == ["Notes"])
-        });
-        if arrived.is_ok() {
-            break;
-        }
-        checker.session.gniri_msg(&["debug", "search", ""])?;
-    }
+    type_into(
+        &checker.session,
+        (OVERVIEW, ".search-entry GtkText"),
+        "search",
+        "notes",
+    )?;
     key_until(&checker.session, "Menu", |session| {
         Ok(on_stage(session, MENU)?.is_some())
     })?;
@@ -410,14 +337,13 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
         },
     );
     checker.expect("with the keyboard on its first item", |session| {
-        Ok(has_state(&item(session, "New Window")?, "focus"))
+        item_has_focus(session, "New Window")
     });
     key_until(&checker.session, "Down", |session| {
-        Ok(has_state(&item(session, "Pin to Dash")?, "focus"))
+        item_has_focus(session, "Pin to Dash")
     })?;
     checker.expect("an arrow key moves it to the next", |session| {
-        Ok(has_state(&item(session, "Pin to Dash")?, "focus")
-            && !has_state(&item(session, "New Window")?, "focus"))
+        Ok(item_has_focus(session, "Pin to Dash")? && !item_has_focus(session, "New Window")?)
     });
     key(&checker.session, "Return")?;
     checker.expect("and Enter chooses that one", |session| {
@@ -445,10 +371,10 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
         },
     );
     key_until(&checker.session, "Down", |session| {
-        Ok(has_state(&item(session, "New Window")?, "focus"))
+        item_has_focus(session, "New Window")
     })?;
     checker.expect("and an arrow key starts at the first", |session| {
-        Ok(has_state(&item(session, "New Window")?, "focus"))
+        item_has_focus(session, "New Window")
     });
     key(&checker.session, "Return")?;
     checker.expect("which Enter then chooses", |session| {

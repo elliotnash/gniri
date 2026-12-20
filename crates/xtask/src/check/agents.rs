@@ -6,8 +6,9 @@ use anyhow::Result;
 use serde_json::Value;
 
 use super::{
-    Checker, Tally, click, click_on, commands, count_on, count_on_stage, has_state, key, key_until,
-    menu_has_keyboard, on_stage, on_surface, sent, surface, text_of, texts, type_text,
+    Checker, Tally, click, click_on, commands, count_on, count_on_stage, has_keyboard, has_state,
+    key, key_until, menu_has_keyboard, on_stage, on_surface, sent, surface, text_of, texts,
+    texts_on, type_text,
 };
 use crate::session::Session;
 use crate::tree;
@@ -70,7 +71,7 @@ pub(super) fn agent_dialogs(tally: &mut Tally) -> Result<()> {
     // The dump leaves out what is typed, so no key can be seen to
     // arrive.
     checker.expect("the dialog has the keyboard", |session| {
-        Ok(surface(session, "gniri-dialog")?.is_some_and(|dialog| dialog["keyboard"] == true))
+        has_keyboard(session, "gniri-dialog")
     });
     type_text(&checker.session, "short")?;
     std::thread::sleep(Duration::from_millis(300));
@@ -129,7 +130,9 @@ pub(super) fn agent_dialogs(tally: &mut Tally) -> Result<()> {
         Ok(dialog(session, TITLE)?.is_some_and(|label| label["text"] == title))
     };
     let label_of = |session: &Session, selector: &str| -> Result<Option<String>> {
-        Ok(dialog(session, selector)?.and_then(|button| texts(&button).into_iter().next()))
+        Ok(texts_on(session, "gniri-dialog", selector)?
+            .into_iter()
+            .next())
     };
 
     ask(
@@ -211,11 +214,8 @@ pub(super) fn agent_dialogs(tally: &mut Tally) -> Result<()> {
             surfaces
                 .iter_mut()
                 .find(|surface| {
-                    let mut holds = false;
-                    tree::walk(&surface["tree"], &mut |node| {
-                        holds |= tree::classes(node).contains(&class);
-                    });
-                    surface["namespace"] == "gniri-dialog" && holds
+                    surface["namespace"] == "gniri-dialog"
+                        && !tree::with_class(&surface["tree"], class).is_empty()
                 })
                 .map(Value::take)
         }))

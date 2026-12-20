@@ -3,12 +3,12 @@
 use std::fs;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use niri_ipc::Action;
 
 use super::{
-    BAR, Checker, Tally, checker_overview_open, click, commands, count_on, key, key_until, near,
-    on_stage, on_surface, panel, pixel, sent, surface, text_of, texts,
+    BAR, Checker, Tally, click, commands, count_on, key, key_until, near, on_stage, on_surface,
+    panel, pixel, sent, surface, text_of, text_on, texts,
 };
 use crate::session::{Session, SessionOptions};
 use crate::tree;
@@ -133,7 +133,7 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
     checker.session.action(Action::OpenOverview {})?;
     std::thread::sleep(Duration::from_millis(300));
     checker.expect("and with it the dash", |session| {
-        Ok(checker_overview_open(session)? && surface(session, SURFACE)?.is_none())
+        Ok(session.overview_is_open()? && surface(session, SURFACE)?.is_none())
     });
     write(&checker.session, START)?;
     checker.expect("back on the list, it has both again", |session| {
@@ -300,13 +300,12 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
     std::thread::sleep(Duration::from_millis(500));
     write(&checker.session, "[clock]\nformat24 = true")?;
     checker.expect("a mistake is told of in a notification", |session| {
-        let Some(banner) = surface(session, "gniri-banner")? else {
-            return Ok(false);
-        };
-        Ok(text_of(&banner["tree"], ".message-title").as_deref()
-            == Some("gniri’s settings were not changed")
-            && text_of(&banner["tree"], ".message-body")
-                .is_some_and(|body| body.contains("format24")))
+        Ok(
+            text_on(session, "gniri-banner", ".message-title")?.as_deref()
+                == Some("gniri’s settings were not changed")
+                && text_on(session, "gniri-banner", ".message-body")?
+                    .is_some_and(|body| body.contains("format24")),
+        )
     });
     write(&checker.session, START)?;
     checker.expect("which goes when the file is right again", |session| {
@@ -321,22 +320,12 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
     checker
         .session
         .gniri_msg(&["debug", "open-menu", "quick-settings"])?;
-    let dark_style = {
-        let stage = surface(&checker.session, "gniri-stage")?.context("the menu is not open")?;
-        (0..20)
-            .map(|index| format!(".quick-toggle:{index}"))
-            .find(|selector| {
-                tree::select(&stage["tree"], selector).is_ok_and(|toggle| {
-                    text_of(toggle, ".quick-toggle-title").as_deref() == Some("Dark Style")
-                })
-            })
-            .context("the menu has no Dark Style toggle")?
-    };
-    click(&checker.session, &dark_style)?;
+    const DARK_STYLE: &str = ".quick-toggle=\"Dark Style\"";
+    click(&checker.session, DARK_STYLE)?;
     checker.expect("turning it on makes the shell dark", |session| {
         Ok(near(pixel(session, BAR.0, BAR.1)?, DARK_BAR))
     });
-    click(&checker.session, &dark_style)?;
+    click(&checker.session, DARK_STYLE)?;
     checker.expect("and turning it off, light again", |session| {
         Ok(near(pixel(session, BAR.0, BAR.1)?, LIGHT_BAR))
     });

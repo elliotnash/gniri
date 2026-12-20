@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::fs;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
@@ -8,11 +7,11 @@ use niri_ipc::{Action, Request, Response};
 use serde_json::Value;
 
 use super::{
-    Checker, Tally, WINDOW, click_on, commands, has_state, key, key_until, key_with, on_stage,
-    on_surface, panel, sent, surface, text_of, texts, type_text,
+    Checker, Tally, WINDOW, area, click_on, commands, has_keyboard, has_state, key, key_until,
+    key_with, on_stage, on_surface, panel, sent, spot, surface, text_of, text_on, texts,
+    texts_with_class, type_text,
 };
 use crate::scene::Scene;
-use crate::session;
 use crate::session::Session;
 use crate::tree;
 
@@ -26,8 +25,6 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     const CARD: &str = "gniri-claude-card";
 
     let mut checker = Checker::with_scene(tally, "claude")?;
-    let shots = session::visual_dir()?.join("claude");
-    fs::create_dir_all(&shots)?;
     let (width, _) = checker.session.output_size()?;
 
     let indicator = |session: &Session| -> Result<Value> {
@@ -50,31 +47,12 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         });
         Ok(found)
     };
-    // The selector of the row of the session called `name`.
-    let row = |session: &Session, name: &str| -> Result<String> {
-        let menu = on_stage(session, MENU)?.ok_or_else(|| anyhow!("no menu is open"))?;
-        let mut rows = Vec::new();
-        tree::walk(&menu, &mut |node| {
-            if tree::classes(node).contains(&"claude-session") {
-                rows.push(texts(node).first().cloned().unwrap_or_default());
-            }
-        });
-        let index = rows
-            .iter()
-            .position(|other| other == name)
-            .ok_or_else(|| anyhow!("the menu has no session {name:?}"))?;
-        Ok(format!(".claude-session:{index}"))
-    };
+    let row = |name: &str| format!(".claude-session=\"{name}\"");
     let closed = |session: &Session| -> Result<bool> { Ok(on_stage(session, MENU)?.is_none()) };
 
     let card = |session: &Session| surface(session, CARD);
-    let on_card = |session: &Session, selector: &str| -> Result<Option<String>> {
-        Ok(card(session)?.and_then(|card| text_of(&card["tree"], selector)))
-    };
+    let on_card = |session: &Session, selector: &str| text_on(session, CARD, selector);
     let question = |session: &Session| on_card(session, ".claude-card-question");
-    let card_keyboard = |session: &Session| -> Result<bool> {
-        Ok(card(session)?.is_some_and(|card| card["keyboard"] == true))
-    };
 
     println!("claude: the indicator");
     checker.expect(
@@ -99,20 +77,20 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     }
     checker.session.action(Action::FocusWorkspaceUp {})?;
     let marks = |session: &Session| -> Result<Vec<&'static str>> {
-        let mut found = Vec::new();
-        tree::walk(&panel(session)?, &mut |node| {
-            let classes = tree::classes(node);
-            if classes.contains(&"workspace-dot") {
-                found.push(if classes.contains(&"claude-waiting") {
+        let dots = panel(session)?;
+        Ok(tree::with_class(&dots, "workspace-dot")
+            .into_iter()
+            .map(|dot| {
+                let classes = tree::classes(dot);
+                if classes.contains(&"claude-waiting") {
                     "waiting"
                 } else if classes.contains(&"claude-finished") {
                     "finished"
                 } else {
                     ""
-                });
-            }
-        });
-        Ok(found)
+                }
+            })
+            .collect())
     };
     checker.expect(
         "the dot of a workspace where a session waits turns orange, and where one finished takes the accent",
@@ -139,8 +117,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
             Ok(active == [true, false, false])
         },
     );
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    checker.session.screenshot(&shots.join("dots.png"))?;
+    checker.picture("dots")?;
 
     println!("claude: the card");
     checker.expect(
@@ -148,7 +125,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         |session| {
             Ok(
                 question(session)?.as_deref() == Some("Which style should the submenu labels use?")
-                    && !card_keyboard(session)?,
+                    && !has_keyboard(session, CARD)?,
             )
         },
     );
@@ -160,10 +137,11 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
                 && on_card(session, ".claude-card-count")?.as_deref() == Some("1 of 2"))
         },
     );
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    checker.session.screenshot(&shots.join("card.png"))?;
+    checker.picture("card")?;
     checker.session.gniri_msg(&["claude", "jump"])?;
-    checker.expect("Super+G gives it the keyboard", card_keyboard);
+    checker.expect("Super+G gives it the keyboard", |session| {
+        has_keyboard(session, CARD)
+    });
     key_until(&checker.session, "2", |session| {
         Ok(question(session)?.as_deref() == Some("Which menus should get it?"))
     })?;
@@ -189,11 +167,9 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
             Ok(checked == ["Tray menus", "Quick settings"])
         },
     );
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     std::thread::sleep(Duration::from_millis(300));
-    checker
-        .session
-        .screenshot(&shots.join("card-several.png"))?;
+    checker.picture("card-several")?;
     key(&checker.session, "Return")?;
     checker.expect("Enter sends the answers", |session| {
         sent(
@@ -204,12 +180,15 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.expect(
         "the next ask takes its place, and keeps the keyboard",
         |session| {
-            Ok(question(session)?.as_deref() == Some("Allow Bash?") && card_keyboard(session)?)
+            Ok(
+                question(session)?.as_deref() == Some("Allow Bash?")
+                    && has_keyboard(session, CARD)?,
+            )
         },
     );
     key(&checker.session, "Escape")?;
     checker.expect("Escape gives the keyboard back", |session| {
-        Ok(question(session)?.is_some() && !card_keyboard(session)?)
+        Ok(question(session)?.is_some() && !has_keyboard(session, CARD)?)
     });
 
     println!("claude: the menu");
@@ -242,7 +221,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.expect(
         "a session waiting says what for, and since when",
         |session| {
-            let row = row(session, "Board bring-up notes")?;
+            let row = row("Board bring-up notes");
             Ok(on_stage(session, &format!("{row} .claude-session-detail"))?
                 .and_then(|detail| detail["text"].as_str().map(str::to_owned))
                 .as_deref()
@@ -253,7 +232,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         "only sessions the plugin runs in can be replied to",
         |session| {
             let can_reply = |name: &str| -> Result<bool> {
-                let row = row(session, name)?;
+                let row = row(name);
                 Ok(on_stage(session, &format!("{row} .claude-session-expand"))?.is_some())
             };
             Ok(can_reply("Microscope camera")? && !can_reply("Board bring-up notes")?)
@@ -289,7 +268,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.expect("the menu opens", |session| {
         Ok(on_stage(session, MENU)?.is_some())
     });
-    let board = row(&checker.session, "Board bring-up notes")?;
+    let board = row("Board bring-up notes");
     click_on(
         &checker.session,
         "gniri-stage",
@@ -309,7 +288,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         |session| {
             Ok(card(session)?
                 .is_some_and(|card| tree::select(&card["tree"], ".claude-card-entry").is_ok())
-                && card_keyboard(session)?)
+                && has_keyboard(session, CARD)?)
         },
     );
     type_text(&checker.session, "use the other port")?;
@@ -329,7 +308,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.expect("a click on the indicator opens the menu", |session| {
         Ok(on_stage(session, MENU)?.is_some())
     });
-    let microscope = row(&checker.session, "Microscope camera")?;
+    let microscope = row("Microscope camera");
     click_on(
         &checker.session,
         "gniri-stage",
@@ -343,9 +322,9 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         .is_some_and(|answer| answer.starts_with("The Omnibook's sensor")))
     });
     type_text(&checker.session, "thanks")?;
-    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.sync()?;
     std::thread::sleep(Duration::from_millis(300));
-    checker.session.screenshot(&shots.join("reply.png"))?;
+    checker.picture("reply")?;
     key(&checker.session, "Return")?;
     checker.expect(
         "Enter sends what is typed as the next prompt and closes the menu",
@@ -367,7 +346,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         Ok(urgent_windows(session)? == ["✳ Board bring-up notes"]
             && sent(session, "niri: UnsetWindowUrgent")?)
     });
-    let microscope = row(&checker.session, "Microscope camera")?;
+    let microscope = row("Microscope camera");
     click_on(
         &checker.session,
         "gniri-stage",
@@ -387,7 +366,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     );
 
     checker.session.gniri_msg(&["claude", "menu"])?;
-    let arrows = row(&checker.session, "Quick search arrow keys")?;
+    let arrows = row("Quick search arrow keys");
     click_on(
         &checker.session,
         "gniri-stage",
@@ -410,7 +389,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.expect("the menu opens again", |session| {
         Ok(on_stage(session, MENU)?.is_some())
     });
-    let arrows = row(&checker.session, "Quick search arrow keys")?;
+    let arrows = row("Quick search arrow keys");
     click_on(
         &checker.session,
         "gniri-stage",
@@ -425,19 +404,13 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     const SEARCH: &str = "gniri-quick-search";
     // The titles of the rows of the first section: Claude Code's.
     let titles = |session: &Session| -> Result<Vec<String>> {
-        let Some(search) = surface(session, SEARCH)? else {
+        let Some(section) = on_surface(session, SEARCH, ".quick-search-section")? else {
             return Ok(Vec::new());
         };
-        let Ok(section) = tree::select(&search["tree"], ".quick-search-section") else {
-            return Ok(Vec::new());
-        };
-        let mut found = Vec::new();
-        tree::walk(section, &mut |node| {
-            if tree::classes(node).contains(&"quick-search-title") {
-                found.extend(texts(node));
-            }
-        });
-        Ok(found)
+        Ok(tree::with_class(&section, "quick-search-title")
+            .into_iter()
+            .flat_map(texts)
+            .collect())
     };
     let launched = |session: &Session, words: &[&str]| -> Result<bool> {
         Ok(commands(session)?.iter().any(|command| {
@@ -498,17 +471,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
 
     println!("claude: finished turns");
     const PEEK: &str = "gniri-claude-peek";
-    let peeks = |session: &Session| -> Result<Vec<String>> {
-        let mut titles = Vec::new();
-        if let Some(surface) = surface(session, PEEK)? {
-            tree::walk(&surface["tree"], &mut |node| {
-                if tree::classes(node).contains(&"claude-card-title") {
-                    titles.extend(texts(node));
-                }
-            });
-        }
-        Ok(titles)
-    };
+    let peeks = |session: &Session| texts_with_class(session, PEEK, "claude-card-title");
     const BILLS: &str = "11111111-0000-0000-0000-000000000005";
     checker
         .session
@@ -534,8 +497,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
             )
         },
     );
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    checker.session.screenshot(&shots.join("peeks.png"))?;
+    checker.picture("peeks")?;
     click_on(&checker.session, PEEK, ".claude-peek-answer")?;
     checker.expect(
         "its answer opens the menu with its session unfolded, and the turns go",
@@ -543,7 +505,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
             let Some(menu) = on_stage(session, MENU)? else {
                 return Ok(false);
             };
-            let arrows = row(session, "Quick search arrow keys")?;
+            let arrows = row("Quick search arrow keys");
             let unfolded = tree::select(&menu, &format!("{arrows} .claude-session-row"))
                 .is_ok_and(|line| tree::classes(line).contains(&"open"));
             Ok(unfolded && surface(session, PEEK)?.is_none())
@@ -557,27 +519,25 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     let mut checker = Checker::with_scene(tally, "claude-screens")?;
     // The arrows, with what each points at.
     let arrows = |session: &Session| -> Result<Vec<Vec<String>>> {
-        let mut found = Vec::new();
-        tree::walk(&panel(session)?, &mut |node| {
-            let classes = tree::classes(node);
-            if classes.contains(&"claude-arrow") {
-                found.push(
-                    [
-                        "left",
-                        "right",
-                        "up",
-                        "down",
-                        "claude-waiting",
-                        "claude-finished",
-                    ]
-                    .into_iter()
-                    .filter(|class| classes.contains(class))
-                    .map(str::to_owned)
-                    .collect(),
-                );
-            }
-        });
-        Ok(found)
+        let panel = panel(session)?;
+        Ok(tree::with_class(&panel, "claude-arrow")
+            .into_iter()
+            .map(|arrow| {
+                let classes = tree::classes(arrow);
+                [
+                    "left",
+                    "right",
+                    "up",
+                    "down",
+                    "claude-waiting",
+                    "claude-finished",
+                ]
+                .into_iter()
+                .filter(|class| classes.contains(class))
+                .map(str::to_owned)
+                .collect()
+            })
+            .collect())
     };
     // Where the first dot and the indicator are.
     let places = |session: &Session| -> Result<[f64; 2]> {
@@ -610,14 +570,9 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         Ok((left - places(session)?[1]).abs() <= 1.0)
     };
     let active = |session: &Session| -> Result<Option<usize>> {
-        let mut dots = Vec::new();
-        tree::walk(&panel(session)?, &mut |node| {
-            let classes = tree::classes(node);
-            if classes.contains(&"workspace-dot") {
-                dots.push(classes.contains(&"active"));
-            }
-        });
-        Ok(dots.iter().position(|active| *active))
+        Ok(tree::with_class(&panel(session)?, "workspace-dot")
+            .into_iter()
+            .position(|dot| tree::classes(dot).contains(&"active")))
     };
     let focused = |session: &Session| -> Result<Option<String>> {
         let Response::FocusedWindow(window) = session.request(Request::FocusedWindow)? else {
@@ -665,35 +620,24 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         "the finished turn pops up where it moves to",
         peek_under_indicator,
     );
-    checker.session.gniri_msg(&["debug", "sync"])?;
-    checker.session.screenshot(&shots.join("arrows.png"))?;
-    for (selector, of) in [
-        (".claude-arrow.left", "an arrow"),
-        (".workspace-dot:1", "a marked dot"),
-        (".workspace-dot:2", "a plain dot"),
+    checker.picture("arrows")?;
+    for (selector, of, picture) in [
+        (".claude-arrow.left", "an arrow", "hover-arrow"),
+        (".workspace-dot:1", "a marked dot", "hover-marked-dot"),
+        (".workspace-dot:2", "a plain dot", "hover-dot"),
     ] {
-        let rect = |session: &Session| tree::rect(tree::select(&panel(session)?, selector)?, "box");
-        let [x, y, width, height] = rect(&checker.session)?;
-        let at = (x + width / 2.0, y + height / 2.0);
+        let [_, _, width, _] = area(&checker.session, "gniri-panel", selector)?;
+        let at = spot(&checker.session, "gniri-panel", selector)?;
         checker.session.pointer()?.nudge_to(at)?;
         checker.expect(&format!("the pointer highlights {of} alone"), |session| {
             let bar = panel(session)?;
-            let mut hovered = 0;
-            tree::walk(&bar, &mut |node| {
-                hovered += usize::from(tree::classes(node).contains(&"hovered"));
-            });
+            let hovered = tree::with_class(&bar, "hovered").len();
             let marked = tree::classes(tree::select(&bar, selector)?).contains(&"hovered");
             // A dot grows in its place; an arrow's icon does, not its box.
-            let grown = rect(session)?[2] > width || of == "an arrow";
+            let grown = area(session, "gniri-panel", selector)?[2] > width || of == "an arrow";
             Ok(hovered == 1 && marked && grown)
         });
-        let way = of.rsplit(' ').next().unwrap_or_default();
-        let name = format!(
-            "hover-{}{way}.png",
-            if of.contains("marked") { "marked-" } else { "" }
-        );
-        checker.session.gniri_msg(&["debug", "sync"])?;
-        checker.session.screenshot(&shots.join(name))?;
+        checker.picture(picture)?;
     }
     checker.expect("and moves nothing over for it", |session| {
         let [dot, indicator] = places(session)?;
@@ -731,16 +675,10 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         "the window of a session left waiting is urgent again",
         |session| Ok(urgent_windows(session)? == ["✳ Board bring-up notes"]),
     );
-    let overview_open = |session: &Session| -> Result<bool> {
-        let Response::OverviewState(overview) = session.request(Request::OverviewState)? else {
-            bail!("niri did not say whether its overview is open");
-        };
-        Ok(overview.is_open)
-    };
     click(&checker.session, ".workspace-dot:1")?;
     checker.expect(
         "a click on the active workspace's dot opens the overview",
-        overview_open,
+        Session::overview_is_open,
     );
 
     checker.session.quit()?;
@@ -779,7 +717,6 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.session.quit()
 }
 
-/// Whether a command starting with `prefix` has been sent.
 /// The titles of the windows niri has as urgent.
 fn urgent_windows(session: &Session) -> Result<Vec<String>> {
     let Response::Windows(windows) = session.request(Request::Windows)? else {

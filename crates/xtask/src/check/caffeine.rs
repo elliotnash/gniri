@@ -6,8 +6,8 @@ use anyhow::Result;
 use niri_ipc::Action;
 
 use super::{
-    Checker, Tally, WALLPAPER, WINDOW, click, commands, has_state, on_stage, panel, sent, surface,
-    text_of, texts,
+    Checker, Tally, WALLPAPER, WINDOW, click, has_state, on_stage, panel, sent, sent_to, surface,
+    text_of, text_on, texts_on,
 };
 use crate::session;
 use crate::session::{Session, SessionOptions};
@@ -21,12 +21,8 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     const CUP: &str = "#panelRight .caffeine-status";
 
     let mut checker = Checker::with_scene(tally, "caffeine")?;
-    let last_sent = |session: &Session| -> Result<Option<String>> {
-        Ok(commands(session)?
-            .into_iter()
-            .rev()
-            .find_map(|command| command.strip_prefix("caffeine: ").map(str::to_owned)))
-    };
+    let last_sent =
+        |session: &Session| -> Result<Option<String>> { Ok(sent_to(session, "caffeine")?.pop()) };
     // Whether the toggle is checked, and its second line.
     let toggle = |session: &Session| -> Result<Option<(bool, Option<String>)>> {
         Ok(on_stage(session, TOGGLE)?.map(|toggle| {
@@ -43,9 +39,7 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
             .ok()
             .map(|cup| text_of(cup, "GtkLabel")))
     };
-    let display = |session: &Session| -> Result<Option<String>> {
-        Ok(surface(session, "gniri-osd")?.and_then(|osd| text_of(&osd["tree"], "GtkLabel")))
-    };
+    let display = |session: &Session| text_on(session, "gniri-osd", "GtkLabel");
 
     println!("caffeine");
     checker
@@ -79,18 +73,14 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
         |session: &Session| click(session, &format!("{TOGGLE} .quick-toggle-menu-button"));
     open_menu(&checker.session)?;
     checker.expect("the arrow opens the times there are", |session| {
-        Ok(
-            on_stage(session, ".quick-toggle-menu")?.is_some_and(|menu| {
-                texts(&menu)
-                    == [
-                        "Caffeine Timer",
-                        "15 minutes",
-                        "30 minutes",
-                        "1 hour",
-                        "Infinite",
-                    ]
-            }),
-        )
+        Ok(texts_on(session, "gniri-stage", ".quick-toggle-menu")?
+            == [
+                "Caffeine Timer",
+                "15 minutes",
+                "30 minutes",
+                "1 hour",
+                "Infinite",
+            ])
     });
     click(&checker.session, ".quick-toggle-menu .popup-menu-item:0")?;
     checker.expect("choosing one starts its timer", |session| {
@@ -106,15 +96,14 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
         },
     );
     let checked_entries = |session: &Session| -> Result<Vec<bool>> {
-        let mut checked = Vec::new();
-        if let Some(menu) = on_stage(session, ".quick-toggle-menu .popup-menu-section")? {
-            tree::walk(&menu, &mut |node| {
-                if tree::classes(node).contains(&"popup-menu-ornament") {
-                    checked.push(node["icon"] == "ornament-check-symbolic");
-                }
-            });
-        }
-        Ok(checked)
+        Ok(on_stage(session, ".quick-toggle-menu .popup-menu-section")?
+            .map(|menu| {
+                tree::with_class(&menu, "popup-menu-ornament")
+                    .into_iter()
+                    .map(|ornament| ornament["icon"] == "ornament-check-symbolic")
+                    .collect()
+            })
+            .unwrap_or_default())
     };
     open_menu(&checker.session)?;
     checker.expect("the menu has a mark at the one that runs", |session| {

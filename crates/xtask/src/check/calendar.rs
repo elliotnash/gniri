@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use super::{Checker, Tally, click, count_on_stage, on_stage, texts};
+use super::{Checker, Tally, click, count_on_stage, texts_on};
 use crate::session::Session;
 
 /// The date menu's calendar events and world clocks, from the
@@ -10,11 +10,7 @@ use crate::session::Session;
 /// stood in for by the fixture.
 pub(super) fn calendar_and_clocks(tally: &mut Tally) -> Result<()> {
     let mut checker = Checker::with_scene(tally, "date-menu-events")?;
-    let texts_of = |session: &Session, selector: &str| -> Result<Vec<String>> {
-        Ok(on_stage(session, selector)?
-            .map(|node| texts(&node))
-            .unwrap_or_default())
-    };
+    let texts_of = |session: &Session, selector: &str| texts_on(session, "gniri-stage", selector);
 
     println!("calendar events");
     checker

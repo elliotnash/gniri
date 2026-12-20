@@ -2,9 +2,7 @@
 
 use anyhow::{Context, Result};
 
-use super::{
-    Checker, Tally, click, commands, has_state, on_stage, panel, sent, surface, text_of, texts,
-};
+use super::{Checker, Tally, click, has_state, on_stage, panel, sent, sent_to, text_of, texts_on};
 use crate::session::Session;
 use crate::tree;
 
@@ -12,6 +10,7 @@ use crate::tree;
 /// that are off. What they ask of NetworkManager is read back from the
 /// command log.
 pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
+    const TOGGLE: &str = ".quick-toggle-has-menu=VPN";
     const ROW: &str = ".quick-toggle-menu .popup-menu-item";
 
     let mut checker = Checker::with_fixture(
@@ -31,21 +30,9 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
         ]
         "#,
     )?;
-    // The selector that picks the toggle titled "VPN".
-    let toggle = |session: &Session| -> Result<String> {
-        let stage = surface(session, "gniri-stage")?.context("the menu is not open")?;
-        (0..10)
-            .map(|index| format!(".quick-toggle-has-menu:{index}"))
-            .find(|selector| {
-                tree::select(&stage["tree"], selector).is_ok_and(|toggle| {
-                    text_of(toggle, ".quick-toggle-title").as_deref() == Some("VPN")
-                })
-            })
-            .context("the menu has no VPN toggle")
-    };
     // Whether the toggle is checked, its second line and its icon.
     let looks = |session: &Session| -> Result<(bool, Option<String>, String)> {
-        let toggle = on_stage(session, &toggle(session)?)?.context("the toggle went")?;
+        let toggle = on_stage(session, TOGGLE)?.context("the menu has no VPN toggle")?;
         let icon = tree::select(&toggle, ".quick-toggle-icon")?["icon"]
             .as_str()
             .unwrap_or_default()
@@ -83,24 +70,17 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
         });
         Ok(found)
     };
-    let network_sent = |session: &Session| -> Result<Vec<String>> {
-        Ok(commands(session)?
-            .into_iter()
-            .filter_map(|command| command.strip_prefix("network: ").map(str::to_owned))
-            .collect())
-    };
     let last_sent =
-        |session: &Session| -> Result<Option<String>> { Ok(network_sent(session)?.pop()) };
+        |session: &Session| -> Result<Option<String>> { Ok(sent_to(session, "network")?.pop()) };
     let switches = |session: &Session| -> Result<Vec<bool>> {
-        let mut on = Vec::new();
-        if let Some(menu) = on_stage(session, ".quick-toggle-menu")? {
-            tree::walk(&menu, &mut |node| {
-                if tree::classes(node).contains(&"toggle-switch") {
-                    on.push(has_state(node, "checked"));
-                }
-            });
-        }
-        Ok(on)
+        Ok(on_stage(session, ".quick-toggle-menu")?
+            .map(|menu| {
+                tree::with_class(&menu, "toggle-switch")
+                    .into_iter()
+                    .map(|switch| has_state(switch, "checked"))
+                    .collect()
+            })
+            .unwrap_or_default())
     };
 
     println!("VPN");
@@ -111,7 +91,7 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
         "the toggle stands for the VPN used last, and is off",
         |session| Ok(looks(session)? == off("Office") && indicator(session)?.is_none()),
     );
-    let button = format!("{} .quick-toggle", toggle(&checker.session)?);
+    let button = format!("{TOGGLE} .quick-toggle");
     click(&checker.session, &button)?;
     checker.expect("a click connects that VPN", |session| {
         Ok(
@@ -131,14 +111,11 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
         )
     });
 
-    let arrow = format!("{} .quick-toggle-menu-button", toggle(&checker.session)?);
+    let arrow = format!("{TOGGLE} .quick-toggle-menu-button");
     click(&checker.session, &arrow)?;
     checker.expect("the arrow opens the list of VPNs", |session| {
-        Ok(
-            on_stage(session, ".quick-toggle-menu")?.is_some_and(|menu| {
-                texts(&menu) == ["VPN", "Home Server", "Office", "Travel", "VPN Settings"]
-            }),
-        )
+        Ok(texts_on(session, "gniri-stage", ".quick-toggle-menu")?
+            == ["VPN", "Home Server", "Office", "Travel", "VPN Settings"])
     });
     checker.expect("each with a switch, all off", |session| {
         Ok(switches(session)? == [false, false, false])
@@ -166,7 +143,7 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
     });
     click(&checker.session, &button)?;
     checker.expect("a click then disconnects both", |session| {
-        let sent = network_sent(session)?;
+        let sent = sent_to(session, "network")?;
         Ok(sent.ends_with(&[
             "DisconnectVpn(\"home\")".to_owned(),
             "DisconnectVpn(\"travel\")".to_owned(),

@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use niri_ipc::Action;
 
-use super::{Checker, Tally, on_stage, on_surface, sent, surface, text_of, texts};
+use super::{Checker, Tally, on_stage, on_surface, sent, surface, text_on, texts};
 use crate::session::Session;
 use crate::tree;
 
@@ -76,10 +76,7 @@ pub(super) fn outputs_coming_and_going(tally: &mut Tally) -> Result<()> {
         command.extend(arguments);
         session.gniri_msg(&command).map(drop)
     };
-    let banner_title = |session: &Session| -> Result<Option<String>> {
-        Ok(surface(session, "gniri-banner")?
-            .and_then(|banner| text_of(&banner["tree"], ".message-title")))
-    };
+    let banner_title = |session: &Session| text_on(session, "gniri-banner", ".message-title");
     // A critical one: it would stay up for good.
     notify(&checker.session, &["--urgency", "critical", "Stays up"])?;
     checker.expect("(a banner is up)", |session| {
@@ -111,12 +108,8 @@ pub(super) fn outputs_coming_and_going(tally: &mut Tally) -> Result<()> {
     checker.session.gniri_msg(&["debug", "close-menu"])?;
 
     println!("outputs: dialogs");
-    let dialog_title = |session: &Session| -> Result<Option<String>> {
-        Ok(
-            on_surface(session, "gniri-dialog", ".message-dialog-title")?
-                .and_then(|title| title["text"].as_str().map(str::to_owned)),
-        )
-    };
+    let dialog_title =
+        |session: &Session| text_on(session, "gniri-dialog", ".message-dialog-title");
     checker
         .session
         .gniri_msg(&["debug", "pairing", "pair", "--device", "Example Phone"])?;

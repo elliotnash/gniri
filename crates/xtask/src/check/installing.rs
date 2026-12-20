@@ -6,9 +6,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use niri_ipc::Action;
 
-use super::{Checker, Tally, on_surface, surface, texts};
+use super::{Checker, Tally, on_surface, surface, texts_on};
 use crate::session::{Session, SessionOptions};
-use crate::tree;
 
 /// Applications installed, changed and removed while the quick search is
 /// open and the overview has not been.
@@ -54,8 +53,9 @@ pub(super) fn installing(tally: &mut Tally) -> Result<()> {
         )
     };
     let finds = |session: &Session, name: &str| -> Result<bool> {
-        Ok(on_surface(session, SEARCH, ".quick-search-results")?
-            .is_some_and(|results| texts(&results).iter().any(|text| text == name)))
+        Ok(texts_on(session, SEARCH, ".quick-search-results")?
+            .iter()
+            .any(|text| text == name))
     };
 
     checker.session.gniri_msg(&["search"])?;
@@ -82,20 +82,10 @@ pub(super) fn installing(tally: &mut Tally) -> Result<()> {
     });
 
     let dash_icon = |session: &Session| -> Result<Option<String>> {
-        let Some(dash) = on_surface(session, OVERVIEW, "#dash")? else {
-            return Ok(None);
-        };
-        let mut icon = None;
-        tree::walk(&dash, &mut |node| {
-            if node["name"] == "Quokka One" {
-                tree::walk(node, &mut |node| {
-                    icon = icon
-                        .take()
-                        .or_else(|| node["icon"].as_str().map(str::to_owned));
-                });
-            }
-        });
-        Ok(icon)
+        Ok(
+            on_surface(session, OVERVIEW, "#dash #\"Quokka One\" GtkImage")?
+                .and_then(|icon| icon["icon"].as_str().map(str::to_owned)),
+        )
     };
     checker.session.action(Action::OpenOverview {})?;
     checker.expect(

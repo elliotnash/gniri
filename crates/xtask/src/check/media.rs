@@ -7,7 +7,8 @@ use anyhow::{Result, anyhow};
 use serde_json::Value;
 
 use super::{
-    Checker, Tally, WALLPAPER, commands, has_state, hover_on, on_surface, panel, sent, texts,
+    Checker, Tally, WALLPAPER, commands, has_state, hover_on, on_surface, panel, sent, texts_on,
+    times_sent,
 };
 use crate::scene::Scene;
 use crate::session;
@@ -39,14 +40,10 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
     )?;
     let (width, height) = checker.session.output_size()?;
     let away = (f64::from(width) / 2.0, f64::from(height) / 2.0);
-    let shots = session::visual_dir()?.join("media");
-    fs::create_dir_all(&shots)?;
 
     let pill = |session: &Session| on_surface(session, "gniri-panel", PILL);
     let line = |session: &Session| -> Result<String> {
-        Ok(pill(session)?
-            .map(|pill| texts(&pill).join(" / "))
-            .unwrap_or_default())
+        Ok(texts_on(session, "gniri-panel", PILL)?.join(" / "))
     };
     let middle = |node: &Value| -> Result<(f64, f64)> {
         let [x, y, width, height] = tree::rect(node, "box")?;
@@ -56,12 +53,8 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
         let (x, _) = middle(tree::select(&panel(session)?, CLOCK)?)?;
         Ok((x - f64::from(width) / 2.0).abs() <= 1.0)
     };
-    let sent_times = |session: &Session, command: &str| -> Result<usize> {
-        let command = format!("mpris: {command}(\"{PLAYER}\")");
-        Ok(commands(session)?
-            .iter()
-            .filter(|sent| **sent == command)
-            .count())
+    let sent_times = |session: &Session, command: &str| {
+        times_sent(session, &format!("mpris: {command}(\"{PLAYER}\")"))
     };
     let hover = |session: &Session, selector: &str| hover_on(session, "gniri-panel", selector);
 
@@ -99,7 +92,7 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
     println!("media: clicks");
     hover(&checker.session, PILL)?;
     checker.session.settle()?;
-    checker.session.screenshot(&shots.join("hover.png"))?;
+    checker.picture("hover")?;
     for (index, command, icon) in [
         (0, "Previous", "media-skip-backward-symbolic"),
         (1, "PlayPause", "media-playback-pause-symbolic"),

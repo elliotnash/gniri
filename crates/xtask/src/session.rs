@@ -908,6 +908,11 @@ impl Session {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
+    /// Waits until the shell has drawn what it was told so far.
+    pub fn sync(&self) -> Result<()> {
+        self.gniri_msg(&["debug", "sync"]).map(drop)
+    }
+
     /// Waits until the session shows the result of everything done so far.
     ///
     /// Steps are done when niri has acted, but gniri hears about that a
@@ -915,7 +920,7 @@ impl Session {
     /// drew. Fixtures turn animations off, so nothing still moves after.
     pub fn settle(&self) -> Result<()> {
         std::thread::sleep(Duration::from_millis(100));
-        self.gniri_msg(&["debug", "sync"])?;
+        self.sync()?;
         for helper in self.helpers.borrow().iter() {
             let _ = Self::ask(&self.helper_socket(helper), "Sync");
         }

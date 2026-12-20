@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 
 use super::{
-    BANNER_TIME, Checker, Tally, click, click_on, click_status_button, commands, count_on_stage,
-    has_state, key, on_stage, on_surface, panel, sent, surface, text_of,
+    BANNER_TIME, Checker, Tally, click, click_on, click_status_button, count_on_stage, has_state,
+    key, on_stage, on_surface, panel, sent, sent_to, surface, text_of, text_on,
 };
 use crate::session::Session;
 use crate::tree;
@@ -24,9 +24,7 @@ pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
         all.extend(arguments);
         Ok(session.gniri_msg(&all)?.trim().to_owned())
     };
-    let banner_title = |session: &Session| -> Result<Option<String>> {
-        Ok(surface(session, BANNER)?.and_then(|banner| text_of(&banner["tree"], ".message-title")))
-    };
+    let banner_title = |session: &Session| text_on(session, BANNER, ".message-title");
     let no_banner = |session: &Session| Ok(surface(session, BANNER)?.is_none());
     let menu_is_open = |session: &Session| Ok(on_stage(session, ".datemenu-popover")?.is_some());
     let menu_is_closed = |session: &Session| Ok(surface(session, "gniri-stage")?.is_none());
@@ -34,15 +32,12 @@ pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
         let Some(stage) = surface(session, "gniri-stage")? else {
             return Ok(Vec::new());
         };
-        let mut titles = Vec::new();
-        tree::walk(&stage["tree"], &mut |node| {
-            if tree::classes(node).contains(&"message-notification-group")
-                && let Some(title) = text_of(node, ".message:0 .message-title")
-            {
-                titles.push(title);
-            }
-        });
-        Ok(titles)
+        Ok(
+            tree::with_class(&stage["tree"], "message-notification-group")
+                .into_iter()
+                .filter_map(|group| text_of(group, ".message:0 .message-title"))
+                .collect(),
+        )
     };
 
     println!("notification banners");
@@ -249,20 +244,7 @@ pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
     checker.expect("(quick settings are open)", |session| {
         Ok(on_stage(session, ".quick-settings")?.is_some())
     });
-    // The toggles that show depend on the scene; find this one by name.
-    let stage = surface(&checker.session, "gniri-stage")?
-        .ok_or_else(|| anyhow!("the quick settings menu did not open"))?;
-    let mut titles = Vec::new();
-    tree::walk(&stage["tree"], &mut |node| {
-        if tree::classes(node).contains(&"quick-toggle") {
-            titles.push(text_of(node, ".quick-toggle-title").unwrap_or_default());
-        }
-    });
-    let index = titles
-        .iter()
-        .position(|title| title == "Do Not Disturb")
-        .ok_or_else(|| anyhow!("no Do Not Disturb toggle among {titles:?}"))?;
-    click(&checker.session, &format!(".quick-toggle:{index}"))?;
+    click(&checker.session, ".quick-toggle=\"Do Not Disturb\"")?;
     checker.expect("the toggle asks for quiet", |session| {
         sent(session, "do-not-disturb: Set(true)")
     });
@@ -288,10 +270,7 @@ pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
         |session| Ok(banner_title(session)?.as_deref() == Some("Fire")),
     );
     checker.expect("and only its sound plays", |session| {
-        let sounds: Vec<String> = commands(session)?
-            .into_iter()
-            .filter(|command| command.starts_with("sound: "))
-            .collect();
+        let sounds = sent_to(session, "sound")?;
         Ok(sounds
             .last()
             .is_some_and(|sound| sound.contains("alarm-clock-elapsed"))

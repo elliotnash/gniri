@@ -283,7 +283,7 @@ part's name after `check` runs that one alone.
 | Part | What it drives |
 |---|---|
 | `panel` | Workspace dots, the overview's look, fullscreen, with real services |
-| `overview` | The dash, the app grid, the search and its keys; leaves `search-scrolled.png` (a long search scrolled to the selection) |
+| `overview` | The dash, the app grid, the search and its keys; leaves `numbers.png` and `scrolled.png` (a long search scrolled to the selection) |
 | `quick-settings` | The menu, its toggles and sliders, the on-screen display |
 | `vpn` | The VPN toggle, its menu of switches, its indicator in the bar |
 | `caffeine` | The Caffeine toggle, its menu and timer, its command, fullscreen windows; then niri's own idle time held off, and a timer going on after a restart |
@@ -313,8 +313,8 @@ gniri asks a translation for out of the source and looks for it in GNOME's
 installed catalogs: a text that is a character off would never be
 translated, and nobody reading English would see why.
 
-`folders` leaves two pictures of drags under way, `target/visual/drag-room.png` and
-`drag-folder-preview.png`, to look at.
+`folders` leaves two pictures of drags under way, `drag-room.png` and
+`drag-folder-preview.png` under `target/visual/folders/`, to look at.
 
 `app-menus` clicks with the second button, with the
 `app-menu` scene's applications: one with actions of its own, one that

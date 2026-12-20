@@ -3,7 +3,7 @@
 use anyhow::Result;
 
 use super::{
-    Checker, Tally, click_on, commands, key_until, on_stage, on_surface, sent, surface, texts,
+    Checker, Tally, click_on, key_until, on_stage, sent, surface, text_on, texts, times_sent,
 };
 use crate::session::Session;
 
@@ -25,10 +25,8 @@ pub(super) fn end_session_and_idle(tally: &mut Tally) -> Result<()> {
         idle = { available = true }
         "#,
     )?;
-    let dialog = |session: &Session, selector: &str| on_surface(session, "gniri-dialog", selector);
-    let dialog_text = |session: &Session, selector: &str| -> Result<Option<String>> {
-        Ok(dialog(session, selector)?.and_then(|node| node["text"].as_str().map(str::to_owned)))
-    };
+    let dialog_text =
+        |session: &Session, selector: &str| text_on(session, "gniri-dialog", selector);
 
     println!("end-session dialog");
     checker
@@ -109,15 +107,9 @@ pub(super) fn end_session_and_idle(tally: &mut Tally) -> Result<()> {
     checker.expect("and the session is asked to lock", |session| {
         sent(session, "session: Lock")
     });
-    let locks = |session: &Session| -> Result<usize> {
-        Ok(commands(session)?
-            .iter()
-            .filter(|command| command.starts_with("session: Lock"))
-            .count())
-    };
     checker.session.gniri_msg(&["lock"])?;
     checker.expect("`gniri msg lock` asks the same", |session| {
-        Ok(locks(session)? == 2)
+        Ok(times_sent(session, "session: Lock")? == 2)
     });
     checker.session.gniri_msg(&["debug", "locked"])?;
     checker
