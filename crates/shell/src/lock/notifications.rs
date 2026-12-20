@@ -217,6 +217,11 @@ impl NotificationsBox {
 
     /// Shows a card for each of `players` (`_addPlayer`, `_removePlayer`).
     pub fn show_players(&self, players: &[Player]) {
+        let order = || -> Vec<String> {
+            let cards = self.cards.borrow();
+            cards.iter().map(|(bus_name, _)| bus_name.clone()).collect()
+        };
+        let before = order();
         {
             let mut cards = self.cards.borrow_mut();
             cards.retain(|(bus_name, _)| players.iter().any(|player| player.bus_name == *bus_name));
@@ -240,7 +245,9 @@ impl NotificationsBox {
                 cards[index].1.update(player);
             }
         }
-        self.arrange();
+        if order() != before {
+            self.arrange();
+        }
     }
 
     /// The players, then the applications; nothing to show hides the box
