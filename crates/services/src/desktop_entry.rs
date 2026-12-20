@@ -11,13 +11,13 @@
 //! which takes a few more keys: whether an entry is meant to be shown, and
 //! what a search looks at.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use gniri_core::files::{self, on_path};
 use serde::Deserialize;
 
-use crate::apps::App;
 use crate::key_file;
 
 /// One of an entry's `Actions`: something else the application can be
@@ -36,13 +36,13 @@ pub struct Action {
 
 impl Action {
     /// The command that runs the action of `app`, if it has one.
-    pub fn command(&self, app: &App) -> Option<Vec<String>> {
-        let command = split_exec(self.exec.as_deref()?, &app.name)?;
-        Some(in_folder(app.path.as_deref(), command))
+    pub fn command(&self, app: &DesktopEntry) -> Option<Vec<String>> {
+        app.command_of(self.exec.as_deref()?)
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct DesktopEntry {
     /// The file's name without ".desktop".
     pub id: String,
@@ -145,7 +145,7 @@ fn locale_variants(locale: &str) -> Vec<String> {
 /// The languages texts are wanted in, best first, as gettext works them
 /// out from what `var` says of the environment: `LANGUAGE`'s list, unless
 /// the locale for messages is "C", and then that locale.
-pub fn languages_from(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
+fn languages_from(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
     let var = |name: &str| var(name).filter(|value| !value.is_empty());
     let Some(locale) = var("LC_ALL")
         .or_else(|| var("LC_MESSAGES"))
@@ -231,7 +231,7 @@ pub fn directory_name(file: &str) -> Option<String> {
 }
 
 /// The same in these directories, for these languages.
-pub fn directory_name_in(file: &str, dirs: &[PathBuf], languages: &[String]) -> Option<String> {
+fn directory_name_in(file: &str, dirs: &[PathBuf], languages: &[String]) -> Option<String> {
     // A file name, never a path.
     if file.is_empty() || file.contains('/') {
         return None;
@@ -289,7 +289,7 @@ impl DesktopEntry {
     }
 
     /// The same, for the given languages, best first.
-    pub fn parse_in(id: &str, text: &str, languages: &[String]) -> Option<Self> {
+    fn parse_in(id: &str, text: &str, languages: &[String]) -> Option<Self> {
         let mut entry = Self {
             id: id.to_owned(),
             ..Self::default()
@@ -427,55 +427,31 @@ impl DesktopEntry {
     /// application the system installs. A file in a subdirectory has the
     /// directory's name in its id, joined with a dash.
     pub fn all_in(dirs: &[PathBuf]) -> Vec<Self> {
-        fn visit(
-            dir: &Path,
-            prefix: &str,
-            seen: &mut std::collections::HashSet<String>,
-            found: &mut Vec<DesktopEntry>,
-            fresh: &mut Vec<String>,
-        ) {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries.filter_map(Result::ok) {
-                let path = entry.path();
-                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        fn visit(dir: &Path, prefix: &str, found: &mut BTreeMap<String, Option<DesktopEntry>>) {
+            for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = file.path();
+                let Some(name) = path.file_name().and_then(OsStr::to_str) else {
                     continue;
                 };
                 if path.is_dir() {
-                    visit(&path, &format!("{prefix}{name}-"), seen, found, fresh);
+                    visit(&path, &format!("{prefix}{name}-"), found);
                 } else if let Some(stem) = name.strip_suffix(".desktop") {
                     let id = format!("{prefix}{stem}");
-                    if seen.contains(&id) {
-                        continue;
-                    }
-                    fresh.push(id.clone());
-                    if let Some(entry) = std::fs::read_to_string(&path)
-                        .ok()
-                        .and_then(|text| DesktopEntry::parse(&id, &text))
+                    if !found.contains_key(&id)
+                        && let Ok(text) = std::fs::read_to_string(&path)
                     {
-                        found.push(entry);
+                        let entry = DesktopEntry::parse(&id, &text);
+                        found.insert(id, entry);
                     }
                 }
             }
         }
 
-        let mut seen = std::collections::HashSet::new();
-        let mut found = Vec::new();
+        let mut found = BTreeMap::new();
         for dir in dirs {
-            // Ids only count as seen once their directory is done: two
-            // files of one directory never hide each other.
-            let mut fresh = Vec::new();
-            visit(dir, "", &mut seen, &mut found, &mut fresh);
-            seen.extend(fresh);
+            visit(dir, "", &mut found);
         }
-        found.sort_by(|a, b| a.id.cmp(&b.id));
-        found
-    }
-
-    /// Every installed application's entry.
-    pub fn all() -> Vec<Self> {
-        Self::all_in(&application_dirs())
+        found.into_values().flatten().collect()
     }
 
     /// Whether the entry belongs in a list of applications on a desktop
@@ -497,21 +473,32 @@ impl DesktopEntry {
 
     /// The command that starts the application with no files.
     pub fn command(&self) -> Option<Vec<String>> {
-        let command = split_exec(self.exec.as_deref()?, &self.name)?;
-        Some(in_folder(self.path.as_deref(), command))
+        self.command_of(self.exec.as_deref()?)
     }
-}
 
-/// `command`, run in `folder` if there is such a folder: niri starts
-/// programs in its own.
-pub fn in_folder(folder: Option<&str>, command: Vec<String>) -> Vec<String> {
-    match folder.filter(|folder| Path::new(folder).is_dir()) {
-        Some(folder) => ["env", "-C", folder]
-            .map(str::to_owned)
-            .into_iter()
-            .chain(command)
-            .collect(),
-        None => command,
+    /// The command of an `Exec` value, run in the entry's `Path` if there is
+    /// such a folder: niri starts programs in its own.
+    fn command_of(&self, exec: &str) -> Option<Vec<String>> {
+        let mut command = split_exec(exec, &self.name)?;
+        if let Some(path) = &self.path
+            && Path::new(path).is_dir()
+        {
+            command.splice(0..0, ["env", "-C", path].map(str::to_owned));
+        }
+        Some(command)
+    }
+
+    /// The program the command runs, without its directory.
+    pub fn program(&self) -> Option<String> {
+        let command = split_exec(self.exec.as_deref()?, &self.name)?;
+        // `env VAR=value program` and the like start with something that
+        // is not the program.
+        let mut words = command.iter().map(String::as_str);
+        let mut word = words.next()?;
+        if word.rsplit('/').next() == Some("env") {
+            word = words.find(|word| !word.contains('=') && !word.starts_with('-'))?;
+        }
+        word.rsplit('/').next().map(str::to_owned)
     }
 }
 
@@ -542,7 +529,7 @@ fn unescape(value: &str) -> String {
 /// This goes by what GLib does and not by the specification, which has no
 /// single quotes and no field codes within quotes: installed entries have
 /// both.
-pub fn split_exec(exec: &str, name: &str) -> Option<Vec<String>> {
+fn split_exec(exec: &str, name: &str) -> Option<Vec<String>> {
     let mut arguments = Vec::new();
     let mut argument: Option<String> = None;
     let mut quote = None;
@@ -655,10 +642,9 @@ Name=Not the application's
                 },
             ]
         );
-        let app = App::from(entry);
-        assert_eq!(app.actions[0].command(&app), None);
+        assert_eq!(entry.actions[0].command(&entry), None);
         assert_eq!(
-            app.actions[1].command(&app).unwrap(),
+            entry.actions[1].command(&entry).unwrap(),
             ["nautilus", "--search", "Files"]
         );
         let english = DesktopEntry::parse_in("org.gnome.Nautilus", text, &[]).unwrap();
@@ -873,7 +859,7 @@ Categories=GNOME;GTK;Utility;Core;FileManager;
                 "[Desktop Entry]\nName=X\nExec=x %f\nPath={path}\nActions=new;\n\
                  [Desktop Action new]\nName=New\nExec=x --new\n"
             );
-            App::from(DesktopEntry::parse("x", &text).unwrap())
+            DesktopEntry::parse("x", &text).unwrap()
         };
         let there = app("/usr/");
         assert_eq!(there.command().unwrap(), ["env", "-C", "/usr/", "x"]);

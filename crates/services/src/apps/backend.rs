@@ -9,17 +9,7 @@ use crate::desktop_entry::{self, DesktopEntry};
 use crate::model::Link;
 use crate::thread;
 
-use super::{App, Command, Event, State};
-
-/// The applications a list of entries stands for, on a desktop called any
-/// of `desktops`.
-pub fn shown(entries: Vec<DesktopEntry>, desktops: &[String]) -> Vec<App> {
-    entries
-        .into_iter()
-        .filter(|entry| entry.should_show(desktops))
-        .map(App::from)
-        .collect()
-}
+use super::{Command, Event, State};
 
 /// Starts the backend for the directories applications install into.
 pub fn spawn() -> Link<State> {
@@ -30,12 +20,13 @@ pub fn spawn() -> Link<State> {
 }
 
 /// The same for these directories and desktop names.
-pub fn spawn_for(dirs: Vec<PathBuf>, desktops: Vec<String>) -> Link<State> {
+fn spawn_for(dirs: Vec<PathBuf>, desktops: Vec<String>) -> Link<State> {
     let (link, events, commands) = Link::new();
     thread::spawn("apps", move || {
         let mut last = None;
         loop {
-            let apps = shown(DesktopEntry::all_in(&dirs), &desktops);
+            let mut apps = DesktopEntry::all_in(&dirs);
+            apps.retain(|app| app.should_show(&desktops));
             // Nothing changed, nothing to say: most refreshes.
             if last.as_ref() != Some(&apps) {
                 last = Some(apps.clone());

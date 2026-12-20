@@ -20,85 +20,11 @@ use serde::{Deserialize, Serialize};
 pub use self::choices::Choices;
 use self::choices::Chosen;
 pub use self::layout::{Entry, Folder, GridItem, Layout, ShownFolder};
-use crate::desktop_entry::{self, DesktopEntry, bare_id};
+use crate::desktop_entry::{DesktopEntry, bare_id};
 use crate::model::Model;
 use crate::niri::Window;
 
-/// One installed application.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct App {
-    /// Its desktop entry's name without ".desktop".
-    pub id: String,
-    pub name: String,
-    /// The name in English, where `name` is in another language.
-    pub english_name: Option<String>,
-    /// An icon name, or the path of an image file.
-    pub icon: Option<String>,
-    pub exec: Option<String>,
-    /// The folder its commands run in.
-    pub path: Option<String>,
-    pub generic_name: Option<String>,
-    pub comment: Option<String>,
-    pub keywords: Vec<String>,
-    /// The entry's `Categories`.
-    pub categories: Vec<String>,
-    /// The application id of its windows, where that is not `id`.
-    pub startup_wm_class: Option<String>,
-    /// The command wants a terminal to run in.
-    pub terminal: bool,
-    /// What else it can be started to do: the entry's `Actions`.
-    pub actions: Vec<desktop_entry::Action>,
-    /// Whether the entry says it has one window and no more; `None`
-    /// where it says nothing.
-    pub single_main_window: Option<bool>,
-    /// The entry is `DBusActivatable`.
-    pub dbus_activatable: bool,
-}
-
-impl From<DesktopEntry> for App {
-    fn from(entry: DesktopEntry) -> Self {
-        Self {
-            id: entry.id,
-            name: entry.name,
-            english_name: entry.english_name,
-            icon: entry.icon,
-            exec: entry.exec,
-            path: entry.path,
-            generic_name: entry.generic_name,
-            comment: entry.comment,
-            keywords: entry.keywords,
-            categories: entry.categories,
-            startup_wm_class: entry.startup_wm_class,
-            terminal: entry.terminal,
-            actions: entry.actions,
-            single_main_window: entry.single_main_window,
-            dbus_activatable: entry.dbus_activatable,
-        }
-    }
-}
-
-impl App {
-    /// The command that starts the application.
-    pub fn command(&self) -> Option<Vec<String>> {
-        let command = desktop_entry::split_exec(self.exec.as_deref()?, &self.name)?;
-        Some(desktop_entry::in_folder(self.path.as_deref(), command))
-    }
-
-    /// The program the command runs, without its directory: what a search
-    /// for "nautilus" finds Files by.
-    fn program(&self) -> Option<String> {
-        let command = desktop_entry::split_exec(self.exec.as_deref()?, &self.name)?;
-        // `env VAR=value program` and the like start with something that
-        // is not the program.
-        let mut words = command.iter().map(String::as_str);
-        let mut word = words.next()?;
-        if word.rsplit('/').next() == Some("env") {
-            word = words.find(|word| !word.contains('=') && !word.starts_with('-'))?;
-        }
-        word.rsplit('/').next().map(str::to_owned)
-    }
-}
+pub type App = DesktopEntry;
 
 /// Where in an entry a search term was found, best first
 /// (`desktop_key_match_category` in GIO's gdesktopappinfo.c).
