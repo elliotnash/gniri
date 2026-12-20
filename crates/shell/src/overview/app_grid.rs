@@ -240,10 +240,12 @@ mod imp {
                 let y = f64::from(y) + snap::whole(away.1, scale);
                 // Only what is on the grid, of the page that shows or one
                 // being turned from, is drawn or takes the pointer.
-                tile.button
-                    .set_child_visible(x + f64::from(child) > 0.0 && x < size.0);
-                tile.button
-                    .allocate(child, child, -1, Some(snap::shift(x, y)));
+                let shows = x + f64::from(child) > 0.0 && x < size.0;
+                tile.button.set_child_visible(shows);
+                if shows {
+                    tile.button
+                        .allocate(child, child, -1, Some(snap::shift(x, y)));
+                }
             }
             for (tile, laid_out) in tiles.iter().zip(laid_out) {
                 if !laid_out {
