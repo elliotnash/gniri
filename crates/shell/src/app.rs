@@ -3,16 +3,18 @@
 //! Application setup: one `adw::Application` owning every surface.
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 use adw::prelude::*;
 use gniri_config::Config;
-use gniri_services::Fixture;
+use gniri_core::Subscription;
+use gniri_services::{Fixture, bluetooth, network};
 use gtk::{gdk, gio, glib};
 
 use crate::Cli;
+use crate::applications;
 use crate::caffeine;
+use crate::config_file;
 use crate::debug;
 use crate::dialogs;
 use crate::idle;
@@ -21,12 +23,14 @@ use crate::keys;
 use crate::menus::Menus;
 use crate::monitors;
 use crate::outputs::Outputs;
+use crate::overview::Overview;
 use crate::polkit;
+use crate::quick_search;
 use crate::ready;
+use crate::searching;
 use crate::services::Services;
 use crate::style;
 use crate::surfaces::wallpaper::WallpaperSource;
-use crate::timer::Timer;
 
 /// Reverse-DNS application ID. Not final; change here before publishing.
 const APP_ID: &str = "dev.gniri.Shell";
@@ -53,9 +57,9 @@ struct Running {
     _dialogs: dialogs::Host,
     _quick_search: crate::surfaces::quick_search::Host,
     _ipc: Option<ipc::Server>,
-    _subscriptions: Vec<gniri_core::Subscription>,
+    _subscriptions: Vec<Subscription>,
     _polkit: Option<polkit::Process>,
-    _config_watch: Option<Rc<ConfigWatch>>,
+    _config_watch: Option<Rc<config_file::Watch>>,
     _apps_watch: Option<gio::AppInfoMonitor>,
     _claude: crate::claude::Watch,
     _claude_cards: crate::claude::card::Cards,
@@ -66,7 +70,7 @@ pub fn run(cli: Cli) -> glib::ExitCode {
     // Read both files before anything is shown, so a mistake in them is the
     // first thing on stderr. A broken config falls back to the defaults; a
     // broken fixture is fatal, since the screenshot would be meaningless.
-    let config = load_config(&cli);
+    let config = config_file::load(&cli);
     let fixture = match cli.fixture.as_deref().map(Fixture::load).transpose() {
         Ok(fixture) => fixture,
         Err(error) => {
@@ -141,7 +145,7 @@ pub fn run_helper(
     role: ipc::Role,
     activate: impl Fn(&adw::Application, &Config, Option<&Fixture>) -> Option<Kept> + 'static,
 ) -> glib::ExitCode {
-    let config = load_config(&cli);
+    let config = config_file::load(&cli);
     let fixture = match cli.fixture.as_deref().map(Fixture::load).transpose() {
         Ok(fixture) => fixture,
         Err(error) => {
@@ -219,183 +223,6 @@ pub fn quit_with(app: &adw::Application, status: u8) {
     app.quit();
 }
 
-/// The config file this process reads: `--config`, else the user's.
-fn config_path(cli: &Cli) -> Option<PathBuf> {
-    cli.config.clone().or_else(gniri_config::default_path)
-}
-
-pub fn load_config(cli: &Cli) -> Config {
-    let Some(path) = config_path(cli) else {
-        return Config::default();
-    };
-    Config::load(&path).unwrap_or_else(|error| {
-        eprintln!("gniri: {error}");
-        eprintln!("gniri: using the default configuration");
-        Config::default()
-    })
-}
-
-/// How long the config file has to stay as it is before it is read again:
-/// an editor may write it in several steps.
-const CONFIG_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
-
-/// Reads the config file again whenever it changes, and takes its
-/// settings into use while the shell runs.
-///
-/// A file with a mistake in it changes nothing: the settings stay as they
-/// were, and a notification says what is wrong.
-struct ConfigWatch {
-    app: adw::Application,
-    services: Rc<Services>,
-    path: PathBuf,
-    settle: Timer,
-    _monitor: Option<gio::FileMonitor>,
-    /// A config file kept elsewhere and linked into place (by a dotfile
-    /// manager, say) changes where the link points to, not where it is.
-    target: RefCell<Option<(PathBuf, gio::FileMonitor)>>,
-}
-
-impl ConfigWatch {
-    fn start(app: &adw::Application, cli: &Cli, services: &Rc<Services>) -> Option<Rc<Self>> {
-        let path = config_path(cli)?;
-        let watch = Rc::new_cyclic(|watch| Self {
-            app: app.clone(),
-            services: Rc::clone(services),
-            _monitor: Self::monitor(watch, &path),
-            path,
-            settle: Timer::default(),
-            target: RefCell::new(None),
-        });
-        watch.follow_link();
-        Some(watch)
-    }
-
-    fn monitor(watch: &Weak<Self>, file: &Path) -> Option<gio::FileMonitor> {
-        // A file that is replaced, or only created later, is still this
-        // file.
-        let monitor = gio::File::for_path(file)
-            .monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
-            .inspect_err(|error| eprintln!("gniri: cannot watch {}: {error}", file.display()))
-            .ok()?;
-        let watch = Weak::clone(watch);
-        monitor.connect_changed(move |_, _, _, _| {
-            if let Some(watch) = watch.upgrade() {
-                watch.changed();
-            }
-        });
-        Some(monitor)
-    }
-
-    /// Watches what the link points to, which may be another file by now.
-    fn follow_link(self: &Rc<Self>) {
-        let target = std::fs::canonicalize(&self.path)
-            .ok()
-            .filter(|target| *target != self.path);
-        let watched = self.target.borrow().as_ref().map(|(path, _)| path.clone());
-        if target == watched {
-            return;
-        }
-        let monitor = target.and_then(|target| {
-            let monitor = Self::monitor(&Rc::downgrade(self), &target)?;
-            Some((target, monitor))
-        });
-        self.target.replace(monitor);
-    }
-
-    /// Every change puts the reading off, so that it happens once, after
-    /// the last.
-    fn changed(self: &Rc<Self>) {
-        let watch = Rc::downgrade(self);
-        self.settle.set(CONFIG_SETTLE, move || {
-            if let Some(watch) = watch.upgrade() {
-                watch.follow_link();
-                reload_config(&watch.app, &watch.services, &watch.path);
-            }
-        });
-    }
-}
-
-/// How long an installation gets to write its other files, such as icons.
-const INSTALL_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// Has the installed applications read again whenever they change.
-fn watch_applications(services: &Rc<Services>) -> gio::AppInfoMonitor {
-    let read = {
-        let services = Rc::clone(services);
-        move || {
-            let services = Rc::clone(&services);
-            async move {
-                // After one change GIO reports no other until its own list
-                // has been read. Ours comes second, so that nothing is
-                // missed in between.
-                let _ = gio::spawn_blocking(|| drop(gio::AppInfo::all())).await;
-                services.apps.send(gniri_services::apps::Command::Refresh);
-            }
-        }
-    };
-    let monitor = gio::AppInfoMonitor::get();
-    let waiting: Rc<std::cell::Cell<bool>> = Rc::default();
-    monitor.connect_changed({
-        let read = read.clone();
-        move |_| {
-            if waiting.replace(true) {
-                return;
-            }
-            let (read, waiting) = (read.clone(), Rc::clone(&waiting));
-            glib::spawn_future_local(async move {
-                glib::timeout_future(INSTALL_SETTLE).await;
-                waiting.set(false);
-                crate::overview::icon::reload_theme();
-                read().await;
-            });
-        }
-    });
-    glib::spawn_future_local(read());
-    monitor
-}
-
-/// A config error on one line, for a notification: where it is and what it
-/// is, without the excerpt of the file a parse error comes with.
-fn error_summary(error: &str) -> String {
-    let mut lines = error.lines().map(str::trim).filter(|line| !line.is_empty());
-    let first = lines.next().unwrap_or_default();
-    match lines.next_back() {
-        Some(last) => format!("{first}: {last}"),
-        None => first.to_owned(),
-    }
-}
-
-/// The id of the notification about a mistake in the config file: a later
-/// one replaces it, and a file that is right again takes it away.
-const CONFIG_NOTIFICATION: &str = "config-error";
-
-fn reload_config(app: &adw::Application, services: &Rc<Services>, path: &Path) {
-    match Config::load(path) {
-        Ok(config) => {
-            if !services.sandboxed {
-                app.withdraw_notification(CONFIG_NOTIFICATION);
-            }
-            if services.config.with(|current| *current != config) {
-                eprintln!("gniri: {} changed; settings reloaded", path.display());
-                services.reload(config);
-            }
-        }
-        Err(error) => {
-            eprintln!("gniri: {error}");
-            eprintln!("gniri: keeping the settings as they were");
-            // A scene has no notification server, and nothing of a scene's
-            // goes to the session's.
-            if services.sandboxed {
-                return;
-            }
-            let notification = gio::Notification::new("gniri’s settings were not changed");
-            notification.set_body(Some(&error_summary(&error.to_string())));
-            notification.set_icon(&gio::ThemedIcon::new("dialog-warning-symbolic"));
-            app.send_notification(Some(CONFIG_NOTIFICATION), &notification);
-        }
-    }
-}
-
 /// The wallpaper to draw: `--wallpaper` if given, else the config file's.
 pub fn wallpaper_source(cli: &Cli, config: &Config) -> Option<WallpaperSource> {
     if let Some(spec) = &cli.wallpaper {
@@ -462,8 +289,8 @@ fn activate(
     };
     let outputs = Outputs::start(app, &services, wallpaper_for);
     ready::announce(outputs.windows());
-    let config_watch = ConfigWatch::start(app, cli, &services);
-    let apps_watch = (!services.sandboxed).then(|| watch_applications(&services));
+    let config_watch = config_file::Watch::start(app, cli, &services);
+    let apps_watch = (!services.sandboxed).then(|| applications::watch_installed(&services));
 
     let dialogs = dialogs::host(app, &services);
     let ipc = ipc::serve(ipc::Role::Shell, {
@@ -499,193 +326,19 @@ fn activate(
     // process alive on every platform; hold the application explicitly.
     std::mem::forget(app.hold());
 
-    // Opening the overview closes any menu, as in GNOME, and a closed
-    // overview forgets what it showed.
-    let close_menus = services.niri.select(|niri| niri.overview_open, {
-        let services = Rc::clone(&services);
-        move |open| {
-            if *open {
-                services.menus.update(|menus| menus.close());
-                crate::quick_search::close(&services);
-            } else {
-                services
-                    .overview
-                    .update(|overview| *overview = crate::overview::Overview::default());
-                // The menu of an icon goes with the icon (`AppIcon`
-                // closes its menu when the overview hides).
-                services.menus.update(|menus| {
-                    if menus.app().is_some() {
-                        menus.close();
-                    }
-                });
-            }
-        }
-    });
-    // The applications that have windows are asked what they export on
-    // the bus, for their menus. Nothing is asked of a scene's.
-    let track_apps = (!services.sandboxed).then(|| {
-        services.niri.select(
-            |niri| {
-                let mut apps: Vec<String> = niri
-                    .windows
-                    .iter()
-                    .filter_map(|window| window.app_id.clone())
-                    .collect();
-                apps.sort_unstable();
-                apps.dedup();
-                apps
-            },
-            {
-                let services = Rc::clone(&services);
-                move |apps: &Vec<String>| {
-                    services
-                        .app_actions
-                        .send(gniri_services::app_actions::Command::Track(apps.clone()));
-                }
-            },
-        )
-    });
-    // What is typed is asked of the search providers: in the quick search
-    // while it is open, else in the overview.
-    let ask = {
-        let services = Rc::clone(&services);
-        move || {
-            let terms = services
-                .quick_search
-                .with(|state| state.is_open().then(|| state.terms()))
-                .unwrap_or_else(|| services.overview.with(crate::overview::Overview::terms));
-            // What is being searched for already, or nothing again: say
-            // nothing.
-            if services.search.state.with(|state| state.terms != terms) {
-                services
-                    .search
-                    .send(gniri_services::search::Command::Search(terms));
-            }
-        }
-    };
-    let search = services.overview.select(crate::overview::Overview::terms, {
-        let ask = ask.clone();
-        move |_| ask()
-    });
-    let quick_search = services
-        .quick_search
-        .select(|state| (state.is_open(), state.terms()), move |_| ask());
-    let look_up = services
-        .quick_search
-        .select(crate::quick_search::QuickSearch::path_to_find, {
-            let services = Rc::clone(&services);
-            move |path| {
-                if let Some(path) = path {
-                    crate::quick_search::path::look_up(&services, path);
-                }
-            }
-        });
-    // The quick search's filter has all of its provider's results.
-    let expand = services
-        .quick_search
-        .select(crate::quick_search::QuickSearch::expanded, {
-            let services = Rc::clone(&services);
-            move |expanded| {
-                if services
-                    .search
-                    .state
-                    .with(|state| state.expanded != *expanded)
-                {
-                    services
-                        .search
-                        .send(gniri_services::search::Command::Expand(expanded.clone()));
-                }
-            }
-        });
-    // A search category that was hidden or shown again: the providers
-    // that are asked change.
-    let hidden = services.search_hidden.select(Clone::clone, {
-        let services = Rc::clone(&services);
-        let first = std::cell::Cell::new(true);
-        move |hidden: &Vec<String>| {
-            // At once: the backend started with the list as it was.
-            if first.replace(false) {
-                return;
-            }
-            let options = services
-                .config
-                .with(|config| crate::services::search_options(config, hidden));
-            services
-                .search
-                .send(gniri_services::search::Command::Configure(options));
-        }
-    });
-    // What the searches remember is forgotten when they are not to, also if
-    // the config file changed while gniri was not running.
-    let forget = services.config.select(|config| config.search.learn, {
-        let services = Rc::clone(&services);
-        move |learn| {
-            if !learn {
-                services
-                    .choices
-                    .update(|choices| *choices = Default::default());
-            }
-        }
-    });
-    // So does a dialog, and the lock screen: neither leaves a menu open
-    // behind it.
-    let close_menus_for_dialog = services.end_session.select(|open| open.is_some(), {
-        let services = Rc::clone(&services);
-        move |open| {
-            if *open {
-                services.menus.update(|menus| menus.close());
-            }
-        }
-    });
-    let close_for_lock = services.session.state.select(|session| session.locked, {
-        let services = Rc::clone(&services);
-        move |locked| {
-            if *locked {
-                services.menus.update(|menus| menus.close());
-                services.end_session.update(|open| *open = None);
-                crate::quick_search::close(&services);
-                // Nor does anything ask from under the lock screen: GNOME
-                // has no agent while it is locked.
-                if services
-                    .network_agent
-                    .state
-                    .with(|state| state.request.is_some())
-                {
-                    services
-                        .network_agent
-                        .send(gniri_services::network::agent::Command::Cancel);
-                }
-                if services
-                    .bluetooth_agent
-                    .state
-                    .with(|state| state.request.is_some())
-                {
-                    services
-                        .bluetooth_agent
-                        .send(gniri_services::bluetooth::agent::Command::Reject);
-                }
-            }
-        }
-    });
-    let restyle = services.config.select(
-        |config| config.appearance.style,
-        move |style| {
-            appearance.set_style(*style);
-        },
-    );
     let mut subscriptions = vec![
-        close_menus,
-        close_menus_for_dialog,
-        close_for_lock,
-        search,
-        quick_search,
-        look_up,
-        expand,
-        hidden,
-        forget,
-        restyle,
+        follow_overview(&services),
+        follow_dialog(&services),
+        follow_lock(&services),
+        services.config.select(
+            |config| config.appearance.style,
+            move |style| appearance.set_style(*style),
+        ),
     ];
-    subscriptions.extend(track_apps);
+    subscriptions.extend(searching::start(&services));
+    if !services.sandboxed {
+        subscriptions.push(applications::track_running(&services));
+    }
     subscriptions.extend(idle::start(&services, app));
     subscriptions.extend(caffeine::start(&services, &outputs));
     let claude = crate::claude::start(&services);
@@ -705,6 +358,62 @@ fn activate(
         _claude_cards: claude_cards,
         _claude_peeks: claude_peeks,
     })
+}
+
+/// Opening niri's overview closes what was open, and closing it has gniri's
+/// part of it forget what it showed.
+fn follow_overview(services: &Rc<Services>) -> Subscription {
+    let services = Rc::clone(services);
+    services.niri.clone().select(
+        |niri| niri.overview_open,
+        move |open| {
+            if *open {
+                services.menus.update(Menus::close);
+                quick_search::close(&services);
+            } else {
+                services.overview.set(Overview::default());
+                // The menu of an icon goes with the icon.
+                services.menus.update(|menus| {
+                    if menus.app().is_some() {
+                        menus.close();
+                    }
+                });
+            }
+        },
+    )
+}
+
+fn follow_dialog(services: &Rc<Services>) -> Subscription {
+    let menus = services.menus.clone();
+    services.end_session.select(Option::is_some, move |open| {
+        if *open {
+            menus.update(Menus::close);
+        }
+    })
+}
+
+/// Nothing stays open, or asks, under the lock screen.
+fn follow_lock(services: &Rc<Services>) -> Subscription {
+    let services = Rc::clone(services);
+    services.session.state.clone().select(
+        |session| session.locked,
+        move |locked| {
+            if !*locked {
+                return;
+            }
+            services.menus.update(Menus::close);
+            services.end_session.set(None);
+            quick_search::close(&services);
+            let network = &services.network_agent;
+            if network.state.with(|state| state.request.is_some()) {
+                network.send(network::agent::Command::Cancel);
+            }
+            let bluetooth = &services.bluetooth_agent;
+            if bluetooth.state.with(|state| state.request.is_some()) {
+                bluetooth.send(bluetooth::agent::Command::Reject);
+            }
+        },
+    )
 }
 
 /// Opens the quick search on `output`, or the output with niri's focused
@@ -983,23 +692,5 @@ fn handle(
             }
             Ok(Value::Null)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_config_error_fits_a_notification() {
-        let parse = "/home/someone/.config/gniri/config.toml: TOML parse error at line 2, column 1\n  |\n2 | format24 = true\n  | ^^^^^^^^\nunknown field `format24`, expected one of `format`, `show_date`\n";
-        assert_eq!(
-            error_summary(parse),
-            "/home/someone/.config/gniri/config.toml: TOML parse error at line 2, column 1: \
-             unknown field `format24`, expected one of `format`, `show_date`"
-        );
-        let invalid = "config.toml: night_light.temperature: 9000 is not between 1700 and 4700";
-        assert_eq!(error_summary(invalid), invalid);
-        assert_eq!(error_summary(""), "");
     }
 }

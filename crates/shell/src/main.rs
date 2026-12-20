@@ -4,8 +4,10 @@
 
 mod app;
 mod app_menu;
+mod applications;
 mod caffeine;
 mod claude;
+mod config_file;
 mod date_menu;
 mod debug;
 mod dialogs;
@@ -26,6 +28,7 @@ mod quick_search;
 mod quick_settings;
 mod ready;
 mod search_keys;
+mod searching;
 mod services;
 mod settings;
 mod sound;
