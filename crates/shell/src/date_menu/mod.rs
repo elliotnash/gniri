@@ -255,7 +255,6 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
             fill_events(&services, &list, selected_day.get());
         }
     };
-    list_events();
     let events_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["events-box"])
@@ -312,7 +311,6 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
                 }
             }
         };
-        fill();
         subscriptions.push(services.world_clocks.subscribe({
             let fill = fill.clone();
             move |_| fill()
