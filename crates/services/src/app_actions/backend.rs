@@ -61,20 +61,16 @@ struct Worker {
 }
 
 impl Worker {
-    /// The connection that owns the application's id on the bus, and what
-    /// it exports there, if it is a `GApplication` that does.
-    async fn describe(&self, app: &str) -> Option<(String, Remote)> {
+    /// What the application `app` exports through the connection `owner`, if
+    /// it is a `GApplication`.
+    async fn describe(&self, app: &str, owner: &str) -> Option<Remote> {
         let path = object_path(app)?;
-        let owner = bus::owner(&self.connection, app).await?;
-        let object = (owner.as_str(), path.as_str(), ACTIONS);
+        let object = (owner, path.as_str(), ACTIONS);
         let described = bus::call(&self.connection, object, "DescribeAll", &(), PATIENCE);
         let described: Described = described.await.ok()?.body().deserialize().ok()?;
-        Some((
-            owner,
-            Remote {
-                actions: runnable(described),
-            },
-        ))
+        Some(Remote {
+            actions: runnable(described),
+        })
     }
 
     /// Tells the shell what `app` exports, if that is news. False once
@@ -95,15 +91,13 @@ impl Worker {
     }
 
     async fn look(&mut self, app: &str) -> bool {
-        let found = self.describe(app).await;
         self.owners.retain(|_, other| other != app);
-        match found {
-            Some((owner, remote)) => {
-                self.owners.insert(owner, app.to_owned());
-                self.report(app, Some(remote)).await
-            }
-            None => self.report(app, None).await,
+        let mut remote = None;
+        if let Some(owner) = bus::owner(&self.connection, app).await {
+            remote = self.describe(app, &owner).await;
+            self.owners.insert(owner, app.to_owned());
         }
+        self.report(app, remote).await
     }
 
     /// Calls `method` of `interface` with an action's name, its parameter

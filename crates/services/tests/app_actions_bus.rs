@@ -71,6 +71,33 @@ fn add_application(bus: &mut MockBus, id: &str, path: &str, describe: &str) {
     );
 }
 
+/// Gives an application other actions, which it announces.
+fn change_actions(bus: &MockBus, id: &str, path: &str, actions: &[&str]) {
+    add_method(
+        bus,
+        id,
+        path,
+        (ACTIONS, "DescribeAll", "", "a{s(bgav)}"),
+        &describe_all(actions),
+    );
+    let nothing: Vec<zbus::Variant<'_>> = vec![
+        zbus::Variant::from(Vec::<String>::new()),
+        zbus::Variant::from(HashMap::<String, bool>::new()),
+        zbus::Variant::from(HashMap::<String, zbus::Variant<'_>>::new()),
+        zbus::Variant::from(HashMap::<
+            String,
+            (bool, zbus::Signature, Vec<zbus::Variant<'_>>),
+        >::new()),
+    ];
+    bus.call(
+        id,
+        path,
+        MOCK,
+        "EmitSignal",
+        &(ACTIONS, "Changed", "asa{sb}a{sv}a{s(bgav)}", nothing),
+    );
+}
+
 fn serve(bus: &MockBus) -> Follower<app_actions::State> {
     let link: Link<app_actions::State> = bus.run(backend::run);
     Follower::new(link)
@@ -159,29 +186,7 @@ fn an_application_that_changes_its_actions_or_leaves_is_followed() {
     });
 
     // It adds an action, and says so.
-    add_method(
-        &bus,
-        EDITOR,
-        EDITOR_PATH,
-        (ACTIONS, "DescribeAll", "", "a{s(bgav)}"),
-        &describe_all(&["quit", "new-window"]),
-    );
-    let nothing: Vec<zbus::Variant<'_>> = vec![
-        zbus::Variant::from(Vec::<String>::new()),
-        zbus::Variant::from(HashMap::<String, bool>::new()),
-        zbus::Variant::from(HashMap::<String, zbus::Variant<'_>>::new()),
-        zbus::Variant::from(HashMap::<
-            String,
-            (bool, zbus::Signature, Vec<zbus::Variant<'_>>),
-        >::new()),
-    ];
-    bus.call(
-        EDITOR,
-        EDITOR_PATH,
-        MOCK,
-        "EmitSignal",
-        &(ACTIONS, "Changed", "asa{sb}a{sv}a{s(bgav)}", nothing),
-    );
+    change_actions(&bus, EDITOR, EDITOR_PATH, &["quit", "new-window"]);
     follower.wait("the editor's new action", |state| {
         actions(state, EDITOR) == Some(vec![NEW_WINDOW.to_owned(), QUIT.to_owned()])
     });
@@ -258,16 +263,24 @@ fn an_application_that_does_not_answer_is_given_up_on() {
         PATIENCE.as_secs() + 2,
         describe_all(&["quit"])
     );
-    add_application(&mut bus, "org.example.Stuck", "/org/example/Stuck", &slow);
+    const STUCK: &str = "org.example.Stuck";
+    const STUCK_PATH: &str = "/org/example/Stuck";
+    add_application(&mut bus, STUCK, STUCK_PATH, &slow);
     add_application(&mut bus, EDITOR, EDITOR_PATH, &describe_all(&["quit"]));
     let mut follower = serve(&bus);
     let asked = Instant::now();
-    track(&follower, &["org.example.Stuck"]);
-    track(&follower, &["org.example.Stuck", EDITOR]);
+    track(&follower, &[STUCK]);
+    track(&follower, &[STUCK, EDITOR]);
     follower.wait("the editor, after the one that is stuck", |state| {
         state.remote.contains_key(EDITOR)
     });
     assert!(asked.elapsed() >= PATIENCE, "it was waited for");
     assert!(asked.elapsed() < PATIENCE + Duration::from_secs(2));
-    assert!(!follower.state.remote.contains_key("org.example.Stuck"));
+    assert!(!follower.state.remote.contains_key(STUCK));
+
+    // Until it has something to say.
+    change_actions(&bus, STUCK, STUCK_PATH, &["quit"]);
+    follower.wait("the one that was stuck", |state| {
+        actions(state, STUCK) == Some(vec![QUIT.to_owned()])
+    });
 }
