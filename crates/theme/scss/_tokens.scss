@@ -8,7 +8,6 @@
 // `var(--gniri-*)` is not there to use.
 
 :root {
-    --gniri-base-color: #{$base_color};
     --gniri-bg-color: #{$bg_color};
     --gniri-fg-color: #{$fg_color};
     --gniri-panel-bg-color: #{$panel_bg_color};
@@ -16,15 +15,9 @@
     --gniri-card-bg-color: #{$card_bg_color};
     --gniri-outer-borders-color: #{$outer_borders_color};
     --gniri-osd-bg-color: #{$osd_bg_color};
-    --gniri-osd-fg-color: #{$osd_fg_color};
     --gniri-system-base-color: #{$system_base_color};
-    --gniri-system-bg-color: #{$system_bg_color};
     --gniri-system-fg-color: #{$system_fg_color};
     --gniri-system-overlay-bg-color: #{$system_overlay_bg_color};
-    --gniri-insensitive-fg-color: #{$insensitive_fg_color};
-    --gniri-hover-bg-color: #{$hover_bg_color};
-    --gniri-active-bg-color: #{$active_bg_color};
-    --gniri-checked-bg-color: #{$checked_bg_color};
     --gniri-warning-color: #{$warning_color};
     --gniri-destructive-color: #{$destructive_color};
     --gniri-accent-color: #{$accent_color};

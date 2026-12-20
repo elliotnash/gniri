@@ -19,7 +19,6 @@
 //           image.system-status-icon            .system-status-icon
 
 $privacy_indicator_color: if($variant == 'light', $orange_4, $orange_3);
-$recording_indicator_color: $red_4;
 
 $transparent_panel_fg_color: $light_1;    // always white for transparent lock screens
 $system_panel_fg_color: $system_fg_color; // always light for lockscreen, overview
@@ -115,20 +114,12 @@ $panel_button_hpadding: $base_padding * 2;
             }
         }
 
-        // screen activity indicators
-        &.screen-recording-indicator,
         &.screen-sharing-indicator {
+            @include panel_button($bg: $privacy_indicator_color, $fg: $_base_color_light, $style: filled);
+
             > box { border-spacing: $scaled_padding; }
 
             image { -gtk-icon-size: $scalable_icon_size; }
-        }
-
-        &.screen-recording-indicator {
-            @include panel_button($bg: $recording_indicator_color, $fg: $_base_color_light, $style: filled);
-        }
-
-        &.screen-sharing-indicator {
-            @include panel_button($bg: $privacy_indicator_color, $fg: $_base_color_light, $style: filled);
         }
 
         // what is playing
@@ -216,11 +207,6 @@ $panel_button_hpadding: $base_padding * 2;
                 @include panel_button($fg: $system_panel_fg_color, $highlighted_child: true, $child_class: '.clock');
             }
 
-            // keep indicator style in this state
-            &.screen-recording-indicator {
-                @include panel_button($bg: $recording_indicator_color, $fg: $_base_color_light, $style: filled);
-            }
-
             &.screen-sharing-indicator {
                 @include panel_button($bg: $privacy_indicator_color, $fg: $_base_color_light, $style: filled);
             }
@@ -247,8 +233,6 @@ $panel_button_hpadding: $base_padding * 2;
     --gniri-panel-button-border: #{$panel_button_border};
     --gniri-panel-button-hpadding: #{$panel_button_hpadding};
     --gniri-panel-overview-fg-color: #{$system_panel_fg_color};
-    --gniri-panel-button-hover-fill: #{transparentize($panel_fg_color, .83)};
-    --gniri-panel-button-active-fill: #{transparentize($panel_fg_color, .72)};
     --gniri-panel-overview-button-active-fill: #{transparentize($system_panel_fg_color, .72)};
     --gniri-panel-clock-padding: #{to_em(12px)};
     --gniri-panel-clock-spacing: 2px;
@@ -258,5 +242,4 @@ $panel_button_hpadding: $base_padding * 2;
     --gniri-workspace-indicators-padding: #{to_em(3px)};
     --gniri-workspace-indicators-spacing: 5px;
     --gniri-workspace-dot-size: #{$scalable_icon_size * 0.5};
-    --gniri-screen-sharing-color: #{$privacy_indicator_color};
 }

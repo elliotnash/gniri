@@ -262,10 +262,8 @@ window.gniri-lock-window {
 }
 
 :root {
-    --gniri-lock-bg-color: #{$_gdm_bg};
     --gniri-lock-fg-color: #{$_gdm_fg};
     --gniri-lock-prompt-width: #{$_gdm_prompt_width};
-    --gniri-lock-entry-color: #{transparentize($_gdm_fg, 0.9)};
     --gniri-lock-entry-focus-ring-color: #{transparentize($_gdm_fg, 0.8)};
     --gniri-lock-entry-focus-color: #{rgba(255, 255, 255, 0.11)};
     --gniri-lock-entry-icon-room: #{to_em(37px)};
@@ -282,5 +280,4 @@ window.gniri-lock-window {
     --gniri-lock-clock-spacing: #{to_em(29px)};
     --gniri-lock-hint-padding: #{$base_padding} #{$base_padding * 3};
     --gniri-lock-hint-radius: #{$base_border_radius * 2};
-    --gniri-unlock-crossfade-time: #{$unlock_crossfade_time};
 }
