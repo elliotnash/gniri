@@ -28,7 +28,7 @@ use zbus::Variant;
 use super::{
     ALL_RESULTS, Command, Event, Image, MAX_RESULTS, ProviderInfo, ResultItem, filter_results,
 };
-use crate::bus::until;
+use crate::bus;
 use crate::desktop_entry::{self, DesktopEntry, bare_id};
 use crate::key_file;
 use crate::values::{Properties, non_empty};
@@ -318,27 +318,10 @@ fn absent(error: &zbus::Error) -> bool {
         if matches!(**error, ServiceUnknown(_) | NameHasNoOwner(_)))
 }
 
-async fn has_owner(connection: &zbus::Connection, bus_name: &str) -> zbus::Result<bool> {
-    connection
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "NameHasOwner",
-            &(bus_name),
-        )
-        .await?
-        .body()
-        .deserialize()
-}
-
 /// Whether `provider` may be called now: always, unless it does not want
 /// to be started and is not running.
-async fn callable(connection: &zbus::Connection, provider: &ProviderSpec) -> zbus::Result<bool> {
-    if provider.auto_start {
-        return Ok(true);
-    }
-    has_owner(connection, &provider.bus_name).await
+async fn callable(connection: &zbus::Connection, provider: &ProviderSpec) -> bool {
+    provider.auto_start || bus::owner(connection, &provider.bus_name).await.is_some()
 }
 
 /// Calls one of `provider`'s methods with a list of strings.
@@ -386,7 +369,7 @@ async fn ask(
     terms: &[String],
     limit: usize,
 ) -> zbus::Result<(Vec<ResultItem>, Vec<String>)> {
-    if !callable(connection, provider).await? {
+    if !callable(connection, provider).await {
         return Ok((Vec::new(), Vec::new()));
     }
     let found: Vec<String> =
@@ -463,7 +446,7 @@ async fn tell<B>(
     B: serde::Serialize + zbus::DynamicType,
 {
     let called = async {
-        if !callable(&connection, &provider).await? {
+        if !callable(&connection, &provider).await {
             return Ok(());
         }
         connection
@@ -535,7 +518,7 @@ pub async fn serve(
             or(
                 async { commands.recv().await.map_or(Wake::Closed, Wake::Command) },
                 async {
-                    until(ends).await;
+                    bus::until(ends).await;
                     Wake::Late
                 },
             ),
