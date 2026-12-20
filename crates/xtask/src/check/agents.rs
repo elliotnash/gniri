@@ -72,12 +72,12 @@ pub(super) fn agent_dialogs() -> Result<(usize, usize)> {
         |session| button_is(session, CONFIRM, false),
     );
     if on_path("wtype") {
-        // The dialog was mapped a moment ago; the first keys may come
-        // before it has the keyboard, so one is pressed until it shows.
-        key_until(&checker.session, "s", |session| {
-            Ok(session.gniri_msg(&["debug", "dump-tree"]).is_ok())
-        })?;
-        type_text(&checker.session, "hort")?;
+        // The dump leaves out what is typed, so no key can be seen to
+        // arrive.
+        checker.expect("the dialog has the keyboard", |session| {
+            Ok(surface(session, "gniri-dialog")?.is_some_and(|dialog| dialog["keyboard"] == true))
+        });
+        type_text(&checker.session, "short")?;
         std::thread::sleep(std::time::Duration::from_millis(300));
         checker.expect("nor with too short a password", |session| {
             button_is(session, CONFIRM, false)
