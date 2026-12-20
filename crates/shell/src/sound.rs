@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Plays a notification's sound, as Mutter's `MetaSoundPlayer` does for
-//! GNOME Shell: a sound of the desktop's sound theme by name, or a file,
-//! unless event sounds are turned off (`org.gnome.desktop.sound
-//! event-sounds`).
+//! Plays a notification's sound: a sound of the desktop's sound theme by
+//! name, or a file, unless event sounds are turned off
+//! (`org.gnome.desktop.sound event-sounds`).
 //!
 //! `canberra-gtk-play` plays it where it is installed, knowing sound themes
 //! as libcanberra does; else gniri finds the theme's file itself and hands
