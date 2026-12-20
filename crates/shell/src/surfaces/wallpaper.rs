@@ -18,12 +18,13 @@
 //! does the overview's own surface, in front of niri's workspaces, while
 //! the app grid or a search shows ([`Wallpaper::cover`]).
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+use std::thread::JoinHandle;
 
 use adw::prelude::*;
-use gtk::{gdk, graphene, gsk};
+use gtk::{gdk, glib, graphene, gsk};
 use gtk4_layer_shell::Layer;
 
 use super::layer::{self, Anchor, Zone};
@@ -154,6 +155,7 @@ pub fn build(
                 sharp: Some(sharp.clone()),
                 blurred: picture(),
                 rendered_for: Cell::new(None),
+                original: RefCell::new(Some(Original::of(path))),
             });
             wallpaper.set_child(Some(&sharp));
             backdrop.set_child(Some(&image.blurred));
@@ -195,6 +197,7 @@ pub fn backdrop(
                 sharp: None,
                 blurred: picture(),
                 rendered_for: Cell::new(None),
+                original: RefCell::new(Some(Original::of(path))),
             });
             image.blurred.add_css_class(class);
             image.follow(window);
@@ -211,6 +214,55 @@ fn picture() -> gtk::Picture {
         .build()
 }
 
+thread_local! {
+    static ORIGINAL: RefCell<Weak<Original>> = const { RefCell::new(Weak::new()) };
+}
+
+type Reading = JoinHandle<Result<gdk::Texture, glib::Error>>;
+
+/// What the wallpaper's file holds: read on a thread of its own, and once for
+/// all the outputs that have yet to show it.
+struct Original {
+    path: PathBuf,
+    reading: Cell<Option<Reading>>,
+    texture: OnceCell<Option<gdk::Texture>>,
+}
+
+impl Original {
+    fn of(path: &Path) -> Rc<Self> {
+        ORIGINAL.with_borrow_mut(|last| {
+            let shared = last.upgrade().filter(|original| original.path == path);
+            shared.unwrap_or_else(|| {
+                let reading = std::thread::spawn({
+                    let path = path.to_owned();
+                    move || gdk::Texture::from_filename(path)
+                });
+                let original = Rc::new(Self {
+                    path: path.to_owned(),
+                    reading: Cell::new(Some(reading)),
+                    texture: OnceCell::new(),
+                });
+                *last = Rc::downgrade(&original);
+                original
+            })
+        })
+    }
+
+    /// Waits for what is not read yet.
+    fn texture(&self) -> Option<&gdk::Texture> {
+        self.texture
+            .get_or_init(|| {
+                self.reading
+                    .take()?
+                    .join()
+                    .ok()?
+                    .inspect_err(|error| report_load_error(&self.path, error))
+                    .ok()
+            })
+            .as_ref()
+    }
+}
+
 /// An image wallpaper and the pictures showing it.
 struct Image {
     path: PathBuf,
@@ -219,6 +271,8 @@ struct Image {
     blurred: gtk::Picture,
     /// Physical pixel size the pictures were last rendered for.
     rendered_for: Cell<Option<(u32, u32)>>,
+    /// Until it is rendered.
+    original: RefCell<Option<Rc<Original>>>,
 }
 
 impl Image {
@@ -246,10 +300,15 @@ impl Image {
         let Some(surface) = window.surface() else {
             return;
         };
+        // GTK lays a surface out at one pixel before the compositor has said how
+        // large it is.
+        if surface.width() <= 1 || surface.height() <= 1 {
+            return;
+        }
         let scale = surface.scale();
         let to_physical = |logical: i32| (f64::from(logical) * scale).ceil() as u32;
         let size = (to_physical(surface.width()), to_physical(surface.height()));
-        if size.0 == 0 || size.1 == 0 || self.rendered_for.get() == Some(size) {
+        if self.rendered_for.get() == Some(size) {
             return;
         }
         let Some(renderer) = window.renderer() else {
@@ -258,15 +317,12 @@ impl Image {
         // Whatever happens below, do not retry for this size on every frame.
         self.rendered_for.set(Some(size));
 
-        // Synchronous: about 160 ms for the Fedora wallpaper.
-        let original = match gdk::Texture::from_filename(&self.path) {
-            Ok(texture) => texture,
-            Err(error) => {
-                report_load_error(&self.path, &error);
-                return;
-            }
+        let original = self.original.take();
+        let original = original.unwrap_or_else(|| Original::of(&self.path));
+        let Some(original) = original.texture() else {
+            return;
         };
-        let sharp = render_sharp(&renderer, &original, size);
+        let sharp = render_sharp(&renderer, original, size);
         let blurred = render_backdrop(&renderer, &sharp, size, BACKDROP_SIGMA * scale);
         if let Some(picture) = &self.sharp {
             picture.set_paintable(Some(&sharp));
@@ -275,7 +331,7 @@ impl Image {
     }
 }
 
-fn report_load_error(path: &Path, error: &gtk::glib::Error) {
+fn report_load_error(path: &Path, error: &glib::Error) {
     eprintln!("gniri: cannot load wallpaper {}: {error}", path.display());
 }
 
