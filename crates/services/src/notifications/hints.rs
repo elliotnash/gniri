@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The hints of a `Notify` call, read from the bus.
-
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;

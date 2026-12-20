@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Notifications: what applications asked to show, which of them the banner
-//! shows next, and what the list in the date menu holds.
-//!
-//! Port of the bookkeeping in gnome-shell's `js/ui/messageTray.js`
-//! (`Source`, `Notification`, the banner queue of `MessageTray`) and of the
-//! ordering `js/ui/messageList.js` gives groups and messages. The backend
-//! (`backend`) serves `org.freedesktop.Notifications`; everything it and the
-//! shell decide is in this file, as plain functions of the state.
+//! shows next, and what the list in the date menu holds. Everything the
+//! backend and the shell decide is here, as plain functions of the state.
 
 pub mod backend;
 pub mod hints;
@@ -22,13 +17,10 @@ use serde::Deserialize;
 use crate::model::Model;
 pub use crate::picture::Image;
 
-/// messageTray.js `MAX_NOTIFICATIONS_IN_QUEUE`.
 const MAX_NOTIFICATIONS_IN_QUEUE: usize = 3;
-/// messageTray.js `MAX_NOTIFICATIONS_PER_SOURCE`.
 const MAX_NOTIFICATIONS_PER_SOURCE: usize = 10;
 
-/// The urgency hint of the notification specification. (GNOME's own HIGH
-/// level is only reachable through its private interface.)
+/// The urgency hint of the notification specification.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Urgency {
@@ -96,7 +88,7 @@ pub struct Notification {
     pub transient: bool,
     /// Seen: shown as a banner, or listed while the date menu was open.
     pub acknowledged: bool,
-    /// What to play when its banner shows (`MessageTray.Sound`).
+    /// What to play when its banner shows.
     pub sound: Option<Sound>,
     /// It is about the system rather than the user's own business
     /// (`x-gnome-privacy-scope` "system"): the lock screen may show it.
@@ -153,7 +145,6 @@ pub struct Source {
 }
 
 impl Source {
-    /// `MessageHeader`'s fallback for a source without a name.
     pub fn display_title(&self) -> String {
         if self.title.is_empty() {
             tr("Unknown App")
@@ -188,8 +179,7 @@ pub struct State {
     pub banner: Option<Banner>,
     /// Notifications waiting for the banner, most urgent first.
     pub queue: Vec<u32>,
-    /// No banners, except for critical notifications. GNOME's
-    /// `show-banners` setting, inverted.
+    /// No banners, except for critical notifications.
     pub do_not_disturb: bool,
 }
 
@@ -283,7 +273,6 @@ impl State {
 
     /// Whether the panel shows the dot beside the clock: something has not
     /// been seen and is not about to be shown as a banner either.
-    /// `MessagesIndicator` in `js/ui/dateMenu.js`.
     pub fn shows_indicator(&self) -> bool {
         let unseen = self
             .notifications()
@@ -292,7 +281,6 @@ impl State {
         !self.do_not_disturb && unseen > self.queue.len()
     }
 
-    /// `MessageTray._onNotificationRequestBanner`.
     fn request_banner(&mut self, id: u32) {
         let Some((_, notification)) = self.find(id) else {
             return;
@@ -338,8 +326,7 @@ impl State {
     }
 
     /// Where a source goes in the list: one with a critical notification at
-    /// the top, any other below those (`MessageView._addNotificationSource`
-    /// and its `notification-added` handler).
+    /// the top, any other below those.
     fn place_source(&mut self, index: usize) {
         let source = self.sources.remove(index);
         let position = if source.has_critical() {
@@ -354,7 +341,7 @@ impl State {
     }
 
     /// Where a notification goes in its group: critical ones at the top,
-    /// any other below those (`NotificationMessageGroup._addNotification`).
+    /// any other below those.
     fn place_notification(source: &mut Source, notification: Notification) {
         let position = if notification.urgency == Urgency::Critical {
             0
@@ -432,7 +419,7 @@ impl State {
             }
         };
 
-        // Make room: the oldest go first (`Source.addNotification`).
+        // Make room: the oldest go first.
         while self.sources[index].notifications.len() >= MAX_NOTIFICATIONS_PER_SOURCE {
             let oldest = self.sources[index]
                 .notifications
@@ -507,13 +494,12 @@ impl Model for State {
                     return;
                 };
                 if notification.default_action {
-                    // `Notification.activate`
                     if !notification.resident {
                         self.remove(*id);
                     }
                 } else {
-                    // `FdoNotificationDaemonSource.open`: the application is
-                    // brought up, and what it had to say counts as read.
+                    // The application is brought up, and what it had to say
+                    // counts as read.
                     let key = source.key.clone();
                     self.remove_where(|source, notification| {
                         source.key == key && !notification.resident
@@ -521,7 +507,6 @@ impl Model for State {
                 }
             }
             Command::InvokeAction { id, .. } => {
-                // `Notification.addAction`
                 if self
                     .find(*id)
                     .is_some_and(|(_, notification)| !notification.resident)
@@ -533,12 +518,10 @@ impl Model for State {
                 if self.banner.is_none() && !self.queue.is_empty() {
                     let id = self.queue.remove(0);
                     self.banner = Some(Banner { id, updates: 0 });
-                    // `MessageTray._updateShowingNotification`
                     self.acknowledge(id);
                 }
             }
             Command::BannerHidden => {
-                // `MessageTray._hideNotificationCompleted`
                 if let Some(banner) = self.banner.take()
                     && self
                         .find(banner.id)
@@ -548,7 +531,6 @@ impl Model for State {
                 }
             }
             Command::AcknowledgeAll => {
-                // `NotificationMessageGroup.vfunc_map`
                 for source in &mut self.sources {
                     for notification in &mut source.notifications {
                         notification.acknowledged = true;

@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The text of a notification, made safe to show.
-//!
-//! Applications may send a little markup in a body: `<b>`, `<i>`, `<u>` and
-//! the five XML entities. Anything else is shown as the characters it is.
-//! Ports of `fixMarkup` (`js/misc/util.js`) and of the trimming in
-//! `Message` (`js/ui/messageList.js`).
+//! The text of a notification, made safe to show. A body may hold `<b>`,
+//! `<i>`, `<u>` and the five XML entities; anything else is shown as the
+//! characters it is.
 
-/// messageList.js `MAX_TITLE_LENGTH`.
 pub const MAX_TITLE_LENGTH: usize = 150;
-/// messageList.js `MAX_BODY_LENGTH`.
 pub const MAX_BODY_LENGTH: usize = 850;
 
 const ENTITIES: [&str; 5] = ["amp;", "quot;", "apos;", "lt;", "gt;"];
@@ -92,12 +87,12 @@ fn one_line(text: &str, limit: usize) -> String {
         .collect()
 }
 
-/// A notification's title as markup (`Message.title`).
+/// A notification's title as markup.
 pub fn title(text: &str) -> String {
     escape(&one_line(text, MAX_TITLE_LENGTH))
 }
 
-/// A notification's body as markup (`Message.body`).
+/// A notification's body as markup.
 pub fn body(text: &str) -> String {
     fix(&one_line(text, MAX_BODY_LENGTH), true)
 }

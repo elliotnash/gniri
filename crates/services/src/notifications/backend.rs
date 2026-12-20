@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `org.freedesktop.Notifications`, served on the session bus. Port of
-//! `FdoNotificationDaemon` in gnome-shell's `js/ui/notificationDaemon.js`.
-//!
-//! The backend keeps a copy of the state the shell has and runs the same
-//! events and commands through it. That copy answers the two questions the
-//! protocol asks: whether a `replaces_id` still exists, and which
-//! notifications an event or a command removed, so that their senders are
-//! told with `NotificationClosed`.
+//! `org.freedesktop.Notifications`, served on the session bus. The backend
+//! runs the events and commands through a copy of the shell's state, which
+//! says whether a `replaces_id` still exists and which notifications are gone
+//! and to be announced with `NotificationClosed`.
 
 use std::collections::HashMap;
 
@@ -105,7 +101,6 @@ impl Server {
         let _ = self.requests.send(Request::Close(id)).await;
     }
 
-    /// What `FdoNotificationDaemon.GetCapabilities` lists.
     fn get_capabilities(&self) -> Vec<&'static str> {
         vec![
             "actions",
@@ -152,8 +147,6 @@ fn hint_urgency(hints: &Properties) -> Urgency {
         .map_or(Urgency::Normal, Urgency::from_hint)
 }
 
-/// `FdoNotificationDaemon._imageForNotificationData`, with the older names
-/// the hints had in versions 1.1 and 1.0 of the specification.
 fn hint_image(hints: &Hints) -> Option<Image> {
     let values = &hints.values;
     let path = non_empty(values, "image-path").or_else(|| non_empty(values, "image_path"));
@@ -173,7 +166,7 @@ pub fn incoming(
     find_app: impl Fn(&str) -> Option<DesktopEntry>,
 ) -> Incoming {
     let hints = &call.hints.values;
-    // `_getApp`, with the caller's sandbox for its lookup by process.
+    // The sandbox first: it cannot pass for another application.
     let app = call
         .sandbox
         .as_deref()
@@ -203,7 +196,7 @@ pub fn incoming(
             Some(app.id),
         ),
         None => {
-            // `_getSourceForPidAndName`: one source per process and name.
+            // One source per process and name.
             let process = match (call.pid, &call.sender) {
                 (Some(pid), _) => format!("pid:{pid}"),
                 (None, Some(sender)) => format!("sender:{sender}"),
@@ -231,8 +224,7 @@ pub fn incoming(
             transient: flag(hints, "transient"),
             acknowledged: false,
             system: non_empty(hints, "x-gnome-privacy-scope").as_deref() == Some("system"),
-            // A sound of the theme wins over a file, as in
-            // `MessageTray.Sound.play`.
+            // A sound of the theme wins over a file.
             sound: non_empty(hints, "sound-name")
                 .map(Sound::Name)
                 .or_else(|| non_empty(hints, "sound-file").map(|path| Sound::File(path.into()))),
@@ -341,7 +333,6 @@ impl Daemon {
             .await;
     }
 
-    /// `_emitActivationToken` and `_emitActionInvoked`.
     async fn invoke(&self, id: u32, key: &str, token: Option<&str>) {
         let Some(emitter) = self.emitter(id) else {
             return;
@@ -414,7 +405,6 @@ pub async fn run(
             }
             Wake::Command(command) => daemon.command(command).await,
             Wake::Vanished(name) => {
-                // `FdoNotificationDaemonSource._onNameVanished`
                 let keys: Vec<String> = daemon
                     .app_senders
                     .iter()
