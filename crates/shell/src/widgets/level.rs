@@ -7,11 +7,12 @@
 //! not have, so the colours come from the theme's token table instead.
 
 use std::cell::Cell;
-use std::f64::consts::TAU;
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{cairo, gdk};
+use gtk::{gdk, graphene, gsk};
+
+use super::canvas::Canvas;
 
 /// A colour from the token table of the theme in use
 /// (crates/theme/scss/_tokens.scss). Looked up when something is drawn:
@@ -50,19 +51,32 @@ pub struct Level {
     pub separator_width: f64,
 }
 
-fn set_source(cr: &cairo::Context, colour: &gdk::RGBA) {
-    cr.set_source_rgba(
-        f64::from(colour.red()),
-        f64::from(colour.green()),
-        f64::from(colour.blue()),
-        f64::from(colour.alpha()),
-    );
+/// Fills from `left` to `right`, with round corners of the radius `round.0` on
+/// the left and `round.1` on the right.
+pub fn fill(
+    snapshot: &gtk::Snapshot,
+    (left, right): (f64, f64),
+    (top, bottom): (f64, f64),
+    round: (f64, f64),
+    colour: &gdk::RGBA,
+) {
+    if right <= left || bottom <= top {
+        return;
+    }
+    let (x, y) = (left as f32, top as f32);
+    let bounds = graphene::Rect::new(x, y, (right - left) as f32, (bottom - top) as f32);
+    let corner = |radius: f64| graphene::Size::new(radius as f32, radius as f32);
+    let (starts, ends) = (corner(round.0), corner(round.1));
+    let shape = gsk::RoundedRect::new(bounds, starts, ends, ends, starts);
+    snapshot.push_rounded_clip(&shape);
+    snapshot.append_color(colour, &bounds);
+    snapshot.pop();
 }
 
 /// Draws the bar across `width`, centred in `height`. Port of
 /// `BarLevel.vfunc_repaint` (left-to-right only).
 pub fn draw(
-    cr: &cairo::Context,
+    snapshot: &gtk::Snapshot,
     width: f64,
     height: f64,
     level: &Level,
@@ -71,7 +85,7 @@ pub fn draw(
 ) {
     let bar = level.bar_height;
     let radius = width.min(bar) / 2.0;
-    let (top, bottom) = ((height - bar) / 2.0, (height + bar) / 2.0);
+    let across = ((height - bar) / 2.0, (height + bar) / 2.0);
     let span = width - 2.0 * radius;
 
     let end_x = if level.maximum > 0.0 {
@@ -86,63 +100,52 @@ pub fn draw(
     } else {
         0.0
     };
-    let (arc_start, arc_end) = (radius, width - radius);
 
     // The trough, from the value to the right end.
-    cr.arc(arc_end, height / 2.0, radius, TAU * 0.75, TAU * 0.25);
-    cr.line_to(end_x, bottom);
-    cr.line_to(end_x, top);
-    cr.line_to(arc_end, top);
-    set_source(cr, &colours.trough);
-    let _ = cr.fill();
+    fill(
+        snapshot,
+        (end_x, width),
+        across,
+        (0.0, radius),
+        &colours.trough,
+    );
 
     // The filled part, from the left end to the value.
     let x = end_x.min(separator_x - separator / 2.0);
-    cr.arc(arc_start, height / 2.0, radius, TAU * 0.25, TAU * 0.75);
-    cr.line_to(x, top);
-    cr.line_to(x, bottom);
-    cr.line_to(arc_start, bottom);
-    if level.value > 0.0 {
-        set_source(cr, &colours.active);
-    }
-    let _ = cr.fill();
+    let filled = if level.value > 0.0 {
+        &colours.active
+    } else {
+        &colours.trough
+    };
+    fill(snapshot, (0.0, x), across, (radius, 0.0), filled);
 
     // The part past the overdrive mark.
-    if level.value > level.overdrive_start {
+    let overdriven = level.value > level.overdrive_start;
+    if overdriven {
         let x = end_x.min(separator_x) + separator / 2.0;
-        cr.rectangle(x, top, end_x - x, bar);
-        set_source(cr, &colours.overdrive);
-        let _ = cr.fill();
+        fill(snapshot, (x, end_x), across, (0.0, 0.0), &colours.overdrive);
     }
 
     // The rounded end of the filled part.
     if level.value > 0.0 {
-        set_source(
-            cr,
-            if level.value <= level.overdrive_start {
-                &colours.active
-            } else {
-                &colours.overdrive
-            },
-        );
-        cr.arc(end_x, height / 2.0, radius, TAU * 0.75, TAU * 0.25);
-        cr.line_to(end_x.floor(), bottom);
-        cr.line_to(end_x.floor(), top);
-        cr.line_to(end_x, top);
-        let _ = cr.fill();
+        let colour = if overdriven {
+            &colours.overdrive
+        } else {
+            &colours.active
+        };
+        let end = (end_x.floor(), end_x + radius);
+        fill(snapshot, end, across, (0.0, radius), colour);
     }
 
     if overdrive_active {
-        cr.rectangle(separator_x - separator / 2.0, top, separator, bar);
-        set_source(
-            cr,
-            if level.value <= level.overdrive_start {
-                foreground
-            } else {
-                &colours.trough
-            },
-        );
-        let _ = cr.fill();
+        let half = separator / 2.0;
+        let colour = if overdriven {
+            &colours.trough
+        } else {
+            foreground
+        };
+        let mark = (separator_x - half, separator_x + half);
+        fill(snapshot, mark, across, (0.0, 0.0), colour);
     }
 }
 
@@ -152,7 +155,7 @@ const LEVEL_ANIMATION_TIME: u32 = 100;
 /// A level bar that only shows a value: the OSD's `.level`.
 #[derive(Clone)]
 pub struct LevelBar {
-    pub widget: gtk::DrawingArea,
+    pub widget: Canvas,
     level: Rc<Cell<Level>>,
     value: Rc<super::motion::Eased>,
 }
@@ -171,17 +174,16 @@ impl LevelBar {
             bar_height,
             separator_width,
         }));
-        let widget = gtk::DrawingArea::builder().css_classes(["level"]).build();
-        widget.set_draw_func({
+        let widget = Canvas::new("level", {
             let level = Rc::clone(&level);
-            move |area, cr, width, height| {
+            move |widget, snapshot| {
                 draw(
-                    cr,
-                    f64::from(width),
-                    f64::from(height),
+                    snapshot,
+                    f64::from(widget.width()),
+                    f64::from(widget.height()),
                     &level.get(),
                     &colours(),
-                    &area.color(),
+                    &widget.color(),
                 );
             }
         });

@@ -4,12 +4,12 @@
 //! `js/ui/slider.js`.
 
 use std::cell::{Cell, RefCell};
-use std::f64::consts::TAU;
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 
+use super::canvas::Canvas;
 use super::level::{self, Colours, Level, token_colour};
 
 /// slider.js `SLIDER_SCROLL_STEP`.
@@ -30,8 +30,29 @@ struct Inner {
 
 #[derive(Clone)]
 pub struct Slider {
-    pub widget: gtk::DrawingArea,
+    pub widget: Canvas,
     inner: Rc<Inner>,
+}
+
+fn draw(widget: &Canvas, snapshot: &gtk::Snapshot, level: &Level) {
+    let (width, height) = (f64::from(widget.width()), f64::from(widget.height()));
+    let colours = Colours {
+        trough: token_colour("slider-trough-color"),
+        // `-st-accent-color`, which follows the system setting.
+        active: adw::StyleManager::default().accent_color_rgba(),
+        overdrive: token_colour("destructive-color"),
+    };
+    // The handle is drawn in the widget's CSS `color`, which is how the theme
+    // brightens it on hover.
+    let foreground = widget.color();
+    level::draw(snapshot, width, height, level, &colours, &foreground);
+
+    // `Slider.vfunc_repaint`: the handle, `-slider-handle-radius` (half the
+    // slider's height) in radius.
+    let left = (width - height) * (level.value / level.maximum);
+    let round = (height / 2.0, height / 2.0);
+    let across = (0.0, height);
+    level::fill(snapshot, (left, left + height), across, round, &foreground);
 }
 
 impl Slider {
@@ -47,48 +68,15 @@ impl Slider {
             dragging: Cell::new(false),
             changed: RefCell::new(None),
         });
-        let widget = gtk::DrawingArea::builder()
-            .css_classes(["slider"])
-            .hexpand(true)
-            .focusable(true)
-            .build();
+        let widget = Canvas::new("slider", {
+            let inner = Rc::clone(&inner);
+            move |widget, snapshot| draw(widget, snapshot, &inner.level.get())
+        });
+        widget.set_hexpand(true);
+        widget.set_focusable(true);
         let slider = Self { widget, inner };
-        slider.set_up_drawing();
         slider.set_up_input();
         slider
-    }
-
-    fn set_up_drawing(&self) {
-        self.widget.set_draw_func({
-            let inner = Rc::clone(&self.inner);
-            move |area, cr, width, height| {
-                let (width, height) = (f64::from(width), f64::from(height));
-                let level = inner.level.get();
-                let colours = Colours {
-                    trough: token_colour("slider-trough-color"),
-                    // `-st-accent-color`, which follows the system setting.
-                    active: adw::StyleManager::default().accent_color_rgba(),
-                    overdrive: token_colour("destructive-color"),
-                };
-                // The handle is drawn in the widget's CSS `color`, which is
-                // how the theme brightens it on hover.
-                let foreground = area.color();
-                level::draw(cr, width, height, &level, &colours, &foreground);
-
-                // `Slider.vfunc_repaint`: the handle, `-slider-handle-radius`
-                // (half the slider's height) in radius.
-                let radius = height / 2.0;
-                let x = radius + (width - 2.0 * radius) * (level.value / level.maximum);
-                cr.set_source_rgba(
-                    f64::from(foreground.red()),
-                    f64::from(foreground.green()),
-                    f64::from(foreground.blue()),
-                    f64::from(foreground.alpha()),
-                );
-                cr.arc(x, height / 2.0, radius, 0.0, TAU);
-                let _ = cr.fill();
-            }
-        });
     }
 
     fn set_up_input(&self) {
@@ -185,7 +173,11 @@ impl Slider {
             return;
         }
         let mut level = self.inner.level.get();
-        level.value = value.clamp(0.0, level.maximum);
+        let value = value.clamp(0.0, level.maximum);
+        if value == level.value {
+            return;
+        }
+        level.value = value;
         self.inner.level.set(level);
         self.widget.queue_draw();
     }

@@ -5,6 +5,7 @@
 pub mod avatar;
 pub mod backdrop;
 pub mod boxpointer;
+pub mod canvas;
 pub mod frosted;
 pub mod level;
 pub mod motion;
