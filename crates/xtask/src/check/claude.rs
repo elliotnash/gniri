@@ -136,6 +136,14 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         },
     );
     checker.picture("card")?;
+    checker.session.gniri_msg(&["debug", "unplug"])?;
+    checker.expect("it goes with its output", |session| {
+        Ok(card(session)?.is_none())
+    });
+    checker.session.gniri_msg(&["debug", "unplug", "--back"])?;
+    checker.expect("and comes back with it", |session| {
+        Ok(question(session)?.as_deref() == Some("Which style should the submenu labels use?"))
+    });
     checker.session.gniri_msg(&["claude", "jump"])?;
     checker.expect("Super+G gives it the keyboard", |session| {
         has_keyboard(session, CARD)

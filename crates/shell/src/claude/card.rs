@@ -59,6 +59,10 @@ pub(super) const ANIMATION_TIME: Duration = Duration::from_millis(200);
 pub(super) const MAX_WIDTH: i32 = 440;
 /// How tall a plan or a command gets before it scrolls.
 const DETAIL_HEIGHT: i32 = 240;
+/// How often the indicator is looked for while the bar has not placed it,
+/// and how many times.
+const LAID_OUT: Duration = Duration::from_millis(100);
+const TRIES: usize = 20;
 
 /// What the card is doing, which the rest of the shell can change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -142,6 +146,7 @@ struct Surface {
     subtitle: gtk::Label,
     count: gtk::Label,
     next: gtk::Button,
+    output: Option<String>,
     /// Where the surface's corner is on its output.
     corner: (i32, i32),
     view: RefCell<Rc<View>>,
@@ -162,6 +167,7 @@ struct Inner {
     /// The card while a menu covers it, to show again after that.
     covered: RefCell<Option<Rc<Surface>>>,
     ages: Timer,
+    laid_out: Timer,
 }
 
 /// Shows the card while there is something on it. Dropping it stops that.
@@ -181,6 +187,7 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
         surface: RefCell::default(),
         covered: RefCell::default(),
         ages: Timer::default(),
+        laid_out: Timer::default(),
     });
     let weak = || {
         let inner = Rc::downgrade(&inner);
@@ -214,6 +221,14 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
                 }
             },
         ),
+        services.screens.subscribe({
+            let inner = weak();
+            move |_| {
+                if let Some(inner) = inner() {
+                    inner.outputs_changed();
+                }
+            }
+        }),
         services.claude_card.subscribe({
             let inner = weak();
             move |_| {
@@ -363,6 +378,7 @@ impl Inner {
         let (session, ask) = &asks[index];
         let existing = self.surface.borrow().clone();
         let Some(surface) = existing.or_else(|| self.uncover()).or_else(|| self.build()) else {
+            self.wait_for_indicator();
             return;
         };
         surface.title.set_label(&session.name);
@@ -542,6 +558,7 @@ impl Inner {
             subtitle,
             count,
             next,
+            output: spot.output.clone(),
             corner,
             view: RefCell::new(view),
             held: Cell::new(None),
@@ -565,6 +582,42 @@ impl Inner {
         });
         self.present(&surface);
         Some(surface)
+    }
+
+    /// A card on an output that went away goes, and shows again on one that is
+    /// there.
+    fn outputs_changed(self: &Rc<Self>) {
+        for place in [&self.surface, &self.covered] {
+            let gone = place
+                .borrow_mut()
+                .take_if(|surface| is_gone(&self.services, surface.output.as_deref()));
+            if let Some(surface) = gone {
+                surface.window.destroy();
+            }
+        }
+        self.render();
+    }
+
+    /// A bar that was just built, or whose indicator just appeared, has not
+    /// placed it yet.
+    fn wait_for_indicator(self: &Rc<Self>) {
+        if self.laid_out.is_set() {
+            return;
+        }
+        let inner = Rc::downgrade(self);
+        let mut tries = 0;
+        self.laid_out.repeat(LAID_OUT, move || {
+            let Some(inner) = inner.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            tries += 1;
+            inner.render();
+            if tries == TRIES || inner.surface.borrow().is_some() {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
     }
 
     fn present(self: &Rc<Self>, surface: &Rc<Surface>) {
@@ -788,6 +841,15 @@ pub(super) fn under_indicator(
         cairo::RectangleInt::new(room, gap, width - 2 * room, height - room - gap)
     });
     (window, corner)
+}
+
+/// Whether `output` went away. One without a name cannot be told.
+pub(super) fn is_gone(services: &Services, output: Option<&str>) -> bool {
+    output.is_some_and(|output| {
+        services
+            .screens
+            .with(|screens| !screens.iter().any(|screen| screen.name == output))
+    })
 }
 
 /// Where the corner of a surface under the indicator of `spot` is.

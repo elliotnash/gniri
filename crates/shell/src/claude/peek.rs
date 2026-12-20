@@ -111,6 +111,14 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
     };
     let subscriptions = vec![
         services.claude.state.subscribe(look),
+        services.screens.subscribe({
+            let inner = Rc::downgrade(&inner);
+            move |_| {
+                if let Some(inner) = inner.upgrade() {
+                    inner.outputs_changed();
+                }
+            }
+        }),
         services.config.select(
             |config| {
                 let claude = &config.claude;
@@ -562,6 +570,17 @@ impl Inner {
                 peek.text.set_label(answer.as_deref().unwrap_or_default());
             }
         });
+    }
+
+    /// Turns on an output that went away go with it.
+    fn outputs_changed(&self) {
+        let gone = self
+            .surface
+            .borrow_mut()
+            .take_if(|surface| card::is_gone(&self.services, surface.output.as_deref()));
+        if let Some(surface) = gone {
+            surface.window.destroy();
+        }
     }
 
     /// Opens the Claude menu with the session unfolded, which puts the
