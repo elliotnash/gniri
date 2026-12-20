@@ -130,13 +130,7 @@ pub fn build(
 
     let blurred = match source {
         WallpaperSource::Colour(colour) => {
-            // A blurred flat colour is the same colour, so only dim it.
-            let dimmed = gdk::RGBA::new(
-                colour.red() * BACKDROP_BRIGHTNESS,
-                colour.green() * BACKDROP_BRIGHTNESS,
-                colour.blue() * BACKDROP_BRIGHTNESS,
-                1.0,
-            );
+            let dimmed = dimmed(colour);
             // One rule for every output, replaced when the colour changes.
             style::set_rule(
                 COLOUR_RULE,
@@ -149,18 +143,11 @@ pub fn build(
             None
         }
         WallpaperSource::Image(path) => {
-            let sharp = picture();
-            let image = Rc::new(Image {
-                path: path.clone(),
-                sharp: Some(sharp.clone()),
-                blurred: picture(),
-                rendered_for: Cell::new(None),
-                original: RefCell::new(Some(Original::of(path))),
-            });
+            let (sharp, blurred) = (picture(), picture());
             wallpaper.set_child(Some(&sharp));
-            backdrop.set_child(Some(&image.blurred));
-            image.follow(&wallpaper);
-            Some(image.blurred.clone())
+            backdrop.set_child(Some(&blurred));
+            Image::follow(&wallpaper, path, Some(sharp), blurred.clone());
+            Some(blurred)
         }
     };
 
@@ -182,12 +169,7 @@ pub fn backdrop(
 ) -> gtk::Widget {
     match source {
         WallpaperSource::Colour(colour) => {
-            let dimmed = gdk::RGBA::new(
-                colour.red() * BACKDROP_BRIGHTNESS,
-                colour.green() * BACKDROP_BRIGHTNESS,
-                colour.blue() * BACKDROP_BRIGHTNESS,
-                1.0,
-            );
+            let dimmed = dimmed(colour);
             style::set_rule(
                 class,
                 &format!(".{class} {{ background-color: {dimmed}; }}"),
@@ -195,18 +177,22 @@ pub fn backdrop(
             gtk::Box::builder().css_classes([class]).build().upcast()
         }
         WallpaperSource::Image(path) => {
-            let image = Rc::new(Image {
-                path: path.clone(),
-                sharp: None,
-                blurred: picture(),
-                rendered_for: Cell::new(None),
-                original: RefCell::new(Some(Original::of(path))),
-            });
-            image.blurred.add_css_class(class);
-            image.follow(window);
-            image.blurred.clone().upcast()
+            let blurred = picture();
+            blurred.add_css_class(class);
+            Image::follow(window, path, None, blurred.clone());
+            blurred.upcast()
         }
     }
+}
+
+/// What the blurred copy of a flat `colour` is: only dimmer.
+fn dimmed(colour: &gdk::RGBA) -> gdk::RGBA {
+    gdk::RGBA::new(
+        colour.red() * BACKDROP_BRIGHTNESS,
+        colour.green() * BACKDROP_BRIGHTNESS,
+        colour.blue() * BACKDROP_BRIGHTNESS,
+        1.0,
+    )
 }
 
 /// A picture showing a texture that already has the output's pixel size.
@@ -279,10 +265,21 @@ struct Image {
 }
 
 impl Image {
-    /// Renders the pictures when `window`'s size and scale are known, and
-    /// again whenever either changes.
-    fn follow(self: &Rc<Self>, window: &gtk::ApplicationWindow) {
-        let image = Rc::clone(self);
+    /// Renders the file at `path` into the pictures when `window`'s size and
+    /// scale are known, and again whenever either changes.
+    fn follow(
+        window: &gtk::ApplicationWindow,
+        path: &Path,
+        sharp: Option<gtk::Picture>,
+        blurred: gtk::Picture,
+    ) {
+        let image = Rc::new(Self {
+            path: path.to_owned(),
+            sharp,
+            blurred,
+            rendered_for: Cell::new(None),
+            original: RefCell::new(Some(Original::of(path))),
+        });
         window.connect_realize(move |window| {
             let surface = window.surface().expect("a realized window has a surface");
             let on_layout = {
