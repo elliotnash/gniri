@@ -83,6 +83,10 @@ pub fn load() {
     gio::resources_register_include!("gniri.gresource").expect("the bundled resources are valid");
     gtk::IconTheme::for_display(&display).add_resource_path("/dev/gniri/icons");
 
+    // Clutter's text cursor stands still. GTK fades its own in and out, which
+    // draws the whole surface at every frame.
+    gtk::Settings::for_display(&display).set_gtk_cursor_blink(false);
+
     set_variant(Variant::Dark);
 }
 
