@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Common setup for layer-shell windows.
-
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -9,14 +7,11 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
-/// Set by `--no-pointer`: no surface takes pointer input.
 static POINTER_IGNORED: AtomicBool = AtomicBool::new(false);
 
-/// Makes every surface ignore the pointer from now on.
-///
-/// A screenshot of a nested session must not depend on where the pointer of
-/// the session around it happens to be: a widget under it would be drawn
-/// hovered.
+/// For `--no-pointer`: a screenshot of a nested session must not depend on
+/// where the pointer of the session around it is, which a widget under it would
+/// be drawn hovered for.
 pub fn ignore_pointer() {
     POINTER_IGNORED.store(true, Ordering::Relaxed);
 }
@@ -91,30 +86,24 @@ pub fn ink() -> gtk::Box {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
     Top,
-    /// Top edge, full width.
     TopBar,
     TopLeft,
     Bottom,
-    /// All four edges: covers the output.
     Fill,
 }
 
-/// How a surface interacts with the space reserved by other surfaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone {
-    /// Reserve the surface's own size, pushing windows away (the panel).
+    /// Keep windows out of the surface's own size.
     Reserve,
-    /// Ignore reserved space and extend under it (wallpaper, stage).
+    /// Extend under what others reserve.
     Ignore,
-    /// Reserve nothing, and stay out of what others reserve: the surface
-    /// starts under the panel (the overview).
+    /// Reserve nothing, and stay out of what others reserve.
     Respect,
 }
 
-/// Creates an unmapped, transparent layer-shell window on `monitor`.
-///
-/// `name` becomes the namespace `gniri-<name>`, which niri layer rules in
-/// `data/niri/gniri.kdl` match on.
+/// An unmapped window. `name` becomes the namespace `gniri-<name>`, which the
+/// layer rules in `data/niri/gniri.kdl` match on.
 pub fn window(
     app: &adw::Application,
     monitor: &gdk::Monitor,

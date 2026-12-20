@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The screens fading to black as the session goes idle: GNOME's "long
-//! lightbox" (screenShield.js), ten seconds, after which they turn off.
-//! Any input before then brings everything back.
+//! The screens fading to black as the session goes idle, before they turn off.
 //!
-//! One black surface per output, over everything, that takes no input:
-//! what is pressed or moved reaches what is under it, and the compositor
-//! says the session is no longer idle.
+//! The black surfaces take no input, so that a key or the pointer still reaches
+//! what is under them and the compositor ends the session's idleness.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,7 +17,6 @@ use crate::widgets::motion::Eased;
 
 pub struct Fade {
     app: adw::Application,
-    /// The surfaces, with their opacity, while the screens fade.
     shown: RefCell<Vec<(gtk::ApplicationWindow, Eased)>>,
 }
 
@@ -32,8 +28,8 @@ impl Fade {
         })
     }
 
-    /// `Lightbox.lightOn(STANDARD_FADE_TIME)`: fades every output to black;
-    /// `done` runs once they are, unless [`Fade::stop`] came first.
+    /// Fades every output to black. `done` runs once they are, unless
+    /// [`Fade::stop`] came first.
     pub fn start(&self, done: impl FnOnce() + 'static) {
         self.stop();
         let monitors = gdk::Display::default().map(|display| display.monitors());
@@ -84,7 +80,6 @@ impl Fade {
         }
     }
 
-    /// `lightOff`: takes the black away at once.
     pub fn stop(&self) {
         for (window, _) in self.shown.take() {
             window.destroy();

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What something says while the pointer rests on it: a bubble under it, as
-//! the dash's label is over the dash (`Dash._syncLabel`), blurred as the
-//! menus are.
+//! What something says while the pointer rests on it: a bubble under it.
 //!
-//! A small surface of its own, mapped only while it shows something, that
-//! takes no input: the pointer goes on to whatever is under it. On the
-//! surface of what it names, the compositor could not blur that behind it.
+//! It is a surface of its own because the compositor could not blur what it
+//! names behind it on the same surface.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -34,7 +31,6 @@ pub struct Tooltip {
 
 impl Tooltip {
     pub fn new(app: &adw::Application, monitor: &gdk::Monitor, layer: Layer) -> Rc<Self> {
-        // Placed from the output's corner, over what the bar keeps.
         let window = layer::window(
             app,
             monitor,

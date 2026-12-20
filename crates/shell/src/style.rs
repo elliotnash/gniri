@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Loads the compiled theme into GTK.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -13,10 +11,6 @@ use gniri_theme::Variant;
 use gtk::prelude::*;
 use gtk::{gdk, gio};
 
-/// The stylesheet the shell has for a style setting and the desktop's
-/// colour scheme. GNOME Shell's `getStyleVariant` (main.js), whose session
-/// modes have the same four settings; an ordinary session's is
-/// "prefer-dark", and gniri's default is GNOME Classic's "prefer-light".
 pub fn variant(style: Style, scheme: ColorScheme) -> Variant {
     match style {
         Style::Dark => Variant::Dark,
@@ -59,10 +53,8 @@ pub fn token(name: &str) -> Option<&'static str> {
 }
 
 fn provider(variant: Variant) -> gtk::CssProvider {
-    // CSS that GTK cannot parse is reported on stderr with its location.
-    // With `GNIRI_STRICT_CSS=1` (set by the test harness) it aborts
-    // instead, so a bad rule cannot slip through as a silently unstyled
-    // widget.
+    // Set by the test harness, where a bad rule must not slip through as a
+    // widget without its style.
     let strict = std::env::var_os("GNIRI_STRICT_CSS").is_some_and(|value| value == "1");
 
     let provider = gtk::CssProvider::new();
@@ -136,10 +128,9 @@ fn read_scheme(settings: &gio::Settings) -> ColorScheme {
 /// colour scheme ask for, for as long as it lives.
 pub struct Follower {
     style: Rc<Cell<Style>>,
-    /// The desktop's setting; absent in a scene, and where GNOME's
-    /// settings are not installed.
+    /// Absent in a scene, and where GNOME's settings are not installed.
     settings: Option<gio::Settings>,
-    /// What a scene says the colour scheme is.
+    /// The colour scheme without those.
     fixed: ColorScheme,
 }
 
@@ -152,16 +143,14 @@ impl Follower {
         self.settings.as_ref().map_or(self.fixed, read_scheme)
     }
 
-    /// Takes a changed style setting into use.
     pub fn set_style(&self, style: Style) {
         self.style.set(style);
         Self::apply(style, self.scheme());
     }
 }
 
-/// Chooses the stylesheet now and whenever the desktop's colour scheme
-/// changes. A scene's colour scheme is the scene's: nothing of the
-/// desktop's is read there.
+/// Chooses the stylesheet now and whenever the desktop's colour scheme changes.
+/// In a scene, nothing of the desktop's is read.
 pub fn follow(style: Style, fixture: Option<&Fixture>) -> Follower {
     let style = Rc::new(Cell::new(style));
     let follower = match fixture {

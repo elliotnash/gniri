@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The stage: a full-screen overlay surface that holds whichever menu is
-//! open on its output, and is unmapped while none is. The menus are the
-//! panel's two, which open under the panel, that of an application's icon
-//! in the overview, which opens beside the icon (`app_menu.rs`), and the
-//! quick search's, which open under their buttons (`quick_search::menu`).
+//! The stage: a full-screen surface that holds whichever menu is open on its
+//! output, and is unmapped while none is.
 //!
-//! The menu is an ordinary widget on it, and the compositor blurs behind the
-//! menu alone (docs/DECISIONS.md, S2). As a menu closes, a picture of the
-//! screen stands in for it and its blur, so that the blur fades with it
-//! ([`Frosted`]). The rest of the surface is transparent
-//! and catches the click that closes the menu. The strip over the panel is
-//! left out of the input region, so the panel's own buttons still work while
-//! a menu is open (S12).
+//! The rest of the surface is transparent and catches the click that closes the
+//! menu. The strip over the panel takes no input, so the panel's own buttons
+//! still work while a menu is open (docs/DECISIONS.md, S2 and S12).
 
 use std::any::Any;
 use std::cell::{OnceCell, RefCell};
@@ -37,8 +30,7 @@ use crate::tray;
 use crate::widgets::boxpointer::{self, Rect, Side};
 use crate::widgets::frosted::{self, Frosted, Place};
 
-/// boxpointer.js `POPUP_ANIMATION_TIME`: how long a menu takes to fade in or
-/// out. The theme's transition on `.popup-menu-content` lasts as long.
+/// The theme's transition on `.popup-menu-content` lasts as long.
 const POPUP_ANIMATION: Duration = Duration::from_millis(150);
 
 /// The gap between a menu and the panel, and between a menu and the screen
@@ -49,14 +41,11 @@ fn gap() -> i32 {
 
 struct Inner {
     window: gtk::ApplicationWindow,
-    /// The transparent, screen-sized child the menu is placed in.
     root: gtk::Box,
     services: Rc<Services>,
-    /// Height of this output's panel right now, 0 without one.
+    /// 0 without a panel.
     panel_height: Box<dyn Fn() -> i32>,
-    /// The output the stage covers.
     monitor: gdk::Monitor,
-    /// Built when first opened, then kept.
     quick_settings: OnceCell<QuickSettings>,
     date_menu: OnceCell<DateMenu>,
     /// The menu that opened beside something last: those are built each
@@ -136,8 +125,7 @@ impl Inner {
         widget.set_margin_top(placed.y);
     }
 
-    /// Builds `menu` and puts it in its place. `None` if it has nothing to
-    /// show.
+    /// `None` if the menu has nothing to show.
     fn place(&self, menu: &Menu) -> Option<Frosted> {
         let services = &self.services;
         let (widget, source, side) = match menu {
@@ -188,7 +176,6 @@ impl Inner {
     fn show(&self, menu: &Menu) {
         self.live.take();
         let placed = self.place(menu);
-        // Only one menu shows; another, if it was open, goes at once.
         let last = self.shown.replace(placed.clone());
         if let Some(other) = last.filter(|last| Some(last) != placed.as_ref()) {
             other.shut();
@@ -241,8 +228,8 @@ impl Inner {
     }
 }
 
-/// Builds the stage for `monitor`, unmapped. `panel_height` is asked for the
-/// height of the output's panel whenever a menu opens.
+/// `panel_height` is asked for the height of the output's panel whenever a menu
+/// opens.
 pub fn build(
     app: &adw::Application,
     monitor: &gdk::Monitor,
@@ -257,9 +244,8 @@ pub fn build(
         Anchor::Fill,
         Zone::Ignore,
     );
-    // A menu takes the keyboard while it is open, as GNOME's grab does,
-    // but not from a dialog open over it: of two surfaces that take it on
-    // this layer niri gives it to the older (`dialogs::Modals`).
+    // Not from a dialog open over a menu: of two surfaces that take the
+    // keyboard on this layer niri gives it to the older (`dialogs::Modals`).
     let keyboard = services.modals.select(Modals::any, {
         let window = window.downgrade();
         move |dialog_open| {
@@ -303,7 +289,6 @@ pub fn build(
         }
     });
 
-    // A click on the stage itself, outside the menu, closes the menu.
     let click = gtk::GestureClick::builder().button(0).build();
     click.connect_pressed({
         let (root, services) = (root.clone(), Rc::clone(services));
@@ -318,7 +303,6 @@ pub fn build(
     });
     root.add_controller(click);
 
-    // Escape closes the innermost open thing, before any widget sees it.
     let keys = gtk::EventControllerKey::builder()
         .propagation_phase(gtk::PropagationPhase::Capture)
         .build();

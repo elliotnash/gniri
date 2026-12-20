@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The on-screen display for volume and brightness keys. Port of
-//! `js/ui/osdWindow.js`.
-//!
-//! A small overlay surface at the bottom centre of each output, mapped only
-//! while it shows something. It fades out as a picture of itself, which
-//! takes the blur behind it along ([`Frosted`]).
+//! The on-screen display for volume and brightness keys.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -20,17 +15,12 @@ use crate::timer::Timer;
 use crate::widgets::frosted::{self, Frosted, Place};
 use crate::widgets::level::{Colours, LevelBar};
 
-/// osdWindow.js `HIDE_TIMEOUT`.
 const HIDE_TIMEOUT: Duration = Duration::from_millis(1500);
-/// osdWindow.js `FADE_TIME`. The theme's transition on `.osd-window` lasts
-/// as long.
+/// The theme's transition on `.osd-window` lasts as long.
 const FADE_TIME: Duration = Duration::from_millis(100);
-/// `.osd-window .level { -barlevel-height }`
 const LEVEL_HEIGHT: f64 = 6.0;
-/// `.osd-window .level { -barlevel-overdrive-separator-width }`
 const SEPARATOR_WIDTH: f64 = 3.0;
 
-/// What one press of a key shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Content {
     pub icon: String,
@@ -101,8 +91,6 @@ pub fn build(app: &adw::Application, monitor: &gdk::Monitor) -> Osd {
 }
 
 impl Osd {
-    /// Shows `content` and (re)starts the timer that hides it.
-    /// `OsdWindow.show`.
     pub fn show(&self, content: &Content) {
         let inner = &self.inner;
         inner.icon.set_icon_name(Some(&content.icon));

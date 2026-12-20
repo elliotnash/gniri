@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Notification banners: a small overlay surface under the panel of each
-//! output, mapped only while it shows a notification, and the tray that
-//! decides which notification that is and for how long. Port of
-//! `MessageTray` in `js/ui/messageTray.js`.
-//!
-//! A banner fades out as a picture of itself, which takes the blur behind
-//! it along ([`Frosted`]).
+//! Notification banners: a surface under the panel of each output, and the
+//! tray that decides which notification shows there and for how long.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -27,41 +22,35 @@ use crate::timer::Timer;
 use crate::widgets::frosted::{self, Frosted, Place};
 use crate::widgets::motion::animated;
 
-/// messageTray.js `ANIMATION_TIME`. The theme's transition on
-/// `.notification-banner` lasts as long.
+/// The theme's transition on `.notification-banner` lasts as long.
 const ANIMATION_TIME: Duration = Duration::from_millis(200);
-/// messageTray.js `NOTIFICATION_TIMEOUT`.
 const NOTIFICATION_TIMEOUT: Duration = Duration::from_millis(4000);
-/// messageTray.js `HIDE_TIMEOUT`: how long after the pointer left a banner
-/// it goes away.
+/// How long after the pointer left a banner it goes away.
 const HIDE_TIMEOUT: Duration = Duration::from_millis(200);
 
 struct Surface {
     window: gtk::ApplicationWindow,
-    /// `.gniri-banner-area`: the banner with room around it for its shadow.
+    /// Has room around the banner for its shadow.
     area: gtk::Box,
-    /// Height of this output's panel right now, 0 without one: how far
-    /// down the compositor has put the surface.
+    /// 0 without a panel.
     panel_height: Box<dyn Fn() -> i32>,
     /// The banner that shows or fades out.
     banner: RefCell<Option<Frosted>>,
 }
 
-/// One output's banner surface.
 #[derive(Clone)]
 pub struct Banner {
     pub window: gtk::ApplicationWindow,
     surface: Rc<Surface>,
 }
 
-/// Builds the banner surface for `monitor`, unmapped. `panel_height` is
-/// asked for the height of the output's panel whenever a banner goes.
+/// `panel_height` is asked for the height of the output's panel whenever a
+/// banner goes.
 pub fn build(
     app: &adw::Application,
     monitor: &gdk::Monitor,
     panel_height: impl Fn() -> i32 + 'static,
 ) -> Banner {
-    // Top centre, below the panel.
     let window = layer::window(
         app,
         monitor,
@@ -112,7 +101,6 @@ impl Surface {
 }
 
 impl Banner {
-    /// Maps the surface with `banner` on it.
     fn show(&self, banner: &Frosted) {
         let surface = &self.surface;
         surface.clear();
@@ -128,7 +116,6 @@ impl Banner {
         let banner = surface.banner.borrow().clone();
         match banner {
             Some(banner) if animate => {
-                // The panel keeps its height to itself.
                 let below = (surface.panel_height)();
                 banner.fade_out(Place::Top { below }, ANIMATION_TIME, move || {
                     surface.clear();
@@ -150,7 +137,6 @@ enum Phase {
     Hiding,
 }
 
-/// The banner that is up.
 struct Showing {
     banner: Banner,
     message: Message,
@@ -164,11 +150,9 @@ struct Inner {
     surface: Box<dyn Fn() -> Option<Banner>>,
     phase: Cell<Phase>,
     showing: RefCell<Option<Showing>>,
-    /// Runs while the banner has time left on screen.
     timeout: Timer,
     /// Runs after the pointer left the banner.
     left_timeout: Timer,
-    /// The banner's time is up.
     timed_out: Cell<bool>,
     pointer_in: Cell<bool>,
 }
@@ -181,8 +165,7 @@ pub struct Tray {
 }
 
 impl Inner {
-    /// `MessageTray._showNotificationCompleted`: a banner stays four
-    /// seconds after it has slid in; a critical one until it is dealt with.
+    /// A critical banner stays until it is dealt with.
     fn start_timeout(self: &Rc<Self>, critical: bool) {
         self.timeout.cancel();
         self.timed_out.set(false);
@@ -205,7 +188,6 @@ impl Inner {
         });
     }
 
-    /// `MessageTray._onNotificationHoverChanged`
     fn hover_changed(self: &Rc<Self>, hovered: bool) {
         // A banner that is on its way out is left by the pointer as its
         // surface goes; that must not count against the next one.
@@ -223,8 +205,7 @@ impl Inner {
             let inner = Rc::downgrade(self);
             move || {
                 if let Some(inner) = inner.upgrade() {
-                    // `_onNotificationLeftTimeout`: having been looked at,
-                    // the banner has no more time to wait out.
+                    // It has been looked at, and has no more time to wait out.
                     inner.pointer_in.set(false);
                     inner.timeout.cancel();
                     inner.timed_out.set(true);
@@ -277,13 +258,10 @@ impl Inner {
         message.root().add_controller(motion);
 
         let critical = notification.urgency == Urgency::Critical;
-        // `_updateShowingNotification`: critical notifications show in
-        // full from the start.
         if critical {
             message.expand();
         }
         banner.show(message.root());
-        // `_updateShowingNotification`: its sound plays as it shows.
         if let Some(sound) = &notification.sound {
             crate::sound::play(&self.services, sound);
         }
@@ -299,8 +277,8 @@ impl Inner {
         self.phase.set(Phase::Shown);
     }
 
-    /// Takes the banner down. `tell` says whether the notification is still
-    /// there to be told its banner is over.
+    /// `tell` says whether the notification is still there to be told that its
+    /// banner is over.
     fn hide(self: &Rc<Self>, animate: bool, tell: bool) {
         let Some(showing) = self.showing.take() else {
             return;
@@ -324,17 +302,16 @@ impl Inner {
         });
     }
 
-    /// `MessageTray._updateState`: all of what happens when is decided
-    /// here; everything else only records what changed and calls this.
+    /// All of what happens when is decided here; everything else only records
+    /// what changed and calls this.
     fn update(self: &Rc<Self>) {
         let (wanted, waiting) = self
             .services
             .notifications
             .state
             .with(|state| (state.banner, !state.queue.is_empty()));
-        // `Main.messageTray.bannerBlocked`: no banners over the list they
-        // would end up in, nor under the lock screen, which lists what
-        // was not seen.
+        // No banners over the list they end up in, nor under the lock screen,
+        // which lists what was not seen.
         let blocked = self.services.menus.with(Menus::date_menu)
             || self.services.session.state.with(|session| session.locked);
 
@@ -360,13 +337,10 @@ impl Inner {
                     None => return,
                 };
                 match wanted {
-                    // The notification is gone: so is its banner, at once.
                     None => self.hide(false, false),
                     Some(now) if now.id != shown.id => self.hide(false, false),
                     Some(_) if blocked => self.hide(false, true),
                     Some(now) if now.updates != shown.updates => {
-                        // It changed: show the new text and start its time
-                        // over.
                         let found = self
                             .services
                             .notifications
@@ -393,7 +367,6 @@ impl Inner {
                         if expired {
                             self.hide(true, true);
                         } else if self.pointer_in.get() && !expanded {
-                            // `_expandBanner`
                             if let Some(showing) = &*self.showing.borrow() {
                                 showing.message.expand();
                             }
@@ -401,7 +374,7 @@ impl Inner {
                     }
                 }
             }
-            // `hide` calls back when it is done.
+            // `hide` calls this again when it is done.
             Phase::Hiding => {}
         }
     }
@@ -422,8 +395,8 @@ impl Tray {
         }
     }
 
-    /// Starts showing banners. `surface` is asked for the output's surface
-    /// each time a banner is about to appear.
+    /// `surface` is asked for the output's surface each time a banner is about
+    /// to appear.
     pub fn start(services: &Rc<Services>, surface: impl Fn() -> Option<Banner> + 'static) -> Self {
         let inner = Rc::new(Inner {
             services: Rc::clone(services),

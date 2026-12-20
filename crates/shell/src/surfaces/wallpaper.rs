@@ -2,21 +2,14 @@
 
 //! The wallpaper: two surfaces on the background layer.
 //!
-//! - `gniri-wallpaper` is the sharp image. niri zooms background-layer
-//!   surfaces together with each workspace in the overview, and its default
-//!   ("xray") blur samples them, so this is what the panel's blur shows.
-//! - `gniri-backdrop` is a blurred, dimmed copy. `data/niri/gniri.kdl` places
-//!   it behind the zoomed-out workspaces in the overview, where blur-my-shell
-//!   shows the same thing.
+//! - `gniri-wallpaper` is the sharp image. niri zooms it with each workspace in
+//!   the overview, and its default ("xray") blur shows it behind the panel.
+//! - `gniri-backdrop` is a blurred, dimmed copy, which `data/niri/gniri.kdl`
+//!   places behind the workspaces in the overview.
 //!
-//! Both are rendered once at the output's pixel size and the full-size image
-//! is dropped: wallpapers are often far larger than the screen (Fedora's is
-//! 5120x5120, 105 MB uncompressed).
-//!
-//! The lock screen shows the blurred copy too ([`backdrop`]): blur-my-shell
-//! blurs the lock screen's background the way it does the overview's. So
-//! does the overview's own surface, in front of niri's workspaces, while
-//! the app grid or a search shows ([`Wallpaper::cover`]).
+//! Both are rendered once at the output's pixel size and the image is dropped:
+//! wallpapers are often far larger than the screen (Fedora's is 5120x5120,
+//! 105 MB uncompressed).
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
@@ -30,10 +23,8 @@ use gtk4_layer_shell::Layer;
 use super::layer::{self, Anchor, Zone};
 use crate::style;
 
-/// blur-my-shell's default blur as a Gaussian sigma, in logical pixels
-/// (`unscaled_radius` 30 / 4; docs/DECISIONS.md, S5).
+/// In logical pixels (docs/DECISIONS.md, S5).
 const BACKDROP_SIGMA: f64 = 7.5;
-/// blur-my-shell's default brightness.
 const BACKDROP_BRIGHTNESS: f32 = 0.6;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,29 +48,23 @@ impl WallpaperSource {
     }
 }
 
-/// The style class of a cover that is one flat colour.
 const FLAT_COVER_CLASS: &str = "overview-cover-flat";
-/// The name of the style rule that paints a flat-coloured wallpaper.
 const COLOUR_RULE: &str = "wallpaper-colour";
 
-/// Takes the style of a flat-coloured wallpaper away again: the wallpaper
-/// is now a picture, or none.
+/// For a wallpaper that is now a picture, or none.
 pub fn forget_colour() {
     style::set_rule(COLOUR_RULE, "");
 }
 
-/// One output's wallpaper.
 pub struct Wallpaper {
-    /// The wallpaper and backdrop surfaces.
     pub windows: [gtk::ApplicationWindow; 2],
     /// The backdrop's picture, for an image wallpaper.
     blurred: Option<gtk::Picture>,
 }
 
 impl Wallpaper {
-    /// A widget that shows what the backdrop surface shows, to be laid out
-    /// at the output's size: the same pixels in the same place, so that
-    /// something drawn over the compositor's workspaces can look as if
+    /// A widget that shows what the backdrop surface shows, to be laid out at
+    /// the output's size: drawn over the compositor's workspaces, it looks as if
     /// they were not there.
     pub fn cover(&self) -> gtk::Widget {
         match &self.blurred {
@@ -100,8 +85,7 @@ impl Wallpaper {
     }
 }
 
-/// The cover where gniri draws no wallpaper: the flat colour GNOME's own
-/// overview has without blur-my-shell, from the theme.
+/// The cover where gniri draws no wallpaper.
 pub fn cover_without_wallpaper() -> gtk::Widget {
     gtk::Box::builder()
         .css_classes(["overview-cover-plain"])
@@ -109,7 +93,6 @@ pub fn cover_without_wallpaper() -> gtk::Widget {
         .upcast()
 }
 
-/// Builds and maps the wallpaper and backdrop surfaces for `monitor`.
 pub fn build(
     app: &adw::Application,
     monitor: &gdk::Monitor,
@@ -185,7 +168,7 @@ pub fn backdrop(
     }
 }
 
-/// What the blurred copy of a flat `colour` is: only dimmer.
+/// What the blurred copy of a flat `colour` looks like.
 fn dimmed(colour: &gdk::RGBA) -> gdk::RGBA {
     gdk::RGBA::new(
         colour.red() * BACKDROP_BRIGHTNESS,
@@ -252,7 +235,6 @@ impl Original {
     }
 }
 
-/// An image wallpaper and the pictures showing it.
 struct Image {
     path: PathBuf,
     /// Absent where only the blurred copy is shown.
@@ -295,7 +277,6 @@ impl Image {
         });
     }
 
-    /// Re-renders both pictures if the output's pixel size changed.
     fn update(&self, window: &gtk::ApplicationWindow) {
         let Some(surface) = window.surface() else {
             return;
@@ -347,7 +328,7 @@ fn render(renderer: &gsk::Renderer, snapshot: gtk::Snapshot, size: (u32, u32)) -
 }
 
 /// Scales `original` to cover `size`, cropping the excess equally on both
-/// sides. This is GNOME's "zoom" picture option.
+/// sides.
 fn render_sharp(
     renderer: &gsk::Renderer,
     original: &gdk::Texture,
@@ -382,8 +363,7 @@ fn render_backdrop(
     let area = bounds(size);
     let (width, height) = (area.width(), area.height());
     // The blur must see image, not transparency, beyond the edges, or the
-    // screen edges come out dark. Mirrored copies around the image stand in
-    // for the clamp-to-edge sampling blur-my-shell uses.
+    // screen edges come out dark: hence the mirrored copies.
     let reach = (sigma * 4.0).ceil() as f32;
 
     let snapshot = gtk::Snapshot::new();
