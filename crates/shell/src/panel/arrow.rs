@@ -9,12 +9,13 @@ use std::rc::Rc;
 use gniri_services::claude::Attention;
 use gtk::prelude::*;
 
+use super::marker::{LIVELY, Marker};
 use crate::claude::place::Direction;
 use crate::widgets::sliding;
 
 pub struct Arrow {
     pub direction: Direction,
-    pub widget: gtk::Image,
+    pub widget: Marker,
     attention: Cell<Attention>,
 }
 
@@ -26,11 +27,9 @@ impl Arrow {
             Direction::Up => ("up", "Claude Code, on the Screen Above"),
             Direction::Down => ("down", "Claude Code, on the Screen Below"),
         };
-        let widget = gtk::Image::builder()
-            .icon_name("pan-up-symbolic")
-            .css_classes(["claude-arrow", class])
-            .visible(false)
-            .build();
+        let icon = gtk::Image::from_icon_name("pan-up-symbolic");
+        let widget = Marker::icon(icon, &["claude-arrow", class], LIVELY);
+        widget.set_visible(false);
         widget.update_property(&[gtk::accessible::Property::Label(label)]);
         Rc::new(Self {
             direction,
@@ -45,7 +44,7 @@ impl Arrow {
         }
         // One that goes keeps its colour on the way.
         if attention != Attention::None {
-            super::mark(&self.widget, attention);
+            self.widget.set_attention(attention);
         }
         sliding::show(&self.widget, attention != Attention::None);
     }

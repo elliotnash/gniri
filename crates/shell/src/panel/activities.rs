@@ -15,6 +15,7 @@ use gniri_core::Subscription;
 use gniri_services::claude::Attention;
 
 use super::arrow::Arrow;
+use super::marker::{CALM, LIVELY, Marker, Pill};
 use super::{button, set_checked};
 use crate::claude::place::{self, Direction, Place, Wants};
 use crate::claude::window;
@@ -43,7 +44,10 @@ const SCALE_DURATION: Duration = Duration::from_millis(500);
 /// look for it.
 const HOVERED_DOT_ZOOM: f64 = 1.4;
 const HOVERED_PILL_ZOOM: f64 = 1.12;
-/// As the `transition` of the colours in `_claude.scss`.
+/// How much white there is in a marked one under the pointer, as
+/// `claude-hovered` in `_claude.scss` has it.
+const HOVERED_WHITE: f64 = 0.45;
+/// As the `transition` of the colours there.
 const HOVER_DURATION_MS: u32 = 120;
 /// How far beside its slot a click is still on a dot: to the middle of
 /// the gap between two.
@@ -73,7 +77,7 @@ fn lerp(from: f64, to: f64, amount: f64) -> f64 {
 /// is the widget's margins.
 struct Dot {
     workspace: u64,
-    widget: gtk::Box,
+    widget: Marker,
     /// 0 for an inactive workspace, 1 for the active one, between while
     /// switching.
     expansion: Cell<f64>,
@@ -81,8 +85,6 @@ struct Dot {
     target_multiplier: Cell<f64>,
     multiplier: Eased,
     animation: RefCell<Option<adw::TimedAnimation>>,
-    /// What Claude Code's sessions on the workspace want of the user.
-    attention: Cell<Attention>,
     hovered: Cell<bool>,
     /// 1 under the pointer, 0 elsewhere, between on the way.
     hover: Eased,
@@ -90,10 +92,8 @@ struct Dot {
 
 impl Dot {
     fn new(workspace: u64, active: bool, multiplier: f64) -> Rc<Self> {
-        let widget = gtk::Box::builder()
-            .css_classes(["workspace-dot"])
-            .valign(gtk::Align::Center)
-            .build();
+        let widget = Marker::pill(&["workspace-dot"]);
+        widget.set_valign(gtk::Align::Center);
         let dot = Rc::new_cyclic(|dot: &std::rc::Weak<Self>| {
             let eased = |value| {
                 let dot = dot.clone();
@@ -111,7 +111,6 @@ impl Dot {
                 multiplier: eased(multiplier),
                 hover: eased(0.0),
                 hovered: Cell::new(false),
-                attention: Cell::new(Attention::None),
                 widget: widget.clone(),
             }
         });
@@ -131,28 +130,30 @@ impl Dot {
         self.widget.set_size_request(width, height);
         self.widget.set_margin_start(before);
         self.widget.set_margin_end(slot - width - before);
-        let least = match self.attention.get() {
+        let least = match self.widget.attention() {
             Attention::Waiting => 1.0,
             Attention::Finished => FINISHED_OPACITY,
             Attention::None => INACTIVE_OPACITY,
         };
         let hover = self.hover.value();
-        self.widget
-            .set_opacity(lerp(lerp(least, 1.0, expansion), 1.0, hover));
+        let white = match self.widget.attention() {
+            Attention::None => 0.0,
+            _ => HOVERED_WHITE * hover,
+        };
+        self.widget.set_pill(Pill {
+            opacity: lerp(lerp(least, 1.0, expansion), 1.0, hover),
+            white,
+        });
         let zoom = lerp(HOVERED_DOT_ZOOM, HOVERED_PILL_ZOOM, expansion);
         sliding::set_zoom(&self.widget, lerp(1.0, zoom, hover));
     }
 
-    /// Marks the dot orange while a session on its workspace waits for the
-    /// user, and tints it while one has a turn nobody has seen. It bounces
-    /// while orange (`.claude-waiting`), and bounces once and then breathes
-    /// while tinted (`.claude-finished`).
+    /// What Claude Code's sessions on the workspace want of the user.
     fn set_attention(&self, attention: Attention) {
-        if self.attention.replace(attention) == attention {
-            return;
+        if self.widget.attention() != attention {
+            self.widget.set_attention(attention);
+            self.apply();
         }
-        super::mark(&self.widget, attention);
-        self.apply();
     }
 
     fn set_hovered(&self, hovered: bool) {
@@ -190,6 +191,7 @@ impl Dot {
     /// Animates towards active or inactive.
     fn set_active(self: &Rc<Self>, active: bool) {
         set_class(&self.widget, "active", active);
+        self.widget.set_vigour(if active { CALM } else { LIVELY });
         let target = if active { 1.0 } else { 0.0 };
         let previous = self.animation.borrow_mut().take();
         let already_heading_there = previous

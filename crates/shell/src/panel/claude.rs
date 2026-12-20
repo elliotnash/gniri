@@ -11,6 +11,7 @@ use gniri_core::Subscription;
 use gniri_services::claude::Attention;
 use gtk::prelude::*;
 
+use super::marker::{ICON, Marker};
 use super::{button, mark, set_checked, source};
 use crate::claude::place::{self, Place};
 use crate::menus::{ClaudeMenu, Menu};
@@ -27,7 +28,8 @@ pub fn build(
         .icon_name("claude-symbolic")
         .css_classes(["system-status-icon"])
         .build();
-    let button = button(&icon);
+    let marker = Marker::icon(icon, &[], ICON);
+    let button = button(&marker);
     button.add_css_class("claude-indicator");
     button.update_property(&[gtk::accessible::Property::Label("Claude Code")]);
     button.connect_clicked({
@@ -72,6 +74,7 @@ pub fn build(
                 .get(&Place::Unknown)
                 .map_or(Attention::None, |want| want.attention);
             mark(&button, attention);
+            marker.set_attention(attention);
         }
     }));
 

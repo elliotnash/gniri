@@ -8,7 +8,7 @@
 //   .gniri-panel                              #panel
 //     button.panel-button#panelActivities     .panel-button#panelActivities
 //       box.workspace-indicators                StBoxLayout
-//         box.workspace-dot                     .workspace-dot (.active)
+//         widget.workspace-dot                  .workspace-dot (.active)
 //     box.panel-button.media-button           (none: GNOME has nothing like it)
 //     button.panel-button.clock-display       .panel-button.clock-display
 //       box.clock-display-box                   .clock-display-box
@@ -110,8 +110,7 @@ $panel_button_hpadding: $base_padding * 2;
             }
 
             .workspace-dot {
-                border-radius: $forced_circular_radius;
-                background-color: $panel_fg_color;
+                color: $panel_fg_color;
             }
         }
 
@@ -209,7 +208,7 @@ $panel_button_hpadding: $base_padding * 2;
             @include panel_button($fg: $system_panel_fg_color);
 
             &#panelActivities .workspace-dot {
-                background-color: $system_panel_fg_color;
+                color: $system_panel_fg_color;
             }
 
             &.clock-display {

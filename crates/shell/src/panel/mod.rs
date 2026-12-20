@@ -16,6 +16,7 @@ mod computer_use;
 
 pub use computer_use::tool_name as computer_use_tool;
 mod keyboard;
+mod marker;
 mod media;
 mod screencast;
 mod status;
