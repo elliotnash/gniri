@@ -9,6 +9,7 @@
 //! as libcanberra does; else gniri finds the theme's file itself and hands
 //! it to `pw-play` or `paplay`.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use gniri_core::files::on_path;
@@ -94,19 +95,11 @@ pub fn play(services: &Services, sound: &Sound) {
     let Some(command) = command(sound, &theme) else {
         return;
     };
-    match std::process::Command::new(&command[0])
-        .args(&command[1..])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        // Waited for on a thread of its own, so it leaves no zombie.
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-        Err(error) => eprintln!("gniri: cannot play a sound: {error}"),
+    // GIO waits for it, so it does not stay behind as a zombie.
+    let command: Vec<&OsStr> = command.iter().map(OsStr::new).collect();
+    let silent = gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE;
+    if let Err(error) = gio::Subprocess::newv(&command, silent) {
+        eprintln!("gniri: cannot play a sound: {error}");
     }
 }
 

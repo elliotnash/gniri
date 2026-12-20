@@ -14,9 +14,10 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::thread::JoinHandle;
+use std::sync::mpsc;
 
 use adw::prelude::*;
+use gniri_services::thread;
 use gtk::{gdk, glib, graphene, gsk};
 use gtk4_layer_shell::Layer;
 
@@ -190,13 +191,11 @@ thread_local! {
     static ORIGINAL: RefCell<Weak<Original>> = const { RefCell::new(Weak::new()) };
 }
 
-type Reading = JoinHandle<Result<gdk::Texture, glib::Error>>;
-
 /// What the wallpaper's file holds: read on a thread of its own, and once for
 /// all the outputs that have yet to show it.
 struct Original {
     path: PathBuf,
-    reading: Cell<Option<Reading>>,
+    reading: mpsc::Receiver<Result<gdk::Texture, glib::Error>>,
     texture: OnceCell<Option<gdk::Texture>>,
 }
 
@@ -205,13 +204,16 @@ impl Original {
         ORIGINAL.with_borrow_mut(|last| {
             let shared = last.upgrade().filter(|original| original.path == path);
             shared.unwrap_or_else(|| {
-                let reading = std::thread::spawn({
+                let (read, reading) = mpsc::channel();
+                thread::spawn("wallpaper", {
                     let path = path.to_owned();
-                    move || gdk::Texture::from_filename(path)
+                    move || {
+                        let _ = read.send(gdk::Texture::from_filename(path));
+                    }
                 });
                 let original = Rc::new(Self {
                     path: path.to_owned(),
-                    reading: Cell::new(Some(reading)),
+                    reading,
                     texture: OnceCell::new(),
                 });
                 *last = Rc::downgrade(&original);
@@ -225,8 +227,7 @@ impl Original {
         self.texture
             .get_or_init(|| {
                 self.reading
-                    .take()?
-                    .join()
+                    .recv()
                     .ok()?
                     .inspect_err(|error| report_load_error(&self.path, error))
                     .ok()

@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use gniri_services::{
     events, idle, logind, lyrics, mpris, network, night_light, niri, notifications, power, rfkill,
     search, session, state, toggles, tray,
 };
-use gtk::glib;
+use gtk::{gio, glib};
 use rustix::io::Errno;
 use rustix::time::{
     Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create,
@@ -318,7 +319,7 @@ pub struct Services {
     /// Where indicators were dragged to.
     pub tray_arrangement: Store<tray::Arrangement>,
     /// Keeps `world_clocks` following GNOME Clocks' setting.
-    _world_clocks_watch: Vec<gtk::gio::Settings>,
+    _world_clocks_watch: Vec<gio::Settings>,
     /// Which menu is open, and where.
     pub menus: Store<Menus>,
     /// What shows on top of niri's overview while it is open.
@@ -912,7 +913,7 @@ impl Services {
     /// gniri's unit.
     pub fn launch(&self, command: &[&str]) {
         self.commands.push("launch", &command);
-        let Some((program, arguments)) = command.split_first() else {
+        let Some(program) = command.first() else {
             return;
         };
         if self.sandboxed {
@@ -925,15 +926,10 @@ impl Services {
                 Err(error) => eprintln!("gniri: niri cannot start {program}: {error}"),
             }
         }
-        match std::process::Command::new(program).args(arguments).spawn() {
-            // Wait for it on a thread of its own, so it does not stay
-            // behind as a zombie when it exits.
-            Ok(mut child) => {
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-            }
-            Err(error) => eprintln!("gniri: cannot start {program}: {error}"),
+        // GIO waits for it, so it does not stay behind as a zombie.
+        let command: Vec<&OsStr> = command.iter().map(OsStr::new).collect();
+        if let Err(error) = gio::Subprocess::newv(&command, gio::SubprocessFlags::NONE) {
+            eprintln!("gniri: cannot start {program}: {error}");
         }
     }
 
