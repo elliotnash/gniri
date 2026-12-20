@@ -123,7 +123,7 @@ def nested_shot(config, wallpaper, destination):
     try:
         process.wait(timeout=30)
     except subprocess.TimeoutExpired:
-        # A stalled nested niri ignores SIGTERM (spike S8).
+        # A stalled nested niri ignores SIGTERM (docs/DECISIONS.md, S8).
         os.killpg(process.pid, signal.SIGKILL)
         sys.exit(f"nested niri timed out for {config.name}")
     if not destination.exists():

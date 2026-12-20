@@ -213,6 +213,9 @@ the keys went to the menu. The shell keeps a stack of open dialogs
 
 ### What the app menus taught
 
+- **A stage whose first frame is empty never appears** (S3). A closed menu is
+  not drawn, so it depended on whether GTK painted before the class that opens
+  the menu was there. The second menu of a session lost that race every time.
 - **GTK moves the focus on from a widget that is taken away, later.** The next
   menu then began with its first item chosen. The stage takes the focus away
   before it removes a menu and after a window is shown.
