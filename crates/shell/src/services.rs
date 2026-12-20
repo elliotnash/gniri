@@ -11,17 +11,16 @@ mod service;
 
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gniri_config::Config;
-use gniri_core::{Clock, LocalTime, Store};
+use gniri_core::{Clock, LocalTime, Scheduler, Store, Subscription};
 use gniri_services::keyboard::LayoutNames;
 use gniri_services::user::User;
 use gniri_services::{
-    Bus, Fixture, app_actions, apps, audio, bluetooth, brightness, caffeine, claude, events, idle,
-    logind, lyrics, mpris, network, night_light, niri, notifications, power, rfkill, search,
-    session, state, toggles, tray,
+    Bus, Fixture, Link, Model, app_actions, apps, audio, bluetooth, brightness, caffeine, claude,
+    events, idle, logind, lyrics, mpris, network, night_light, niri, notifications, power, rfkill,
+    search, session, state, toggles, tray,
 };
 use gtk::{gio, glib};
 
@@ -128,51 +127,56 @@ pub struct Services {
     /// Keeps `time` current; absent while a fixture has it stand still.
     ticker: Option<Ticker>,
     layout_names: OnceCell<LayoutNames>,
-    /// Has the lyrics looked up of what plays.
-    _songs: RefCell<Vec<gniri_core::Subscription>>,
-    /// Keeps the notification state in step with the Do Not Disturb toggle.
-    _do_not_disturb_link: gniri_core::Subscription,
-    /// Writes what is to be found again after a restart to the state file.
-    _saving: RefCell<Vec<gniri_core::Subscription>>,
+    /// What the services have to do with each other and the state file.
+    _links: RefCell<Vec<Subscription>>,
 }
 
 impl Services {
     /// Starts every service. With a fixture the clock is frozen at its time,
     /// every service takes its state from it and no backend runs.
     ///
-    /// `locker_arguments` are what the screen locker is started with
-    /// before its subcommand: the options that make it read the same
-    /// configuration as this process.
+    /// `locker_arguments` go before the screen locker's subcommand, for it to
+    /// read the same configuration as this process.
     ///
     /// `niri_lost` runs once if niri's event stream cannot be had or ends.
     pub fn start(
         config: Config,
-        fixture: Option<Fixture>,
+        fixture: Option<&Fixture>,
         locker_arguments: Vec<String>,
         niri_lost: impl FnOnce() + 'static,
     ) -> Rc<Self> {
-        let scheduler = scheduler();
-        let log = CommandLog::default();
+        let make = Maker {
+            fixture,
+            scheduler: scheduler(),
+            log: CommandLog::default(),
+        };
+        let (mut system_bus, mut session_bus) = (Bus::system(), Bus::session());
+        let state_file = state::default_path().filter(|_| fixture.is_none());
+        let saved = match fixture {
+            Some(fixture) => state::Saved {
+                apps: Some(fixture.apps.layout.clone()),
+                search_hidden: fixture.search_hidden.clone(),
+                usage: fixture.usage.clone(),
+                choices: fixture.choices.clone(),
+                tray: fixture.tray_arrangement.clone(),
+                ..state::Saved::default()
+            },
+            None => state_file.as_deref().map(state::load).unwrap_or_default(),
+        };
 
-        let fixed = fixture.as_ref().and_then(|fixture| {
+        let frozen = fixture.and_then(|fixture| {
             fixture.clock().unwrap_or_else(|error| {
                 eprintln!("gniri: fixture {error}");
                 None
             })
         });
-        let time = match fixed {
-            Some(clock) => Store::new(clock.now(), Rc::clone(&scheduler)),
-            None => Store::new(SystemClock.now(), Rc::clone(&scheduler)),
-        };
-        // A scene's clock stands still.
-        let ticker = fixed
+        let time = make.store(frozen.map_or_else(|| SystemClock.now(), |clock| clock.now()));
+        let ticker = frozen
             .is_none()
             .then(|| Ticker::start(time.clone(), config.clock.show_seconds));
 
-        let niri = Store::new(niri::State::default(), Rc::clone(&scheduler));
-        let screens = Store::new(Vec::new(), Rc::clone(&scheduler));
+        let niri = make.store(niri::State::default());
         let other_screens = fixture
-            .as_ref()
             .map(|fixture| fixture.other_screens.clone())
             .unwrap_or_default();
         let socket = niri::socket_path();
@@ -186,136 +190,102 @@ impl Services {
             None => eprintln!("gniri: NIRI_SOCKET is not set; workspaces will not be shown"),
         }
 
-        let sandboxed = fixture.is_some();
-        let settings_program = RefCell::new(settings_program(&config, sandboxed));
-        let menus = Store::new(Menus::default(), Rc::clone(&scheduler));
-        let overview = Store::new(Overview::default(), Rc::clone(&scheduler));
-        let end_session = Store::new(None, Rc::clone(&scheduler));
-        let (scheduler, log_ref) = (&scheduler, &log);
-        let services = match fixture {
+        let apps = make.service("apps", |_| apps::State::default(), apps::backend::spawn);
+        apps.state
+            .update(|state| state.layout = saved.apps.unwrap_or_default());
+        if let Some(fixture) = fixture {
+            // Through the event, which puts a scene's list in order.
+            let installed = fixture.apps.installed.to_vec();
+            apps.inject(apps::Event::Installed(installed));
+        }
+
+        let options = search_options(&config, &saved.search_hidden);
+        let search = make.live(
+            "search",
+            match fixture {
+                Some(fixture) => scene::search(fixture.search.clone(), options),
+                None => session_bus.add("search", move |connection, events, commands| {
+                    search::backend::run(connection, events, commands, options)
+                }),
+            },
+        );
+
+        let mut night_light_tuner = night_light::backend::Tuner::default();
+        let night_light = make.service(
+            "night-light",
+            |fixture| fixture.night_light,
+            || {
+                let (link, tuner) = night_light::backend::spawn(config.night_light.temperature);
+                night_light_tuner = tuner;
+                link
+            },
+        );
+
+        let world_clocks = make.store(Vec::new());
+        let world_clocks_watch = match fixture {
             Some(fixture) => {
-                let do_not_disturb =
-                    Service::fake("do-not-disturb", fixture.do_not_disturb, scheduler, log_ref);
-                let notifications =
-                    Service::fake("notifications", fixture.notifications, scheduler, log_ref);
-                let link = link_do_not_disturb(&do_not_disturb, &notifications);
-                let apps = Service::fake(
-                    "apps",
-                    apps::State {
-                        layout: fixture.apps.layout,
-                        ..apps::State::default()
-                    },
-                    scheduler,
-                    log_ref,
-                );
-                // Through the event, which puts a scene's list in order.
-                apps.inject(apps::Event::Installed(Arc::unwrap_or_clone(
-                    fixture.apps.installed,
-                )));
-                Self {
-                    apps,
-                    app_actions: Service::fake(
-                        "app-actions",
-                        fixture.app_actions,
-                        scheduler,
-                        log_ref,
-                    ),
-                    events: Service::fake(
-                        "events",
-                        scene::events(&fixture.events),
-                        scheduler,
-                        log_ref,
-                    ),
-                    world_clocks: Store::new(fixture.world_clocks, Rc::clone(scheduler)),
-                    _world_clocks_watch: Vec::new(),
-                    claude: Service::fake("claude", fixture.claude, scheduler, log_ref),
-                    claude_windows: Store::new(Default::default(), Rc::clone(scheduler)),
-                    claude_card: Store::new(Default::default(), Rc::clone(scheduler)),
-                    tray: Service::fake("tray", fixture.tray, scheduler, log_ref),
-                    tray_arrangement: Store::new(fixture.tray_arrangement, Rc::clone(scheduler)),
-                    search: Service::live(
-                        "search",
-                        scene::search(
-                            fixture.search,
-                            search_options(&config, &fixture.search_hidden),
-                        ),
-                        scheduler,
-                        log_ref,
-                    ),
-                    search_hidden: Store::new(fixture.search_hidden, Rc::clone(scheduler)),
-                    usage: Store::new(fixture.usage, Rc::clone(scheduler)),
-                    choices: Store::new(fixture.choices, Rc::clone(scheduler)),
-                    power: Service::fake("power", fixture.power, scheduler, log_ref),
-                    audio: Service::fake("audio", fixture.audio, scheduler, log_ref),
-                    network: Service::fake("network", fixture.network, scheduler, log_ref),
-                    network_agent: Service::fake(
-                        "network-agent",
-                        fixture.network_agent,
-                        scheduler,
-                        log_ref,
-                    ),
-                    bluetooth: Service::fake("bluetooth", fixture.bluetooth, scheduler, log_ref),
-                    bluetooth_agent: Service::fake(
-                        "bluetooth-agent",
-                        fixture.bluetooth_agent,
-                        scheduler,
-                        log_ref,
-                    ),
-                    brightness: Service::fake("brightness", fixture.brightness, scheduler, log_ref),
-                    rfkill: Service::fake("rfkill", fixture.rfkill, scheduler, log_ref),
-                    session: Service::fake("session", fixture.session, scheduler, log_ref),
-                    dark_style: Service::fake("dark-style", fixture.dark_style, scheduler, log_ref),
-                    night_light: Service::fake(
-                        "night-light",
-                        fixture.night_light,
-                        scheduler,
-                        log_ref,
-                    ),
-                    do_not_disturb,
-                    caffeine: Service::fake("caffeine", fixture.caffeine, scheduler, log_ref),
-                    caffeine_left: Store::new(None, Rc::clone(scheduler)),
-                    notifications,
-                    mpris: Service::fake("mpris", fixture.mpris, scheduler, log_ref),
-                    lyrics: Service::fake("lyrics", fixture.lyrics, scheduler, log_ref),
-                    idle: Service::fake("idle", fixture.idle, scheduler, log_ref),
-                    user: fixture.user,
-                    _songs: RefCell::default(),
-                    _do_not_disturb_link: link,
-                    _saving: RefCell::default(),
-                    config: Store::new(config, Rc::clone(scheduler)),
-                    night_light_tuner: night_light::backend::Tuner::default(),
-                    ticker,
-                    time,
-                    niri,
-                    screens,
-                    other_screens,
-                    niri_client: socket.map(niri::Client::new),
-                    menus,
-                    overview,
-                    quick_search: Store::new(QuickSearch::default(), Rc::clone(scheduler)),
-                    end_session,
-                    modals: Store::new(Modals::default(), Rc::clone(scheduler)),
-                    commands: log.clone(),
-                    sandboxed,
-                    settings_program,
-                    layout_names: OnceCell::new(),
-                }
+                world_clocks.set(fixture.world_clocks.clone());
+                Vec::new()
             }
-            None => {
-                let mut bus = Bus::system();
-                let power = bus.add("power", power::backend::run);
-                let network = bus.add("network", network::backend::run);
-                let network_agent = bus.add("network agent", network::agent::backend::run);
-                let bluetooth = bus.add("bluetooth", bluetooth::backend::run);
-                let bluetooth_agent = bus.add("bluetooth agent", bluetooth::agent::backend::run);
-                let brightness = bus.add("brightness", brightness::backend::run);
-                let session = bus.add("session", {
+            None => settings::world_clocks(&world_clocks),
+        };
+
+        let services = Rc::new(Self {
+            time,
+            niri,
+            screens: make.store(Vec::new()),
+            other_screens,
+            niri_client: socket.map(niri::Client::new),
+            power: make.service(
+                "power",
+                |fixture| fixture.power.clone(),
+                || system_bus.add("power", power::backend::run),
+            ),
+            audio: make.service(
+                "audio",
+                |fixture| fixture.audio.clone(),
+                audio::backend::spawn,
+            ),
+            network: make.service(
+                "network",
+                |fixture| fixture.network.clone(),
+                || system_bus.add("network", network::backend::run),
+            ),
+            network_agent: make.service(
+                "network-agent",
+                |fixture| fixture.network_agent.clone(),
+                || system_bus.add("network-agent", network::agent::backend::run),
+            ),
+            bluetooth: make.service(
+                "bluetooth",
+                |fixture| fixture.bluetooth.clone(),
+                || system_bus.add("bluetooth", bluetooth::backend::run),
+            ),
+            bluetooth_agent: make.service(
+                "bluetooth-agent",
+                |fixture| fixture.bluetooth_agent.clone(),
+                || system_bus.add("bluetooth-agent", bluetooth::agent::backend::run),
+            ),
+            brightness: make.service(
+                "brightness",
+                |fixture| fixture.brightness.clone(),
+                || system_bus.add("brightness", brightness::backend::run),
+            ),
+            rfkill: make.service(
+                "rfkill",
+                |fixture| fixture.rfkill.clone(),
+                rfkill::backend::spawn,
+            ),
+            session: make.service(
+                "session",
+                |fixture| fixture.session.clone(),
+                || {
                     let options = session::backend::Options {
                         session_id: logind::session_id_from_env(),
                         lock_on_suspend: config.lock.on_suspend,
                     };
                     let locker = session::locker::Process::this_program(locker_arguments);
-                    move |connection, events, commands| {
+                    system_bus.add("session", move |connection, events, commands| {
                         session::backend::run(
                             connection,
                             events,
@@ -323,159 +293,133 @@ impl Services {
                             Box::new(locker),
                             options,
                         )
-                    }
-                });
-                bus.start();
-
-                let mut session_bus = Bus::session();
-                let notifications =
+                    })
+                },
+            ),
+            dark_style: make.service(
+                "dark-style",
+                |fixture| fixture.dark_style,
+                settings::dark_style,
+            ),
+            night_light,
+            // The state file has it, not the system.
+            do_not_disturb: make.fake(
+                "do-not-disturb",
+                match fixture {
+                    Some(fixture) => fixture.do_not_disturb,
+                    None => toggles::State {
+                        available: true,
+                        on: saved.do_not_disturb,
+                    },
+                },
+            ),
+            caffeine: make.service(
+                "caffeine",
+                |fixture| fixture.caffeine.clone(),
+                || session_bus.add("caffeine", caffeine::backend::run),
+            ),
+            caffeine_left: make.store(None),
+            notifications: make.service(
+                "notifications",
+                |fixture| fixture.notifications.clone(),
+                || {
                     session_bus.add("notifications", |connection, events, commands| {
                         notifications::backend::run(connection, events, commands, || {
                             SystemClock.now()
                         })
-                    });
-                let mpris = session_bus.add("mpris", mpris::backend::run);
-                let calendar = session_bus.add("events", events::backend::run);
-                let world_clocks = Store::new(Vec::new(), Rc::clone(scheduler));
-                let world_clocks_watch = settings::world_clocks(&world_clocks);
-                // What the shell set itself the last time it ran.
-                let saved = state::default_path()
-                    .map(|path| state::load(&path))
-                    .unwrap_or_default();
-                let search = {
-                    let options = search_options(&config, &saved.search_hidden);
-                    session_bus.add("search", move |connection, events, commands| {
-                        search::backend::run(connection, events, commands, options)
                     })
-                };
-                let search = Service::live("search", search, scheduler, log_ref);
-                let app_actions = session_bus.add("app actions", app_actions::backend::run);
-                let tray = session_bus.add("tray", tray::backend::run);
-                let caffeine = session_bus.add("caffeine", caffeine::backend::run);
-                let (night_light, night_light_tuner) =
-                    night_light::backend::spawn(config.night_light.temperature);
-                session_bus.start();
-                let notifications =
-                    Service::live("notifications", notifications, scheduler, log_ref);
-                // GNOME keeps this in a setting; here it is in the state
-                // file.
-                let do_not_disturb = Service::fake(
-                    "do-not-disturb",
-                    toggles::State {
-                        available: true,
-                        on: saved.do_not_disturb,
-                    },
-                    scheduler,
-                    log_ref,
-                );
-                let link = link_do_not_disturb(&do_not_disturb, &notifications);
-                let apps = Service::live("apps", apps::backend::spawn(), scheduler, log_ref);
-                apps.state
-                    .update(|state| state.layout = saved.apps.clone().unwrap_or_default());
-                let night_light = Service::live("night-light", night_light, scheduler, log_ref);
-                if saved.night_light {
-                    night_light.send(toggles::Command::Set(true));
-                }
-                let caffeine = Service::live("caffeine", caffeine, scheduler, log_ref);
-                // A timer goes on from where it was, unless it has run out
-                // since.
-                if let Some(on) = saved.caffeine.filter(|on| {
-                    config.caffeine.restore
-                        && on
-                            .timer
-                            .is_none_or(|timer| timer.left(unix_now()).is_some())
-                }) {
-                    caffeine.send(caffeine::Command::Switch(Some(on)));
-                }
-                Self {
-                    apps,
-                    app_actions: Service::live("app-actions", app_actions, scheduler, log_ref),
-                    events: Service::live("events", calendar, scheduler, log_ref),
-                    world_clocks,
-                    _world_clocks_watch: world_clocks_watch,
-                    claude: Service::live("claude", claude::backend::spawn(), scheduler, log_ref),
-                    claude_windows: Store::new(Default::default(), Rc::clone(scheduler)),
-                    claude_card: Store::new(Default::default(), Rc::clone(scheduler)),
-                    tray: Service::live("tray", tray, scheduler, log_ref),
-                    tray_arrangement: Store::new(saved.tray.clone(), Rc::clone(scheduler)),
-                    search,
-                    search_hidden: Store::new(saved.search_hidden.clone(), Rc::clone(scheduler)),
-                    usage: Store::new(saved.usage.clone(), Rc::clone(scheduler)),
-                    choices: Store::new(saved.choices.clone(), Rc::clone(scheduler)),
-                    power: Service::live("power", power, scheduler, log_ref),
-                    audio: Service::live("audio", audio::backend::spawn(), scheduler, log_ref),
-                    network: Service::live("network", network, scheduler, log_ref),
-                    network_agent: Service::live(
-                        "network-agent",
-                        network_agent,
-                        scheduler,
-                        log_ref,
-                    ),
-                    bluetooth: Service::live("bluetooth", bluetooth, scheduler, log_ref),
-                    bluetooth_agent: Service::live(
-                        "bluetooth-agent",
-                        bluetooth_agent,
-                        scheduler,
-                        log_ref,
-                    ),
-                    brightness: Service::live("brightness", brightness, scheduler, log_ref),
-                    rfkill: Service::live("rfkill", rfkill::backend::spawn(), scheduler, log_ref),
-                    session: Service::live("session", session, scheduler, log_ref),
-                    dark_style: Service::live(
-                        "dark-style",
-                        settings::dark_style(),
-                        scheduler,
-                        log_ref,
-                    ),
-                    night_light,
-                    night_light_tuner,
-                    do_not_disturb,
-                    caffeine,
-                    caffeine_left: Store::new(None, Rc::clone(scheduler)),
-                    notifications,
-                    mpris: Service::live("mpris", mpris, scheduler, log_ref),
-                    lyrics: Service::live("lyrics", lyrics::backend::spawn(), scheduler, log_ref),
-                    idle: Service::live(
-                        "idle",
-                        idle::backend::spawn(idle::timers(&idle_settings(&config))),
-                        scheduler,
-                        log_ref,
-                    ),
-                    user: User::current(),
-                    _songs: RefCell::default(),
-                    _do_not_disturb_link: link,
-                    _saving: RefCell::default(),
-                    config: Store::new(config, Rc::clone(scheduler)),
-                    ticker,
-                    time,
-                    niri,
-                    screens,
-                    other_screens,
-                    niri_client: socket.map(niri::Client::new),
-                    menus,
-                    overview,
-                    quick_search: Store::new(QuickSearch::default(), Rc::clone(scheduler)),
-                    end_session,
-                    modals: Store::new(Modals::default(), Rc::clone(scheduler)),
-                    commands: log.clone(),
-                    sandboxed,
-                    settings_program,
-                    layout_names: OnceCell::new(),
-                }
-            }
-        };
-        let services = Rc::new(services);
-        services.follow_songs();
-        if !services.sandboxed
-            && let Some(path) = state::default_path()
-        {
-            services.keep_saving(path);
+                },
+            ),
+            mpris: make.service(
+                "mpris",
+                |fixture| fixture.mpris.clone(),
+                || session_bus.add("mpris", mpris::backend::run),
+            ),
+            lyrics: make.service(
+                "lyrics",
+                |fixture| fixture.lyrics.clone(),
+                lyrics::backend::spawn,
+            ),
+            idle: make.service(
+                "idle",
+                |fixture| fixture.idle.clone(),
+                || idle::backend::spawn(idle::timers(&idle_settings(&config))),
+            ),
+            apps,
+            app_actions: make.service(
+                "app-actions",
+                |fixture| fixture.app_actions.clone(),
+                || session_bus.add("app-actions", app_actions::backend::run),
+            ),
+            search,
+            search_hidden: make.store(saved.search_hidden),
+            usage: make.store(saved.usage),
+            choices: make.store(saved.choices),
+            events: make.service(
+                "events",
+                |fixture| scene::events(&fixture.events),
+                || session_bus.add("events", events::backend::run),
+            ),
+            world_clocks,
+            claude: make.service(
+                "claude",
+                |fixture| fixture.claude.clone(),
+                claude::backend::spawn,
+            ),
+            claude_windows: make.store(Default::default()),
+            claude_card: make.store(Default::default()),
+            tray: make.service(
+                "tray",
+                |fixture| fixture.tray.clone(),
+                || session_bus.add("tray", tray::backend::run),
+            ),
+            tray_arrangement: make.store(saved.tray),
+            _world_clocks_watch: world_clocks_watch,
+            menus: make.store(Menus::default()),
+            overview: make.store(Overview::default()),
+            quick_search: make.store(QuickSearch::default()),
+            end_session: make.store(None),
+            modals: make.store(Modals::default()),
+            user: fixture.map_or_else(User::current, |fixture| fixture.user.clone()),
+            sandboxed: fixture.is_some(),
+            settings_program: RefCell::new(settings_program(&config, fixture.is_some())),
+            night_light_tuner,
+            ticker,
+            layout_names: OnceCell::new(),
+            _links: RefCell::default(),
+            config: make.store(config),
+            commands: make.log,
+        });
+        system_bus.start();
+        session_bus.start();
+
+        if saved.night_light {
+            services.night_light.send(toggles::Command::Set(true));
         }
+        // A timer goes on from where it was, unless it has run out since.
+        let restore = services.config.with(|config| config.caffeine.restore);
+        if let Some(on) = saved.caffeine.filter(|on| {
+            restore
+                && on
+                    .timer
+                    .is_none_or(|timer| timer.left(services.unix_now()).is_some())
+        }) {
+            services.caffeine.send(caffeine::Command::Switch(Some(on)));
+        }
+        let mut links = vec![link_do_not_disturb(
+            &services.do_not_disturb,
+            &services.notifications,
+        )];
+        links.extend(services.follow_songs());
+        if let Some(path) = state_file {
+            links.extend(services.keep_saving(path));
+        }
+        services._links.replace(links);
         services
     }
 
     /// Asks for the lyrics of the song the bar shows, while it shows them.
-    fn follow_songs(self: &Rc<Self>) {
+    fn follow_songs(self: &Rc<Self>) -> Vec<Subscription> {
         let look = {
             let services = Rc::downgrade(self);
             let asked = RefCell::new(lyrics::Command::Stop);
@@ -500,7 +444,7 @@ impl Services {
             }
         };
         let look: Rc<dyn Fn()> = Rc::new(look);
-        self._songs.replace(vec![
+        vec![
             self.mpris
                 .state
                 .select(|state| state.current().and_then(lyrics::Song::of), {
@@ -508,7 +452,7 @@ impl Services {
                     move |_| look()
                 }),
             self.config.select(lyrics_providers, move |_| look()),
-        ]);
+        ]
     }
 
     /// The dash's applications: the config file's list, or what the user
@@ -655,6 +599,39 @@ impl Services {
     }
 }
 
+/// Makes services: stand-ins under a fixture, else those of the system.
+struct Maker<'a> {
+    fixture: Option<&'a Fixture>,
+    scheduler: Rc<dyn Scheduler>,
+    log: CommandLog,
+}
+
+impl Maker<'_> {
+    fn store<T: Clone + PartialEq + 'static>(&self, initial: T) -> Store<T> {
+        Store::new(initial, Rc::clone(&self.scheduler))
+    }
+
+    fn fake<M: Model>(&self, name: &'static str, state: M) -> Service<M> {
+        Service::fake(name, state, &self.scheduler, &self.log)
+    }
+
+    fn live<M: Model + Default>(&self, name: &'static str, link: Link<M>) -> Service<M> {
+        Service::live(name, link, &self.scheduler, &self.log)
+    }
+
+    fn service<M: Model + Default>(
+        &self,
+        name: &'static str,
+        scene: impl FnOnce(&Fixture) -> M,
+        backend: impl FnOnce() -> Link<M>,
+    ) -> Service<M> {
+        match self.fixture {
+            Some(fixture) => self.fake(name, scene(fixture)),
+            None => self.live(name, backend()),
+        }
+    }
+}
+
 /// The system's time, in seconds since the epoch.
 fn unix_now() -> i64 {
     glib::DateTime::now_utc().map_or(0, |now| now.to_unix())
@@ -705,7 +682,7 @@ fn lyrics_providers(config: &Config) -> Vec<lyrics::Provider> {
 fn link_do_not_disturb(
     toggle: &Service<toggles::State>,
     notifications: &Service<notifications::State>,
-) -> gniri_core::Subscription {
+) -> Subscription {
     let notifications = notifications.state.clone();
     toggle.state.select(
         |state| state.on,

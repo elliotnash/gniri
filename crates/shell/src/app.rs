@@ -451,7 +451,7 @@ fn activate(
     // that has restarted listens on a new socket, and only a new process
     // is given its path: so quit with a failure, which under systemd
     // starts one.
-    let services = Services::start(config, fixture, cli.helper_arguments(), {
+    let services = Services::start(config, fixture.as_ref(), cli.helper_arguments(), {
         let app = app.clone();
         move || quit_with(&app, 1)
     });

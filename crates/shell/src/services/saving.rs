@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use gniri_core::Subscription;
 use gniri_services::{apps, state};
 
 use super::Services;
@@ -13,7 +14,7 @@ use super::Services;
 impl Services {
     /// Writes the state file whenever something in it changes. Under a
     /// fixture nothing is written: a scene's state is the scene's.
-    pub(super) fn keep_saving(self: &Rc<Self>, path: PathBuf) {
+    pub(super) fn keep_saving(self: &Rc<Self>, path: PathBuf) -> Vec<Subscription> {
         let changes = state::keep(path);
         let save = {
             let services = Rc::downgrade(self);
@@ -61,7 +62,7 @@ impl Services {
             }
         };
         let save: Rc<dyn Fn()> = Rc::new(save);
-        let subscriptions = vec![
+        vec![
             self.apps.state.select(|apps| apps.layout.clone(), {
                 let save = after_first(Rc::clone(&save));
                 move |_| save()
@@ -100,7 +101,6 @@ impl Services {
                     let save = after_first(Rc::clone(&save));
                     move |_| save()
                 }),
-        ];
-        self._saving.replace(subscriptions);
+        ]
     }
 }
