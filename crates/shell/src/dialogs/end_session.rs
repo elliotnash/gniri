@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 use gniri_services::session;
 use gtk::glib;
 use gtk::prelude::*;
-use serde::{Deserialize, Serialize};
 
 use super::{Modal, Stack, message_content};
 use crate::services::Services;
@@ -25,7 +24,7 @@ use crate::timer::Timer;
 pub const SECONDS: u32 = 60;
 
 /// What the dialog asks about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     LogOut,
     Restart,

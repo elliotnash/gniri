@@ -718,7 +718,8 @@ impl Session {
     fn ask(socket: &Path, request: &str) -> Result<serde_json::Value> {
         let mut stream = UnixStream::connect(socket)
             .with_context(|| format!("connecting to {}", socket.display()))?;
-        stream.write_all(format!("\"{request}\"\n").as_bytes())?;
+        let request_line = format!("{{\"Debug\":{{\"request\":\"{request}\"}}}}\n");
+        stream.write_all(request_line.as_bytes())?;
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line)?;
         let mut reply: serde_json::Value =
