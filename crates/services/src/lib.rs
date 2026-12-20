@@ -45,6 +45,7 @@ pub mod toggles;
 pub mod tray;
 pub mod user;
 pub mod values;
+mod wayland;
 pub mod web;
 pub mod world_clocks;
 

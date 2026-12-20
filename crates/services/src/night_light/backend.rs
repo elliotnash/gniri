@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use async_channel::Sender;
 use wayland_client::protocol::{wl_output::WlOutput, wl_registry};
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
 use wayland_protocols_wlr::gamma_control::v1::client::{
     zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1,
     zwlr_gamma_control_v1::{self, ZwlrGammaControlV1},
@@ -29,6 +29,7 @@ use super::{gamma_table, white_point};
 use crate::model::Link;
 use crate::thread;
 use crate::toggles::{Command, Event, State};
+use crate::wayland;
 
 struct Output {
     /// The registry's name for it.
@@ -73,18 +74,7 @@ impl Shared {
 
 /// The table as the protocol wants it: a file descriptor to read it from.
 fn table_file(table: &[u16]) -> std::io::Result<std::fs::File> {
-    let directory = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let path = directory.join(format!("gniri-gamma-{}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&path)?;
-    // Only the descriptor is needed; the name can go at once.
-    std::fs::remove_file(&path)?;
+    let mut file = wayland::unnamed_file()?;
     let bytes: Vec<u8> = table.iter().flat_map(|entry| entry.to_ne_bytes()).collect();
     file.write_all(&bytes)?;
     file.rewind()?;
@@ -200,30 +190,8 @@ impl Dispatch<ZwlrGammaControlV1, u32> for Client {
     }
 }
 
-// Nothing an output or the manager says matters here.
-impl Dispatch<WlOutput, ()> for Client {
-    fn event(
-        _: &mut Self,
-        _: &WlOutput,
-        _: <WlOutput as wayland_client::Proxy>::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<ZwlrGammaControlManagerV1, ()> for Client {
-    fn event(
-        _: &mut Self,
-        _: &ZwlrGammaControlManagerV1,
-        _: <ZwlrGammaControlManagerV1 as wayland_client::Proxy>::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
+delegate_noop!(Client: ignore WlOutput);
+delegate_noop!(Client: ignore ZwlrGammaControlManagerV1);
 
 /// Changes the colour temperature while the backend runs: the setting is
 /// in the config file, which can change.
@@ -259,12 +227,8 @@ impl Tuner {
 /// the state stays "not available" and the shell hides the toggle.
 pub fn spawn(temperature: u32) -> (Link<State>, Tuner) {
     let (link, events, commands) = Link::<State>::new();
-    let connection = match Connection::connect_to_env() {
-        Ok(connection) => connection,
-        Err(error) => {
-            eprintln!("gniri: night light: no Wayland connection: {error}");
-            return (link, Tuner::default());
-        }
+    let Some(connection) = wayland::connect("night light") else {
+        return (link, Tuner::default());
     };
     let shared = Arc::new(Mutex::new(Shared {
         on: false,
@@ -276,21 +240,13 @@ pub fn spawn(temperature: u32) -> (Link<State>, Tuner) {
         target: Some((Arc::clone(&shared), connection.clone())),
     };
 
-    let reading = thread::spawn("night-light", {
-        let (connection, shared) = (connection.clone(), Arc::clone(&shared));
-        move || {
-            let mut queue = connection.new_event_queue();
-            let handle = queue.handle();
-            connection.display().get_registry(&handle, ());
-            let mut client = Client {
-                shared,
-                manager: None,
-            };
-            // Ends when the compositor goes away.
-            while queue.blocking_dispatch(&mut client).is_ok() {}
-        }
-    });
-    if !reading {
+    let queue = connection.new_event_queue();
+    connection.display().get_registry(&queue.handle(), ());
+    let client = Client {
+        shared: Arc::clone(&shared),
+        manager: None,
+    };
+    if !wayland::dispatch("night-light", queue, client) {
         return (link, Tuner::default());
     }
 

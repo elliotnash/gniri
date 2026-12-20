@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
 use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1::{self, ExtIdleNotificationV1},
     ext_idle_notifier_v1::ExtIdleNotifierV1,
@@ -22,7 +22,7 @@ use wayland_protocols::ext::idle_notify::v1::client::{
 
 use super::{Command, Event, State, Timer};
 use crate::model::Link;
-use crate::thread;
+use crate::{thread, wayland};
 
 struct Shared {
     timers: Vec<(Timer, Duration)>,
@@ -128,30 +128,8 @@ impl Dispatch<ExtIdleNotificationV1, Timer> for Client {
     }
 }
 
-// Nothing a seat or the notifier says matters here.
-impl Dispatch<WlSeat, ()> for Client {
-    fn event(
-        _: &mut Self,
-        _: &WlSeat,
-        _: <WlSeat as wayland_client::Proxy>::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<ExtIdleNotifierV1, ()> for Client {
-    fn event(
-        _: &mut Self,
-        _: &ExtIdleNotifierV1,
-        _: <ExtIdleNotifierV1 as wayland_client::Proxy>::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
+delegate_noop!(Client: ignore WlSeat);
+delegate_noop!(Client: ignore ExtIdleNotifierV1);
 
 /// Starts the backend with the timers from [`super::timers`].
 ///
@@ -159,12 +137,8 @@ impl Dispatch<ExtIdleNotifierV1, ()> for Client {
 /// notifications, the state stays "not available" and nothing ever passes.
 pub fn spawn(timers: Vec<(Timer, Duration)>) -> Link<State> {
     let (link, events, commands) = Link::<State>::new();
-    let connection = match Connection::connect_to_env() {
-        Ok(connection) => connection,
-        Err(error) => {
-            eprintln!("gniri: idle: no Wayland connection: {error}");
-            return link;
-        }
+    let Some(connection) = wayland::connect("idle") else {
+        return link;
     };
     let shared = Arc::new(Mutex::new(Shared {
         timers,
@@ -175,20 +149,13 @@ pub fn spawn(timers: Vec<(Timer, Duration)>) -> Link<State> {
     }));
     // Made here so that both threads have its handle: a notification
     // asked for by either reports to the thread that reads.
-    let mut queue = connection.new_event_queue::<Client>();
+    let queue = connection.new_event_queue::<Client>();
     let handle = queue.handle();
-
-    let reading = thread::spawn("idle", {
-        let (connection, shared, handle) =
-            (connection.clone(), Arc::clone(&shared), handle.clone());
-        move || {
-            connection.display().get_registry(&handle, ());
-            let mut client = Client { shared };
-            // Ends when the compositor goes away.
-            while queue.blocking_dispatch(&mut client).is_ok() {}
-        }
-    });
-    if !reading {
+    connection.display().get_registry(&handle, ());
+    let client = Client {
+        shared: Arc::clone(&shared),
+    };
+    if !wayland::dispatch("idle", queue, client) {
         return link;
     }
 
