@@ -9,12 +9,13 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_channel::{Receiver, Sender};
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
-use gniri_services::bus::within;
+use gniri_services::bus::{PATIENCE, within};
 use gniri_services::tray::backend::{self, WATCHER, WATCHER_PATH};
 use gniri_services::tray::{Command, Point, State, Toggle};
 use zbus::object_server::SignalEmitter;
@@ -22,10 +23,18 @@ use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 type RawPixmap = (i32, i32, Vec<u8>);
 
+/// Never returns while `busy`.
+async fn idle(busy: &AtomicBool) {
+    if busy.load(Ordering::Relaxed) {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// An item as Qt and Electron make one.
 struct Item {
     asked: Sender<String>,
     title: Arc<Mutex<String>>,
+    busy: Arc<AtomicBool>,
 }
 
 #[zbus::interface(name = "org.kde.StatusNotifierItem")]
@@ -55,7 +64,8 @@ impl Item {
     }
 
     #[zbus(property)]
-    fn title(&self) -> String {
+    async fn title(&self) -> String {
+        idle(&self.busy).await;
         self.title.lock().unwrap().clone()
     }
 
@@ -168,9 +178,11 @@ fn entry(
 /// A DBusMenu: "Show", a line, "Do Not Disturb" (checked), a submenu
 /// "Status" with "Online" (chosen), and "Quit" once it has been asked to
 /// grow.
+#[derive(Clone)]
 struct DbusMenu {
     asked: Sender<String>,
-    grown: Arc<Mutex<bool>>,
+    grown: Arc<AtomicBool>,
+    busy: Arc<AtomicBool>,
 }
 
 #[zbus::interface(name = "com.canonical.dbusmenu")]
@@ -181,6 +193,7 @@ impl DbusMenu {
         _depth: i32,
         _properties: Vec<String>,
     ) -> (u32, (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>)) {
+        idle(&self.busy).await;
         let mut children = vec![
             entry(1, vec![("label", Variant::from("_Show"))], Vec::new()),
             entry(2, vec![("type", Variant::from("separator"))], Vec::new()),
@@ -211,7 +224,7 @@ impl DbusMenu {
                 )],
             ),
         ];
-        if *self.grown.lock().unwrap() {
+        if self.grown.load(Ordering::Relaxed) {
             children.push(entry(6, vec![("label", Variant::from("Quit"))], Vec::new()));
         }
         (1, (0, HashMap::new(), children))
@@ -232,6 +245,80 @@ impl DbusMenu {
         revision: u32,
         parent: i32,
     ) -> zbus::Result<()>;
+}
+
+/// An application with an [`Item`] and a [`DbusMenu`].
+struct Application {
+    connection: zbus::Connection,
+    asks: Receiver<String>,
+    title: Arc<Mutex<String>>,
+    menu: DbusMenu,
+    item_is_busy: Arc<AtomicBool>,
+}
+
+impl Application {
+    const NAME: &str = "org.kde.StatusNotifierItem-4242-1";
+    const KEY: &str = "org.kde.StatusNotifierItem-4242-1/StatusNotifierItem";
+
+    fn start(bus: &MockBus) -> Self {
+        let connection = bus.connection();
+        let (asked, asks) = async_channel::unbounded();
+        let title = Arc::new(Mutex::new("Chat".to_owned()));
+        let item_is_busy: Arc<AtomicBool> = Arc::default();
+        let item = Item {
+            asked: asked.clone(),
+            title: Arc::clone(&title),
+            busy: Arc::clone(&item_is_busy),
+        };
+        let menu = DbusMenu {
+            asked,
+            grown: Arc::default(),
+            busy: Arc::default(),
+        };
+        let objects = connection.object_server();
+        block_on(async {
+            objects.at("/StatusNotifierItem", item).await.unwrap();
+            objects.at("/MenuBar", menu.clone()).await.unwrap();
+            connection.request_name(Self::NAME).await.unwrap();
+        });
+        Self {
+            connection,
+            asks,
+            title,
+            menu,
+            item_is_busy,
+        }
+    }
+
+    fn register(&self) {
+        register(&self.connection, Self::NAME);
+    }
+
+    fn set_title(&self, title: &str) {
+        title.clone_into(&mut self.title.lock().unwrap());
+    }
+
+    fn announce_title(&self) {
+        let emitter = SignalEmitter::new(&self.connection, "/StatusNotifierItem").unwrap();
+        block_on(Item::new_title(&emitter)).unwrap();
+    }
+
+    fn announce_menu(&self) {
+        let emitter = SignalEmitter::new(&self.connection, "/MenuBar").unwrap();
+        block_on(DbusMenu::layout_updated(&emitter, 2, 0)).unwrap();
+    }
+
+    /// Waits for the next thing it was asked.
+    fn next(&self) -> String {
+        next(&self.asks)
+    }
+}
+
+/// Runs the backend until it is the watcher.
+fn watch(bus: &MockBus) -> Follower<State> {
+    let tray = Follower::new(bus.run(backend::run));
+    bus.wait_for_name(WATCHER);
+    tray
 }
 
 /// Waits for the next thing an application was asked.
@@ -257,40 +344,10 @@ fn an_item_shows_with_its_menu_and_hears_what_is_done_with_it() {
     let Some(bus) = MockBus::start_empty() else {
         return;
     };
-    let mut tray = Follower::<State>::new(bus.run(backend::run));
-    bus.wait_for_name(WATCHER);
-
-    let (asked, asks) = async_channel::unbounded();
-    let title = Arc::new(Mutex::new("Chat".to_owned()));
-    let grown = Arc::new(Mutex::new(false));
-    let app = bus.connection();
-    let name = "org.kde.StatusNotifierItem-4242-1";
-    block_on(async {
-        app.object_server()
-            .at(
-                "/StatusNotifierItem",
-                Item {
-                    asked: asked.clone(),
-                    title: Arc::clone(&title),
-                },
-            )
-            .await
-            .unwrap();
-        app.object_server()
-            .at(
-                "/MenuBar",
-                DbusMenu {
-                    asked,
-                    grown: Arc::clone(&grown),
-                },
-            )
-            .await
-            .unwrap();
-        app.request_name(name).await.unwrap();
-    });
-    register(&app, name);
-
-    let key = format!("{name}/StatusNotifierItem");
+    let mut tray = watch(&bus);
+    let app = Application::start(&bus);
+    app.register();
+    let key = Application::KEY.to_owned();
     tray.wait("the item and its menu", |state| {
         state.item(&key).is_some_and(|item| item.menu.is_some())
     });
@@ -339,11 +396,8 @@ fn an_item_shows_with_its_menu_and_hears_what_is_done_with_it() {
     assert!(hosted);
 
     // A change it announces.
-    *title.lock().unwrap() = "Chat (1)".to_owned();
-    block_on(Item::new_title(
-        &SignalEmitter::new(&app, "/StatusNotifierItem").unwrap(),
-    ))
-    .unwrap();
+    app.set_title("Chat (1)");
+    app.announce_title();
     tray.wait("the new title", |state| {
         state
             .item(&key)
@@ -356,51 +410,60 @@ fn an_item_shows_with_its_menu_and_hears_what_is_done_with_it() {
         at: Point { x: 10, y: 20 },
         token: Some("token-1".to_owned()),
     });
-    assert_eq!(next(&asks), "Token token-1", "the token comes first");
-    assert_eq!(next(&asks), "Activate 10 20");
+    assert_eq!(app.next(), "Token token-1", "the token comes first");
+    assert_eq!(app.next(), "Activate 10 20");
     tray.send(Command::SecondaryActivate {
         key: key.clone(),
         at: Point { x: 1, y: 2 },
         token: None,
     });
-    assert_eq!(next(&asks), "SecondaryActivate 1 2");
+    assert_eq!(app.next(), "SecondaryActivate 1 2");
     tray.send(Command::Scroll {
         key: key.clone(),
         delta: -3,
         horizontal: false,
     });
-    assert_eq!(next(&asks), "Scroll -3 vertical");
+    assert_eq!(app.next(), "Scroll -3 vertical");
     tray.send(Command::MenuOpened {
         key: key.clone(),
         id: 0,
     });
-    assert_eq!(next(&asks), "AboutToShow 0");
-    assert_eq!(next(&asks), "opened 0");
+    assert_eq!(app.next(), "AboutToShow 0");
+    assert_eq!(app.next(), "opened 0");
     tray.send(Command::Click {
         key: key.clone(),
         id: 3,
         token: None,
     });
-    assert_eq!(next(&asks), "clicked 3");
+    assert_eq!(app.next(), "clicked 3");
     tray.send(Command::MenuClosed {
         key: key.clone(),
         id: 0,
     });
-    assert_eq!(next(&asks), "closed 0");
+    assert_eq!(app.next(), "closed 0");
 
     // The menu changes.
-    *grown.lock().unwrap() = true;
-    block_on(DbusMenu::layout_updated(
-        &SignalEmitter::new(&app, "/MenuBar").unwrap(),
-        2,
-        0,
-    ))
-    .unwrap();
+    app.menu.grown.store(true, Ordering::Relaxed);
+    app.announce_menu();
     tray.wait("the new entry", |state| {
         state
             .item(&key)
             .and_then(|item| item.menu.as_ref())
             .is_some_and(|menu| menu.find(6).is_some())
+    });
+
+    // It registers again, and says nothing of what is new.
+    app.set_title("Chat (2)");
+    app.menu.grown.store(false, Ordering::Relaxed);
+    app.register();
+    tray.wait("the item as it is now", |state| {
+        state.item(&key).is_some_and(|item| {
+            item.title == "Chat (2)"
+                && item
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.find(6).is_none())
+        })
     });
 
     // The application goes.
@@ -416,12 +479,49 @@ fn an_item_shows_with_its_menu_and_hears_what_is_done_with_it() {
 }
 
 #[test]
+fn a_menu_stays_while_its_application_is_busy() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let mut tray = watch(&bus);
+    let app = Application::start(&bus);
+    app.register();
+    let item = |state: &State| state.item(Application::KEY).cloned().unwrap_or_default();
+    tray.wait("the item and its menu", |state| item(state).menu.is_some());
+
+    app.menu.busy.store(true, Ordering::Relaxed);
+    app.announce_menu();
+    app.set_title("Chat (1)");
+    app.announce_title();
+    tray.wait("the new title", |state| item(state).title == "Chat (1)");
+    assert!(item(&tray.state).menu.is_some());
+}
+
+#[test]
+fn an_item_that_is_busy_as_it_registers_is_looked_at_again() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let mut tray = watch(&bus);
+    let app = Application::start(&bus);
+    app.item_is_busy.store(true, Ordering::Relaxed);
+    app.register();
+    // No longer than the backend waits for an answer.
+    std::thread::sleep(PATIENCE);
+    app.item_is_busy.store(false, Ordering::Relaxed);
+    tray.wait("the item and its menu", |state| {
+        state
+            .item(Application::KEY)
+            .is_some_and(|item| item.menu.is_some())
+    });
+}
+
+#[test]
 fn an_indicator_registered_by_its_path_opens_its_menu_on_a_click() {
     let Some(bus) = MockBus::start_empty() else {
         return;
     };
-    let mut tray = Follower::<State>::new(bus.run(backend::run));
-    bus.wait_for_name(WATCHER);
+    let mut tray = watch(&bus);
 
     let (asked, _asks) = async_channel::unbounded();
     let app = bus.connection();
@@ -434,6 +534,7 @@ fn an_indicator_registered_by_its_path_opens_its_menu_on_a_click() {
                 DbusMenu {
                     asked,
                     grown: Arc::default(),
+                    busy: Arc::default(),
                 },
             )
             .await
@@ -462,8 +563,7 @@ fn an_item_without_the_activate_it_lists_is_found_out() {
     let Some(bus) = MockBus::start_empty() else {
         return;
     };
-    let mut tray = Follower::<State>::new(bus.run(backend::run));
-    bus.wait_for_name(WATCHER);
+    let mut tray = watch(&bus);
 
     let app = bus.connection();
     let path = "/StatusNotifierItem";
