@@ -865,7 +865,7 @@ impl Services {
             self.settings_program
                 .replace(settings_program(&config, self.sandboxed));
         }
-        self.config.update(|current| *current = config);
+        self.config.set(config);
     }
 
     /// The XKB registry's short layout names, read on first use: most people
@@ -1076,7 +1076,7 @@ impl Services {
     pub fn set_screens(&self, mut screens: Vec<niri::Screen>) {
         screens.extend(self.other_screens.iter().map(|other| other.screen.clone()));
         if self.screens.with(|current| *current != screens) {
-            self.screens.update(|current| *current = screens);
+            self.screens.set(screens);
         }
     }
 
@@ -1428,7 +1428,7 @@ impl Ticker {
     pub fn restart(&self, every_second: bool) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
-        self.time.update(|current| *current = SystemClock.now());
+        self.time.set(SystemClock.now());
         tick(
             self.time.clone(),
             every_second,
@@ -1453,7 +1453,7 @@ fn tick(time: Store<LocalTime>, every_second: bool, current: Rc<Cell<u64>>, gene
         if current.get() != generation {
             return;
         }
-        time.update(|current| *current = SystemClock.now());
+        time.set(SystemClock.now());
         tick(time, every_second, current, generation);
     });
 }

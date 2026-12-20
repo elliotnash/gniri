@@ -85,7 +85,7 @@ pub fn world_clocks(store: &Store<Vec<Clock>>) -> Vec<gio::Settings> {
             let (store, zones) = (store.clone(), std::rc::Rc::clone(&zones));
             move |settings: &gio::Settings| {
                 let clocks = clocks(settings, key, &zones);
-                store.update(|current| *current = clocks);
+                store.set(clocks);
             }
         };
         read(&settings);

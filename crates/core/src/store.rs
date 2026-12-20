@@ -67,12 +67,14 @@ impl Scheduler for ManualScheduler {
     }
 }
 
-type Callback<S> = Rc<dyn Fn(&S)>;
+struct Subscriber<S> {
+    callback: Box<dyn Fn(&S)>,
+    dropped: Cell<bool>,
+}
 
 struct Inner<S> {
-    state: RefCell<S>,
-    subscribers: RefCell<Vec<(u64, Callback<S>)>>,
-    next_id: Cell<u64>,
+    state: RefCell<Rc<S>>,
+    subscribers: RefCell<Vec<Rc<Subscriber<S>>>>,
     flush_queued: Cell<bool>,
     scheduler: Rc<dyn Scheduler>,
 }
@@ -94,9 +96,8 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
     pub fn new(initial: S, scheduler: Rc<dyn Scheduler>) -> Self {
         Self {
             inner: Rc::new(Inner {
-                state: RefCell::new(initial),
+                state: RefCell::new(Rc::new(initial)),
                 subscribers: RefCell::new(Vec::new()),
-                next_id: Cell::new(0),
                 flush_queued: Cell::new(false),
                 scheduler,
             }),
@@ -105,7 +106,7 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
 
     /// A copy of the current state.
     pub fn get(&self) -> S {
-        self.inner.state.borrow().clone()
+        S::clone(&self.inner.state.borrow())
     }
 
     /// Reads the current state without copying it.
@@ -120,11 +121,23 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
     pub fn update(&self, change: impl FnOnce(&mut S)) {
         let changed = {
             let mut state = self.inner.state.borrow_mut();
-            let before = state.clone();
-            change(&mut state);
-            *state != before
+            let mut after = S::clone(&state);
+            change(&mut after);
+            let changed = after != **state;
+            if changed {
+                *state = Rc::new(after);
+            }
+            changed
         };
         if changed {
+            self.queue_flush();
+        }
+    }
+
+    /// Replaces the whole state, as [`Store::update`] changes it.
+    pub fn set(&self, state: S) {
+        if **self.inner.state.borrow() != state {
+            self.inner.state.replace(Rc::new(state));
             self.queue_flush();
         }
     }
@@ -140,16 +153,19 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
     /// Calls `callback` after every change, until the subscription is dropped.
     #[must_use = "the callback stops when the Subscription is dropped"]
     pub fn subscribe(&self, callback: impl Fn(&S) + 'static) -> Subscription {
-        let id = self.inner.next_id.get();
-        self.inner.next_id.set(id + 1);
+        let subscriber = Rc::new(Subscriber {
+            callback: Box::new(callback),
+            dropped: Cell::new(false),
+        });
         self.inner
             .subscribers
             .borrow_mut()
-            .push((id, Rc::new(callback)));
+            .push(Rc::clone(&subscriber));
 
         let inner: Weak<Inner<S>> = Rc::downgrade(&self.inner);
         Subscription {
             cancel: Some(Box::new(move || {
+                subscriber.dropped.set(true);
                 if let Some(inner) = inner.upgrade() {
                     // Taken out of the list first and dropped after: a
                     // callback can own subscriptions to this same store,
@@ -158,7 +174,7 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
                         let mut subscribers = inner.subscribers.borrow_mut();
                         subscribers
                             .iter()
-                            .position(|(other, _)| *other == id)
+                            .position(|other| Rc::ptr_eq(other, &subscriber))
                             .map(|index| subscribers.remove(index))
                     };
                     drop(removed);
@@ -203,21 +219,16 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
     }
 }
 
-impl<S: Clone> Inner<S> {
+impl<S> Inner<S> {
     fn flush(inner: &Rc<Self>) {
         inner.flush_queued.set(false);
         // Snapshot both, so a callback may update the store or drop
         // subscriptions while we iterate.
-        let state = inner.state.borrow().clone();
-        let subscribers: Vec<(u64, Callback<S>)> = inner.subscribers.borrow().clone();
-        for (id, callback) in subscribers {
-            let still_subscribed = inner
-                .subscribers
-                .borrow()
-                .iter()
-                .any(|(other, _)| *other == id);
-            if still_subscribed {
-                callback(&state);
+        let state = Rc::clone(&inner.state.borrow());
+        let subscribers = inner.subscribers.borrow().clone();
+        for subscriber in subscribers {
+            if !subscriber.dropped.get() {
+                (subscriber.callback)(&state);
             }
         }
     }
