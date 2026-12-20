@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use async_channel::{Receiver, Sender};
+use async_channel::{Receiver, SendError, Sender};
 use futures_lite::StreamExt;
 use futures_lite::future::or;
 use serde::Deserialize;
@@ -410,6 +410,9 @@ impl Work {
     }
 }
 
+/// Fails once the shell has gone.
+type Sent = Result<(), SendError<Event>>;
+
 struct Worker {
     connection: zbus::Connection,
     events: Sender<Event>,
@@ -496,15 +499,8 @@ impl Worker {
         self.items.iter().position(|tracked| tracked.key == key)
     }
 
-    fn find(&self, owner: &str, path: &str) -> Option<usize> {
-        self.items
-            .iter()
-            .position(|tracked| tracked.owner == owner && tracked.path == path)
-    }
-
-    /// Sends an event. False once the shell has gone.
-    async fn send(&self, event: Event) -> bool {
-        self.events.send(event).await.is_ok()
+    async fn send(&self, event: Event) -> Sent {
+        self.events.send(event).await
     }
 
     fn list(&self) {
@@ -527,22 +523,23 @@ impl Worker {
         };
     }
 
-    async fn register(&mut self, service: &str, sender: Option<&str>) -> bool {
+    async fn register(&mut self, service: &str, sender: Option<&str>) -> Sent {
         let Some((bus_name, path)) = locate(service, sender) else {
-            return true;
+            return Ok(());
         };
         let key = format!("{bus_name}{path}");
         if let Some(index) = self.index(&key) {
             // Perhaps made anew, without a word of what differs.
-            return self.refresh(index).await && self.refresh_menu(index).await;
+            self.refresh(index).await?;
+            return self.refresh_menu(index).await;
         }
         let Some(owner) = bus::owner(&self.connection, &bus_name).await else {
-            return true; // Gone before it could be looked at.
+            return Ok(()); // Gone before it could be looked at.
         };
         let Some(properties) = self.properties(&bus_name, &path).await else {
             eprintln!("gniri: tray: {key}: its properties cannot be read");
             self.look_again(key);
-            return true;
+            return Ok(());
         };
         let introspection: String = self
             .call((&bus_name, &path, INTROSPECTABLE), "Introspect", &())
@@ -560,7 +557,7 @@ impl Worker {
         item.context_menu = has("ContextMenu");
         item.pid = pid;
         item.app_hints = hints(&process_names, &item);
-        let tracked = Tracked {
+        self.items.push(Tracked {
             key: key.clone(),
             bus_name,
             path,
@@ -570,22 +567,18 @@ impl Worker {
             process_names,
             reported: item.clone(),
             menu: None,
-        };
-        self.items.push(tracked);
+        });
         self.list();
         self.emit(&key, true).await;
-        if !self.send(Event::Item(Box::new(item))).await {
-            return false;
-        }
+        self.send(Event::Item(Box::new(item))).await?;
+
         let index = self.items.len() - 1;
-        if !self.refresh_menu(index).await {
-            return false;
-        }
+        self.refresh_menu(index).await?;
         let tracked = &self.items[index];
         if tracked.menu_path.is_some() && tracked.menu.is_none() {
             self.look_again(key);
         }
-        true
+        Ok(())
     }
 
     /// Has the item registered once more after a while: its application may
@@ -597,27 +590,27 @@ impl Worker {
 
     /// Reads an item's menu again and tells the shell if it changed. One
     /// that cannot be read stays as it is: its application may be busy.
-    async fn refresh_menu(&mut self, index: usize) -> bool {
+    async fn refresh_menu(&mut self, index: usize) -> Sent {
         let tracked = &self.items[index];
         let menu = match &tracked.menu_path {
             Some(path) => match self.layout(&tracked.bus_name, path).await {
                 Some(menu) => Some(menu),
-                None => return true,
+                None => return Ok(()),
             },
             None => None,
         };
         if tracked.menu == menu {
-            return true;
+            return Ok(());
         }
         let key = tracked.key.clone();
         self.items[index].menu = menu.clone();
         self.send(Event::Menu { key, menu }).await
     }
 
-    async fn refresh(&mut self, index: usize) -> bool {
+    async fn refresh(&mut self, index: usize) -> Sent {
         let tracked = &self.items[index];
         let Some(properties) = self.properties(&tracked.bus_name, &tracked.path).await else {
-            return true;
+            return Ok(());
         };
         let menu_path = menu_path(&properties);
         let old = &tracked.reported;
@@ -633,14 +626,15 @@ impl Worker {
         tracked.menu_path = menu_path;
         if changed {
             tracked.reported = item.clone();
-            if !self.send(Event::Item(Box::new(item))).await {
-                return false;
-            }
+            self.send(Event::Item(Box::new(item))).await?;
         }
-        !menu_moved || self.refresh_menu(index).await
+        if menu_moved {
+            self.refresh_menu(index).await?;
+        }
+        Ok(())
     }
 
-    async fn remove(&mut self, index: usize) -> bool {
+    async fn remove(&mut self, index: usize) -> Sent {
         let tracked = self.items.remove(index);
         self.list();
         self.emit(&tracked.key, false).await;
@@ -648,7 +642,7 @@ impl Worker {
     }
 
     /// Follows the items another watcher lists, as a host of its.
-    async fn adopt(&mut self) -> bool {
+    async fn adopt(&mut self) -> Sent {
         let _ = self
             .call(
                 (WATCHER, WATCHER_PATH, WATCHER),
@@ -668,11 +662,9 @@ impl Worker {
             .and_then(|value| texts(&value))
             .unwrap_or_default();
         for service in listed {
-            if !self.register(&service, None).await {
-                return false;
-            }
+            self.register(&service, None).await?;
         }
-        true
+        Ok(())
     }
 
     /// Takes the watcher's name if nobody has it.
@@ -693,7 +685,7 @@ impl Worker {
         }
     }
 
-    async fn command(&mut self, command: Command) -> bool {
+    async fn command(&mut self, command: Command) -> Sent {
         let key = match &command {
             Command::Activate { key, .. }
             | Command::SecondaryActivate { key, .. }
@@ -704,7 +696,7 @@ impl Worker {
             | Command::Click { key, .. } => key.clone(),
         };
         let Some(index) = self.index(&key) else {
-            return true;
+            return Ok(());
         };
         let tracked = &self.items[index];
         match command {
@@ -750,7 +742,7 @@ impl Worker {
             }
             Command::MenuOpened { id, .. } => {
                 let Some(path) = tracked.menu_path.clone() else {
-                    return true;
+                    return Ok(());
                 };
                 // Some fill their menus in only now (Qt's `aboutToShow`).
                 let update: bool = self
@@ -781,72 +773,95 @@ impl Worker {
                 }
             }
         }
-        true
+        Ok(())
     }
 
-    /// Does one piece of work. False once the shell has gone.
-    async fn work(&mut self, work: Work) -> bool {
+    async fn work(&mut self, work: Work) -> Sent {
         match work {
             Work::Register { service, sender } => self.register(&service, sender.as_deref()).await,
             Work::Unregister(service) => {
                 let key = locate(&service, None).map(|(name, path)| format!("{name}{path}"));
                 match key.and_then(|key| self.index(&key)) {
                     Some(index) => self.remove(index).await,
-                    None => true,
+                    None => Ok(()),
                 }
             }
-            Work::Owner { name, owned } => {
-                if name == WATCHER {
-                    // Another watcher went, or came in its place.
-                    if !self.watching {
-                        if !owned {
-                            self.take_name().await;
-                        }
-                        if !self.watching {
-                            return self.adopt().await;
-                        }
-                    }
-                    return true;
+            // Another watcher went, or came in its place.
+            Work::Owner { name, owned } if name == WATCHER => {
+                if self.watching {
+                    return Ok(());
                 }
-                if owned {
-                    return true;
+                if !owned {
+                    self.take_name().await;
                 }
+                match self.watching {
+                    true => Ok(()),
+                    false => self.adopt().await,
+                }
+            }
+            Work::Owner { owned: true, .. } => Ok(()),
+            Work::Owner { name, owned: false } => {
                 while let Some(index) = self
                     .items
                     .iter()
                     .position(|tracked| tracked.bus_name == name || tracked.owner == name)
                 {
-                    if !self.remove(index).await {
-                        return false;
-                    }
+                    self.remove(index).await?;
                 }
-                true
+                Ok(())
             }
-            Work::Refresh { owner, path } => match self.find(&owner, &path) {
-                Some(index) => self.refresh(index).await,
-                None => true,
-            },
+            Work::Refresh { owner, path } => {
+                let index = self
+                    .items
+                    .iter()
+                    .position(|tracked| tracked.owner == owner && tracked.path == path);
+                match index {
+                    Some(index) => self.refresh(index).await,
+                    None => Ok(()),
+                }
+            }
             Work::RefreshMenu { owner, path } => {
                 let index = self.items.iter().position(|tracked| {
                     tracked.owner == owner && tracked.menu_path.as_deref() == Some(&path)
                 });
                 match index {
                     Some(index) => self.refresh_menu(index).await,
-                    None => true,
+                    None => Ok(()),
                 }
             }
             Work::LookAgain => {
                 for key in std::mem::take(&mut self.unread) {
-                    if !self.register(&key, None).await {
-                        return false;
-                    }
+                    self.register(&key, None).await?;
                 }
                 // Once only: the others wait for as long as one that hangs.
                 self.unread.clear();
                 self.look_at = None;
-                true
+                Ok(())
             }
             Work::Command(command) => self.command(command).await,
+        }
+    }
+
+    async fn follow(&mut self, queue: Receiver<Work>) -> Sent {
+        self.take_name().await;
+        if !self.watching {
+            eprintln!(
+                "gniri: tray: another program is the {WATCHER}; gniri shows the items it lists"
+            );
+            self.adopt().await?;
+        }
+        loop {
+            let look_again = async {
+                bus::until(self.look_at).await;
+                Some(vec![Work::LookAgain])
+            };
+            let batch = or(look_again, bus::batch(&queue, Work::repeats)).await;
+            let Some(batch) = batch else {
+                return Ok(());
+            };
+            for work in batch {
+                self.work(work).await?;
+            }
         }
     }
 }
@@ -958,30 +973,7 @@ pub async fn run(
         look_at: None,
     };
     bus::queued(streams, async |queue| {
-        worker.take_name().await;
-        if !worker.watching {
-            eprintln!(
-                "gniri: tray: another program is the {WATCHER}; gniri shows the items it lists"
-            );
-            if !worker.adopt().await {
-                return;
-            }
-        }
-        loop {
-            let look_again = async {
-                bus::until(worker.look_at).await;
-                Some(vec![Work::LookAgain])
-            };
-            let batch = or(look_again, bus::batch(&queue, Work::repeats)).await;
-            let Some(batch) = batch else {
-                return;
-            };
-            for work in batch {
-                if !worker.work(work).await {
-                    return; // The shell went away.
-                }
-            }
-        }
+        let _ = worker.follow(queue).await;
     })
     .await;
     Ok(())
