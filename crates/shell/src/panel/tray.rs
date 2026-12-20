@@ -403,19 +403,20 @@ impl Inner {
         // The other buttons, which the button's own click leaves alone.
         let click = gtk::GestureClick::builder().button(0).build();
         click.connect_released({
-            let (inner, key, widget) = (Rc::downgrade(self), key.to_owned(), button.clone());
+            let (inner, key) = (Rc::downgrade(self), key.to_owned());
             move |gesture, _, _, _| {
-                let Some(inner) = inner.upgrade() else {
+                let button = gesture.widget().and_downcast::<gtk::Button>();
+                let (Some(inner), Some(button)) = (inner.upgrade(), button) else {
                     return;
                 };
                 match gesture.current_button() {
                     gdk::BUTTON_SECONDARY => {
                         inner.hide_label();
-                        inner.secondary(&key, &widget);
+                        inner.secondary(&key, &button);
                     }
                     gdk::BUTTON_MIDDLE => {
                         inner.hide_label();
-                        inner.middle(&key, &widget);
+                        inner.middle(&key, &button);
                     }
                     _ => {}
                 }
