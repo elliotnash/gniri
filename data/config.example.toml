@@ -48,6 +48,15 @@
 # Default: every output.
 # outputs = ["eDP-1"]
 
+[lyrics]
+# Look up the lyrics of what is playing, which show in place of its title.
+# This sends the song's title, artist, album and length to the providers.
+# Default: true.
+# enabled = false
+
+# Who is asked. Default: all of them.
+# providers = ["lrclib", "lyricsplus", "better-lyrics"]
+
 [date_menu]
 # The day a week starts on in the calendar: "sunday", "monday" or
 # "saturday". Unset, it is the day your locale starts a week on.

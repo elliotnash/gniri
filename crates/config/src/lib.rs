@@ -21,6 +21,7 @@ pub struct Config {
     pub wallpaper: Wallpaper,
     pub clock: Clock,
     pub panel: Panel,
+    pub lyrics: Lyrics,
     pub date_menu: DateMenu,
     pub night_light: NightLight,
     pub caffeine: Caffeine,
@@ -138,6 +139,37 @@ impl Panel {
         match &self.outputs {
             Some(outputs) => outputs.iter().any(|name| name == output),
             None => true,
+        }
+    }
+}
+
+/// The lyrics of what is playing, beside the clock.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lyrics {
+    /// Look them up on the internet.
+    pub enabled: bool,
+    /// Who is asked: all of them at once.
+    pub providers: Vec<LyricsProvider>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LyricsProvider {
+    Lrclib,
+    Lyricsplus,
+    BetterLyrics,
+}
+
+impl Default for Lyrics {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            providers: vec![
+                LyricsProvider::Lrclib,
+                LyricsProvider::Lyricsplus,
+                LyricsProvider::BetterLyrics,
+            ],
         }
     }
 }
@@ -587,7 +619,9 @@ mod tests {
         assert_eq!(config, Config::default());
         assert!(!config.clock.format().hour12);
         assert!(config.clock.format().show_date);
-        assert!(config.panel.shows_on("eDP-1"));
+        assert!(config.panel.shows_on("eDP-1") && config.panel.media);
+        assert!(config.lyrics.enabled);
+        assert_eq!(config.lyrics.providers.len(), 3);
         assert_eq!(config.wallpaper.image, None);
         // The locale's.
         assert_eq!(config.date_menu.week_start, None);
@@ -628,7 +662,12 @@ mod tests {
 
             [panel]
             show_battery_percentage = true
+            media = false
             outputs = ["eDP-1"]
+
+            [lyrics]
+            enabled = false
+            providers = ["better-lyrics", "lyricsplus", "lrclib"]
 
             [date_menu]
             week_start = "monday"

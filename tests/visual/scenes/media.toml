@@ -3,6 +3,33 @@
 # still until `gniri msg debug media playing`.
 
 [fixture]
+# The first verse has a time for each word, the second for each line.
+lyrics = """
+[00:03.60]<00:03.60>We <00:03.83>left <00:04.22>our <00:04.53>shoes <00:05.00>above <00:05.46>the <00:05.77>waterline <00:06.55>
+[00:07.20]<00:07.20>and <00:07.47>the <00:07.75>harbour <00:08.30>hummed <00:08.78>a <00:08.92>little <00:09.40>out <00:09.67>of <00:09.88>key <00:10.15>
+[00:10.80]<00:10.80>You <00:11.13>said <00:11.54>the <00:11.87>sea <00:12.19>forgets <00:12.85>by <00:13.09>morning <00:13.75>
+[00:14.40]<00:14.40>I <00:14.58>said <00:15.03>then <00:15.47>let <00:15.83>it <00:16.10>start <00:16.63>with <00:17.08>me <00:17.35>
+[00:18.00]<00:18.00>Low <00:18.56>tide, <00:19.40>slow <00:20.11>light <00:20.95>
+[00:21.60]<00:21.60>nothing <00:22.47>here <00:23.02>to <00:23.35>carry <00:24.00>home <00:24.55>
+[00:25.20]
+[00:29.40]Every window on the street is lit
+[00:33.00]and every one of them is yours
+[00:36.60]I count the kitchens going gold
+[00:40.20]the radios behind the doors
+[00:43.80]
+[00:48.00]<00:48.00>We <00:48.23>left <00:48.62>our <00:48.93>shoes <00:49.40>above <00:49.86>the <00:50.17>waterline <00:50.95>
+[00:51.60]<00:51.60>and <00:51.87>the <00:52.15>harbour <00:52.70>hummed <00:53.18>a <00:53.32>little <00:53.80>out <00:54.07>of <00:54.28>key <00:54.55>
+[00:55.20]<00:55.20>You <00:55.53>said <00:55.94>the <00:56.27>sea <00:56.59>forgets <00:57.25>by <00:57.49>morning <00:58.15>
+[00:58.80]<00:58.80>I <00:58.98>said <00:59.43>then <00:59.87>let <01:00.23>it <01:00.50>start <01:01.03>with <01:01.48>me <01:01.75>
+[01:02.40]<01:02.40>Low <01:02.96>tide, <01:03.80>slow <01:04.51>light <01:05.35>
+[01:06.00]<01:06.00>nothing <01:06.87>here <01:07.42>to <01:07.75>carry <01:08.40>home <01:08.95>
+[01:09.60]
+[01:13.80]Every window on the street is lit
+[01:17.40]and every one of them is yours
+[01:21.00]I count the kitchens going gold
+[01:24.60]the radios behind the doors
+[01:28.20]
+"""
 time = "2026-11-14T08:28:00"
 power = { profile = "performance", battery = { percentage = 91 } }
 audio = { output = { volume = 0.3 } }
@@ -17,7 +44,7 @@ title = "Low Tide"
 artists = ["Marlow Fen"]
 cover = { file = "tests/visual/covers/low-tide.jpg" }
 length = 214
-position = 64.9
+position = 67.0
 can_play = true
 can_go_next = true
 can_go_previous = true

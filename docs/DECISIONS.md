@@ -1321,6 +1321,25 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
 - **Subdirectories are only watched from above**, as in GNOME: a new entry
   in an existing `applications/wine/` shows with the next other change.
 
+## Lyrics
+
+- **Providers.** Asked for 16 well-known songs in December 2026, LRCLIB had
+  timed lyrics for 15 (6 with a time for each word), NetEase 14 (8), LyricsPlus
+  13 (12), Better Lyrics 10 (9) and Unison 2 (2). NetEase was left out: its API
+  is undocumented and eight times slower. LyricsPlus often times out or answers
+  503, so nothing waits for it.
+- **Titles.** Asking with "- Remastered 2009" and the like finds some songs, and
+  asking without finds others. LyricsPlus and Better Lyrics are asked with it
+  first, then without.
+- **Agreement.** Providers' times for the same line mostly differ by less than
+  0.5 seconds, at most by 0.8. One song's were 1.1 off, on every line: hence the
+  limit of a second. Lines that come more than once are left out of the
+  comparison.
+- **LRCLIB's times for words** are only in its `lyricsfile` field, which is YAML.
+- **ureq, on threads.** The services crate has neither GLib, which libsoup
+  needs, nor an async runtime with timers. A provider gets a thread for each
+  song, which ends with its answer.
+
 ## Claude Code
 
 ### Structure

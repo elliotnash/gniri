@@ -13,7 +13,7 @@ use gniri_core::{FixedClock, LocalTime};
 use serde::Deserialize;
 
 use crate::{
-    app_actions, apps, audio, bluetooth, brightness, caffeine, claude, events, idle, mpris,
+    app_actions, apps, audio, bluetooth, brightness, caffeine, claude, events, idle, lyrics, mpris,
     network, niri, notifications, polkit, power, rfkill, search, session, toggles, tray, user,
     world_clocks,
 };
@@ -41,6 +41,8 @@ pub struct Fixture {
     pub claude: claude::State,
     pub notifications: notifications::State,
     pub mpris: mpris::State,
+    /// The lyrics of whatever plays, as an LRC file has them.
+    pub lyrics: lyrics::State,
     pub idle: idle::State,
     /// The applications the dash, the app grid and the search show.
     pub apps: apps::State,

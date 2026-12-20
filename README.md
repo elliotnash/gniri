@@ -17,7 +17,7 @@ extension, and is written in Rust with GTK 4 and libadwaita.
 - Quick settings for sound, networks, VPNs, Bluetooth, power, brightness, dark
   style, night light and Caffeine (which keeps the screen awake)
 - Notifications, calendar, world clocks and media controls
-- What's playing, beside the clock
+- What's playing, beside the clock, with its lyrics
 - Search, dash and app grid in niri's overview
 - Quick search that opens over whatever you're doing
 - Lock screen, with automatic dimming and locking
@@ -160,8 +160,15 @@ notifications and music.
 the ring around the cover fills as the song goes on. Point at it for the
 buttons, click the cover to pause, or click the title to open the player. It
 changes width to fit the words, but keeps still while you point at it or the
-clock. The title gives way to lyrics, but they're made up for now: gniri doesn't
-look up real ones yet. To hide all of this, set `media = false` under `[panel]`.
+clock. To hide all of this, set `media = false` under `[panel]`.
+
+**Lyrics:** the title gives way to each line as it's sung. Where the lyrics have
+a time for every word, the words light up one by one. To find them, gniri sends
+the song's title, artist, album and length to [LRCLIB](https://lrclib.net),
+[LyricsPlus](https://github.com/ibratabian17/lyricsplus) and
+[Better Lyrics](https://betterlyrics.org), and nothing about you beyond what any
+website sees. It never looks up what a web browser plays. To turn lyrics off,
+set `enabled = false` under `[lyrics]`.
 
 Every monitor gets a bar. To choose which ones do, set `outputs` under `[panel]`.
 

@@ -45,6 +45,10 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 libpulse-binding = "2.30"
 # PAM, for the lock screen. Links libpam (Fedora: pam-devel).
 nonstick = "0.1"
+# For looking lyrics up. Blocking, for threads of its own.
+ureq = "3.6"
+# LRCLIB's lyrics with a time for each word.
+yaml_serde = "0.10"
 # Follows niri releases and is not semver-stable: pin to the installed niri.
 niri-ipc = "=26.4.0"
 # For the shell to quit on SIGTERM: GLib's signal source, and the signal

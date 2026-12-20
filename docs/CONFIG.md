@@ -87,6 +87,26 @@ The clock in the middle of the top bar.
 The search entry and the dash in the overview belong with the bar: an
 output without one shows niri's overview as it is.
 
+### `[lyrics]`
+
+The lyrics of what is playing, in place of its title beside the clock.
+
+| Key | Default | |
+|---|---|---|
+| `enabled` | `true` | Look lyrics up on the internet. |
+| `providers` | all three | Who is asked: `"lrclib"`, `"lyricsplus"` and `"better-lyrics"`. All of them at once, so their order says nothing. |
+
+Each provider is sent the title, the first artist, the album and the length
+of a song once it has played for a moment, and that it is gniri that asks.
+Songs without an artist or a length are not looked up, nor is anything a web
+browser plays. With `media = false` under `[panel]` nothing is.
+
+What is found is kept in `~/.cache/gniri/lyrics`, a file for each song, so that
+it is asked for once. A song without lyrics, or without a time for each word,
+is asked for again after two weeks, and one that has not played for half a year
+is forgotten. The files say what you have listened to: delete the directory
+whenever you like.
+
 ### `[date_menu]`
 
 The menu under the clock.

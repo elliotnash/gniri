@@ -288,12 +288,15 @@ bar, and `[panel] media = false` leaves it out.
 - **The ring** around the cover closes as the song goes on, in the cover's
   strongest colour, made light or dark enough for the bar. A grey cover leaves
   it in the bar's text colour, and a stream without an end leaves it empty.
-- **The words** are the line that is sung, which lights up meanwhile, or the
-  song's title where nothing is. What does not fit in 200px scrolls: a line
-  with the singer, a title back and forth. Without animations nothing scrolls
-  or lights up.
-- **The lyrics are made up.** Every song has the same ones
-  (`crates/services/src/lyrics.rs`) until gniri looks real ones up.
+- **The words** are the line that is sung, or the song's title where nothing
+  is for a few seconds. A line comes 0.3 seconds early, dimmed. Its words light
+  up as they are sung, or all at once if only the line has a time. What does
+  not fit in 200px scrolls: a line with the singer, a title back and forth.
+  Without animations nothing scrolls or lights up.
+- **The lyrics** come from three providers, asked at once
+  (`crates/services/src/lyrics/providers.rs`). The first to answer is shown.
+  Lyrics with a time for each word take its place at the next line, unless
+  their lines are more than a second off: those are of another recording.
 - **Its width** is the words', from 92 to 200px, so the clock moves a little
   from line to line. With the pointer on either, both keep still until it
   leaves.

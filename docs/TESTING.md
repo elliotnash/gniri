@@ -75,6 +75,10 @@ skips each of these with a note when its tools are not installed:
 - **Media players**: a bare python-dbusmock object standing in for a player,
   and one the test serves itself, which needs only `dbus-daemon`
   (`crates/services/tests/mpris_bus.rs`).
+- **Lyrics**: a web server in the test stands in for the providers
+  (`crates/services/tests/lyrics_web.rs`). A scene has its own lyrics and asks
+  nobody. `cargo run -p gniri-services --example watch -- lyrics ARTIST TITLE
+  SECONDS` asks the real ones.
 - **The session**: python-dbusmock's logind and a stand-in for the screen
   locker (`crates/services/tests/session_bus.rs`): locking on request,
   sleep waiting for the lock, a locker that dies.
@@ -274,7 +278,7 @@ part's name after `check` runs that one alone.
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
 | `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does, that their lines do not light up under the pointer |
 | `tray` | The applications' indicators in the bar: what shows where, what each click asks of an application, their menus and the overflow's, tooltips |
-| `media` | What is playing, beside the clock: what shows, its buttons, the words changing as the song goes on, coming and going, its setting |
+| `media` | What is playing, beside the clock: what shows, its buttons, the words changing as the song goes on, the lyrics asked for, coming and going, its settings |
 | `claude` | The Claude indicator, the workspace dots and arrows that say where a session wants you and what a click on each does, the windows marked urgent, its card and its menu: answering questions and permission prompts with keys and clicks, the card's keyboard, the sessions by what they need, the plan's limits, replying, going to a session; finding, resuming and starting sessions from the quick search; the computer-use pill and taking the desktop back |
 | `quick-search` | The quick search: what it finds, its keys, what Enter does, the paths it opens, its filters and menus, the overview's text carried over |
 | `installing` | Applications installed, changed and removed while gniri runs, without the overview having been opened; an icon that arrives after its application |

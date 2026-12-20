@@ -6222,13 +6222,13 @@ fn media() -> Result<(usize, usize)> {
     let logs = session::visual_dir()?.join("logs");
     let config = logs.join("check-media.toml");
     let base = fs::read_to_string(scene::scenes_dir().join("config.toml"))?;
-    let configure = |shown: bool| -> Result<()> {
+    let configure = |shown: bool, lyrics: bool| -> Result<()> {
         let partial = config.with_extension("partial");
-        let panel = format!("[panel]\nmedia = {shown}");
+        let panel = format!("[lyrics]\nenabled = {lyrics}\n[panel]\nmedia = {shown}");
         fs::write(&partial, base.replace("[panel]", &panel))?;
         fs::rename(&partial, &config).context("writing the check's config file")
     };
-    configure(true)?;
+    configure(true, true)?;
     let fixture = Scene::load("media-motion")?.write_fixture("check-media", None)?;
     let session = Session::start(&SessionOptions {
         name: "check-media".to_owned(),
@@ -6450,6 +6450,38 @@ fn media() -> Result<(usize, usize)> {
             Ok(!line.is_empty() && !line.contains(&first))
         },
     );
+    go(&checker.session, &["paused", "--at", "26"])?;
+    checker.expect("the title is back where nobody does", |session| {
+        Ok(line(session)? == TITLE)
+    });
+    const VERSE: &str = "Every window on the street is lit";
+    go(&checker.session, &["paused", "--at", "29.2"])?;
+    checker.expect("a line is there before it is sung", |session| {
+        Ok(line(session)? == VERSE)
+    });
+    go(&checker.session, &["paused", "--at", "30"])?;
+    checker.expect("one whose words have no times shows, too", |session| {
+        Ok(line(session)? == VERSE)
+    });
+
+    println!("media: lyrics");
+    let looked_up = |session: &Session| -> Result<usize> {
+        Ok(commands(session)?
+            .iter()
+            .filter(|sent| sent.starts_with("lyrics: Look") && sent.contains(TITLE))
+            .count())
+    };
+    checker.expect("the song is looked up once", |session| {
+        Ok(looked_up(session)? == 1)
+    });
+    configure(true, false)?;
+    checker.expect("without `lyrics`, the title shows", |session| {
+        Ok(line(session)? == TITLE && sent(session, "lyrics: Stop")?)
+    });
+    configure(true, true)?;
+    checker.expect("and with it, the line again", |session| {
+        Ok(line(session)? == VERSE && looked_up(session)? == 2)
+    });
 
     println!("media: coming and going");
     go(&checker.session, &["stopped"])?;
@@ -6465,11 +6497,11 @@ fn media() -> Result<(usize, usize)> {
     checker.expect("playing again, it is back", |session| {
         Ok(pill(session)?.is_some() && !clock_is_centred(session)?)
     });
-    configure(false)?;
+    configure(false, true)?;
     checker.expect("`media = false` takes it away", |session| {
         Ok(pill(session)?.is_none() && clock_is_centred(session)?)
     });
-    configure(true)?;
+    configure(true, true)?;
     checker.expect("and `true` brings it back", |session| {
         Ok(pill(session)?.is_some())
     });

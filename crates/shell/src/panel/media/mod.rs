@@ -23,10 +23,11 @@ mod words;
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gniri_core::Subscription;
-use gniri_services::lyrics::{self, Lyrics};
+use gniri_services::lyrics::{Lyrics, Song};
 use gniri_services::mpris::{Command, Player, Status};
 use gtk::glib;
 use gtk::prelude::*;
@@ -51,7 +52,9 @@ struct Inner {
     play_pause: gtk::Button,
     next: gtk::Button,
     player: RefCell<Option<Player>>,
-    lyrics: RefCell<Lyrics>,
+    lyrics: RefCell<Arc<Lyrics>>,
+    /// Better ones, for when the line that came at this time is over.
+    better: RefCell<Option<(Duration, Arc<Lyrics>)>>,
     tick: RefCell<Option<gtk::TickCallbackId>>,
     wake: RefCell<Option<glib::SourceId>>,
 }
@@ -89,8 +92,10 @@ impl Inner {
         }
         let new_song = before.as_ref().map(song) != Some(song(&player));
         if new_song {
-            self.lyrics.replace(lyrics::placeholder(player.length));
+            self.lyrics.take();
+            self.better.take();
         }
+        self.take_lyrics(&player);
         if new_song || before.is_some_and(|before| before.cover != player.cover) {
             self.cover.set_cover(player.cover.as_ref());
         }
@@ -105,6 +110,33 @@ impl Inner {
         self.follow();
         if enters {
             self.words.settle();
+        }
+    }
+
+    /// Takes the lyrics there are for what `player` plays. The line that
+    /// shows stays to its end.
+    fn take_lyrics(&self, player: &Player) {
+        let found = Song::of(player).and_then(|song| {
+            let state = &self.services.lyrics.state;
+            state.with(|state| state.of(&song).cloned())
+        });
+        let found = found.unwrap_or_default();
+        let waits = self
+            .better
+            .borrow()
+            .as_ref()
+            .map(|(_, better)| better == &found);
+        if *self.lyrics.borrow() == found || waits == Some(true) {
+            return;
+        }
+        let at = player.position.at(Instant::now());
+        let shows = self.lyrics.borrow().at(at).is_some();
+        if shows && found.next_change(Duration::ZERO).is_some() {
+            let came = self.lyrics.borrow().last_change(at);
+            self.better.replace(Some((came, found)));
+        } else {
+            self.better.take();
+            self.lyrics.replace(found);
         }
     }
 
@@ -125,19 +157,27 @@ impl Inner {
                     .map(|length| at.as_secs_f64() / length.as_secs_f64()),
             );
 
+            let over = self
+                .better
+                .borrow()
+                .as_ref()
+                .is_some_and(|(came, _)| self.lyrics.borrow().last_change(at) != *came);
+            if over && let Some((_, better)) = self.better.take() {
+                self.lyrics.replace(better);
+            }
             let lyrics = self.lyrics.borrow();
             let calm = !self.pill.settings().is_gtk_enable_animations();
             let motion = match lyrics.at(at) {
                 Some(line) if calm => self.words.show(&line.text, Pace::Still),
-                Some(line) => self.words.show(&line.text, Pace::Sung(line.sung(at))),
+                Some(line) => self.words.sing(line, at),
                 None if calm => self.words.show(&player.title, Pace::Still),
                 None => {
-                    let shown = at.saturating_sub(lyrics.last_start(at));
+                    let shown = at.saturating_sub(lyrics.last_change(at));
                     self.words.show(&player.title, Pace::Round(shown))
                 }
             };
             let ring = player.length.map(|length| at + length / RING_STEPS);
-            let next = [ring, lyrics.next_start(at)].into_iter().flatten().min();
+            let next = [ring, lyrics.next_change(at)].into_iter().flatten().min();
             let next = next.and_then(|next| player.position.until(next, now));
             if player.position.runs() {
                 (motion, next)
@@ -259,6 +299,7 @@ pub fn build(
         next,
         player: RefCell::default(),
         lyrics: RefCell::default(),
+        better: RefCell::default(),
         tick: RefCell::default(),
         wake: RefCell::default(),
     });
@@ -297,6 +338,10 @@ pub fn build(
                 move |_| show()
             }),
     );
+    subscriptions.push(services.lyrics.state.select(Clone::clone, {
+        let show = show.clone();
+        move |_| show()
+    }));
     subscriptions.push(
         services
             .config

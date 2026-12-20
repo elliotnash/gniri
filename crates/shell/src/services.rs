@@ -14,8 +14,8 @@ use gniri_services::keyboard::LayoutNames;
 use gniri_services::user::User;
 use gniri_services::{
     Bus, Fixture, Link, Model, app_actions, apps, audio, bluetooth, brightness, caffeine, claude,
-    events, idle, logind, mpris, network, night_light, niri, notifications, power, rfkill, search,
-    session, state, toggles, tray,
+    events, idle, logind, lyrics, mpris, network, night_light, niri, notifications, power, rfkill,
+    search, session, state, toggles, tray,
 };
 use gtk::glib;
 
@@ -279,6 +279,8 @@ pub struct Services {
     pub caffeine_left: Store<Option<u32>>,
     pub notifications: Service<notifications::State>,
     pub mpris: Service<mpris::State>,
+    /// The lyrics of what the bar shows.
+    pub lyrics: Service<lyrics::State>,
     pub idle: Service<idle::State>,
     /// The installed applications.
     pub apps: Service<apps::State>,
@@ -336,6 +338,8 @@ pub struct Services {
     /// Keeps `time` current; absent while a fixture has it stand still.
     ticker: Option<Ticker>,
     layout_names: OnceCell<LayoutNames>,
+    /// Has the lyrics looked up of what plays.
+    _songs: RefCell<Vec<gniri_core::Subscription>>,
     /// Keeps the notification state in step with the Do Not Disturb toggle.
     _do_not_disturb_link: gniri_core::Subscription,
     /// Writes what is to be found again after a restart to the state file.
@@ -480,8 +484,10 @@ impl Services {
                     caffeine_left: Store::new(None, Rc::clone(scheduler)),
                     notifications,
                     mpris: Service::fake("mpris", fixture.mpris, scheduler, log_ref),
+                    lyrics: Service::fake("lyrics", fixture.lyrics, scheduler, log_ref),
                     idle: Service::fake("idle", fixture.idle, scheduler, log_ref),
                     user: fixture.user,
+                    _songs: RefCell::default(),
                     _do_not_disturb_link: link,
                     _saving: RefCell::default(),
                     config: Store::new(config, Rc::clone(scheduler)),
@@ -636,6 +642,7 @@ impl Services {
                     caffeine_left: Store::new(None, Rc::clone(scheduler)),
                     notifications,
                     mpris: Service::live("mpris", mpris, scheduler, log_ref),
+                    lyrics: Service::live("lyrics", lyrics::backend::spawn(), scheduler, log_ref),
                     idle: Service::live(
                         "idle",
                         idle::backend::spawn(idle::timers(&idle_settings(&config))),
@@ -643,6 +650,7 @@ impl Services {
                         log_ref,
                     ),
                     user: User::current(),
+                    _songs: RefCell::default(),
                     _do_not_disturb_link: link,
                     _saving: RefCell::default(),
                     config: Store::new(config, Rc::clone(scheduler)),
@@ -665,12 +673,50 @@ impl Services {
             }
         };
         let services = Rc::new(services);
+        services.follow_songs();
         if !services.sandboxed
             && let Some(path) = state::default_path()
         {
             services.keep_saving(path);
         }
         services
+    }
+
+    /// Asks for the lyrics of the song the bar shows, while it shows them.
+    fn follow_songs(self: &Rc<Self>) {
+        let look = {
+            let services = Rc::downgrade(self);
+            let asked = RefCell::new(lyrics::Command::Stop);
+            move || {
+                let Some(services) = services.upgrade() else {
+                    return;
+                };
+                let providers = services.config.with(lyrics_providers);
+                let song = services
+                    .mpris
+                    .state
+                    .with(|state| state.current().and_then(lyrics::Song::of))
+                    .filter(|_| !providers.is_empty());
+                let command = match song {
+                    Some(song) => lyrics::Command::Look { song, providers },
+                    None => lyrics::Command::Stop,
+                };
+                if *asked.borrow() != command {
+                    asked.replace(command.clone());
+                    services.lyrics.send(command);
+                }
+            }
+        };
+        let look: Rc<dyn Fn()> = Rc::new(look);
+        self._songs.replace(vec![
+            self.mpris
+                .state
+                .select(|state| state.current().and_then(lyrics::Song::of), {
+                    let look = Rc::clone(&look);
+                    move |_| look()
+                }),
+            self.config.select(lyrics_providers, move |_| look()),
+        ]);
     }
 
     /// Writes the state file whenever something in it changes. Under a
@@ -1200,6 +1246,20 @@ fn idle_settings(config: &Config) -> idle::Settings {
         lock: config.lock.automatic,
         lock_delay: Duration::from_secs(u64::from(config.lock.delay)),
     }
+}
+
+/// Who is asked for lyrics: nobody while none would show.
+fn lyrics_providers(config: &Config) -> Vec<lyrics::Provider> {
+    use gniri_config::LyricsProvider;
+    if !config.panel.media || !config.lyrics.enabled {
+        return Vec::new();
+    }
+    let provider = |provider: &LyricsProvider| match provider {
+        LyricsProvider::Lrclib => lyrics::Provider::Lrclib,
+        LyricsProvider::Lyricsplus => lyrics::Provider::LyricsPlus,
+        LyricsProvider::BetterLyrics => lyrics::Provider::BetterLyrics,
+    };
+    config.lyrics.providers.iter().map(provider).collect()
 }
 
 /// Makes the notification state follow the Do Not Disturb toggle, from the
