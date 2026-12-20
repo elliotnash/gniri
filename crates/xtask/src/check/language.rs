@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use super::{Checker, Tally, WALLPAPER, panel, surface, texts};
 use crate::session::{Language, Session, SessionOptions};
 
-/// gniri in German. What a text should read is asked of gettext: the check
-/// is that gniri finds GNOME's translations, whatever they say this year.
+/// What a text should read is asked of gettext: the check is that gniri finds
+/// GNOME's translations, not what they say.
 pub(super) fn another_language(tally: &mut Tally) -> Result<()> {
     const GERMAN: &str = "de_DE.UTF-8";
 
@@ -78,7 +78,7 @@ pub(super) fn another_language(tally: &mut Tally) -> Result<()> {
     };
 
     checker.expect("the clock writes the date as German does", |session| {
-        // "%-e. %b_%l:%M %p": the day first, with a full stop.
+        // The format is "%-e. %b_%l:%M %p".
         Ok(texts(&panel(session)?)
             .iter()
             .any(|text| text.starts_with("14. Nov")))

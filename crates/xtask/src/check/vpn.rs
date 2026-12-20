@@ -6,9 +6,6 @@ use super::{Checker, Tally, click, has_state, on_stage, panel, sent, sent_to, te
 use crate::session::Session;
 use crate::tree;
 
-/// The VPN toggle, its menu and its indicator in the bar, over three VPNs
-/// that are off. What they ask of NetworkManager is read back from the
-/// command log.
 pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
     const TOGGLE: &str = ".quick-toggle-has-menu=VPN";
     const ROW: &str = ".quick-toggle-menu .popup-menu-item";
@@ -30,7 +27,7 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
         ]
         "#,
     )?;
-    // Whether the toggle is checked, its second line and its icon.
+    // Whether it is checked, its second line and its icon.
     let looks = |session: &Session| -> Result<(bool, Option<String>, String)> {
         let toggle = on_stage(session, TOGGLE)?.context("the menu has no VPN toggle")?;
         let icon = tree::select(&toggle, ".quick-toggle-icon")?["icon"]
@@ -57,7 +54,6 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
             "network-vpn-acquiring-symbolic".to_owned(),
         )
     };
-    // The VPN icon in the bar, if one shows.
     let indicator = |session: &Session| -> Result<Option<String>> {
         let panel = panel(session)?;
         let mut found = None;

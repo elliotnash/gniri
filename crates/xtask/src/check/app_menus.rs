@@ -14,27 +14,22 @@ use super::{
 use crate::session::Session;
 use crate::tree;
 
-/// The menus of the applications' icons, with the `app-menu` scene's
-/// applications and the harness's own pointer, which has a second button.
-/// What an item asked for is read back from the command log; nothing is
-/// started, but the scene's windows are real and close when asked.
 pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     const OVERVIEW: &str = "gniri-overview";
     const DASH: &str = "#dash";
     const GRID: &str = ".app-display";
     const RESULTS: &str = "#searchResults";
     const MENU: &str = ".app-menu";
-    /// `-arrow-rise`: how far a menu is from its icon.
+    /// `-arrow-rise` in the theme.
     const RISE: f64 = 6.0;
 
     let mut checker = Checker::with_scene(tally, "app-menu")?;
     let (_, height) = checker.session.output_size()?;
     let dash = |session: &Session| tile_names(session, DASH);
     let grid = |session: &Session| tile_names(session, GRID);
-    // What the open menu says, top to bottom; nothing while none is open.
     let menu = |session: &Session| -> Result<Vec<String>> {
         let mut entries = texts_on(session, "gniri-stage", MENU)?;
-        // The scene's windows all have the one title.
+        // Every window of the scene has this title.
         entries.retain(|text| text != "gniri debug window");
         Ok(entries)
     };
@@ -113,10 +108,8 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     });
     checker.picture("dash")?;
 
-    // A separator is no item: GNOME makes it with `reactive: false`, and
-    // the pointer over it lights nothing up. The menu's box having the
-    // pointer says it is there; GTK gives `:hover` to every widget under
-    // the pointer, so a separator that took it would have it too.
+    // GTK gives `:hover` to every widget under the pointer, so the menu's own
+    // box says when the pointer is there.
     let separators = |session: &Session| -> Result<Vec<Value>> {
         let menu = on_stage(session, MENU)?.ok_or_else(|| anyhow!("no menu is open"))?;
         Ok(tree::with_class(&menu, "popup-separator-menu-item")
@@ -317,7 +310,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     checker.expect("Escape leaves the search as it was", |session| {
         Ok(on_stage(session, MENU)?.is_none() && tile_names(session, RESULTS)? == ["Notes"])
     });
-    // Typed, so that the result is the keyboard's to act on.
+    // Typed, so that the keys act on the result.
     type_into(
         &checker.session,
         (OVERVIEW, ".search-entry GtkText"),
@@ -351,8 +344,6 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
             && dash(session)?.iter().any(|name| name == "Notes")
             && session.overview_is_open()?)
     });
-    // A menu the pointer opened has the keyboard on nothing until a key
-    // is pressed.
     open(&checker.session, DASH, "Notes")?;
     checker.expect(
         "a menu the pointer opened shows no item as chosen",

@@ -13,9 +13,6 @@ use crate::session;
 use crate::session::{Session, SessionOptions};
 use crate::tree;
 
-/// Caffeine: its toggle, its menu and its indicator over a scene's
-/// services, and then the real thing, where niri counts the idle time and
-/// is asked to hold it still.
 pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     const TOGGLE: &str = ".quick-toggle-has-menu:3";
     const CUP: &str = "#panelRight .caffeine-status";
@@ -23,7 +20,7 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     let mut checker = Checker::with_scene(tally, "caffeine")?;
     let last_sent =
         |session: &Session| -> Result<Option<String>> { Ok(sent_to(session, "caffeine")?.pop()) };
-    // Whether the toggle is checked, and its second line.
+    // Whether it is checked, and its second line.
     let toggle = |session: &Session| -> Result<Option<(bool, Option<String>)>> {
         Ok(on_stage(session, TOGGLE)?.map(|toggle| {
             (
@@ -32,7 +29,7 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
             )
         }))
     };
-    // What the bar's indicator says beside its cup, if it shows.
+    // What stands beside the cup, if the cup shows.
     let indicator = |session: &Session| -> Result<Option<Option<String>>> {
         let panel = panel(session)?;
         Ok(tree::select(&panel, CUP)
@@ -170,17 +167,16 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     caffeine_for_real(tally)
 }
 
-/// Caffeine with no fixture: niri has its `org.freedesktop.ScreenSaver` on
-/// the nested session's own bus, and the screen fades after two seconds
-/// without input unless gniri asked niri to hold the idle time still.
+/// With no fixture: niri has its `org.freedesktop.ScreenSaver` on the
+/// session's bus, and the screen fades unless gniri has niri hold the idle
+/// time still.
 fn caffeine_for_real(tally: &mut Tally) -> Result<()> {
     const IDLE: Duration = Duration::from_secs(2);
 
     let mut checker = Checker::start(
         tally,
         SessionOptions {
-            // Nothing here may reach the real screen or the real session: no
-            // dimming, no lock.
+            // The real backlight and the real session are not to be touched.
             config: Some(format!(
                 "[idle]\nblank_after = {}\ndim = false\n\
                  [lock]\nautomatic = false\non_suspend = false\n\
@@ -207,7 +203,7 @@ fn caffeine_for_real(tally: &mut Tally) -> Result<()> {
     checker.session.gniri_msg(&["caffeine", "off"])?;
     checker.expect_within("until it is switched off", IDLE * 3, fading);
 
-    // The seconds left, by the bar.
+    // In seconds.
     let left = |session: &Session| -> Result<Option<u32>> {
         let panel = panel(session)?;
         Ok(tree::select(&panel, "#panelRight .caffeine-status")
@@ -233,7 +229,7 @@ fn caffeine_for_real(tally: &mut Tally) -> Result<()> {
         Ok(!fading(session)?)
     });
 
-    // Last: nothing here turns the nested screen on again.
+    // Last, as nothing here turns the nested screen on again.
     checker.session.gniri_msg(&["debug", "locked"])?;
     checker.expect_within(
         "behind the lock screen it turns off all the same",

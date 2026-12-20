@@ -13,10 +13,7 @@ use super::{
 use crate::session::Session;
 use crate::tree;
 
-/// The dialogs of the two agents the shell is for the system: the one
-/// NetworkManager asks for a Wi-Fi password, and the one BlueZ asks about a
-/// pairing. A fixture stands in for both services, so what the dialogs
-/// answer is read back from the command log.
+/// The dialogs for Wi-Fi passwords and Bluetooth pairing.
 pub(super) fn agent_dialogs(tally: &mut Tally) -> Result<()> {
     const CANCEL: &str = ".modal-dialog-button:0";
     const CONFIRM: &str = ".modal-dialog-button:1";
@@ -68,8 +65,7 @@ pub(super) fn agent_dialogs(tally: &mut Tally) -> Result<()> {
         "with nothing typed there is nothing to connect with",
         |session| button_is(session, CONFIRM, false),
     );
-    // The dump leaves out what is typed, so no key can be seen to
-    // arrive.
+    // The dump leaves out what is typed, so no key can be seen to arrive.
     checker.expect("the dialog has the keyboard", |session| {
         has_keyboard(session, "gniri-dialog")
     });
@@ -201,12 +197,9 @@ pub(super) fn agent_dialogs(tally: &mut Tally) -> Result<()> {
         Ok(sent(session, "bluetooth-agent: Reject")? && closed(session)?)
     });
 
-    // Of two surfaces that take the keyboard on the overlay layer niri
-    // gives it to the older: the menu's, under a dialog that opened
-    // over it, unless the menu lets go (docs/DECISIONS.md, "A dialog
-    // over a menu").
+    // Of two surfaces that take the keyboard niri gives it to the older
+    // (docs/DECISIONS.md, "A dialog over a menu").
     println!("Dialogs over a menu, and over each other");
-    // The dialog surface with a `.class` in it, of those open.
     let dialog_of = |session: &Session, class: &str| -> Result<Option<Value>> {
         let mut dump = session.dump_tree()?;
         let surfaces = dump["surfaces"].as_array_mut();
@@ -251,8 +244,8 @@ pub(super) fn agent_dialogs(tally: &mut Tally) -> Result<()> {
     );
     checker.session.gniri_msg(&["debug", "close-menu"])?;
 
-    // The end-session dialog closes any menu as it opens, so this one
-    // is over another dialog alone.
+    // The end-session dialog closes any menu as it opens, so this one is over
+    // another dialog alone.
     ask(&checker.session, &["enter-pin"])?;
     checker.expect("(the PIN dialog has the keyboard)", |session| {
         dialog_has_keyboard(session, "prompt-dialog")

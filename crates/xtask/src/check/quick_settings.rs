@@ -10,10 +10,6 @@ use super::{
 use crate::session::Session;
 use crate::tree;
 
-/// The quick settings menu and the on-screen display, in a session of
-/// their own whose services are the `quick-settings` scene's fixture:
-/// nothing a click does here reaches the system, and what it asked for can
-/// be read back from the command log.
 pub(super) fn quick_settings(tally: &mut Tally) -> Result<()> {
     const WIFI: &str = ".quick-toggle-has-menu:0";
     const POWER_MODE: &str = ".quick-toggle-has-menu:2";
@@ -152,7 +148,7 @@ pub(super) fn quick_settings(tally: &mut Tally) -> Result<()> {
     checker.expect(
         "clicking the middle of the brightness slider sets it to half",
         |session| {
-            // The newest brightness command, such as "brightness: Set(0.5)".
+            // The newest, such as "brightness: Set(0.5)".
             let level = commands(session)?.iter().rev().find_map(|command| {
                 command
                     .strip_prefix("brightness: Set(")?

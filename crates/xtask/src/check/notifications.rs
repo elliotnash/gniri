@@ -11,9 +11,6 @@ use super::{
 use crate::session::Session;
 use crate::tree;
 
-/// Banners and the date menu, in a session whose notifications are the
-/// `date-menu` scene's: nothing here needs a notification server, and what
-/// a click asked for can be read back from the command log.
 pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
     const BANNER: &str = "gniri-banner";
     const CLOCK: &str = "#panelCenter .panel-button";

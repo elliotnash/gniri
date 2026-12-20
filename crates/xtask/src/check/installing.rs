@@ -9,8 +9,7 @@ use niri_ipc::Action;
 use super::{Checker, Tally, on_surface, surface, texts_on};
 use crate::session::{Session, SessionOptions};
 
-/// Applications installed, changed and removed while the quick search is
-/// open and the overview has not been.
+/// While the quick search is open and the overview has not been.
 pub(super) fn installing(tally: &mut Tally) -> Result<()> {
     const SEARCH: &str = "gniri-quick-search";
     const OVERVIEW: &str = "gniri-overview";
@@ -38,7 +37,7 @@ pub(super) fn installing(tally: &mut Tally) -> Result<()> {
         },
     )?;
     let data = checker.session.data_dir();
-    // Written beside it and moved into place, as a package manager does.
+    // Moved into place, as a package manager does.
     let put = |path: &Path, contents: &str| -> Result<()> {
         fs::create_dir_all(path.parent().context("a file is in a directory")?)?;
         let partial = path.with_extension("partial");

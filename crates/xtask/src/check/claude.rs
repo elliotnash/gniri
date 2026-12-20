@@ -15,8 +15,6 @@ use crate::scene::Scene;
 use crate::session::Session;
 use crate::tree;
 
-/// The Claude indicator and its menu, over the sessions of the `claude`
-/// scene.
 pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     const MENU: &str = ".claude-menu";
     const INDICATOR: &str = ".claude-indicator";
@@ -31,7 +29,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         on_surface(session, "gniri-panel", INDICATOR)?
             .ok_or_else(|| anyhow!("the bar has no Claude indicator"))
     };
-    // The menu's headings and the sessions' names, top to bottom.
+    // The menu's headings and the sessions' names.
     let listing = |session: &Session| -> Result<Vec<String>> {
         let Some(menu) = on_stage(session, MENU)? else {
             return Ok(Vec::new());
@@ -61,8 +59,8 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     );
 
     println!("claude: the workspace dots");
-    // Stand-ins for the terminals, which open without the focus: another
-    // window on each workspace keeps it (the `claude` scene).
+    // Stand-ins for the terminals. They open without the focus, which another
+    // window on each workspace keeps: looking at one marks its session seen.
     for (workspace, title) in ["✳ Board bring-up notes", "✳ Microscope camera"]
         .into_iter()
         .enumerate()
@@ -402,7 +400,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
 
     println!("claude: the quick search");
     const SEARCH: &str = "gniri-quick-search";
-    // The titles of the rows of the first section: Claude Code's.
+    // Those of the first section, Claude Code's.
     let titles = |session: &Session| -> Result<Vec<String>> {
         let Some(section) = on_surface(session, SEARCH, ".quick-search-section")? else {
             return Ok(Vec::new());
@@ -517,7 +515,6 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
 
     println!("claude: clicking the workspace dots");
     let mut checker = Checker::with_scene(tally, "claude-screens")?;
-    // The arrows, with what each points at.
     let arrows = |session: &Session| -> Result<Vec<Vec<String>>> {
         let panel = panel(session)?;
         Ok(tree::with_class(&panel, "claude-arrow")
@@ -539,7 +536,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
             })
             .collect())
     };
-    // Where the first dot and the indicator are.
+    // Where the first dot and the indicator start.
     let places = |session: &Session| -> Result<[f64; 2]> {
         let panel = panel(session)?;
         let x = |selector| -> Result<f64> {
@@ -547,7 +544,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         };
         Ok([x(".workspace-dot:0")?, x(INDICATOR)?])
     };
-    // How far an arrow is from the end of the button it is at.
+    // From the end of the button to the arrow's.
     let padding = |session: &Session, way: &str| -> Result<f64> {
         let panel = panel(session)?;
         let rect = |selector: &str| tree::rect(tree::select(&panel, selector)?, "box");
@@ -560,7 +557,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
             _ => start + width - (x + icon - inset),
         })
     };
-    /// `$claude_card_room`
+    /// `$claude_card_room` in the theme.
     const ROOM: f64 = 12.0;
     let peek_under_indicator = |session: &Session| -> Result<bool> {
         let Some(peek) = surface(session, PEEK)? else {
@@ -633,7 +630,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
             let bar = panel(session)?;
             let hovered = tree::with_class(&bar, "hovered").len();
             let marked = tree::classes(tree::select(&bar, selector)?).contains(&"hovered");
-            // A dot grows in its place; an arrow's icon does, not its box.
+            // An arrow's icon grows, not its box.
             let grown = area(session, "gniri-panel", selector)?[2] > width || of == "an arrow";
             Ok(hovered == 1 && marked && grown)
         });
@@ -717,7 +714,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.session.quit()
 }
 
-/// The titles of the windows niri has as urgent.
+/// The titles of those niri has as urgent.
 fn urgent_windows(session: &Session) -> Result<Vec<String>> {
     let Response::Windows(windows) = session.request(Request::Windows)? else {
         bail!("niri did not list its windows");

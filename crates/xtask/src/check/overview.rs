@@ -13,10 +13,6 @@ use super::{
 use crate::session::{Session, SessionOptions, wait_until_within};
 use crate::tree;
 
-/// The overview's surface, with the `search` scene's fixture for
-/// services: its applications, and two search providers that answer any
-/// search with what the scene gives them. What a click or a key asked for
-/// is read back from the command log; nothing is started.
 pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     const SURFACE: &str = "gniri-overview";
     const ENTRY: &str = ".search-entry GtkText";
@@ -27,8 +23,6 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
         Ok(surface(session, SURFACE)?.is_none() && !session.overview_is_open()?)
     };
     let entry_text = |session: &Session| text_on(session, SURFACE, ENTRY);
-    // The text of the label in the first node that carries `class` and is
-    // selected.
     let selected = |session: &Session| -> Result<Option<String>> {
         Ok(texts_on(session, SURFACE, ".selected")?.into_iter().next())
     };
@@ -78,8 +72,8 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     });
 
     println!("overview: search");
-    // A window that was just opened has the focus; the overview is
-    // opened afresh for the keyboard to be the entry's.
+    // The window that was just opened has the keyboard, so the overview is
+    // opened afresh.
     checker.session.action(Action::CloseOverview {})?;
     checker.expect("(the overview is closed)", is_closed);
     checker.session.action(Action::OpenOverview {})?;
@@ -143,7 +137,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
             Ok(numbers(session)? == 2)
         })
         .is_ok();
-        // A picture of them, once they have faded in.
+        // Once they have faded in.
         std::thread::sleep(Duration::from_millis(400));
         checker.picture("numbers")
     })?;
@@ -223,7 +217,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     key(&checker.session, "Escape")?;
     checker.expect("and then closes the overview", is_closed);
     println!("overview: pointer");
-    // Away from niri's hot corner, which the pointer may be resting in.
+    // Away from niri's hot corner.
     checker.session.pointer()?.move_to((400.0, 300.0))?;
     checker.session.action(Action::CloseOverview {})?;
     checker.expect("(the overview is closed)", is_closed);
@@ -272,8 +266,6 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     });
     checker.expect("and closes the overview", is_closed);
 
-    // The name of a dash item shows over it once the pointer has
-    // rested there.
     checker.session.action(Action::OpenOverview {})?;
     checker.expect("(the overview is open)", is_open);
     let label = |session: &Session| -> Result<Option<String>> {
@@ -314,8 +306,8 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
         Ok(label(session)?.is_none())
     });
 
-    // Between the entry and the dash the surface lets the pointer
-    // through to niri, whose overview is underneath.
+    // There the surface lets the pointer through to niri's overview
+    // underneath.
     checker.session.action(Action::OpenOverview {})?;
     checker.expect("(the overview is open)", is_open);
     checker.session.pointer()?.click(middle)?;
@@ -335,8 +327,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
 
     checker.session.quit()?;
 
-    // The pages of the app grid, with the `app-grid` scene's applications:
-    // more than one page of them.
+    // With more than one page of applications.
     let mut checker = Checker::with_scene(tally, "app-grid")?;
     let current_page = |session: &Session| -> Result<Option<usize>> {
         let Some(indicators) = on(session, ".page-indicators")? else {
@@ -377,7 +368,6 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
                 && count_on(session, SURFACE, ".icon-grid", "overview-tile")? == 6,
         )
     });
-    // Over the icons, where the grid has the pointer.
     checker.session.pointer()?.move_to(middle)?;
     checker.session.pointer()?.turn_wheel(-1)?;
     checker.expect("scrolling up turns it back", |session| {
@@ -410,7 +400,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     });
     checker.expect("and closes the overview", is_closed);
 
-    // This scene has no search providers: only applications are found.
+    // This scene has no search providers.
     checker.session.action(Action::OpenOverview {})?;
     checker.expect("(the overview is open)", is_open);
     type_search(&checker.session, "zzz")?;
@@ -453,8 +443,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     checker.session.sync()?;
     checker.picture("scrolled")?;
     checker.session.quit()?;
-    // The real thing: no fixture, so the applications are the ones
-    // installed here and the surface comes and goes with its animations.
+    // With no fixture: the applications installed here, and animations.
     println!("overview: installed applications");
     let mut checker = Checker::start(
         tally,

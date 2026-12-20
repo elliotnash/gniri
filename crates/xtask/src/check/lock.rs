@@ -10,9 +10,7 @@ use super::{
 };
 use crate::session::Session;
 
-/// The lock screen, locking the nested session for real: the compositor
-/// hides everything else, keys reach only the lock surface, and only the
-/// fixture's password ends it. No PAM: a scene's lock screen never asks it.
+/// Locks the nested session for real; only the fixture's password ends it.
 pub(super) fn lock_screen(tally: &mut Tally) -> Result<()> {
     const CLOCK: &str = ".unlock-dialog-clock";
     const PROMPT: &str = ".login-dialog-prompt-layout";
@@ -33,8 +31,8 @@ pub(super) fn lock_screen(tally: &mut Tally) -> Result<()> {
     checker.expect("(the desktop shows before)", |session| {
         Ok(near(pixel(session, BAR.0, BAR.1)?, [53, 53, 55]))
     });
-    // What arrives while the session is locked waits for the lock screen
-    // to list it: no banner shows it, under the lock.
+    // What arrives while the session is locked waits for the lock screen to
+    // list it.
     checker.session.gniri_msg(&["debug", "locked"])?;
     for arguments in [
         vec!["--app", "Chat", "Ada", "Are you there?"],
@@ -74,8 +72,8 @@ pub(super) fn lock_screen(tally: &mut Tally) -> Result<()> {
         let Some(list) = on_lock(session, "#unlockDialogNotifications")? else {
             return Ok(false);
         };
-        // Newest first, as in the notification list; what is about the
-        // system in full, the rest as a count.
+        // Newest first; what is about the system in full, the rest as a
+        // count.
         Ok(texts(&list)
             == [
                 "Updates",
@@ -101,8 +99,7 @@ pub(super) fn lock_screen(tally: &mut Tally) -> Result<()> {
         Ok(on_lock(session, CLOCK)?.is_some() && on_lock(session, PROMPT)?.is_none())
     });
 
-    // Typed on the clock: the first letter brings the prompt up and is
-    // not lost.
+    // The first letter brings the prompt up and is not lost.
     type_text(&checker.session, "sesam")?;
     key(&checker.session, "Return")?;
     checker.expect("a wrong password is turned down", |session| {

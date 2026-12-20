@@ -9,13 +9,8 @@ use super::{Checker, Tally, on_stage, on_surface, sent, surface, text_on, texts}
 use crate::session::Session;
 use crate::tree;
 
-/// Outputs going away and coming back, and one changing its scale.
-///
-/// The nested compositor has one output, which cannot be unplugged. So
-/// `gniri msg debug unplug` has the shell behave as if every output had
-/// gone: it takes the same way through the shell that a real unplugging
-/// does from the moment GTK reports it. The change of scale is the
-/// compositor's own.
+/// The nested compositor's one output can't be unplugged, so `gniri msg debug
+/// unplug` has the shell behave as if it had been.
 pub(super) fn outputs_coming_and_going(tally: &mut Tally) -> Result<()> {
     let mut checker = Checker::with_fixture(
         tally,
@@ -77,7 +72,7 @@ pub(super) fn outputs_coming_and_going(tally: &mut Tally) -> Result<()> {
         session.gniri_msg(&command).map(drop)
     };
     let banner_title = |session: &Session| text_on(session, "gniri-banner", ".message-title");
-    // A critical one: it would stay up for good.
+    // A critical one, which would stay up for good.
     notify(&checker.session, &["--urgency", "critical", "Stays up"])?;
     checker.expect("(a banner is up)", |session| {
         Ok(banner_title(session)?.as_deref() == Some("Stays up"))

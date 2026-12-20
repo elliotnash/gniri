@@ -7,9 +7,6 @@ use super::{
 };
 use crate::session::Session;
 
-/// The authentication dialog in the process that shows it, `gniri
-/// polkit`, with the scene's request in place of polkit and the scene's
-/// password in place of polkit's helper.
 pub(super) fn authentication_dialog(tally: &mut Tally) -> Result<()> {
     const AUTHENTICATE: &str = ".modal-dialog-button:1";
     const ENTRY: &str = ".prompt-dialog-password-entry";
@@ -31,9 +28,8 @@ pub(super) fn authentication_dialog(tally: &mut Tally) -> Result<()> {
     let dialog = |session: &Session, selector: &str| on_surface(session, "gniri-dialog", selector);
 
     println!("authentication dialog");
-    // The agent's dialog opens over an open menu, whose surface niri would
-    // give the keyboard to, as the older (docs/DECISIONS.md, "A dialog
-    // over a menu").
+    // Of two surfaces that take the keyboard niri gives it to the older
+    // (docs/DECISIONS.md, "A dialog over a menu").
     checker
         .session
         .gniri_msg(&["debug", "open-menu", "quick-settings"])?;

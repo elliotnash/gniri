@@ -12,13 +12,12 @@ use super::{
 use crate::session::Session;
 use crate::tree;
 
-/// App folders, and dragging icons in the overview.
 pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     const GRID: &str = ".app-display";
     const DIALOG: &str = ".app-folder-dialog";
     const DASH: &str = "#dash";
-    /// Long enough for the icons to make room, or another to show a folder
-    /// would be made, before letting go.
+    /// Long enough for the icons to make room or to show the folder they
+    /// would make.
     const REST: Duration = Duration::from_millis(800);
 
     let mut checker = Checker::with_scene(tally, "app-grid-folders")?;
@@ -78,9 +77,7 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
         tile_spot(&checker.session, GRID, "Camera")?,
         tile_spot(&checker.session, GRID, "Characters")?,
     );
-    // Held over the other one a moment: it shows the folder it would
-    // make. The picture is for looking at
-    // (target/visual/drag-folder-preview.png).
+    // Held over the other one, it shows the folder it would make.
     checker.session.pointer()?.move_to(camera)?;
     checker.session.pointer()?.press()?;
     std::thread::sleep(Duration::from_millis(50));
@@ -118,7 +115,6 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
         .pointer()?
         .glide_to((boxes.0 + tile * 0.45, boxes.1))?;
     std::thread::sleep(REST);
-    // Room made where it would go (target/visual/drag-room.png).
     checker.picture("drag-room")?;
     checker.session.pointer()?.release()?;
     checker.expect("one dropped beside another goes there", |session| {
@@ -239,7 +235,6 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     let before = arranged(&checker.session)?;
     let order = grid(&checker.session)?;
     let boxes = tile_spot(&checker.session, GRID, "Boxes")?;
-    // The search entry takes nothing.
     checker
         .session
         .pointer()?

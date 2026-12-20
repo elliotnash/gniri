@@ -15,9 +15,6 @@ use crate::session;
 use crate::session::{Session, SessionOptions};
 use crate::tree;
 
-/// What is playing, beside the clock, with the `media` scene's player. No
-/// player is behind it: what the shell asked is read back from the command
-/// log, and `gniri msg debug media` says what the player does.
 pub(super) fn media(tally: &mut Tally) -> Result<()> {
     const PILL: &str = ".media-button";
     const CLOCK: &str = ".clock-display .clock";
@@ -123,7 +120,7 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
     checker.expect("none of these brought the player up", |session| {
         Ok(!sent(session, "launch-app")?)
     });
-    // The start of the line, which the buttons do not cover.
+    // The start of the line, which the buttons don't cover.
     hover(&checker.session, PILL)?;
     let words = on_surface(&checker.session, "gniri-panel", ".media-words")?
         .ok_or_else(|| anyhow!("the pill has no words"))?;

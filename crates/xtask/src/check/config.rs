@@ -13,9 +13,6 @@ use super::{
 use crate::session::{Session, SessionOptions};
 use crate::tree;
 
-/// The config file changing under a running shell: the file is the
-/// check's own, and is written anew for each step. A fixture stands in for
-/// the services, so what a backend was told is read from the command log.
 pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
     const SURFACE: &str = "gniri-overview";
     const CLOCK: &str = ".clock-display .clock";
@@ -23,10 +20,8 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
     /// A pixel of the desktop with nothing of gniri's on it.
     const DESKTOP: (u32, u32) = (800, 600);
     const DARK_BAR: [u8; 3] = [53, 53, 55];
-    /// The bar's light tint, folded as the dark one is: 75% of
-    /// rgb(198,198,198) over the grey wallpaper.
+    /// 75% of rgb(198,198,198) over the grey wallpaper.
     const LIGHT_BAR: [u8; 3] = [180, 180, 180];
-    /// What every step's file starts with.
     const BASE: &str = r##"
         [idle]
         blank_after = 0
@@ -35,7 +30,6 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
         on_suspend = false
     "##;
 
-    // Each step's file is the base with that step's settings after it.
     let with_base = |settings: &str| format!("{BASE}\n{settings}");
     let write = |session: &Session, settings: &str| session.configure(&with_base(settings));
     const START: &str = r##"
@@ -210,8 +204,8 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
                 .is_some_and(|row| texts(&row) == names),
         )
     };
-    // "e" starts a word of the one, and is only inside the other's: no
-    // use of that puts it first by itself.
+    // "e" starts a word of the one and is only inside the other's, so the
+    // other is not first before it has been used.
     checker.session.gniri_msg(&["search"])?;
     checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
     checker.expect("(a search finds two applications)", |session| {
@@ -273,7 +267,6 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
     checker.expect(
         "without the file the settings are the defaults",
         |session| {
-            // No wallpaper of gniri's: niri's own backdrop shows.
             Ok(surface(session, "gniri-wallpaper")?.is_none()
                 && tree::select(&panel(session)?, PERCENTAGE).is_err())
         },
@@ -286,9 +279,8 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
 
     checker.session.quit()?;
 
-    // With real services, on the nested session's own bus: gniri is the
-    // notification server there, and tells of a mistake as any program
-    // would.
+    // With real services gniri is the notification server on the session's
+    // bus, and tells of a mistake itself.
     let mut checker = Checker::start(
         tally,
         SessionOptions {

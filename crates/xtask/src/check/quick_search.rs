@@ -16,10 +16,6 @@ use super::{
 use crate::session::{Session, wait_until_within};
 use crate::tree;
 
-/// The quick search (`gniri msg search`): what it finds and in what
-/// order, the keys that move through it, what Enter does, its filters
-/// and menus, and what closes it. Under the `quick-search` scene's
-/// fixture, whose providers answer every search alike.
 pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     const SURFACE: &str = "gniri-quick-search";
     const ENTRY: &str = ".quick-search-entry GtkText";
@@ -27,7 +23,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     let is_open = |session: &Session| Ok(surface(session, SURFACE)?.is_some());
     let is_closed = |session: &Session| Ok(surface(session, SURFACE)?.is_none());
     let entry_text = |session: &Session| text_on(session, SURFACE, ENTRY);
-    // What is said under the button `selector` picks.
+    // What the tooltip says, if it is open and under the button.
     let tip_under = |session: &Session, selector: &str| -> Result<Option<String>> {
         let (Some(button), Some(tip)) = (on(session, selector)?, surface(session, TOOLTIP)?) else {
             return Ok(None);
@@ -41,7 +37,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         Ok((centred && under && open).then(|| texts(&tip["tree"]).concat()))
     };
     let no_tip = |session: &Session| Ok(surface(session, TOOLTIP)?.is_none());
-    // What the keys are on: the texts of the result that is marked.
+    // What the keys are on.
     let selected =
         |session: &Session| texts_on(session, SURFACE, ".quick-search-results .selected");
     let all = |session: &Session, class: &str| texts_with_class(session, SURFACE, class);
@@ -169,7 +165,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         |session| sent(session, "niri: FocusWindow("),
     );
     checker.expect("and closes the quick search", is_closed);
-    // The scene's providers find something whatever is typed.
+    // The scene's providers answer every search alike.
     open_with(&checker.session, "zzz")?;
     checker.expect("the last row searches the web", |session| {
         Ok(all(session, "quick-search-web")? == ["Search the web for “zzz”"])
@@ -341,7 +337,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     checker.expect("a number that none of them has does nothing", |session| {
         Ok(is_open(session)? && entry_text(session)?.as_deref() == Some("s"))
     });
-    // The worst match of them: no use puts it before the others by itself.
+    // The worst match of them, so that only its use can put it first.
     key_with(&checker.session, "ctrl", "3")?;
     checker.expect("Ctrl+3 opens the third", |session| {
         sent(session, "launch-app: \"org.gnome.Nautilus\"")
@@ -447,11 +443,8 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         Ok(on_stage(session, ".quick-search-help-menu")?.is_none()
             && entry_text(session)?.as_deref() == Some("set"))
     });
-    // Beside the card, on the left of the output.
     checker.session.pointer()?.click((20.0, 400.0))?;
     checker.expect("a click beside the card closes it", is_closed);
-    // A dialog over it takes the keyboard from it (docs/DECISIONS.md, "A
-    // dialog over a menu"), as one over a menu does.
     println!("quick-search: a dialog");
     checker.expect("(closed)", is_closed);
     open_with(&checker.session, "dia")?;
@@ -560,8 +553,8 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     checker.session.quit()
 }
 
-/// Stops gniri while `during` runs, as a busy machine does: what happened
-/// meanwhile reaches it all at once.
+/// Stops gniri while `during` runs, as a busy machine does, so that
+/// everything reaches it at once.
 fn while_stopped(session: &Session, during: impl FnOnce() -> Result<()>) -> Result<()> {
     let signal = |name: &str| -> Result<()> {
         let status = Command::new("kill")

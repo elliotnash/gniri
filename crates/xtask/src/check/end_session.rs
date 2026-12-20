@@ -7,10 +7,6 @@ use super::{
 };
 use crate::session::Session;
 
-/// The dialog that asks before ending the session, and what idleness
-/// does, with a fixture for services: what the shell asks of logind, niri
-/// and the backlight is read back from the command log, and nothing is
-/// powered off.
 pub(super) fn end_session_and_idle(tally: &mut Tally) -> Result<()> {
     const TITLE: &str = ".message-dialog-title";
     const DESCRIPTION: &str = ".message-dialog-description";

@@ -9,9 +9,8 @@ use super::{BANNER_TIME, Checker, Tally, WALLPAPER, count_on_stage, panel, surfa
 use crate::session::{Session, SessionOptions, on_path};
 use crate::tree;
 
-/// The notification server itself: a session with no fixture, so gniri
-/// serves `org.freedesktop.Notifications` on the session's private bus, and
-/// `notify-send` as any application would use it.
+/// With no fixture gniri serves `org.freedesktop.Notifications` on the
+/// session's bus.
 pub(super) fn notifications_over_the_bus(tally: &mut Tally) -> Result<()> {
     println!("notifications over the bus");
     if !on_path("notify-send") {
@@ -32,8 +31,8 @@ pub(super) fn notifications_over_the_bus(tally: &mut Tally) -> Result<()> {
         session.action(Action::Spawn { command })
     };
 
-    // The server takes a moment to claim its name; an application that
-    // starts before then would have its notification go nowhere.
+    // The server takes a moment to claim its name, and what is sent before
+    // then goes nowhere.
     std::thread::sleep(Duration::from_millis(500));
     send(
         &checker.session,

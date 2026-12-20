@@ -12,13 +12,9 @@ use super::{
 use crate::session::Session;
 use crate::tree;
 
-/// The applications' indicators in the bar, with the `tray` scene's: what
-/// shows where, what a click of each button asks of an application, and
-/// the menus, the overflow's among them. What the shell asked is read back
-/// from the command log; no application is behind the indicators.
 pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     const MENU: &str = ".tray-menu";
-    /// `-arrow-rise`: how far a menu is from the bar.
+    /// `-arrow-rise` in the theme.
     const RISE: f64 = 6.0;
     const PANEL: &str = "gniri-panel";
     const STAGE: &str = "gniri-stage";
@@ -29,8 +25,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
 
     let mut checker = Checker::with_scene(tally, "tray")?;
     let (width, height) = checker.session.output_size()?;
-    // The applications whose indicators the bar has, and "more" for the
-    // overflow's button.
+    // By application, with "more" for the overflow's button.
     let buttons = |session: &Session| -> Result<Vec<String>> {
         let panel = panel(session)?;
         let mut found = Vec::new();
@@ -51,7 +46,6 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     let button_is = |session: &Session, name: &str, state: &str| -> Result<bool> {
         Ok(on_surface(session, PANEL, &button(name))?.is_some_and(|node| has_state(&node, state)))
     };
-    // What the open menu says, top to bottom; nothing while none is open.
     let menu = |session: &Session| texts_on(session, STAGE, MENU);
     let entry = |label: &str| format!(".popup-menu-item=\"{label}\"");
     let press = |session: &Session, name: &str, how: &str| -> Result<()> {
@@ -320,8 +314,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         names.retain(|name| name != "more");
         Ok(names)
     };
-    // Goes to `to` with the widget `selector` picks as a hand would, and
-    // rests there a moment before letting go.
+    // As a hand would: rests at the end before letting go.
     let drag = |checker: &Checker,
                 (namespace, selector): (&str, &str),
                 to: (f64, f64),
@@ -339,8 +332,8 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         }
         session.pointer()?.release()
     };
-    // Over the bar, before its first indicator: the first place, however
-    // the bar makes room (it grows towards its start).
+    // Before the first indicator, however much room the bar makes: it grows
+    // towards its start.
     let first_place = |session: &Session| -> Result<(f64, f64)> {
         session.sync()?;
         let [x, y, _, height] = area(session, PANEL, ".tray-box")?;

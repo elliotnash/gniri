@@ -13,10 +13,8 @@ use super::{
 use crate::session::{Session, on_path};
 use crate::tree;
 
-/// The panel: workspace dots, the overview, fullscreen windows and the
-/// pointer, with real services behind it.
 pub(super) fn panel_and_overview(tally: &mut Tally) -> Result<()> {
-    // An empty fixture: real clock and services, but animations off, so a
+    // An empty fixture: real clock and services, but no animations, so that a
     // dump never catches a dot half way through growing.
     let mut checker = Checker::with_fixture(tally, "")?;
 
@@ -26,7 +24,7 @@ pub(super) fn panel_and_overview(tally: &mut Tally) -> Result<()> {
             let height = surface(session, "gniri-panel")?
                 .and_then(|panel| panel["height"].as_f64())
                 .ok_or_else(|| anyhow!("no panel surface is mapped"))?;
-            // It asks for 97 pixels (`USER_CSS` in session.rs).
+            // `USER_CSS` in session.rs asks for 97.
             Ok(height < 97.0)
         },
     );
@@ -50,7 +48,7 @@ pub(super) fn panel_and_overview(tally: &mut Tally) -> Result<()> {
     println!("overview");
     checker.session.action(Action::FocusWorkspaceDown {})?;
     checker.expect("the bar is tinted on the desktop", |session| {
-        // 70% of rgb(21,21,24) over the grey wallpaper (docs/DECISIONS.md, S5).
+        // 70% of rgb(21,21,24) over the grey wallpaper.
         Ok(near(pixel(session, BAR.0, BAR.1)?, [53, 53, 55]))
     });
     checker.session.action(Action::OpenOverview {})?;
@@ -78,7 +76,6 @@ pub(super) fn panel_and_overview(tally: &mut Tally) -> Result<()> {
     checker.expect("and goes from there with the grid", |session| {
         Ok(!near(over_workspace(session)?, [77, 77, 77]))
     });
-    // Closed from the grid, with the cover behind the bar.
     checker.session.gniri_msg(&["debug", "show-apps"])?;
     checker.session.action(Action::CloseOverview {})?;
     checker.expect("closing it from the app grid restores the bar", |session| {
@@ -105,7 +102,7 @@ pub(super) fn panel_and_overview(tally: &mut Tally) -> Result<()> {
 
     println!("pointer");
     // Reaching the corner trips niri's hot corner; start from a closed
-    // overview with the pointer resting on the activities button.
+    // overview with the pointer on the activities button.
     checker.session.pointer()?.move_to((30.0, 16.0))?;
     checker.session.action(Action::CloseOverview {})?;
     checker.expect("(the overview is closed)", |session| {
@@ -137,16 +134,14 @@ pub(super) fn panel_and_overview(tally: &mut Tally) -> Result<()> {
     checker.session.quit()
 }
 
-/// The indicator is there while a client captures the output with
-/// ext-image-copy-capture, a kind of screencast that niri-ipc 26.4 does not
-/// know.
+/// wl-mirror captures the output with ext-image-copy-capture, a kind of
+/// screencast that niri-ipc 26.4 does not know.
 fn sharing_shows_in_the_panel(checker: &mut Checker) -> Result<()> {
     if !on_path("wl-mirror") {
         println!("  skip wl-mirror is not installed");
         return Ok(());
     }
     let indicator_shows = |session: &Session| -> Result<bool> {
-        // Only what is mapped is in the dump.
         Ok(tree::select(&panel(session)?, ".screen-sharing-indicator").is_ok())
     };
     checker.expect("nothing is shared to begin with", |session| {

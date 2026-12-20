@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask check`: behaviour checks in a live nested session.
-//!
-//! Where `diff` asks "does it look like GNOME", this asks "does it react":
-//! the shell is driven through niri and through a virtual pointer, and its
-//! widget dump and the screen are inspected after each step.
+//! `cargo xtask check`: drives the shell in a live nested session and looks
+//! at its widget dump, its command log and the screen after each step.
 
 mod agents;
 mod app_menus;
@@ -47,16 +44,14 @@ pub const WALLPAPER: &str = "#808080";
 
 const WINDOW: &str = "#f6f5f4";
 
-/// A pixel of the bar with nothing of the bar's on it, and in the overview
-/// well clear of the workspace niri shows behind the bar and of its
-/// shadow.
+/// A pixel of the empty bar, and in the overview well clear of the workspace
+/// niri shows behind the bar and of its shadow.
 const BAR: (u32, u32) = (200, 20);
 
 /// A pixel of the bar with nothing of the bar's on it, where in the
 /// overview the workspace above the active one shows behind the bar.
 const BAR_OVER_WORKSPACE: (u32, u32) = (400, 20);
 
-/// What a part has found so far.
 struct Tally {
     part: &'static str,
     sessions: usize,
@@ -64,15 +59,14 @@ struct Tally {
     failed: usize,
 }
 
-/// One of the sessions of a part, and the checks made in it. A part ends
-/// each with `checker.session.quit()`, which also sees that it can.
+/// One of the sessions of a part. The part ends each with
+/// `checker.session.quit()`, which also sees that it can.
 struct Checker<'a> {
     session: Session,
     tally: &'a mut Tally,
 }
 
 impl<'a> Checker<'a> {
-    /// Starts a session, named after the part.
     fn start(tally: &'a mut Tally, options: SessionOptions) -> Result<Self> {
         tally.sessions += 1;
         let name = match tally.sessions {
@@ -108,13 +102,11 @@ impl<'a> Checker<'a> {
             .screenshot(&directory.join(format!("{name}.png")))
     }
 
-    /// Records one check: polls `done` and reports what it was waiting for.
     fn expect(&mut self, what: &str, done: impl FnMut(&Session) -> Result<bool>) {
         self.expect_within(what, Duration::from_secs(3), done);
     }
 
-    /// The same for something that takes its time, such as a banner
-    /// leaving by itself.
+    /// For something that takes its time, such as a banner leaving by itself.
     fn expect_within(
         &mut self,
         what: &str,
@@ -141,7 +133,7 @@ fn panel(session: &Session) -> Result<Value> {
     Ok(panel["tree"].take())
 }
 
-/// One entry per workspace dot, true for the active one (the pill).
+/// One entry per workspace dot: whether it is the pill of the active one.
 fn dots(session: &Session) -> Result<Vec<bool>> {
     tree::with_class(&panel(session)?, "workspace-dot")
         .into_iter()
@@ -158,8 +150,6 @@ fn has_state(node: &Value, state: &str) -> bool {
         .is_some_and(|states| states.iter().any(|other| other == state))
 }
 
-/// Whether the panel shows the overview look: transparent bar, activities
-/// button checked.
 fn panel_shows_overview(session: &Session) -> Result<bool> {
     let panel = panel(session)?;
     let bar = tree::select(&panel, "#panel")?;
@@ -167,7 +157,6 @@ fn panel_shows_overview(session: &Session) -> Result<bool> {
     Ok(tree::classes(bar).contains(&"overview") && has_state(activities, "checked"))
 }
 
-/// The colour of one screen pixel, as 8-bit RGB.
 fn pixel(session: &Session, x: u32, y: u32) -> Result<[u8; 3]> {
     let shot = session.runtime_dir().join("pixel.png");
     session.screenshot(&shot)?;
@@ -194,7 +183,6 @@ fn near(a: [u8; 3], b: [u8; 3]) -> bool {
     a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2)
 }
 
-/// One of gniri's mapped surfaces, by namespace.
 pub fn surface(session: &Session, namespace: &str) -> Result<Option<Value>> {
     let mut dump = session.dump_tree()?;
     let surfaces = dump["surfaces"]
@@ -210,30 +198,24 @@ fn has_keyboard(session: &Session, namespace: &str) -> Result<bool> {
     Ok(surface(session, namespace)?.is_some_and(|surface| surface["keyboard"] == true))
 }
 
-/// True while the quick settings menu is open and has the keyboard.
 fn menu_has_keyboard(session: &Session) -> Result<bool> {
     Ok(on_stage(session, ".quick-settings")?.is_some() && has_keyboard(session, "gniri-stage")?)
 }
 
-/// Clicks the widget `selector` picks on the stage.
 fn click(session: &Session, selector: &str) -> Result<()> {
     click_on(session, "gniri-stage", selector)
 }
 
-/// Where a surface's top left corner is on the output. The stage covers
-/// the output; a banner is centred under the panel.
+/// Where a surface's top left corner is on the output.
 pub fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> {
     let panel_height = || -> Result<f64> {
         Ok(self::surface(session, "gniri-panel")?
             .and_then(|panel| panel["height"].as_f64())
             .unwrap_or(0.0))
     };
-    // The overview's surface fills the output under the panel.
     if surface["namespace"] == "gniri-overview" {
         return Ok((0.0, panel_height()?));
     }
-    // Claude's card and finished turns are under the panel, at their
-    // margin from the left.
     if surface["namespace"] == "gniri-claude-card" || surface["namespace"] == "gniri-claude-peek" {
         let left = surface["margins"][0].as_f64().unwrap_or(0.0);
         return Ok((left, panel_height()?));
@@ -250,7 +232,7 @@ pub fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> 
 
 const TOOLTIP: &str = "gniri-tooltip";
 
-/// The box on the output of the widget `selector` picks on a surface.
+/// The box of a widget, on the output.
 pub fn area(session: &Session, namespace: &str, selector: &str) -> Result<[f64; 4]> {
     let found = surface(session, namespace)?.ok_or_else(|| anyhow!("{namespace} is not mapped"))?;
     let (left, top) = surface_origin(session, &found)?;
@@ -258,15 +240,14 @@ pub fn area(session: &Session, namespace: &str, selector: &str) -> Result<[f64; 
     Ok([left + x, top + y, width, height])
 }
 
-/// The middle of [`area`].
 pub fn spot(session: &Session, namespace: &str, selector: &str) -> Result<(f64, f64)> {
     let [x, y, width, height] = area(session, namespace, selector)?;
     Ok((x + width / 2.0, y + height / 2.0))
 }
 
 /// Puts the pointer on a widget and waits until the widget shows it. Until
-/// the compositor has the surface under the pointer, which takes it a moment
-/// for one just mapped, a click goes to what is behind.
+/// the compositor has a new surface under the pointer, a click goes to what
+/// is behind.
 fn hover_on(session: &Session, namespace: &str, selector: &str) -> Result<(f64, f64)> {
     session.sync()?;
     let mut at = (0.0, 0.0);
@@ -277,7 +258,7 @@ fn hover_on(session: &Session, namespace: &str, selector: &str) -> Result<(f64, 
             if on_surface(session, namespace, selector)?.is_none() {
                 return Ok(false);
             }
-            // Each time anew: the surface may still be laid out.
+            // Anew each time, as the surface may still be laid out.
             at = spot(session, namespace, selector)?;
             session.pointer()?.nudge_to(at)?;
             std::thread::sleep(Duration::from_millis(50));
@@ -293,17 +274,15 @@ fn click_on(session: &Session, namespace: &str, selector: &str) -> Result<()> {
     session.pointer()?.click(at)
 }
 
-/// Clicks the status button at the right end of the panel.
 fn click_status_button(session: &Session) -> Result<()> {
     click_on(session, "gniri-panel", "#panelRight .panel-button:0")
 }
 
-/// A node on the stage, if a menu is open and has it.
 fn on_stage(session: &Session, selector: &str) -> Result<Option<Value>> {
     on_surface(session, "gniri-stage", selector)
 }
 
-/// A node on the surface called `namespace`, if it is mapped and has it.
+/// A widget, if the surface is mapped and has it.
 fn on_surface(session: &Session, namespace: &str, selector: &str) -> Result<Option<Value>> {
     let Some(surface) = surface(session, namespace)? else {
         return Ok(None);
@@ -311,20 +290,19 @@ fn on_surface(session: &Session, namespace: &str, selector: &str) -> Result<Opti
     Ok(tree::select(&surface["tree"], selector).ok().cloned())
 }
 
-/// The text of the label `selector` picks, if it shows.
 fn text_on(session: &Session, namespace: &str, selector: &str) -> Result<Option<String>> {
     Ok(on_surface(session, namespace, selector)?
         .and_then(|label| label["text"].as_str().map(str::to_owned)))
 }
 
-/// The texts in the widget `selector` picks; none while it does not show.
+/// The texts in a widget; none while it does not show.
 fn texts_on(session: &Session, namespace: &str, selector: &str) -> Result<Vec<String>> {
     Ok(on_surface(session, namespace, selector)?
         .map(|widget| texts(&widget))
         .unwrap_or_default())
 }
 
-/// The texts in the widgets with `class` on a surface, in order.
+/// The texts in all widgets with `class`.
 fn texts_with_class(session: &Session, namespace: &str, class: &str) -> Result<Vec<String>> {
     Ok(surface(session, namespace)?
         .map(|surface| {
@@ -336,19 +314,16 @@ fn texts_with_class(session: &Session, namespace: &str, class: &str) -> Result<V
         .unwrap_or_default())
 }
 
-/// How many nodes of the stage carry `class`.
 fn count_on_stage(session: &Session, class: &str) -> Result<usize> {
     Ok(surface(session, "gniri-stage")?
         .map_or(0, |stage| tree::with_class(&stage["tree"], class).len()))
 }
 
-/// How many nodes carry `class` in the widget `within` picks.
 fn count_on(session: &Session, namespace: &str, within: &str, class: &str) -> Result<usize> {
     Ok(on_surface(session, namespace, within)?
         .map_or(0, |widget| tree::with_class(&widget, class).len()))
 }
 
-/// Runs `wtype`, the nested session's keyboard.
 fn wtype(session: &Session, arguments: &[&str]) -> Result<()> {
     let status = session
         .client_command("wtype")
@@ -365,7 +340,6 @@ fn key(session: &Session, name: &str) -> Result<()> {
     wtype(session, &["-k", name])
 }
 
-/// Presses `name` with `modifier` (`ctrl`, `shift`) held.
 fn key_with(session: &Session, modifier: &str, name: &str) -> Result<()> {
     wtype(session, &["-M", modifier, "-k", name, "-m", modifier])
 }
@@ -374,8 +348,7 @@ fn type_text(session: &Session, text: &str) -> Result<()> {
     wtype(session, &[text])
 }
 
-/// Holds Ctrl for a while, in which `during` is to see what it wants.
-/// Only its own key: what Ctrl does to others is `key_with`'s.
+/// Holds Ctrl alone for a while, in which `during` looks at what that shows.
 fn holding_ctrl(session: &Session, during: impl FnOnce() -> Result<()>) -> Result<()> {
     let mut held = session
         .client_command("wtype")
@@ -447,7 +420,6 @@ fn type_into(
     Ok(())
 }
 
-/// Every command the shell has sent to a service so far.
 fn commands(session: &Session) -> Result<Vec<String>> {
     let text = session.gniri_msg(&["debug", "commands"])?;
     let sent: Vec<Value> =
@@ -462,7 +434,6 @@ fn commands(session: &Session) -> Result<Vec<String>> {
         .collect()
 }
 
-/// How many commands starting with `prefix` the shell has sent.
 fn times_sent(session: &Session, prefix: &str) -> Result<usize> {
     Ok(commands(session)?
         .iter()
@@ -474,7 +445,7 @@ fn sent(session: &Session, prefix: &str) -> Result<bool> {
     Ok(times_sent(session, prefix)? > 0)
 }
 
-/// The commands sent to `service`, without its name.
+/// The commands sent to a service, without its name.
 fn sent_to(session: &Session, service: &str) -> Result<Vec<String>> {
     Ok(commands(session)?
         .iter()
@@ -490,12 +461,11 @@ fn text_of(node: &Value, selector: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The selector of the tile called `name` in the widget `within` picks.
+/// Selects the tile called `name` in the widget `within` picks.
 fn tile(within: &str, name: &str) -> String {
     format!("{within} #\"{name}\".overview-tile")
 }
 
-/// The names of the tiles in the widget `within` picks on the overview.
 fn tile_names(session: &Session, within: &str) -> Result<Vec<String>> {
     Ok(on_surface(session, "gniri-overview", within)?
         .map(|widget| {
@@ -510,9 +480,8 @@ fn tile_names(session: &Session, within: &str) -> Result<Vec<String>> {
 /// Longer than a banner stays up by itself.
 const BANNER_TIME: Duration = Duration::from_secs(7);
 
-/// Whether `chosen` is out of the fade at an edge of `scroll` that
-/// `content` scrolls past (the theme's `vfade-offset`), where
-/// `ensureActorVisibleInScrollView` keeps what the keys are on.
+/// Whether `chosen` is clear of the fades at the edges of `scroll`, past
+/// which `content` scrolls.
 fn out_of_fade(scroll: &Value, content: &Value, chosen: &Value) -> Result<bool> {
     const FADE: f64 = 68.0;
     let [_, top, _, height] = tree::rect(scroll, "box")?;
@@ -525,7 +494,6 @@ fn out_of_fade(scroll: &Value, content: &Value, chosen: &Value) -> Result<bool> 
 
 type Part = fn(&mut Tally) -> Result<()>;
 
-/// The parts, by the names `cargo xtask check <part>` takes.
 const PARTS: [(&str, Part); 22] = [
     ("panel", panel::panel_and_overview),
     ("overview", overview::overview),
@@ -558,7 +526,6 @@ pub fn part_names() -> impl Iterator<Item = &'static str> {
     PARTS.iter().map(|(name, _)| *name)
 }
 
-/// Runs the parts named in `only`, or all of them, one after the other.
 pub fn run(only: &[String]) -> Result<bool> {
     if !session::on_path("wtype") {
         bail!("wtype, which types in the nested session, is not installed");
@@ -586,8 +553,8 @@ pub fn run(only: &[String]) -> Result<bool> {
     Ok(failed == 0)
 }
 
-/// The same, a few at once: each part in an xtask with a headless host of
-/// its own, whose output is printed when it ends.
+/// Runs a few parts at once, each in an xtask with a headless host of its
+/// own, whose output is printed when it ends.
 pub fn run_side_by_side(only: &[String]) -> Result<bool> {
     const AT_ONCE: usize = 4;
 
