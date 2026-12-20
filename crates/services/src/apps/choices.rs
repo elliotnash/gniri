@@ -15,7 +15,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{App, Rank, Usage, terms};
+use super::search::Rank;
+use super::{App, Usage, terms};
 
 /// How many texts are remembered: the one longest unused goes first.
 const TEXTS_KEPT: usize = 200;
@@ -112,7 +113,7 @@ mod tests {
     const EDITOR: &str = "org.gnome.TextEditor";
 
     fn search<'a>(state: &'a State, choices: &Choices, query: &str) -> Vec<&'a str> {
-        names(state.search_used(
+        names(state.search(
             &terms(query),
             Habits {
                 usage: &Usage::default(),

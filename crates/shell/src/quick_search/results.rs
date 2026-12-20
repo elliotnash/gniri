@@ -267,7 +267,7 @@ fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
     } else {
         sources
             .apps
-            .search_used(&words, sources.habits)
+            .search(&words, sources.habits)
             .into_iter()
             .map(|app| app.id.clone())
             .collect()

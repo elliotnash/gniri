@@ -151,7 +151,7 @@ pub fn found(
 ) -> Vec<Found> {
     let app_terms = apps::terms(&terms.join(" "));
     let mut found: Vec<Found> = apps
-        .search_used(&app_terms, habits)
+        .search(&app_terms, habits)
         .into_iter()
         .take(app_columns)
         .map(|app| Found::App(app.id.clone()))
