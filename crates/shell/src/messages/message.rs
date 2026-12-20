@@ -41,7 +41,7 @@ fn call(callback: &Callback) {
 }
 
 pub struct Inner {
-    root: gtk::Box,
+    root: Frosted,
     source_icon: gtk::Image,
     source_title: gtk::Label,
     time: gtk::Label,
@@ -177,7 +177,6 @@ impl Message {
         root.set_orientation(gtk::Orientation::Vertical);
         root.set_hexpand(true);
         root.set_focusable(true);
-        let root: gtk::Box = root.upcast();
         root.append(&header);
         root.append(&message_box);
         root.append(&action_bin);
@@ -285,7 +284,7 @@ impl Message {
     }
 
     /// `.message`
-    pub fn root(&self) -> &gtk::Box {
+    pub fn root(&self) -> &Frosted {
         &self.root
     }
 

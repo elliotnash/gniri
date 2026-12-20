@@ -2,6 +2,7 @@
 
 //! Common setup for layer-shell windows.
 
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gtk::prelude::*;
@@ -24,29 +25,76 @@ pub fn pointer_ignored() -> bool {
     POINTER_IGNORED.load(Ordering::Relaxed)
 }
 
-/// Gives `window`'s surface an empty input region, now and whenever GTK
-/// lays the surface out again.
-pub fn take_no_input(window: &gtk::ApplicationWindow) {
-    window.connect_map(|window| {
-        if let Some(surface) = window.surface() {
-            surface.set_input_region(Some(&cairo::Region::create()));
+/// Has `surface` take input in `region` alone, until GTK lays it out again.
+pub fn set_input_region(surface: &gdk::Surface, region: &cairo::Region) {
+    if pointer_ignored() {
+        surface.set_input_region(Some(&cairo::Region::create()));
+    } else {
+        surface.set_input_region(Some(region));
+    }
+}
+
+/// Has `window` take input in one part of its surface alone: what `part`
+/// says for the surface's width and height.
+pub fn take_input_in(
+    window: &gtk::ApplicationWindow,
+    part: impl Fn(i32, i32) -> cairo::RectangleInt + 'static,
+) {
+    let update = Rc::new(move |surface: &gdk::Surface| {
+        let part = part(surface.width(), surface.height());
+        let part = cairo::RectangleInt::new(
+            part.x(),
+            part.y(),
+            part.width().max(0),
+            part.height().max(0),
+        );
+        set_input_region(surface, &cairo::Region::create_rectangle(&part));
+    });
+    window.connect_map({
+        let update = Rc::clone(&update);
+        move |window| {
+            if let Some(surface) = window.surface() {
+                update(&surface);
+            }
         }
     });
-    window.connect_realize(|window| {
-        let Some(surface) = window.surface() else {
-            return;
-        };
-        surface.connect_layout(|surface, _, _| {
-            surface.set_input_region(Some(&cairo::Region::create()));
-        });
+    // GTK may replace the region as it lays the surface out.
+    window.connect_realize(move |window| {
+        if let Some(surface) = window.surface() {
+            let update = Rc::clone(&update);
+            surface.connect_layout(move |surface, _, _| update(surface));
+        }
     });
 }
 
-/// Which screen edges a surface is attached to.
+pub fn take_no_input(window: &gtk::ApplicationWindow) {
+    take_input_in(window, |_, _| cairo::RectangleInt::new(0, 0, 0, 0));
+}
+
+/// One pixel that is always drawn, for the corner of a surface that can have
+/// nothing else to draw as it is mapped. A frame with nothing in it is never
+/// committed: the compositor then never maps the surface, and GTK waits for
+/// ever to be told the frame was shown (docs/DECISIONS.md, S3).
+pub fn ink() -> gtk::Box {
+    gtk::Box::builder()
+        .css_classes(["stage-ink"])
+        .width_request(1)
+        .height_request(1)
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Start)
+        .can_target(false)
+        .build()
+}
+
+/// Which screen edges a surface is attached to. It is centred between those
+/// it is not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
+    Top,
     /// Top edge, full width.
     TopBar,
+    TopLeft,
+    Bottom,
     /// All four edges: covers the output.
     Fill,
 }
@@ -86,7 +134,10 @@ pub fn window(
     window.set_monitor(Some(monitor));
 
     let edges: &[Edge] = match anchor {
+        Anchor::Top => &[Edge::Top],
         Anchor::TopBar => &[Edge::Top, Edge::Left, Edge::Right],
+        Anchor::TopLeft => &[Edge::Top, Edge::Left],
+        Anchor::Bottom => &[Edge::Bottom],
         Anchor::Fill => &[Edge::Top, Edge::Bottom, Edge::Left, Edge::Right],
     };
     for edge in edges {

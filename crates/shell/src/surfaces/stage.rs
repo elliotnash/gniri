@@ -33,8 +33,7 @@ use crate::quick_settings::{self, QuickSettings};
 use crate::services::Services;
 use crate::tray;
 use crate::widgets::boxpointer::{self, Rect, Side};
-use crate::widgets::frosted::{self, Frosted, Place, Shot};
-use crate::widgets::motion::animated;
+use crate::widgets::frosted::{self, Frosted, Place};
 
 /// boxpointer.js `POPUP_ANIMATION_TIME`: how long a menu takes to fade in or
 /// out. The theme's transition on `.popup-menu-content` lasts as long.
@@ -66,9 +65,6 @@ struct Inner {
     claude_live: RefCell<Option<crate::claude::menu::Live>>,
     /// The menu that is showing.
     shown: Cell<Option<Menu>>,
-    /// Counts opens and closes, so a close that was overtaken by a new open
-    /// does not unmap the surface.
-    generation: Cell<u64>,
 }
 
 /// One output's stage. Dropping it stops it following the menu state;
@@ -79,25 +75,6 @@ pub struct Stage {
 }
 
 impl Inner {
-    /// Everything but the panel strip takes input.
-    fn update_input_region(&self) {
-        let Some(surface) = self.window.surface() else {
-            return;
-        };
-        if layer::pointer_ignored() {
-            surface.set_input_region(Some(&cairo::Region::create()));
-            return;
-        }
-        let top = (self.panel_height)();
-        let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(
-            0,
-            top,
-            self.window.width(),
-            (self.window.height() - top).max(0),
-        ));
-        surface.set_input_region(Some(&region));
-    }
-
     /// The widget of `menu`, if it has been built.
     fn widget(&self, menu: Menu) -> Option<Frosted> {
         match menu {
@@ -129,6 +106,7 @@ impl Inner {
     /// Takes away the last menu that opened beside something.
     fn take_beside(&self) {
         if let Some(old) = self.beside.take() {
+            old.shut();
             // The keyboard may still be on the item that was chosen from
             // it. GTK moves the focus on from a widget that is taken away,
             // later, and would put it on an item of the new menu.
@@ -174,10 +152,7 @@ impl Inner {
         widget
     }
 
-    fn show(self: &Rc<Self>, menu: Menu) {
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
-
+    fn show(&self, menu: Menu) {
         // Only one menu shows; another, if it was open, goes at once.
         self.shown.set(Some(menu));
         self.tray_live.take();
@@ -193,7 +168,7 @@ impl Inner {
             if other != menu
                 && let Some(widget) = self.widget(other)
             {
-                widget.close(None);
+                widget.shut();
                 widget.set_visible(false);
             }
         }
@@ -240,7 +215,7 @@ impl Inner {
                 self.services.menus.update(|menus| menus.close());
                 return;
             };
-            self.present(&widget, generation);
+            widget.present(&self.window);
             // A window that is shown gives the keyboard to the first
             // thing that takes it, without showing so. A menu the pointer
             // opened has it on nothing, and an arrow key starts at the
@@ -295,73 +270,22 @@ impl Inner {
             }
             self.root.append(&widget);
         }
-        // A picture may be left from when it last closed.
-        widget.show_live();
         widget.set_visible(true);
         widget.set_margin_top((self.panel_height)() + ARROW_RISE);
-        self.present(&widget, generation);
+        widget.present(&self.window);
     }
 
-    /// Maps the stage with `widget` on it, and starts the menu's opening.
-    fn present(self: &Rc<Self>, widget: &Frosted, generation: u64) {
-        let widget = widget.clone();
-        self.window.present();
-        self.update_input_region();
-        // The surface must be on screen with the menu in its closed look
-        // before the class that starts the transition is added.
-        glib::idle_add_local_once({
-            let inner = Rc::clone(self);
-            move || {
-                if inner.generation.get() == generation {
-                    widget.open();
-                }
-            }
-        });
-    }
-
-    fn hide(self: &Rc<Self>) {
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
+    fn hide(&self) {
         // The application hears its menu closed as it starts to fade.
         self.tray_live.take();
         self.claude_live.take();
-        if !self.window.is_visible() {
-            return;
-        }
-        let widget = self.shown.take().and_then(|menu| self.widget(menu));
-
-        // Starts the fade, of the menu's picture if there is one.
-        let close = {
-            let (inner, widget) = (Rc::clone(self), widget.clone());
-            move |shot: Option<Shot>| {
-                // A menu opened while the picture was on its way.
-                if inner.generation.get() != generation {
-                    return;
-                }
-                if let Some(widget) = &widget {
-                    widget.close(shot);
-                }
-                let unmap = {
-                    let inner = Rc::clone(&inner);
-                    move || {
-                        // A mapped surface with nothing to draw is never
-                        // repainted (S3), so it goes away with its menu.
-                        if inner.generation.get() == generation {
-                            inner.window.set_visible(false);
-                        }
-                    }
-                };
-                if animated() {
-                    glib::timeout_add_local_once(POPUP_ANIMATION, unmap);
-                } else {
-                    unmap();
-                }
-            }
-        };
-        match &widget {
-            // The stage covers its output.
-            Some(widget) => widget.shoot(Place::Fill, POPUP_ANIMATION, close),
-            None => close(None),
+        let window = self.window.clone();
+        // A mapped surface with nothing to draw is never repainted
+        // (docs/DECISIONS.md, S3), so it goes away with its menu.
+        let unmap = move || window.set_visible(false);
+        match self.shown.take().and_then(|menu| self.widget(menu)) {
+            Some(menu) => menu.fade_out(Place::Fill, POPUP_ANIMATION, unmap),
+            None => unmap(),
         }
     }
 }
@@ -400,26 +324,11 @@ pub fn build(
     frosted::prepare();
 
     let root = gtk::Box::builder().hexpand(true).vexpand(true).build();
-    // A menu in its closed look is not drawn at all, and a frame with
-    // nothing in it is never committed: the compositor then never maps
-    // the surface, and GTK waits for ever to be told the frame was shown
-    // (docs/DECISIONS.md, S3). Whether a menu's first frame has the menu
-    // in it is a race between that frame and the idle that opens the
-    // menu. So the stage always draws one pixel, in its corner over the
-    // panel, and every frame of it is one the compositor gets.
-    let ink = gtk::Box::builder()
-        .css_classes(["stage-ink"])
-        .width_request(1)
-        .height_request(1)
-        .halign(gtk::Align::Start)
-        .valign(gtk::Align::Start)
-        .can_target(false)
-        .build();
     // Both over nothing: a menu taller than the screen would otherwise
     // stretch the surface, which then gets new buffers on every frame.
     let layers = gtk::Overlay::new();
     layers.add_overlay(&root);
-    layers.add_overlay(&ink);
+    layers.add_overlay(&layer::ink());
     window.set_child(Some(&layers));
 
     let inner = Rc::new(Inner {
@@ -434,22 +343,13 @@ pub fn build(
         tray_live: RefCell::new(None),
         claude_live: RefCell::new(None),
         shown: Cell::new(None),
-        generation: Cell::new(0),
     });
 
-    // GTK may replace the input region when the surface is resized.
-    window.connect_realize({
+    layer::take_input_in(&window, {
         let inner = Rc::downgrade(&inner);
-        move |window| {
-            let Some(surface) = window.surface() else {
-                return;
-            };
-            let inner = inner.clone();
-            surface.connect_layout(move |_, _, _| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.update_input_region();
-                }
-            });
+        move |width, height| {
+            let top = inner.upgrade().map_or(0, |inner| (inner.panel_height)());
+            cairo::RectangleInt::new(0, top, width, height - top)
         }
     });
 

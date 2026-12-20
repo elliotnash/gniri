@@ -35,7 +35,6 @@ use crate::ipc;
 use crate::services::Services;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::widgets::frosted::{self, Frosted};
-use crate::widgets::motion::animated;
 
 /// modalDialog.js `OPEN_AND_CLOSE_TIME`. The theme's transition on
 /// `.modal-dialog-lightbox` lasts as long.
@@ -271,17 +270,7 @@ impl Modal {
             },
         };
         self.held.replace(Some(held));
-        self.window.present();
-        // The surface must be on screen in its closed look before the
-        // class that starts the transition is added.
-        glib::idle_add_local_once({
-            let (lightbox, closed) = (self.lightbox.clone(), Rc::clone(&self.closed));
-            move || {
-                if !closed.get() {
-                    lightbox.open();
-                }
-            }
-        });
+        self.lightbox.present(&self.window);
     }
 
     /// Fades the dialog out and takes its surface away. `ModalDialog.close`.
@@ -296,17 +285,10 @@ impl Modal {
         self.held.take();
         // The shade covers its output, and so does the picture: the
         // whole screen as it was, blurred where the shade blurred it.
+        let window = self.window.clone();
         self.lightbox
-            .shoot(frosted::Place::Fill, OPEN_AND_CLOSE_TIME, {
-                let (lightbox, window) = (self.lightbox.clone(), self.window.clone());
-                move |shot| {
-                    lightbox.close(shot);
-                    if animated() {
-                        glib::timeout_add_local_once(OPEN_AND_CLOSE_TIME, move || window.destroy());
-                    } else {
-                        window.destroy();
-                    }
-                }
+            .fade_out(frosted::Place::Fill, OPEN_AND_CLOSE_TIME, move || {
+                window.destroy()
             });
     }
 }

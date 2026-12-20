@@ -7,19 +7,18 @@
 //! while it shows something. It fades out as a picture of itself, which
 //! takes the blur behind it along ([`Frosted`]).
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{cairo, gdk, glib};
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk::gdk;
+use gtk4_layer_shell::Layer;
 
+use super::layer::{self, Anchor, Zone};
 use crate::style::pixels;
 use crate::timer::Timer;
-use crate::widgets::frosted::{self, Frosted, Place, Shot};
+use crate::widgets::frosted::{self, Frosted, Place};
 use crate::widgets::level::{Colours, LevelBar, token_colour};
-use crate::widgets::motion::animated;
 
 /// osdWindow.js `HIDE_TIMEOUT`.
 const HIDE_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -47,8 +46,6 @@ struct Inner {
     label: gtk::Label,
     level: LevelBar,
     hide_timer: Timer,
-    /// Counts shows, so a fade-out overtaken by a new show does not unmap.
-    generation: Cell<u64>,
 }
 
 #[derive(Clone)]
@@ -58,18 +55,16 @@ pub struct Osd {
 }
 
 pub fn build(app: &adw::Application, monitor: &gdk::Monitor) -> Osd {
-    let window = gtk::ApplicationWindow::builder()
-        .application(app)
-        .css_classes(["gniri-layer", "gniri-osd-window"])
-        .build();
-    window.init_layer_shell();
-    window.set_namespace(Some("gniri-osd"));
-    window.set_layer(Layer::Overlay);
-    window.set_monitor(Some(monitor));
-    window.set_anchor(Edge::Bottom, true);
     // Above windows that reach the screen edge, not pushed up by them.
-    window.set_exclusive_zone(-1);
-    window.set_keyboard_mode(KeyboardMode::None);
+    let window = layer::window(
+        app,
+        monitor,
+        "osd",
+        Layer::Overlay,
+        Anchor::Bottom,
+        Zone::Ignore,
+    );
+    layer::take_no_input(&window);
 
     let icon = gtk::Image::new();
     let label = gtk::Label::builder().visible(false).build();
@@ -92,13 +87,6 @@ pub fn build(app: &adw::Application, monitor: &gdk::Monitor) -> Osd {
 
     frosted::prepare();
 
-    // The display takes no input: clicks go to what is under it.
-    window.connect_map(|window| {
-        if let Some(surface) = window.surface() {
-            surface.set_input_region(Some(&cairo::Region::create()));
-        }
-    });
-
     Osd {
         window: window.clone(),
         inner: Rc::new(Inner {
@@ -108,7 +96,6 @@ pub fn build(app: &adw::Application, monitor: &gdk::Monitor) -> Osd {
             label,
             level,
             hide_timer: Timer::default(),
-            generation: Cell::new(0),
         }),
     }
 }
@@ -118,9 +105,6 @@ impl Osd {
     /// `OsdWindow.show`.
     pub fn show(&self, content: &Content) {
         let inner = &self.inner;
-        let generation = inner.generation.get() + 1;
-        inner.generation.set(generation);
-
         inner.icon.set_icon_name(Some(&content.icon));
         inner.label.set_visible(content.label.is_some());
         inner
@@ -135,53 +119,13 @@ impl Osd {
             }
         }
 
-        if !inner.window.is_visible() {
-            // A picture may be left from when it last faded out.
-            inner.bubble.show_live();
-            inner.window.present();
-            glib::idle_add_local_once({
-                let inner = Rc::clone(inner);
-                move || {
-                    if inner.generation.get() == generation {
-                        inner.bubble.open();
-                    }
-                }
-            });
-        } else {
-            // Fading out, perhaps: it comes back as itself.
-            inner.bubble.open();
-        }
-
-        inner.hide_timer.set(HIDE_TIMEOUT, {
-            let inner = Rc::clone(inner);
-            move || {
-                // Starts the fade, of the bubble's picture if there is one.
-                let close = {
-                    let inner = Rc::clone(&inner);
-                    move |shot: Option<Shot>| {
-                        // A key was pressed while the picture was on its
-                        // way: the display stays.
-                        if inner.generation.get() != generation {
-                            return;
-                        }
-                        inner.bubble.close(shot);
-                        let unmap = {
-                            let inner = Rc::clone(&inner);
-                            move || {
-                                if inner.generation.get() == generation {
-                                    inner.window.set_visible(false);
-                                }
-                            }
-                        };
-                        if animated() {
-                            glib::timeout_add_local_once(FADE_TIME, unmap);
-                        } else {
-                            unmap();
-                        }
-                    }
-                };
-                inner.bubble.shoot(Place::Bottom, FADE_TIME, close);
-            }
+        inner.bubble.present(&inner.window);
+        let inner = Rc::clone(inner);
+        self.inner.hide_timer.set(HIDE_TIMEOUT, move || {
+            let window = inner.window.clone();
+            inner
+                .bubble
+                .fade_out(Place::Bottom, FADE_TIME, move || window.set_visible(false));
         });
     }
 }

@@ -47,9 +47,8 @@ use crate::dialogs::Modals;
 use crate::outputs::{ClaudeSpot, Outputs};
 use crate::services::Services;
 use crate::style::pixels;
-use crate::surfaces::layer;
+use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::widgets::frosted::{self, Frosted, Place};
-use crate::widgets::motion::animated;
 use crate::widgets::set_class;
 
 /// As long as a notification banner's.
@@ -402,7 +401,7 @@ impl Inner {
             })?
             .1;
 
-        let (window, corner) = under_indicator(&self.app, &spot, "gniri-claude-card");
+        let (window, corner) = under_indicator(&self.app, &spot, "claude-card");
 
         let icon = gtk::Image::builder()
             .icon_name("claude-symbolic")
@@ -543,20 +542,9 @@ impl Inner {
         Some(surface)
     }
 
-    fn present(self: &Rc<Self>, surface: &Rc<Surface>) {
+    fn present(&self, surface: &Rc<Surface>) {
         self.surface.replace(Some(Rc::clone(surface)));
-        surface.window.present();
-        // The surface must be on screen in the card's closed look before
-        // the class that starts the transition is added.
-        let (inner, surface) = (Rc::downgrade(self), Rc::downgrade(surface));
-        glib::idle_add_local_once(move || {
-            if let (Some(inner), Some(surface)) = (inner.upgrade(), surface.upgrade())
-                && let Some(shown) = &*inner.surface.borrow()
-                && Rc::ptr_eq(shown, &surface)
-            {
-                surface.frosted.open();
-            }
-        });
+        surface.frosted.present(&surface.window);
     }
 
     fn asks_shown(&self, surface: &Surface) -> bool {
@@ -566,7 +554,7 @@ impl Inner {
 
     /// Shows the card that was covered again, if it is still about what is to
     /// show and goes where it was.
-    fn uncover(self: &Rc<Self>) -> Option<Rc<Surface>> {
+    fn uncover(&self) -> Option<Rc<Surface>> {
         let surface = self.covered.take()?;
         let spot = self.outputs.upgrade().and_then(|it| it.claude_indicator());
         let in_place = spot.is_some_and(|spot| {
@@ -593,8 +581,9 @@ impl Inner {
         };
         surface.window.set_keyboard_mode(KeyboardMode::None);
         let frosted = surface.frosted.clone();
+        let (x, y) = surface.corner;
         let inner = Rc::downgrade(self);
-        fade_out(&frosted, surface.corner, move || {
+        frosted.fade_out(Place::At { x, y }, ANIMATION_TIME, move || {
             let inner = inner
                 .upgrade()
                 .filter(|inner| inner.surface.borrow().is_none() && inner.asks_shown(&surface));
@@ -729,40 +718,23 @@ impl Inner {
 pub(super) fn under_indicator(
     app: &adw::Application,
     spot: &ClaudeSpot,
-    namespace: &str,
+    name: &str,
 ) -> (gtk::ApplicationWindow, (i32, i32)) {
     let room = pixels("claude-card-room");
     let gap = pixels("claude-card-gap");
 
-    let window = gtk::ApplicationWindow::builder()
-        .application(app)
-        .css_classes(["gniri-layer", &format!("{namespace}-window")])
-        .build();
-    window.init_layer_shell();
-    window.set_namespace(Some(namespace));
-    window.set_layer(Layer::Overlay);
-    window.set_monitor(Some(&spot.monitor));
-    window.set_anchor(Edge::Top, true);
-    window.set_anchor(Edge::Left, true);
+    let window = layer::window(
+        app,
+        &spot.monitor,
+        name,
+        Layer::Overlay,
+        Anchor::TopLeft,
+        Zone::Respect,
+    );
     let corner = corner(spot);
     window.set_margin(Edge::Left, corner.0);
-    window.set_keyboard_mode(KeyboardMode::None);
-    window.connect_realize(move |window| {
-        let Some(surface) = window.surface() else {
-            return;
-        };
-        surface.connect_layout(move |surface, width, height| {
-            let region = cairo::Region::create();
-            if !layer::pointer_ignored() {
-                let _ = region.union_rectangle(&cairo::RectangleInt::new(
-                    room,
-                    gap,
-                    (width - 2 * room).max(0),
-                    (height - room - gap).max(0),
-                ));
-            }
-            surface.set_input_region(Some(&region));
-        });
+    layer::take_input_in(&window, move |width, height| {
+        cairo::RectangleInt::new(room, gap, width - 2 * room, height - room - gap)
     });
     (window, corner)
 }
@@ -771,21 +743,6 @@ pub(super) fn under_indicator(
 fn corner(spot: &ClaudeSpot) -> (i32, i32) {
     let left = spot.indicator.x - pixels("claude-card-room");
     (left.max(0), spot.panel_height)
-}
-
-/// Fades `frosted`, on a surface with its corner at `corner`, out as a
-/// picture of itself, then calls `done`.
-pub(super) fn fade_out(frosted: &Frosted, corner: (i32, i32), done: impl FnOnce() + 'static) {
-    let (x, y) = corner;
-    let closing = frosted.clone();
-    frosted.shoot(Place::At { x, y }, ANIMATION_TIME, move |shot| {
-        closing.close(shot);
-        if animated() {
-            glib::timeout_add_local_once(ANIMATION_TIME, done);
-        } else {
-            done();
-        }
-    });
 }
 
 fn subtitle(session: &Session, ask: &Ask, now: i64) -> String {

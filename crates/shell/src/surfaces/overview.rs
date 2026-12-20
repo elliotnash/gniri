@@ -134,28 +134,21 @@ impl Inner {
         let Some(surface) = self.window.surface() else {
             return;
         };
-        let region = cairo::Region::create();
-        if !layer::pointer_ignored() {
-            if self.services.overview.with(overview::Overview::covered) {
-                let _ = region.union_rectangle(&cairo::RectangleInt::new(
-                    0,
-                    0,
-                    self.window.width(),
-                    self.window.height(),
-                ));
-            } else {
-                for bounds in [
-                    self.bounds(&self.entry.widget),
-                    self.bounds(&self.dash.background()),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    let _ = region.union_rectangle(&bounds);
-                }
-            }
-        }
-        surface.set_input_region(Some(&region));
+        let region = if self.services.overview.with(overview::Overview::covered) {
+            cairo::Region::create_rectangle(&cairo::RectangleInt::new(
+                0,
+                0,
+                self.window.width(),
+                self.window.height(),
+            ))
+        } else {
+            let parts = [
+                self.bounds(&self.entry.widget),
+                self.bounds(&self.dash.background()),
+            ];
+            cairo::Region::create_rectangles(&parts.into_iter().flatten().collect::<Vec<_>>())
+        };
+        layer::set_input_region(&surface, &region);
     }
 
     /// What to ask for a picture of to see what is behind the entry, and

@@ -70,8 +70,7 @@ use crate::style::pixels;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
-use crate::widgets::frosted::{self, Frosted};
-use crate::widgets::motion::animated;
+use crate::widgets::frosted::{self, Frosted, Place};
 use crate::widgets::picture;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
 use crate::widgets::set_class;
@@ -446,20 +445,8 @@ impl View {
         // that is shown without one gives it to the text in the way that
         // selects all of it, and the next key would type over it.
         text.grab_focus_without_selecting();
-        window.present();
+        view.card.present(&window);
         text.set_position(-1);
-        // The card must be on screen in its closed look before the class
-        // that starts the transition is added.
-        glib::idle_add_local_once({
-            let view = Rc::downgrade(&view);
-            move || {
-                if let Some(view) = view.upgrade()
-                    && !view.closed.get()
-                {
-                    view.card.open();
-                }
-            }
-        });
         view
     }
 
@@ -1296,19 +1283,11 @@ impl View {
         self.tips.hide();
         self.window.set_keyboard_mode(KeyboardMode::None);
         if let Some(surface) = self.window.surface() {
-            surface.set_input_region(Some(&cairo::Region::create()));
+            layer::set_input_region(&surface, &cairo::Region::create());
         }
-        self.card.shoot(frosted::Place::Fill, FADE, {
-            let (card, window) = (self.card.clone(), self.window.clone());
-            move |shot| {
-                card.close(shot);
-                if animated() {
-                    glib::timeout_add_local_once(FADE, move || window.destroy());
-                } else {
-                    window.destroy();
-                }
-            }
-        });
+        let window = self.window.clone();
+        self.card
+            .fade_out(Place::Fill, FADE, move || window.destroy());
     }
 }
 

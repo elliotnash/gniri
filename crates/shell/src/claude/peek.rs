@@ -38,7 +38,7 @@ use crate::services::Services;
 use crate::style::pixels;
 use crate::timer::Timer;
 use crate::widgets::boxpointer::Rect;
-use crate::widgets::frosted::{self, Frosted};
+use crate::widgets::frosted::{self, Frosted, Place};
 
 /// How long a finished turn shows while the pointer is elsewhere.
 const SHOW_TIME: Duration = Duration::from_secs(10);
@@ -270,7 +270,7 @@ impl Inner {
             return Some(surface);
         }
         let spot = self.outputs.upgrade()?.claude_indicator()?;
-        let (window, corner) = card::under_indicator(&self.app, &spot, "gniri-claude-peek");
+        let (window, corner) = card::under_indicator(&self.app, &spot, "claude-peek");
         let stack = gtk::Box::builder()
             .css_classes(["claude-peeks"])
             .orientation(gtk::Orientation::Vertical)
@@ -460,19 +460,8 @@ impl Inner {
             }
         });
 
-        // Each must be on screen in its closed look before the class that
-        // starts its transition is added.
-        let (surface, opened) = (Rc::downgrade(surface), Rc::clone(&peek));
-        glib::idle_add_local_once(move || {
-            let stays = surface.upgrade().is_some_and(|surface| {
-                let peeks = surface.peeks.borrow();
-                peeks.iter().any(|peek| Rc::ptr_eq(peek, &opened))
-            });
-            if stays {
-                revealer.set_reveal_child(true);
-                frosted.open();
-            }
-        });
+        revealer.set_reveal_child(true);
+        frosted.present(&surface.window);
         peek
     }
 
@@ -514,14 +503,17 @@ impl Inner {
             return;
         }
         peek.timeout.cancel();
+        let (x, y) = surface.corner;
+        let place = Place::At { x, y };
         if surface.peeks.borrow().is_empty() {
             self.surface.replace(None);
             let window = surface.window.clone();
-            card::fade_out(&peek.frosted, surface.corner, move || window.destroy());
+            peek.frosted
+                .fade_out(place, ANIMATION_TIME, move || window.destroy());
             return;
         }
         let (revealer, stack) = (peek.revealer.clone(), surface.stack.clone());
-        card::fade_out(&peek.frosted, surface.corner, move || {
+        peek.frosted.fade_out(place, ANIMATION_TIME, move || {
             revealer.set_reveal_child(false);
             glib::timeout_add_local_once(ANIMATION_TIME, move || {
                 if revealer.parent().is_some() {
