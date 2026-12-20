@@ -40,8 +40,7 @@ enum Work {
 }
 
 /// The actions of `described` that the shell can run: those without a
-/// parameter (`g_action_group_get_action_parameter_type() == NULL` in
-/// `shell-app.c`), in name order.
+/// parameter, in name order.
 fn runnable(described: Described) -> Vec<String> {
     let mut actions: Vec<String> = described
         .into_iter()
@@ -187,7 +186,7 @@ impl Worker {
                 true
             }
             Work::Command(Command::ShowDetails { app }) => {
-                // appMenu.js: the desktop file's name, and no search.
+                // The desktop file's name, and no search.
                 let details = zbus::Structure::from((format!("{app}.desktop"), ""));
                 self.activate(
                     (SOFTWARE, SOFTWARE_PATH, ACTIONS, "Activate"),

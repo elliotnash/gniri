@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What running applications let the shell ask of them over the session
-//! bus: their own actions, of which the menu of an application's icon uses
-//! "new-window" and "quit". Port of what `ShellApp` keeps in its
-//! `GtkActionMuxer` (the "app." actions of `shell-app.c`).
+//! What the menu of an application's icon asks of applications over the
+//! session bus: their own actions ("new-window", "quit"), a desktop action
+//! of an entry with no command for it, and their page in GNOME Software.
 //!
-//! GNOME Shell learns an application's bus name and object path from its
-//! windows, over a Wayland protocol of GTK's that niri does not speak. A
-//! `GApplication` that is the only instance of itself owns the bus name
-//! that is its application id, which is also the application id of its
-//! windows, and exports its actions at the path that id makes
-//! ([`object_path`]). So the shell says which application ids have windows
-//! ([`Command::Track`]), and the backend keeps what each of them exports.
-//!
-//! The other things a menu asks over the bus go through here as well: a
-//! desktop action of an entry that has no command for it, and the
-//! application's page in GNOME Software.
+//! niri does not speak GTK's Wayland protocol that names an application's
+//! bus name. A `GApplication` that is the only instance of itself owns the
+//! bus name that is its windows' application id, and exports its actions
+//! at the path that id makes ([`object_path`]), so that is where they are
+//! looked for.
 
 pub mod backend;
 
@@ -48,8 +41,7 @@ impl Remote {
 #[serde(default, deny_unknown_fields)]
 pub struct State {
     /// The applications with windows that own their application id on the
-    /// bus and export actions under it, by that id: what `shell-app.c`
-    /// calls a unique `GtkApplication`.
+    /// bus and export actions under it, by that id.
     pub remote: BTreeMap<String, Remote>,
 }
 
@@ -112,9 +104,9 @@ impl Model for State {
     fn predict(&mut self, _command: &Command) {}
 }
 
-/// Where a `GApplication` with this id exports its actions
-/// (`g_application_impl`'s path: a slash for every dot, an underscore for
-/// every dash), or `None` if the id cannot be a bus name.
+/// Where a `GApplication` with this id exports its actions (a slash for
+/// every dot, an underscore for every dash), or `None` if the id cannot be
+/// a bus name.
 pub fn object_path(app: &str) -> Option<String> {
     let elements: Vec<&str> = app.split('.').collect();
     let valid = |element: &&str| {
