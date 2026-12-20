@@ -12,7 +12,7 @@ use futures_lite::stream::StreamExt;
 use zbus::OwnedVariant as OwnedValue;
 
 use super::{CalendarEvent, Command, Event};
-use crate::bus::{self, PROPERTIES, Wakes};
+use crate::bus::{self, PROPERTIES, STARTING, Wakes};
 
 const NAME: &str = "org.gnome.Shell.CalendarServer";
 const PATH: &str = "/org/gnome/Shell/CalendarServer";
@@ -68,15 +68,9 @@ fn event_of(message: &zbus::Message) -> Option<Event> {
 }
 
 async fn has_calendars(connection: &zbus::Connection) -> zbus::Result<bool> {
-    let reply = connection
-        .call_method(
-            Some(NAME),
-            PATH,
-            Some(PROPERTIES),
-            "Get",
-            &(INTERFACE, "HasCalendars"),
-        )
-        .await?;
+    let object = (NAME, PATH, PROPERTIES);
+    let body = (INTERFACE, "HasCalendars");
+    let reply = bus::call(connection, object, "Get", &body, STARTING).await?;
     let value: OwnedValue = reply.body().deserialize()?;
     Ok(bool::try_from(value).unwrap_or(false))
 }
@@ -146,15 +140,9 @@ pub async fn run(
 }
 
 async fn set_range(connection: &zbus::Connection, since: i64, until: i64) {
-    let reply = connection
-        .call_method(
-            Some(NAME),
-            PATH,
-            Some(INTERFACE),
-            "SetTimeRange",
-            &(since, until, true),
-        )
-        .await;
+    let object = (NAME, PATH, INTERFACE);
+    let body = (since, until, true);
+    let reply = bus::call(connection, object, "SetTimeRange", &body, STARTING).await;
     if let Err(error) = reply {
         eprintln!("gniri: calendar events: {error}");
     }
