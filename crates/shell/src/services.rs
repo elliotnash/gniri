@@ -725,6 +725,7 @@ impl Services {
     /// Writes the state file whenever something in it changes. Under a
     /// fixture nothing is written: a scene's state is the scene's.
     fn keep_saving(self: &Rc<Self>, path: std::path::PathBuf) {
+        let changes = state::keep(path);
         let save = {
             let services = Rc::downgrade(self);
             move || {
@@ -732,29 +733,32 @@ impl Services {
                     return;
                 };
                 let layout = services.apps.state.with(|apps| apps.layout.clone());
-                let mut saved = state::load(&path);
-                saved.do_not_disturb = services.do_not_disturb.state.with(|state| state.on);
-                // While it is not available nothing says whether it was on.
-                if let Some(on) = services
+                let night_light = services
                     .night_light
                     .state
-                    .with(|state| state.available.then_some(state.on))
-                {
-                    saved.night_light = on;
-                }
-                saved.caffeine = services
-                    .caffeine
-                    .state
-                    .with(|state| state.on)
-                    .filter(|_| services.config.with(|config| config.caffeine.restore));
-                saved.apps = (layout != apps::Layout::default()).then_some(layout);
-                saved.search_hidden = services.search_hidden.get();
-                saved.usage = services.usage.get();
-                saved.choices = services.choices.get();
-                saved.tray = services.tray_arrangement.get();
-                if let Err(error) = state::save(&path, &saved) {
-                    eprintln!("gniri: cannot write {}: {error}", path.display());
-                }
+                    .with(|state| state.available.then_some(state.on));
+                let now = state::Saved {
+                    do_not_disturb: services.do_not_disturb.state.with(|state| state.on),
+                    night_light: night_light.unwrap_or_default(),
+                    caffeine: services
+                        .caffeine
+                        .state
+                        .with(|state| state.on)
+                        .filter(|_| services.config.with(|config| config.caffeine.restore)),
+                    apps: (layout != apps::Layout::default()).then_some(layout),
+                    search_hidden: services.search_hidden.get(),
+                    usage: services.usage.get(),
+                    choices: services.choices.get(),
+                    tray: services.tray_arrangement.get(),
+                };
+                let _ = changes.send(Box::new(move |saved| {
+                    *saved = state::Saved {
+                        // While it is not available nothing says whether it
+                        // was on.
+                        night_light: night_light.unwrap_or(saved.night_light),
+                        ..now
+                    };
+                }));
             }
         };
         // `select` calls back at once with the present value; that is no

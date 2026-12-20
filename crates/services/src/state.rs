@@ -10,6 +10,7 @@
 //! be edited by hand, though nothing breaks if it is, or if it is deleted.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 use serde::{Deserialize, Serialize};
 
@@ -100,6 +101,31 @@ pub fn save(path: &Path, saved: &Saved) -> std::io::Result<()> {
     std::fs::rename(partial, path)
 }
 
+pub type Change = Box<dyn FnOnce(&mut Saved) + Send>;
+
+/// Makes the changes it is sent to the file, on a thread of its own. Those
+/// that come together are written together.
+pub fn keep(path: PathBuf) -> mpsc::Sender<Change> {
+    let (changes, queue) = mpsc::channel::<Change>();
+    let write = move || {
+        while let Ok(change) = queue.recv() {
+            let mut saved = load(&path);
+            change(&mut saved);
+            for change in queue.try_iter() {
+                change(&mut saved);
+            }
+            if let Err(error) = save(&path, &saved) {
+                eprintln!("gniri: cannot write {}: {error}", path.display());
+            }
+        }
+    };
+    let started = std::thread::Builder::new().name("state".to_owned());
+    if let Err(error) = started.spawn(write) {
+        eprintln!("gniri: cannot start a thread: {error}");
+    }
+    changes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +136,35 @@ mod tests {
             std::env::temp_dir().join(format!("gniri-state-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         directory
+    }
+
+    #[test]
+    fn changes_are_kept_and_leave_the_rest_alone() {
+        let directory = directory("keep");
+        let path = directory.join("gniri/state.toml");
+        let changes = keep(path.clone());
+        let send = |change: Change| changes.send(change).expect("the thread runs");
+        send(Box::new(|saved| saved.night_light = true));
+        send(Box::new(|saved| saved.do_not_disturb = true));
+        send(Box::new(|saved| saved.do_not_disturb = false));
+        send(Box::new(|saved| {
+            saved.search_hidden = vec!["org.gnome.Software".to_owned()];
+        }));
+        let wanted = Saved {
+            night_light: true,
+            search_hidden: vec!["org.gnome.Software".to_owned()],
+            ..Saved::default()
+        };
+        let began = std::time::Instant::now();
+        while load(&path) != wanted {
+            assert!(
+                began.elapsed().as_secs() < 5,
+                "not written: {:?}",
+                load(&path)
+            );
+            std::thread::yield_now();
+        }
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
