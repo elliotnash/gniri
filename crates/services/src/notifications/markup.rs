@@ -84,7 +84,11 @@ pub fn fix(text: &str, allow_markup: bool) -> String {
 fn one_line(text: &str, limit: usize) -> String {
     text.chars()
         .take(limit)
-        .map(|character| if character == '\n' { ' ' } else { character })
+        // Pango starts a new line at each of these.
+        .map(|character| match character {
+            '\n' | '\r' | '\u{2028}' | '\u{2029}' => ' ',
+            other => other,
+        })
         .collect()
 }
 
@@ -138,6 +142,7 @@ mod tests {
     fn titles_and_bodies_are_one_trimmed_line() {
         assert_eq!(title("Two\nlines <b>"), "Two lines &lt;b&gt;");
         assert_eq!(body("Two\n<b>lines</b>"), "Two <b>lines</b>");
+        assert_eq!(title("a\r\nb\u{2028}c\u{2029}d"), "a  b c d");
         assert_eq!(title(&"x".repeat(400)).len(), MAX_TITLE_LENGTH);
         assert_eq!(body(&"é".repeat(2000)).chars().count(), MAX_BODY_LENGTH);
     }
