@@ -175,7 +175,12 @@ pub(super) fn agent_dialogs(tally: &mut Tally) -> Result<()> {
     });
     key(&checker.session, "Return")?;
     checker.expect("Enter sends what was typed", |session| {
-        Ok(sent(session, "bluetooth-agent: Respond(\"0")? && closed(session)?)
+        Ok(sent(session, "bluetooth-agent: Respond")? && closed(session)?)
+    });
+    checker.expect("and the PIN is in no log", |session| {
+        Ok(commands(session)?
+            .iter()
+            .all(|command| !command.contains("\"0")))
     });
 
     ask(&checker.session, &["show-pin", "--keyboard"])?;
