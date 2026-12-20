@@ -1328,6 +1328,12 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   frame in which the words beside them moved, which was over a third of what the
   control cost. The picture is made anew when the ring takes a step, about every
   0.7 seconds, and while a cover fades in there is none.
+- **The bar's contents are isolated** (`crates/shell/src/panel/section.rs`). The
+  bar has a `backdrop-filter`, so for every frame, whatever moved, GTK 4.24
+  worked out anew where to blur: it walked through all that is in the bar and
+  traced each icon and each round corner with cairo. That was half of what was
+  left, although the region stays the same. GTK skips what is in an isolation
+  node for copy and paste. One for the background does not help.
 - **What is left is frames.** One costs about the same whatever moves in it, so
   what counts is how many there are: 30 a second while words light up, and as
   many as the screen shows while a line scrolls or gives way to the next.

@@ -18,6 +18,7 @@ pub use computer_use::tool_name as computer_use_tool;
 mod keyboard;
 mod media;
 mod screencast;
+mod section;
 mod status;
 pub mod tray;
 
@@ -30,6 +31,7 @@ use gtk::prelude::*;
 use crate::services::Services;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::sliding;
+use section::Section;
 
 pub use tray::open_menu as open_tray_menu;
 /// The bar and what keeps it up to date. Dropping it stops the updates.
@@ -44,12 +46,11 @@ pub struct Bar {
 pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     let mut subscriptions = Vec::new();
 
-    let side = |name: &str| {
-        let side = sliding::row(0);
-        side.set_widget_name(name);
-        side
-    };
-    let (left, centre, right) = (side("panelLeft"), side("panelCenter"), side("panelRight"));
+    let (left, centre, right) = (
+        Section::new("panelLeft"),
+        Section::new("panelCenter"),
+        Section::new("panelRight"),
+    );
 
     left.append(&activities::build(services, output, &mut subscriptions));
     let claude = claude::build(services, output, &mut subscriptions);
@@ -61,7 +62,11 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
         _ => gtk::TextDirection::Rtl,
     });
     centre.append(&clock::build(services, output, &mut subscriptions));
-    centre.append(&media::build(services, &centre, &mut subscriptions));
+    centre.append(&media::build(
+        services,
+        centre.upcast_ref(),
+        &mut subscriptions,
+    ));
     right.append(&tray::build(services, output, &mut subscriptions));
     right.append(&screencast::build(services, &mut subscriptions));
     right.append(&computer_use::build(services, output, &mut subscriptions));
