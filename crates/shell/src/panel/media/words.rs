@@ -162,6 +162,8 @@ mod imp {
                 let label = gtk::Label::builder()
                     .single_line_mode(true)
                     .visible(false)
+                    // It is as wide as its text, far beyond what shows.
+                    .can_target(false)
                     .build();
                 label.set_parent(&*self.obj());
                 Line {

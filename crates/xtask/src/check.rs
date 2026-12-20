@@ -6300,6 +6300,12 @@ fn media() -> Result<(usize, usize)> {
         Ok(spot)
     };
 
+    let go = |session: &Session, arguments: &[&str]| -> Result<()> {
+        let mut message = vec!["debug", "media"];
+        message.extend(arguments);
+        session.gniri_msg(&message).map(|_| ())
+    };
+
     println!("media: what shows");
     checker.expect("the line that is sung shows before the clock", |session| {
         let panel = panel(session)?;
@@ -6370,12 +6376,25 @@ fn media() -> Result<(usize, usize)> {
     });
     pointer.move_to(away)?;
 
+    println!("media: under the pointer");
+    // A line much longer than its room.
+    go(&checker.session, &["paused", "--at", "8"])?;
+    checker.expect("a long line scrolls in the room there is", |session| {
+        let label = on_surface(session, "gniri-panel", ".media-words GtkLabel")?;
+        Ok(label.is_some_and(|label| label["natural"][0].as_f64() > Some(250.0)))
+    });
+    let clock = tree::rect(tree::select(&panel(&checker.session)?, ".clock")?, "box")?;
+    let at_clock = (clock[0] + 6.0, clock[1] + clock[3] / 2.0);
+    checker.expect("the clock beside it has the pointer to itself", |session| {
+        pointer.move_to((at_clock.0 + 1.0, at_clock.1))?;
+        pointer.move_to(at_clock)?;
+        let clock = on_surface(session, "gniri-panel", CLOCK)?;
+        Ok(clock.is_some_and(|clock| has_state(&clock, "hover"))
+            && pill(session)?.is_some_and(|pill| !has_state(&pill, "hover")))
+    });
+    pointer.move_to(away)?;
+
     println!("media: as the song goes on");
-    let go = |session: &Session, arguments: &[&str]| -> Result<()> {
-        let mut message = vec!["debug", "media"];
-        message.extend(arguments);
-        session.gniri_msg(&message).map(|_| ())
-    };
     go(&checker.session, &["paused", "--at", "2.5"])?;
     checker.expect("the title shows until somebody sings", |session| {
         Ok(line(session)? == TITLE)
