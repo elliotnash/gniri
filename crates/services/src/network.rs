@@ -412,13 +412,7 @@ impl State {
                 self.vpns
                     .iter()
                     .filter(|vpn| vpn.last_used > 0)
-                    .reduce(|last, vpn| {
-                        if vpn.last_used > last.last_used {
-                            vpn
-                        } else {
-                            last
-                        }
-                    })
+                    .min_by_key(|vpn| std::cmp::Reverse(vpn.last_used))
             })
             .or_else(|| self.visible_vpns().first().copied())
     }
