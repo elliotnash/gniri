@@ -416,7 +416,10 @@ pub fn build(
         .valign(gtk::Align::Start)
         .can_target(false)
         .build();
-    let layers = gtk::Overlay::builder().child(&root).build();
+    // Both over nothing: a menu taller than the screen would otherwise
+    // stretch the surface, which then gets new buffers on every frame.
+    let layers = gtk::Overlay::new();
+    layers.add_overlay(&root);
     layers.add_overlay(&ink);
     window.set_child(Some(&layers));
 
