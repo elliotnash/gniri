@@ -4,19 +4,19 @@ use anyhow::{Result, anyhow, bail};
 use niri_ipc::Action;
 
 use super::{
-    Checker, WALLPAPER, WINDOW, click_on, count_on, has_state, holding_ctrl, hover_at, key,
+    Checker, Tally, WALLPAPER, WINDOW, click_on, count_on, has_state, holding_ctrl, hover_at, key,
     key_until, key_with, on_path, on_surface, out_of_fade, output_size, pointer, pointer_to, sent,
     surface, surface_origin, texts, type_text,
 };
-use crate::scene::{self, Scene};
-use crate::session::{self, Session, SessionOptions, wait_until_within};
+use crate::session;
+use crate::session::{Session, SessionOptions, wait_until_within};
 use crate::tree;
 
 /// The overview's surface, with the `search` scene's fixture for
 /// services: its applications, and two search providers that answer any
 /// search with what the scene gives them. What a click or a key asked for
 /// is read back from the command log; nothing is started.
-pub(super) fn overview() -> Result<(usize, usize)> {
+pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     const SURFACE: &str = "gniri-overview";
     const ENTRY: &str = ".search-entry GtkText";
 
@@ -53,18 +53,7 @@ pub(super) fn overview() -> Result<(usize, usize)> {
         bail!("the overview never took {text:?} from the keyboard")
     };
 
-    let fixture = Scene::load("search")?.write_fixture("check-overview", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-overview".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let mut checker = Checker::with_scene(tally, "search")?;
 
     println!("overview: dash");
     checker.expect("nothing of the overview shows on the desktop", |session| {
@@ -390,27 +379,11 @@ pub(super) fn overview() -> Result<(usize, usize)> {
     checker.session.gniri_msg(&["apps"])?;
     checker.expect("and closes it again", is_closed);
 
-    let Checker {
-        session,
-        mut passed,
-        mut failed,
-    } = checker;
-    session.quit()?;
+    checker.session.quit()?;
 
     // The pages of the app grid, with the `app-grid` scene's applications:
     // more than one page of them.
-    let fixture = Scene::load("app-grid")?.write_fixture("check-grid", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-grid".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let mut checker = Checker::with_scene(tally, "app-grid")?;
     let current_page = |session: &Session| -> Result<Option<usize>> {
         let Some(indicators) = on(session, ".page-indicators")? else {
             return Ok(None);
@@ -505,24 +478,11 @@ pub(super) fn overview() -> Result<(usize, usize)> {
         println!("  skip wtype is not installed");
     }
 
-    passed += checker.passed;
-    failed += checker.failed;
     checker.session.quit()?;
 
     println!("overview: a long search");
     if on_path("wtype") {
-        let fixture = Scene::load("search-long")?.write_fixture("check-overview-long", None)?;
-        let session = Session::start(&SessionOptions {
-            name: "check-overview-long".to_owned(),
-            niri_config: None,
-            renderer: "vulkan".to_owned(),
-            gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-        })?;
-        let mut checker = Checker {
-            session,
-            passed: 0,
-            failed: 0,
-        };
+        let mut checker = Checker::with_scene(tally, "search-long")?;
         checker.session.action(Action::OpenOverview {})?;
         checker.expect("(the overview is open)", is_open);
         type_search(&checker.session, "calc")?;
@@ -556,8 +516,6 @@ pub(super) fn overview() -> Result<(usize, usize)> {
         checker
             .session
             .screenshot(&session::visual_dir()?.join("search-scrolled.png"))?;
-        passed += checker.passed;
-        failed += checker.failed;
         checker.session.quit()?;
     } else {
         println!("  skip wtype is not installed");
@@ -566,17 +524,13 @@ pub(super) fn overview() -> Result<(usize, usize)> {
     // The real thing: no fixture, so the applications are the ones
     // installed here and the surface comes and goes with its animations.
     println!("overview: installed applications");
-    let session = Session::start(&SessionOptions {
-        name: "check-apps".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(None, Some(WALLPAPER)),
-    })?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let mut checker = Checker::start(
+        tally,
+        SessionOptions {
+            wallpaper: Some(WALLPAPER.to_owned()),
+            ..Default::default()
+        },
+    )?;
     checker.session.gniri_msg(&["apps"])?;
     checker.expect("the app grid lists what is installed", |session| {
         Ok(count_on(session, SURFACE, ".icon-grid", "overview-tile")? > 0)
@@ -599,8 +553,5 @@ pub(super) fn overview() -> Result<(usize, usize)> {
         Ok(surface(session, SURFACE)?.is_none())
     });
 
-    passed += checker.passed;
-    failed += checker.failed;
-    checker.session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

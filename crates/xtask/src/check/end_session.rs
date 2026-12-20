@@ -3,8 +3,8 @@
 use anyhow::Result;
 
 use super::{
-    Checker, click_on, commands, fixture_session, key_until, on_path, on_stage, on_surface, sent,
-    surface, texts,
+    Checker, Tally, click_on, commands, key_until, on_path, on_stage, on_surface, sent, surface,
+    texts,
 };
 use crate::session::Session;
 
@@ -12,12 +12,12 @@ use crate::session::Session;
 /// does, with a fixture for services: what the shell asks of logind, niri
 /// and the backlight is read back from the command log, and nothing is
 /// powered off.
-pub(super) fn end_session_and_idle() -> Result<(usize, usize)> {
+pub(super) fn end_session_and_idle(tally: &mut Tally) -> Result<()> {
     const TITLE: &str = ".message-dialog-title";
     const DESCRIPTION: &str = ".message-dialog-description";
 
-    let session = fixture_session(
-        "check-session",
+    let mut checker = Checker::with_fixture(
+        tally,
         r#"
         time = "2026-11-14T08:28:00"
         session = { can_suspend = true, can_restart = true, can_power_off = true }
@@ -26,11 +26,6 @@ pub(super) fn end_session_and_idle() -> Result<(usize, usize)> {
         idle = { available = true }
         "#,
     )?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
     let dialog = |session: &Session, selector: &str| on_surface(session, "gniri-dialog", selector);
     let dialog_text = |session: &Session, selector: &str| -> Result<Option<String>> {
         Ok(dialog(session, selector)?.and_then(|node| node["text"].as_str().map(str::to_owned)))
@@ -151,11 +146,5 @@ pub(super) fn end_session_and_idle() -> Result<(usize, usize)> {
         |session| sent(session, "niri: PowerOnMonitors"),
     );
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

@@ -29,15 +29,49 @@ use crate::host;
 use crate::processes::Group;
 use crate::runtime::{self, RuntimeDir};
 
+/// The configuration of a session that has its own, in its runtime directory.
+const CONFIG: &str = "gniri.toml";
+
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How a session starts.
 pub struct SessionOptions {
-    /// Names the log and ready files of this run.
+    /// Names the log files of this run.
     pub name: String,
-    pub niri_config: Option<PathBuf>,
+    /// What gniri shows in place of the system's state, as TOML.
+    pub fixture: Option<String>,
+    /// gniri's configuration, as TOML, for a session that changes it
+    /// ([`Session::configure`]). The one all test runs share if unset.
+    pub config: Option<String>,
+    /// An image or a colour.
+    pub wallpaper: Option<String>,
+    /// Whether the shell reacts to the pointer.
+    pub pointer: bool,
+    pub niri_config: PathBuf,
+    /// `GSK_RENDERER`.
     pub renderer: String,
-    pub gniri_args: Vec<String>,
+    pub language: Language,
+}
+
+impl Default for SessionOptions {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            fixture: None,
+            config: None,
+            wallpaper: None,
+            pointer: true,
+            niri_config: niri_config("test"),
+            renderer: "vulkan".to_owned(),
+            language: Language::english(),
+        }
+    }
+}
+
+/// `tests/visual/niri/<name>.kdl`.
+pub fn niri_config(name: &str) -> PathBuf {
+    workspace_root().join(format!("tests/visual/niri/{name}.kdl"))
 }
 
 pub struct Session {
@@ -96,13 +130,25 @@ impl Language {
 /// a stylesheet out; if it did not, every widget would be wrong.
 const USER_CSS: &str = "* { min-height: 97px; border-radius: 0; color: red; }\n";
 
-/// A config directory for the test sessions: not the user's, and with a
-/// GTK stylesheet that must not show.
-fn config_home() -> Result<PathBuf> {
-    let directory = visual_dir()?.join("session-config");
+/// A config directory of the session's own, with a GTK stylesheet that must
+/// not show.
+fn config_home(runtime: &Path) -> Result<PathBuf> {
+    let directory = runtime.join("config");
     fs::create_dir_all(directory.join("gtk-4.0"))?;
     fs::write(directory.join("gtk-4.0/gtk.css"), USER_CSS)?;
     Ok(directory)
+}
+
+fn log_file(session: &str, process: &str) -> Result<PathBuf> {
+    Ok(visual_dir()?.join(format!("logs/{session}-{process}.log")))
+}
+
+/// Writes beside the file and moves into place, as an editor saves, so that
+/// nobody reads half of it.
+fn replace_file(path: &Path, contents: &str) -> Result<()> {
+    let partial = path.with_extension("partial");
+    fs::write(&partial, contents)?;
+    fs::rename(&partial, path).with_context(|| format!("writing {}", path.display()))
 }
 
 fn data_dir(runtime: &Path) -> PathBuf {
@@ -128,6 +174,10 @@ pub fn workspace_root() -> PathBuf {
         .nth(2)
         .expect("xtask lives in <root>/crates/xtask")
         .to_path_buf()
+}
+
+pub fn shared_config() -> PathBuf {
+    workspace_root().join("tests/visual/scenes/config.toml")
 }
 
 /// Where screenshots, logs and reports go. Created on demand.
@@ -322,12 +372,7 @@ fn build_gniri(root: &Path) -> Result<PathBuf> {
 }
 
 impl Session {
-    pub fn start(options: &SessionOptions) -> Result<Self> {
-        Self::start_in(options, Language::english())
-    }
-
-    /// Starts a session whose processes run in `language`.
-    pub fn start_in(options: &SessionOptions, language: Language) -> Result<Self> {
+    pub fn start(options: SessionOptions) -> Result<Self> {
         // A headless host is always showing.
         let headless = host::display();
         let host_display = match headless {
@@ -346,21 +391,31 @@ impl Session {
 
         let root = workspace_root();
         let gniri = build_gniri(&root)?;
-        let visual = visual_dir()?;
-        let logs = visual.join("logs");
-        let niri_log = logs.join(format!("{}-niri.log", options.name));
-        let gniri_log = logs.join(format!("{}-gniri.log", options.name));
-        let ready_file = logs.join(format!("{}.ready", options.name));
-        if ready_file.exists() {
-            fs::remove_file(&ready_file)?;
-        }
-
-        let niri_config = options
-            .niri_config
-            .clone()
-            .unwrap_or_else(|| root.join("tests/visual/niri/test.kdl"));
+        let niri_log = log_file(&options.name, "niri")?;
+        let gniri_log = log_file(&options.name, "gniri")?;
 
         let runtime = RuntimeDir::create()?;
+        let ready_file = runtime.path().join("ready");
+        let mut gniri_args = vec!["--config".to_owned()];
+        gniri_args.push(match &options.config {
+            Some(config) => {
+                let file = runtime.path().join(CONFIG);
+                replace_file(&file, config)?;
+                file.display().to_string()
+            }
+            None => shared_config().display().to_string(),
+        });
+        if let Some(fixture) = &options.fixture {
+            let file = runtime.path().join("fixture.toml");
+            fs::write(&file, fixture)?;
+            gniri_args.extend(["--fixture".to_owned(), file.display().to_string()]);
+        }
+        if let Some(wallpaper) = options.wallpaper {
+            gniri_args.extend(["--wallpaper".to_owned(), wallpaper]);
+        }
+        if !options.pointer {
+            gniri_args.push("--no-pointer".to_owned());
+        }
 
         // niri gives the command after `--` no way to redirect its output,
         // so a small shell wrapper sends gniri's output to its own log.
@@ -381,7 +436,7 @@ impl Session {
             .arg("--")
             .arg("niri")
             .arg("-c")
-            .arg(&niri_config)
+            .arg(&options.niri_config)
             .arg("--")
             .args([
                 "sh",
@@ -391,7 +446,7 @@ impl Session {
             ])
             .arg(&gniri_log)
             .arg(&gniri)
-            .args(&options.gniri_args)
+            .args(&gniri_args)
             .current_dir(&root)
             .env("WAYLAND_DISPLAY", &host_display)
             .env("GNIRI_INSTANCE", "test")
@@ -402,7 +457,7 @@ impl Session {
             .env("GTK_A11Y", "none")
             // Keep the user's real settings out of test runs.
             .env("GSETTINGS_BACKEND", "memory")
-            .env("XDG_CONFIG_HOME", config_home()?)
+            .env("XDG_CONFIG_HOME", config_home(runtime.path())?)
             // A shell without a fixture writes its state file: not the
             // user's. It goes with the session.
             .env("XDG_STATE_HOME", runtime.path().join("state"))
@@ -417,7 +472,7 @@ impl Session {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(File::create(&niri_log)?);
-        language.apply(&mut command);
+        options.language.apply(&mut command);
         runtime.apply(&mut command);
 
         let mut process = Group::spawn(&mut command).context("starting dbus-run-session niri")?;
@@ -465,12 +520,12 @@ impl Session {
             gniri_pid: field("pid")?.parse().context("pid in ready file")?,
             gniri,
             gniri_socket: PathBuf::from(field("gniri_socket")?),
-            gniri_args: options.gniri_args.clone(),
-            name: options.name.clone(),
+            gniri_args,
+            name: options.name,
             helpers: RefCell::new(Vec::new()),
             niri_socket: PathBuf::from(field("niri_socket")?),
             wayland_display: field("wayland_display")?,
-            language,
+            language: options.language,
             runtime,
         };
         if host_window.is_some() || headless.is_some() {
@@ -554,9 +609,7 @@ impl Session {
             .gniri
             .to_str()
             .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
-        let log = visual_dir()?
-            .join("logs")
-            .join(format!("{}-gniri-again.log", self.name));
+        let log = self.log("gniri-again")?;
         let mut command = vec![
             "sh".to_owned(),
             "-c".to_owned(),
@@ -576,6 +629,25 @@ impl Session {
     /// The first of the session's `XDG_DATA_DIRS`, empty to begin with.
     pub fn data_dir(&self) -> PathBuf {
         data_dir(self.runtime.path())
+    }
+
+    /// Where a session that was given its configuration has it.
+    pub fn config_file(&self) -> PathBuf {
+        self.runtime.path().join(CONFIG)
+    }
+
+    /// Changes the configuration under the running shell.
+    pub fn configure(&self, config: &str) -> Result<()> {
+        replace_file(&self.config_file(), config)
+    }
+
+    /// What one of the session's processes has printed.
+    pub fn log(&self, process: &str) -> Result<PathBuf> {
+        log_file(&self.name, process)
+    }
+
+    pub fn gniri_socket(&self) -> &Path {
+        &self.gniri_socket
     }
 
     /// The session's `XDG_RUNTIME_DIR`.
@@ -707,9 +779,7 @@ impl Session {
             .gniri
             .to_str()
             .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
-        let log = visual_dir()?
-            .join("logs")
-            .join(format!("{}-{subcommand}.log", self.name));
+        let log = self.log(subcommand)?;
         let socket = self.helper_socket(subcommand);
         // One left behind by a run that was killed would look like an
         // answer.
@@ -739,9 +809,7 @@ impl Session {
     /// while the session is locked, when niri starts nothing, and the
     /// caller can kill what it started.
     pub fn start_helper(&self, subcommand: &str) -> Result<Child> {
-        let log = visual_dir()?
-            .join("logs")
-            .join(format!("{}-{subcommand}.log", self.name));
+        let log = self.log(subcommand)?;
         let socket = self.helper_socket(subcommand);
         let _ = fs::remove_file(&socket);
         let output = File::create(&log)?;
@@ -844,9 +912,8 @@ impl Session {
 
     /// Captures the nested output to `path` (PNG, physical pixels).
     pub fn screenshot(&self, path: &Path) -> Result<()> {
-        if path.exists() {
-            fs::remove_file(path)?;
-        }
+        // Under a name nobody else writes to, until it is whole.
+        let written = path.with_file_name(format!(".{}.png", self.gniri_pid));
 
         // Subscribe before asking, so the completion event cannot be missed.
         let mut events = self.connect()?;
@@ -871,7 +938,7 @@ impl Session {
             }
         });
 
-        let target = path
+        let target = written
             .to_str()
             .ok_or_else(|| anyhow!("non-UTF-8 screenshot path"))?;
         self.action(Action::ScreenshotScreen {
@@ -889,13 +956,13 @@ impl Session {
 
         // The event can precede the file hitting the disk; wait for it.
         let started = Instant::now();
-        while !path.exists() {
+        while !written.exists() {
             if started.elapsed() > SCREENSHOT_TIMEOUT {
-                bail!("{} was never written", path.display());
+                bail!("{} was never written", written.display());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        Ok(())
+        fs::rename(&written, path).with_context(|| format!("writing {}", path.display()))
     }
 
     /// Blocks until the session ends.
@@ -958,7 +1025,7 @@ pub fn wait_until_within(
 }
 
 /// The last lines of a log, for error messages.
-fn tail(path: &Path) -> String {
+pub fn tail(path: &Path) -> String {
     match fs::read_to_string(path) {
         Ok(text) => {
             let lines: Vec<&str> = text.lines().collect();

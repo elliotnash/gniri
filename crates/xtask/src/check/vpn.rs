@@ -3,8 +3,8 @@
 use anyhow::{Context, Result};
 
 use super::{
-    Checker, click_with, commands, fixture_session, has_state, on_stage, output_size, panel, sent,
-    surface, text_of, texts,
+    Checker, Tally, click_with, commands, has_state, on_stage, output_size, panel, sent, surface,
+    text_of, texts,
 };
 use crate::session::Session;
 use crate::tree;
@@ -12,11 +12,11 @@ use crate::tree;
 /// The VPN toggle, its menu and its indicator in the bar, over three VPNs
 /// that are off. What they ask of NetworkManager is read back from the
 /// command log.
-pub(super) fn vpn() -> Result<(usize, usize)> {
+pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
     const ROW: &str = ".quick-toggle-menu .popup-menu-item";
 
-    let session = fixture_session(
-        "check-vpn",
+    let mut checker = Checker::with_fixture(
+        tally,
         r#"
         time = "2026-11-14T08:28:00"
 
@@ -32,14 +32,11 @@ pub(super) fn vpn() -> Result<(usize, usize)> {
         ]
         "#,
     )?;
-    let (width, height) = output_size(&session)?;
-    let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let (width, height) = output_size(&checker.session)?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
     // The selector that picks the toggle titled "VPN".
     let toggle = |session: &Session| -> Result<String> {
         let stage = surface(session, "gniri-stage")?.context("the menu is not open")?;
@@ -187,11 +184,5 @@ pub(super) fn vpn() -> Result<(usize, usize)> {
         sent(session, "launch: [\"gnome-control-center\", \"network\"]")
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

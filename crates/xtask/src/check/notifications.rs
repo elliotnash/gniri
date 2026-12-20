@@ -3,33 +3,21 @@
 use anyhow::{Result, anyhow};
 
 use super::{
-    BANNER_TIME, Checker, WALLPAPER, click, click_on, click_status_button, commands,
-    count_on_stage, has_state, hover_at, key, on_path, on_stage, on_surface, panel, pointer, sent,
-    surface, text_of,
+    BANNER_TIME, Checker, Tally, click, click_on, click_status_button, commands, count_on_stage,
+    has_state, hover_at, key, on_path, on_stage, on_surface, panel, pointer, sent, surface,
+    text_of,
 };
-use crate::scene::{self, Scene};
-use crate::session::{Session, SessionOptions};
+use crate::session::Session;
 use crate::tree;
 
 /// Banners and the date menu, in a session whose notifications are the
 /// `date-menu` scene's: nothing here needs a notification server, and what
 /// a click asked for can be read back from the command log.
-pub(super) fn notifications() -> Result<(usize, usize)> {
+pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
     const BANNER: &str = "gniri-banner";
     const CLOCK: &str = "#panelCenter .panel-button";
 
-    let fixture = Scene::load("date-menu")?.write_fixture("check-notifications", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-notifications".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let mut checker = Checker::with_scene(tally, "date-menu")?;
     let notify = |session: &Session, arguments: &[&str]| -> Result<String> {
         let mut all = vec!["debug", "notify"];
         all.extend(arguments);
@@ -350,11 +338,5 @@ pub(super) fn notifications() -> Result<(usize, usize)> {
         println!("  skip wlrctl is not installed");
     }
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

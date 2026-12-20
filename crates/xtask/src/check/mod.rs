@@ -29,14 +29,13 @@ mod quick_settings;
 mod tray;
 mod vpn;
 
-use std::fs;
 use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
-use crate::scene::{self};
-use crate::session::{self, Session, SessionOptions, wait_until_within};
+use crate::scene::Scene;
+use crate::session::{Session, SessionOptions, wait_until_within};
 use crate::tree;
 
 pub const WALLPAPER: &str = "#808080";
@@ -52,13 +51,49 @@ const BAR: (u32, u32) = (200, 20);
 /// overview the workspace above the active one shows behind the bar.
 const BAR_OVER_WORKSPACE: (u32, u32) = (400, 20);
 
-struct Checker {
-    session: Session,
+/// What a part has found so far.
+struct Tally {
+    part: &'static str,
+    sessions: usize,
     passed: usize,
     failed: usize,
 }
 
-impl Checker {
+/// One of the sessions of a part, and the checks made in it. A part ends
+/// each with `checker.session.quit()`, which also sees that it can.
+struct Checker<'a> {
+    session: Session,
+    tally: &'a mut Tally,
+}
+
+impl<'a> Checker<'a> {
+    /// Starts a session, named after the part.
+    fn start(tally: &'a mut Tally, options: SessionOptions) -> Result<Self> {
+        tally.sessions += 1;
+        let name = match tally.sessions {
+            1 => format!("check-{}", tally.part),
+            number => format!("check-{}-{number}", tally.part),
+        };
+        let session = Session::start(SessionOptions { name, ..options })?;
+        Ok(Self { session, tally })
+    }
+
+    fn with_fixture(tally: &'a mut Tally, fixture: &str) -> Result<Self> {
+        Self::start(
+            tally,
+            SessionOptions {
+                fixture: Some(fixture.to_owned()),
+                wallpaper: Some(WALLPAPER.to_owned()),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// With the fixture of a scene, whose steps are not played.
+    fn with_scene(tally: &'a mut Tally, scene: &str) -> Result<Self> {
+        Self::with_fixture(tally, &Scene::load(scene)?.fixture(None)?)
+    }
+
     /// Records one check: polls `done` and reports what it was waiting for.
     fn expect(&mut self, what: &str, done: impl FnMut(&Session) -> Result<bool>) {
         self.expect_within(what, std::time::Duration::from_secs(3), done);
@@ -76,11 +111,11 @@ impl Checker {
         match wait_until_within(what, limit, || done(session)) {
             Ok(()) => {
                 println!("  ok   {what}");
-                self.passed += 1;
+                self.tally.passed += 1;
             }
             Err(error) => {
                 println!("  FAIL {what}: {error}");
-                self.failed += 1;
+                self.tally.failed += 1;
             }
         }
     }
@@ -123,7 +158,7 @@ fn panel_shows_overview(session: &Session) -> Result<bool> {
 
 /// The colour of one screen pixel, as 8-bit RGB.
 fn pixel(session: &Session, x: u32, y: u32) -> Result<[u8; 3]> {
-    let shot = session::visual_dir()?.join("check.png");
+    let shot = session.runtime_dir().join("pixel.png");
     session.screenshot(&shot)?;
     let channel = |name: &str| format!("%[fx:round(255*u.p{{{x},{y}}}.{name})]");
     let format = format!("{},{},{}", channel("r"), channel("g"), channel("b"));
@@ -552,21 +587,6 @@ fn tile_names(session: &Session, within: &str) -> Result<Vec<String>> {
 /// Longer than a banner stays up by itself.
 const BANNER_TIME: std::time::Duration = std::time::Duration::from_secs(7);
 
-/// Starts a session whose fixture is `fixture`, written to a file named
-/// after `name`.
-fn fixture_session(name: &str, fixture: &str) -> Result<Session> {
-    let path = session::visual_dir()?
-        .join("logs")
-        .join(format!("{name}.fixture.toml"));
-    fs::write(&path, fixture)?;
-    Session::start(&SessionOptions {
-        name: name.to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&path), Some(WALLPAPER)),
-    })
-}
-
 /// Whether niri's overview is open.
 fn checker_overview_open(session: &Session) -> Result<bool> {
     session.overview_is_open()
@@ -613,8 +633,7 @@ fn holding_ctrl(session: &Session, during: impl FnOnce() -> Result<()>) -> Resul
     seen
 }
 
-/// A part of the checks: a session of its own.
-type Part = fn() -> Result<(usize, usize)>;
+type Part = fn(&mut Tally) -> Result<()>;
 
 /// The parts, by the names `cargo xtask check <part>` takes.
 const PARTS: [(&str, Part); 22] = [
@@ -658,9 +677,19 @@ pub fn run(only: Option<&str>) -> Result<bool> {
         if only.is_some_and(|only| only != name) {
             continue;
         }
-        let (part_passed, part_failed) = part()?;
-        passed += part_passed;
-        failed += part_failed;
+        let mut tally = Tally {
+            part: name,
+            sessions: 0,
+            passed: 0,
+            failed: 0,
+        };
+        // The other parts don't depend on it.
+        if let Err(error) = part(&mut tally) {
+            println!("  FAIL {name} could not go on: {error:#}");
+            tally.failed += 1;
+        }
+        passed += tally.passed;
+        failed += tally.failed;
     }
     println!("{passed} of {} checks passed", passed + failed);
     Ok(failed == 0)

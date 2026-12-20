@@ -6,45 +6,39 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use niri_ipc::Action;
 
-use super::{Checker, on_surface, surface, texts};
-use crate::session::{self, Session, SessionOptions};
+use super::{Checker, Tally, on_surface, surface, texts};
+use crate::session::{Session, SessionOptions};
 use crate::tree;
 
 /// Applications installed, changed and removed while the quick search is
 /// open and the overview has not been.
-pub(super) fn installing() -> Result<(usize, usize)> {
+pub(super) fn installing(tally: &mut Tally) -> Result<()> {
     const SEARCH: &str = "gniri-quick-search";
     const OVERVIEW: &str = "gniri-overview";
     const ICON: &str = "gniri-check-quokka";
 
     println!("installing");
-    let config = session::visual_dir()?.join("logs/check-installing.toml");
-    fs::write(
-        &config,
-        r#"
-        [idle]
-        blank_after = 0
-        [lock]
-        automatic = false
-        on_suspend = false
-        [search]
-        providers = false
-        [dash]
-        favorites = ["quokka-one"]
-        "#,
+    let mut checker = Checker::start(
+        tally,
+        SessionOptions {
+            config: Some(
+                r#"
+                [idle]
+                blank_after = 0
+                [lock]
+                automatic = false
+                on_suspend = false
+                [search]
+                providers = false
+                [dash]
+                favorites = ["quokka-one"]
+                "#
+                .to_owned(),
+            ),
+            ..Default::default()
+        },
     )?;
-    let session = Session::start(&SessionOptions {
-        name: "check-installing".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: vec!["--config".to_owned(), config.display().to_string()],
-    })?;
-    let data = session.data_dir();
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let data = checker.session.data_dir();
     // Written beside it and moved into place, as a package manager does.
     let put = |path: &Path, contents: &str| -> Result<()> {
         fs::create_dir_all(path.parent().context("a file is in a directory")?)?;
@@ -118,11 +112,5 @@ pub(super) fn installing() -> Result<(usize, usize)> {
         Ok(dash_icon(session)?.as_deref() == Some(ICON))
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

@@ -7,19 +7,19 @@ use niri_ipc::Action;
 use serde_json::Value;
 
 use super::{
-    Checker, WALLPAPER, WINDOW, checker_overview_open, commands, count_on, count_on_stage,
-    has_state, key, key_until, on_stage, output_size, overview_spot, sent, surface, surface_origin,
-    texts, tile_names, type_text,
+    Checker, Tally, WINDOW, checker_overview_open, commands, count_on, count_on_stage, has_state,
+    key, key_until, on_stage, output_size, overview_spot, sent, surface, surface_origin, texts,
+    tile_names, type_text,
 };
-use crate::scene::{self, Scene};
-use crate::session::{self, Session, SessionOptions, wait_until_within};
+use crate::session;
+use crate::session::{Session, wait_until_within};
 use crate::tree;
 
 /// The menus of the applications' icons, with the `app-menu` scene's
 /// applications and the harness's own pointer, which has a second button.
 /// What an item asked for is read back from the command log; nothing is
 /// started, but the scene's windows are real and close when asked.
-pub(super) fn app_menus() -> Result<(usize, usize)> {
+pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     const OVERVIEW: &str = "gniri-overview";
     const DASH: &str = "#dash";
     const GRID: &str = ".app-display";
@@ -28,23 +28,14 @@ pub(super) fn app_menus() -> Result<(usize, usize)> {
     /// `-arrow-rise`: how far a menu is from its icon.
     const RISE: f64 = 6.0;
 
-    let fixture = Scene::load("app-menu")?.write_fixture("check-app-menus", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-app-menus".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let (width, height) = output_size(&session)?;
-    let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
+    let mut checker = Checker::with_scene(tally, "app-menu")?;
+    let (width, height) = output_size(&checker.session)?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
     let shots = session::visual_dir()?.join("app-menus");
     fs::create_dir_all(&shots)?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
 
     let dash = |session: &Session| tile_names(session, DASH);
     let grid = |session: &Session| tile_names(session, GRID);
@@ -485,12 +476,6 @@ pub(super) fn app_menus() -> Result<(usize, usize)> {
         Ok(sent(session, "niri: FocusWindow(")? && !session.overview_is_open()?)
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
     drop(pointer);
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

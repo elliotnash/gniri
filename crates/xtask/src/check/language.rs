@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::fs;
 use std::process::Command;
 
 use anyhow::Result;
 
-use super::{Checker, WALLPAPER, panel, surface, texts};
-use crate::scene::{self};
-use crate::session::{self, Session, SessionOptions};
+use super::{Checker, Tally, WALLPAPER, panel, surface, texts};
+use crate::session::{Language, Session, SessionOptions};
 
 /// gniri in German: the texts are GNOME Shell's own translations, the
 /// dates are written as GNOME's German formats say, and a text put
@@ -17,7 +15,7 @@ use crate::session::{self, Session, SessionOptions};
 /// check is that gniri finds GNOME's translations, whatever they say this
 /// year. It needs GNOME Shell's German catalog and the German locale, and
 /// is skipped without them.
-pub(super) fn another_language() -> Result<(usize, usize)> {
+pub(super) fn another_language(tally: &mut Tally) -> Result<()> {
     const LOCALE: &str = "de_DE.UTF-8";
     let german = |command: &mut Command| -> Option<String> {
         let output = command
@@ -43,11 +41,11 @@ pub(super) fn another_language() -> Result<(usize, usize)> {
         text("Today"),
     ) else {
         println!("language: skipped (GNOME Shell's German translation is not installed)");
-        return Ok((0, 0));
+        return Ok(());
     };
     if !installed {
         println!("language: skipped (the locale {LOCALE} is not installed)");
-        return Ok((0, 0));
+        return Ok(());
     }
     let power_off = german(Command::new("ngettext").args([
         "-d",
@@ -59,35 +57,26 @@ pub(super) fn another_language() -> Result<(usize, usize)> {
     .unwrap_or_default()
     .replace("%d", "60");
 
-    let path = session::visual_dir()?
-        .join("logs")
-        .join("check-language.fixture.toml");
-    fs::write(
-        &path,
-        r#"
+    let mut checker = Checker::start(
+        tally,
+        SessionOptions {
+            fixture: Some(
+                r#"
         time = "2026-11-14T08:28:00"
         session = { can_power_off = true }
         dark_style = { available = true }
         do_not_disturb = { available = true }
-        "#,
-    )?;
-    let session = Session::start_in(
-        &SessionOptions {
-            name: "check-language".to_owned(),
-            niri_config: None,
-            renderer: "vulkan".to_owned(),
-            gniri_args: scene::gniri_args(Some(&path), Some(WALLPAPER)),
-        },
-        session::Language {
-            locale: LOCALE.to_owned(),
-            languages: Some("de".to_owned()),
+        "#
+                .to_owned(),
+            ),
+            wallpaper: Some(WALLPAPER.to_owned()),
+            language: Language {
+                locale: LOCALE.to_owned(),
+                languages: Some("de".to_owned()),
+            },
+            ..Default::default()
         },
     )?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
     let stage_has = |session: &Session, wanted: &[&str]| -> Result<bool> {
         let Some(stage) = surface(session, "gniri-stage")? else {
             return Ok(false);
@@ -143,11 +132,5 @@ pub(super) fn another_language() -> Result<(usize, usize)> {
     );
     checker.session.gniri_msg(&["debug", "close-dialog"])?;
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

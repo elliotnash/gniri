@@ -2,58 +2,48 @@
 
 use std::fs;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use serde_json::Value;
 
-use super::{Checker, WALLPAPER, commands, has_state, on_surface, output_size, panel, sent, texts};
-use crate::scene::{self, Scene};
-use crate::session::{self, Session, SessionOptions, wait_until_within};
+use super::{
+    Checker, Tally, WALLPAPER, commands, has_state, on_surface, output_size, panel, sent, texts,
+};
+use crate::scene::Scene;
+use crate::session;
+use crate::session::{Session, SessionOptions, wait_until_within};
 use crate::tree;
 
 /// What is playing, beside the clock, with the `media` scene's player. No
 /// player is behind it: what the shell asked is read back from the command
 /// log, and `gniri msg debug media` says what the player does.
-pub(super) fn media() -> Result<(usize, usize)> {
+pub(super) fn media(tally: &mut Tally) -> Result<()> {
     const PILL: &str = ".media-button";
     const CLOCK: &str = ".clock-display .clock";
     const PLAYER: &str = "org.mpris.MediaPlayer2.example";
     const TITLE: &str = "Low Tide";
 
-    let logs = session::visual_dir()?.join("logs");
-    let config = logs.join("check-media.toml");
-    let base = fs::read_to_string(scene::scenes_dir().join("config.toml"))?;
-    let configure = |shown: bool, lyrics: bool| -> Result<()> {
-        let partial = config.with_extension("partial");
+    let base = fs::read_to_string(session::shared_config())?;
+    let config = |shown: bool, lyrics: bool| {
         let panel = format!("[lyrics]\nenabled = {lyrics}\n[panel]\nmedia = {shown}");
-        fs::write(&partial, base.replace("[panel]", &panel))?;
-        fs::rename(&partial, &config).context("writing the check's config file")
+        base.replace("[panel]", &panel)
     };
-    configure(true, true)?;
-    let fixture = Scene::load("media-motion")?.write_fixture("check-media", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-media".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: vec![
-            "--config".to_owned(),
-            config.display().to_string(),
-            "--fixture".to_owned(),
-            fixture.display().to_string(),
-            "--wallpaper".to_owned(),
-            WALLPAPER.to_owned(),
-        ],
-    })?;
-    let (width, height) = output_size(&session)?;
-    let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
+    let mut checker = Checker::start(
+        tally,
+        SessionOptions {
+            config: Some(config(true, true)),
+            fixture: Some(Scene::load("media-motion")?.fixture(None)?),
+            wallpaper: Some(WALLPAPER.to_owned()),
+            ..Default::default()
+        },
+    )?;
+    let (width, height) = output_size(&checker.session)?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
     let away = (f64::from(width) / 2.0, f64::from(height) / 2.0);
     let shots = session::visual_dir()?.join("media");
     fs::create_dir_all(&shots)?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
 
     let pill = |session: &Session| on_surface(session, "gniri-panel", PILL);
     let line = |session: &Session| -> Result<String> {
@@ -274,11 +264,11 @@ pub(super) fn media() -> Result<(usize, usize)> {
     checker.expect("the song is looked up once", |session| {
         Ok(looked_up(session)? == 1)
     });
-    configure(true, false)?;
+    checker.session.configure(&config(true, false))?;
     checker.expect("without `lyrics`, the title shows", |session| {
         Ok(line(session)? == TITLE && sent(session, "lyrics: Stop")?)
     });
-    configure(true, true)?;
+    checker.session.configure(&config(true, true))?;
     checker.expect("and with it, the line again", |session| {
         Ok(line(session)? == VERSE && looked_up(session)? == 2)
     });
@@ -297,20 +287,14 @@ pub(super) fn media() -> Result<(usize, usize)> {
     checker.expect("playing again, it is back", |session| {
         Ok(pill(session)?.is_some() && !clock_is_centred(session)?)
     });
-    configure(false, true)?;
+    checker.session.configure(&config(false, true))?;
     checker.expect("`media = false` takes it away", |session| {
         Ok(pill(session)?.is_none() && clock_is_centred(session)?)
     });
-    configure(true, true)?;
+    checker.session.configure(&config(true, true))?;
     checker.expect("and `true` brings it back", |session| {
         Ok(pill(session)?.is_some())
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

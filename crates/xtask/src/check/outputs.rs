@@ -3,7 +3,7 @@
 use anyhow::{Result, anyhow};
 use niri_ipc::Action;
 
-use super::{Checker, fixture_session, on_stage, on_surface, sent, surface, text_of, texts};
+use super::{Checker, Tally, on_stage, on_surface, sent, surface, text_of, texts};
 use crate::session::Session;
 use crate::tree;
 
@@ -14,9 +14,9 @@ use crate::tree;
 /// gone: it takes the same way through the shell that a real unplugging
 /// does from the moment GTK reports it. The change of scale is the
 /// compositor's own.
-pub(super) fn outputs_coming_and_going() -> Result<(usize, usize)> {
-    let session = fixture_session(
-        "check-outputs",
+pub(super) fn outputs_coming_and_going(tally: &mut Tally) -> Result<()> {
+    let mut checker = Checker::with_fixture(
+        tally,
         r#"
         time = "2026-11-14T08:28:00"
         power = { battery = { percentage = 91 } }
@@ -24,11 +24,6 @@ pub(super) fn outputs_coming_and_going() -> Result<(usize, usize)> {
         network = { primary = { kind = "wifi", strength = 70 }, wifi = { enabled = true } }
         "#,
     )?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
     let mapped = |session: &Session| -> Result<Vec<String>> {
         let dump = session.dump_tree()?;
         let surfaces = dump["surfaces"]
@@ -205,11 +200,5 @@ pub(super) fn outputs_coming_and_going() -> Result<(usize, usize)> {
         Ok(geometry(session, "gniri-panel")? == Some((1280, 32, 1.25)))
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

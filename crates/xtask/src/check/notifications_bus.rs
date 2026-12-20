@@ -3,31 +3,28 @@
 use anyhow::Result;
 use niri_ipc::Action;
 
-use super::{BANNER_TIME, Checker, WALLPAPER, count_on_stage, on_path, panel, surface, text_of};
-use crate::scene::{self};
+use super::{
+    BANNER_TIME, Checker, Tally, WALLPAPER, count_on_stage, on_path, panel, surface, text_of,
+};
 use crate::session::{Session, SessionOptions};
 use crate::tree;
 
 /// The notification server itself: a session with no fixture, so gniri
 /// serves `org.freedesktop.Notifications` on the session's private bus, and
 /// `notify-send` as any application would use it.
-pub(super) fn notifications_over_the_bus() -> Result<(usize, usize)> {
+pub(super) fn notifications_over_the_bus(tally: &mut Tally) -> Result<()> {
     println!("notifications over the bus");
     if !on_path("notify-send") {
         println!("  skip notify-send is not installed");
-        return Ok((0, 0));
+        return Ok(());
     }
-    let session = Session::start(&SessionOptions {
-        name: "check-bus".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(None, Some(WALLPAPER)),
-    })?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let mut checker = Checker::start(
+        tally,
+        SessionOptions {
+            wallpaper: Some(WALLPAPER.to_owned()),
+            ..Default::default()
+        },
+    )?;
     let send = |session: &Session, arguments: &[&str]| -> Result<()> {
         let mut command = vec!["notify-send".to_owned()];
         command.extend(arguments.iter().map(|argument| (*argument).to_owned()));
@@ -90,11 +87,5 @@ pub(super) fn notifications_over_the_bus() -> Result<(usize, usize)> {
         },
     );
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

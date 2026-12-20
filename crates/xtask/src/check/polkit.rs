@@ -3,25 +3,25 @@
 use anyhow::Result;
 
 use super::{
-    Checker, fixture_session, has_state, key, menu_has_keyboard, on_path, on_surface, surface,
-    texts, type_text,
+    Checker, Tally, has_state, key, menu_has_keyboard, on_path, on_surface, surface, texts,
+    type_text,
 };
 use crate::session::Session;
 
 /// The authentication dialog in the process that shows it, `gniri
 /// polkit`, with the scene's request in place of polkit and the scene's
 /// password in place of polkit's helper.
-pub(super) fn authentication_dialog() -> Result<(usize, usize)> {
+pub(super) fn authentication_dialog(tally: &mut Tally) -> Result<()> {
     const AUTHENTICATE: &str = ".modal-dialog-button:1";
     const ENTRY: &str = ".prompt-dialog-password-entry";
 
     if !on_path("wtype") {
         println!("authentication dialog");
         println!("  skip wtype is not installed");
-        return Ok((0, 0));
+        return Ok(());
     }
-    let session = fixture_session(
-        "check-polkit",
+    let mut checker = Checker::with_fixture(
+        tally,
         r#"
         time = "2026-11-14T08:28:00"
         user = { name = "user", real_name = "Example User" }
@@ -34,11 +34,6 @@ pub(super) fn authentication_dialog() -> Result<(usize, usize)> {
         prompt = { text = "Password: " }
         "#,
     )?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
     let dialog = |session: &Session, selector: &str| on_surface(session, "gniri-dialog", selector);
 
     println!("authentication dialog");
@@ -102,11 +97,5 @@ pub(super) fn authentication_dialog() -> Result<(usize, usize)> {
     checker.expect("the menu under it has the keyboard back", menu_has_keyboard);
     checker.session.gniri_msg(&["debug", "close-menu"])?;
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

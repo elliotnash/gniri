@@ -4,9 +4,8 @@ use anyhow::Result;
 use serde_json::Value;
 
 use super::{
-    Checker, click, click_on, commands, count_on, count_on_stage, fixture_session, has_state, key,
-    key_until, menu_has_keyboard, on_path, on_stage, on_surface, sent, surface, text_of, texts,
-    type_text,
+    Checker, Tally, click, click_on, commands, count_on, count_on_stage, has_state, key, key_until,
+    menu_has_keyboard, on_path, on_stage, on_surface, sent, surface, text_of, texts, type_text,
 };
 use crate::session::Session;
 use crate::tree;
@@ -15,13 +14,13 @@ use crate::tree;
 /// NetworkManager asks for a Wi-Fi password, and the one BlueZ asks about a
 /// pairing. A fixture stands in for both services, so what the dialogs
 /// answer is read back from the command log.
-pub(super) fn agent_dialogs() -> Result<(usize, usize)> {
+pub(super) fn agent_dialogs(tally: &mut Tally) -> Result<()> {
     const CANCEL: &str = ".modal-dialog-button:0";
     const CONFIRM: &str = ".modal-dialog-button:1";
     const TITLE: &str = ".message-dialog-title";
 
-    let session = fixture_session(
-        "check-agents",
+    let mut checker = Checker::with_fixture(
+        tally,
         r#"
         time = "2026-11-14T08:28:00"
         user = { name = "user", real_name = "Example User" }
@@ -42,11 +41,6 @@ pub(super) fn agent_dialogs() -> Result<(usize, usize)> {
         fields = [{ label = "Password", key = "psk", password = true, check = "wpa-psk" }]
         "#,
     )?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
     let dialog = |session: &Session, selector: &str| on_surface(session, "gniri-dialog", selector);
     let button_is = |session: &Session, selector: &str, sensitive: bool| -> Result<bool> {
         Ok(dialog(session, selector)?
@@ -300,11 +294,5 @@ pub(super) fn agent_dialogs() -> Result<(usize, usize)> {
         println!("  skip wtype is not installed");
     }
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

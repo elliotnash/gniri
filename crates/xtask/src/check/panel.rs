@@ -1,37 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fs;
-use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use niri_ipc::{Action, Request, Response};
 
 use super::{
-    BAR, BAR_OVER_WORKSPACE, Checker, WALLPAPER, WINDOW, dots, has_state, near, on_path, panel,
+    BAR, BAR_OVER_WORKSPACE, Checker, Tally, WINDOW, dots, has_state, near, on_path, panel,
     panel_shows_overview, pixel, pointer, pointer_to, surface,
 };
-use crate::scene::{self};
-use crate::session::{self, Session, SessionOptions};
+use crate::session::Session;
 use crate::tree;
 
 /// The panel: workspace dots, the overview, fullscreen windows and the
 /// pointer, with real services behind it.
-pub(super) fn panel_and_overview() -> Result<(usize, usize)> {
+pub(super) fn panel_and_overview(tally: &mut Tally) -> Result<()> {
     // An empty fixture: real clock and services, but animations off, so a
     // dump never catches a dot half way through growing.
-    let fixture = session::visual_dir()?.join("logs/check.fixture.toml");
-    fs::write(&fixture, "")?;
-    let session = Session::start(&SessionOptions {
-        name: "check".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(Path::new(&fixture)), Some(WALLPAPER)),
-    })?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let mut checker = Checker::with_fixture(tally, "")?;
 
     checker.expect(
         "the user's GTK stylesheet does not reach the bar",
@@ -152,13 +138,7 @@ pub(super) fn panel_and_overview() -> Result<(usize, usize)> {
         println!("  skip wlrctl is not installed");
     }
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }
 
 /// The indicator is there while a client captures the output with
@@ -181,7 +161,8 @@ fn sharing_shows_in_the_panel(checker: &mut Checker) -> Result<()> {
         bail!("unexpected reply to Outputs");
     };
     let output = outputs.keys().next().context("niri has no output")?;
-    let log = fs::File::create(session::visual_dir()?.join("logs/wl-mirror.log"))?;
+    let log_path = checker.session.log("wl-mirror")?;
+    let log = fs::File::create(&log_path)?;
     let mut mirror = checker
         .session
         .client_command("wl-mirror")
@@ -192,7 +173,10 @@ fn sharing_shows_in_the_panel(checker: &mut Checker) -> Result<()> {
         .context("running wl-mirror")?;
     std::thread::sleep(std::time::Duration::from_millis(500));
     if mirror.try_wait()?.is_some() {
-        println!("  skip this niri has no ext-image-copy-capture (see logs/wl-mirror.log)");
+        println!(
+            "  skip this niri has no ext-image-copy-capture (see {})",
+            log_path.display()
+        );
         return Ok(());
     }
     checker.expect("capturing the output shows the indicator", indicator_shows);

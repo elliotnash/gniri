@@ -7,16 +7,17 @@ use niri_ipc::{Action, Request, Response};
 use serde_json::Value;
 
 use super::{
-    Checker, WALLPAPER, WINDOW, commands, has_state, key, key_until, key_with, on_path, on_stage,
+    Checker, Tally, WINDOW, commands, has_state, key, key_until, key_with, on_path, on_stage,
     on_surface, output_size, panel, sent, surface, surface_origin, text_of, texts, type_text,
 };
-use crate::scene::{self, Scene};
-use crate::session::{self, Session, SessionOptions, wait_until_within};
+use crate::scene::Scene;
+use crate::session;
+use crate::session::{Session, wait_until_within};
 use crate::tree;
 
 /// The Claude indicator and its menu, over the sessions of the `claude`
 /// scene.
-pub(super) fn claude() -> Result<(usize, usize)> {
+pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     const MENU: &str = ".claude-menu";
     const INDICATOR: &str = ".claude-indicator";
     const MICROSCOPE: &str = "11111111-0000-0000-0000-000000000003";
@@ -25,26 +26,17 @@ pub(super) fn claude() -> Result<(usize, usize)> {
 
     if !on_path("wtype") {
         println!("claude: skipped, wtype is not installed");
-        return Ok((0, 0));
+        return Ok(());
     }
 
-    let fixture = Scene::load("claude")?.write_fixture("check-claude", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-claude".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
+    let mut checker = Checker::with_scene(tally, "claude")?;
     let shots = session::visual_dir()?.join("claude");
     fs::create_dir_all(&shots)?;
-    let (width, height) = output_size(&session)?;
-    let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let (width, height) = output_size(&checker.session)?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
 
     // Clicks the widget `selector` picks on the surface `namespace`, once
     // it has the pointer: until the compositor has the surface under the
@@ -618,30 +610,15 @@ pub(super) fn claude() -> Result<(usize, usize)> {
     );
     key(&checker.session, "Escape")?;
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
     drop(pointer);
-    session.quit()?;
+    checker.session.quit()?;
 
     println!("claude: clicking the workspace dots");
-    let scene = Scene::load("claude-screens")?;
-    let fixture = scene.write_fixture("check-claude-screens", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-claude-screens".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
-    let mut checker = Checker {
-        session,
-        passed,
-        failed,
-    };
+    let mut checker = Checker::with_scene(tally, "claude-screens")?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
     // The arrows, with what each points at.
     let arrows = |session: &Session| -> Result<Vec<Vec<String>>> {
         let mut found = Vec::new();
@@ -723,7 +700,7 @@ pub(super) fn claude() -> Result<(usize, usize)> {
             std::thread::sleep(std::time::Duration::from_millis(100));
             pointer.click(at)
         };
-    scene.play(&checker.session)?;
+    Scene::load("claude-screens")?.play(&checker.session)?;
     let before = places(&checker.session)?;
     checker.expect(
         "an arrow points at the screen where a session waits",
@@ -841,30 +818,16 @@ pub(super) fn claude() -> Result<(usize, usize)> {
         overview_open,
     );
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
     drop(pointer);
-    session.quit()?;
+    checker.session.quit()?;
 
     println!("claude: driving the desktop");
     const PILL: &str = ".computer-use-indicator";
-    let fixture = Scene::load("claude-desktop")?.write_fixture("check-claude-desktop", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-claude-desktop".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
-    let mut checker = Checker {
-        session,
-        passed,
-        failed,
-    };
+    let mut checker = Checker::with_scene(tally, "claude-desktop")?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
     checker.expect("a pill says what Claude does on the desktop", |session| {
         Ok(on_surface(session, "gniri-panel", PILL)?
             .is_some_and(|pill| texts(&pill) == ["type text"]))
@@ -898,14 +861,8 @@ pub(super) fn claude() -> Result<(usize, usize)> {
         )
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
     drop(pointer);
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }
 
 /// Whether a command starting with `prefix` has been sent.

@@ -4,34 +4,22 @@ use anyhow::{Context, Result, bail};
 use niri_ipc::Action;
 
 use super::{
-    Checker, WALLPAPER, click, click_status_button, commands, has_state, on_path, on_stage, panel,
+    Checker, Tally, click, click_status_button, commands, has_state, on_path, on_stage, panel,
     pointer, pointer_to, sent, surface, text_of, texts,
 };
-use crate::scene::{self, Scene};
-use crate::session::{Session, SessionOptions};
+use crate::session::Session;
 use crate::tree;
 
 /// The quick settings menu and the on-screen display, in a session of
 /// their own whose services are the `quick-settings` scene's fixture:
 /// nothing a click does here reaches the system, and what it asked for can
 /// be read back from the command log.
-pub(super) fn quick_settings() -> Result<(usize, usize)> {
+pub(super) fn quick_settings(tally: &mut Tally) -> Result<()> {
     const WIFI: &str = ".quick-toggle-has-menu:0";
     const POWER_MODE: &str = ".quick-toggle-has-menu:2";
     const DARK_STYLE: &str = ".quick-toggle:5";
 
-    let fixture = Scene::load("quick-settings")?.write_fixture("check-menu", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-menu".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let mut checker = Checker::with_scene(tally, "quick-settings")?;
     let status_button_checked = |session: &Session| -> Result<bool> {
         let panel = panel(session)?;
         Ok(has_state(
@@ -220,11 +208,5 @@ pub(super) fn quick_settings() -> Result<(usize, usize)> {
         println!("  skip wlrctl is not installed");
     }
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

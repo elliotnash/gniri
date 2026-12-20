@@ -36,7 +36,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -130,23 +130,14 @@ impl Scene {
 
     /// The fixture for `variant`: the scene's, with the variant's keys
     /// replacing those of the same name.
-    fn fixture(&self, variant: Option<&str>) -> toml::Table {
+    pub fn fixture(&self, variant: Option<&str>) -> Result<String> {
         let mut fixture = self.fixture.clone();
         if let Some(overrides) = variant.and_then(|variant| self.variants.get(variant)) {
             for (key, value) in overrides {
                 fixture.insert(key.clone(), value.clone());
             }
         }
-        fixture
-    }
-
-    /// Writes the fixture for `variant` where gniri can read it.
-    pub fn write_fixture(&self, run: &str, variant: Option<&str>) -> Result<PathBuf> {
-        let path = session::visual_dir()?
-            .join("logs")
-            .join(format!("{run}.fixture.toml"));
-        fs::write(&path, toml::to_string(&self.fixture(variant))?)?;
-        Ok(path)
+        Ok(toml::to_string(&fixture)?)
     }
 
     /// Has the scene's desktop ask for the light style, which the shell
@@ -172,26 +163,20 @@ impl Scene {
     /// `run` names the log files and the screenshot; `wallpaper` is an image
     /// path or a colour.
     pub fn capture(&self, run: &str, variant: Option<&str>, wallpaper: &str) -> Result<Capture> {
-        let visual = session::visual_dir()?;
-        let fixture_path = self.write_fixture(run, variant)?;
-
-        let session = Session::start(&SessionOptions {
+        let session = Session::start(SessionOptions {
             name: run.to_owned(),
-            niri_config: None,
-            renderer: "vulkan".to_owned(),
-            gniri_args: {
-                let mut args = gniri_args(Some(&fixture_path), Some(wallpaper));
-                // The pointer of the session around the nested one may be
-                // anywhere, and must not show as a hovered widget.
-                args.push("--no-pointer".to_owned());
-                args
-            },
+            fixture: Some(self.fixture(variant)?),
+            wallpaper: Some(wallpaper.to_owned()),
+            // The pointer of the session around the nested one may be
+            // anywhere, and must not show as a hovered widget.
+            pointer: false,
+            ..Default::default()
         })?;
         self.play(&session)?;
 
         session.settle()?;
         let dump = session.dump_tree()?;
-        let shot = visual.join(format!("{run}.png"));
+        let shot = session::visual_dir()?.join(format!("{run}.png"));
         session.screenshot(&shot).context("taking the screenshot")?;
         session.quit()?;
         Ok(Capture { dump, shot })
@@ -219,20 +204,4 @@ impl Scene {
         }
         Ok(())
     }
-}
-
-/// gniri's arguments for a test run: always the test config, never the
-/// user's.
-pub fn gniri_args(fixture: Option<&Path>, wallpaper: Option<&str>) -> Vec<String> {
-    let mut args = vec![
-        "--config".to_owned(),
-        scenes_dir().join("config.toml").display().to_string(),
-    ];
-    if let Some(fixture) = fixture {
-        args.extend(["--fixture".to_owned(), fixture.display().to_string()]);
-    }
-    if let Some(wallpaper) = wallpaper {
-        args.extend(["--wallpaper".to_owned(), wallpaper.to_owned()]);
-    }
-    args
 }

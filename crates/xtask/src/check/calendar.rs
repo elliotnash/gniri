@@ -2,26 +2,14 @@
 
 use anyhow::Result;
 
-use super::{Checker, WALLPAPER, click, count_on_stage, on_path, on_stage, texts};
-use crate::scene::{self, Scene};
-use crate::session::{Session, SessionOptions};
+use super::{Checker, Tally, click, count_on_stage, on_path, on_stage, texts};
+use crate::session::Session;
 
 /// The date menu's calendar events and world clocks, from the
 /// `date-menu-events` scene: the calendar server and GNOME Clocks are
 /// stood in for by the fixture.
-pub(super) fn calendar_and_clocks() -> Result<(usize, usize)> {
-    let fixture = Scene::load("date-menu-events")?.write_fixture("check-calendar", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-calendar".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+pub(super) fn calendar_and_clocks(tally: &mut Tally) -> Result<()> {
+    let mut checker = Checker::with_scene(tally, "date-menu-events")?;
     let texts_of = |session: &Session, selector: &str| -> Result<Vec<String>> {
         Ok(on_stage(session, selector)?
             .map(|node| texts(&node))
@@ -84,11 +72,5 @@ pub(super) fn calendar_and_clocks() -> Result<(usize, usize)> {
                 == 3)
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

@@ -8,24 +8,24 @@ use niri_ipc::Action;
 use serde_json::Value;
 
 use super::{
-    Checker, TOOLTIP, WALLPAPER, WINDOW, click, click_on, commands, count_on, holding_ctrl,
-    hover_on, key, key_until, key_with, on_path, on_stage, on_surface, out_of_fade, output_size,
-    pointer, pointer_to, sent, surface, texts, type_text,
+    Checker, TOOLTIP, Tally, WINDOW, click, click_on, commands, count_on, holding_ctrl, hover_on,
+    key, key_until, key_with, on_path, on_stage, on_surface, out_of_fade, output_size, pointer,
+    pointer_to, sent, surface, texts, type_text,
 };
-use crate::scene::{self, Scene};
-use crate::session::{self, Session, SessionOptions, wait_until_within};
+use crate::session;
+use crate::session::{Session, wait_until_within};
 use crate::tree;
 
 /// The quick search (`gniri msg search`): what it finds and in what
 /// order, the keys that move through it, what Enter does, its filters
 /// and menus, and what closes it. Under the `quick-search` scene's
 /// fixture, whose providers answer every search alike.
-pub(super) fn quick_search() -> Result<(usize, usize)> {
+pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     const SURFACE: &str = "gniri-quick-search";
     const ENTRY: &str = ".quick-search-entry GtkText";
     if !on_path("wtype") {
         println!("quick-search: skipped, wtype is not installed");
-        return Ok((0, 0));
+        return Ok(());
     }
 
     let on = |session: &Session, selector: &str| on_surface(session, SURFACE, selector);
@@ -108,21 +108,10 @@ pub(super) fn quick_search() -> Result<(usize, usize)> {
         bail!("the quick search never took {text:?} from the keyboard")
     };
 
-    let fixture = Scene::load("quick-search")?.write_fixture("check-quick-search", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-quick-search".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
+    let mut checker = Checker::with_scene(tally, "quick-search")?;
     // Pictures of its menus, to look at.
     let shots = session::visual_dir()?.join("quick-search");
     fs::create_dir_all(&shots)?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
     checker
         .session
         .spawn_app_window(WINDOW, Some("org.gnome.TextEditor"))?;
@@ -615,14 +604,7 @@ pub(super) fn quick_search() -> Result<(usize, usize)> {
     checker.session.quit()?;
 
     println!("quick-search: a calculation");
-    let fixture = Scene::load("quick-search-calculation")?
-        .write_fixture("check-quick-search-calculation", None)?;
-    checker.session = Session::start(&SessionOptions {
-        name: "check-quick-search-calculation".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
+    let mut checker = Checker::with_scene(tally, "quick-search-calculation")?;
     if on_path("wlrctl") {
         type_path(&checker.session, "(708-32)/4")?;
         hover_on(&checker.session, SURFACE, ".quick-search-card-button")?;
@@ -650,13 +632,7 @@ pub(super) fn quick_search() -> Result<(usize, usize)> {
         });
     }
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }
 
 /// Stops gniri while `during` runs, as a busy machine does: what happened

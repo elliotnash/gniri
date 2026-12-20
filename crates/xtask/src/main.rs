@@ -127,16 +127,20 @@ impl SessionArgs {
             Some(scene) if self.light => Some(scene.in_light_style()),
             scene => scene,
         };
-        let fixture = match &scene {
-            Some(scene) => Some(scene.write_fixture(name, None)?),
-            None => None,
-        };
-        let session = Session::start(&SessionOptions {
+        let mut options = SessionOptions {
             name: name.to_owned(),
-            niri_config: self.niri_config.clone(),
+            fixture: scene
+                .as_ref()
+                .map(|scene| scene.fixture(None))
+                .transpose()?,
+            wallpaper: self.wallpaper.clone(),
             renderer: self.renderer.clone(),
-            gniri_args: scene::gniri_args(fixture.as_deref(), self.wallpaper.as_deref()),
-        })?;
+            ..Default::default()
+        };
+        if let Some(niri_config) = &self.niri_config {
+            options.niri_config = niri_config.clone();
+        }
+        let session = Session::start(options)?;
         if let Some(scene) = &scene {
             scene.play(&session)?;
         }
@@ -161,6 +165,7 @@ fn run() -> Result<bool> {
             println!("NIRI_SOCKET={}", session.niri_socket.display());
             println!("XDG_RUNTIME_DIR={}", session.runtime_dir().display());
             println!("WAYLAND_DISPLAY={}", session.wayland_socket().display());
+            println!("GNIRI_SOCKET={}", session.gniri_socket().display());
             println!("Running. Press Ctrl-C to stop.");
             session.wait()?;
             Ok(true)

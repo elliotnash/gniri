@@ -4,17 +4,17 @@ use anyhow::{Result, anyhow};
 use niri_ipc::Action;
 
 use super::{
-    Checker, WALLPAPER, commands, key, on_path, on_surface, output_size, overview_spot, surface,
+    Checker, Tally, commands, key, on_path, on_surface, output_size, overview_spot, surface,
     surface_origin, tile_names, type_text,
 };
-use crate::scene::{self, Scene};
-use crate::session::{self, Session, SessionOptions};
+use crate::session;
+use crate::session::Session;
 use crate::tree;
 
 /// App folders, and dragging icons in the overview, with the harness's own
 /// pointer: GNOME's drags are a pointer held down and moved, which
 /// `wlrctl` cannot do.
-pub(super) fn folders_and_dragging() -> Result<(usize, usize)> {
+pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     const GRID: &str = ".app-display";
     const DIALOG: &str = ".app-folder-dialog";
     const DASH: &str = "#dash";
@@ -22,21 +22,12 @@ pub(super) fn folders_and_dragging() -> Result<(usize, usize)> {
     /// would be made, before letting go.
     const REST: std::time::Duration = std::time::Duration::from_millis(800);
 
-    let fixture = Scene::load("app-grid-folders")?.write_fixture("check-folders", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-folders".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let (width, height) = output_size(&session)?;
-    let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let mut checker = Checker::with_scene(tally, "app-grid-folders")?;
+    let (width, height) = output_size(&checker.session)?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
     let grid = |session: &Session| tile_names(session, GRID);
     let dialog = |session: &Session| tile_names(session, DIALOG);
     let dash = |session: &Session| tile_names(session, DASH);
@@ -264,12 +255,6 @@ pub(super) fn folders_and_dragging() -> Result<(usize, usize)> {
         Ok(arranged(session)? == before && grid(session)? == order)
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
     drop(pointer);
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

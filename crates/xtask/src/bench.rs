@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::check;
 use crate::pointer::Pointer;
-use crate::scene::{self, Scene};
+use crate::scene::Scene;
 use crate::session::{self, Session, SessionOptions};
 use crate::tree;
 
@@ -657,15 +657,11 @@ fn measure(stage: &mut Stage, scenario: &Scenario, directory: &Path) -> Result<C
 
 fn start(scenario: &Scenario) -> Result<Stage> {
     let scene = Scene::load(scenario.scene)?.moving();
-    let name = format!("bench-{}", scenario.name);
-    let session = Session::start(&SessionOptions {
-        name: name.clone(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(
-            Some(&scene.write_fixture(&name, None)?),
-            Some(check::WALLPAPER),
-        ),
+    let session = Session::start(SessionOptions {
+        name: format!("bench-{}", scenario.name),
+        fixture: Some(scene.fixture(None)?),
+        wallpaper: Some(check::WALLPAPER.to_owned()),
+        ..Default::default()
     })?;
     scene.play(&session)?;
     session.settle()?;

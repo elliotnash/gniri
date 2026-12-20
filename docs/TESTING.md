@@ -22,8 +22,7 @@ nothing appears on the screen. mutter's virtual monitor is the reference
 screen (2240x1400 at scale 1.25), so the nested output has the size and
 scale it has in a window and the comparisons come out the same. A headless
 host never locks or blanks, so the run does not wait on the screen either.
-It needs `mutter` and `dbus-daemon`; its log is
-`target/visual/logs/host-mutter.log`.
+It needs `mutter` and `dbus-daemon`.
 
 Every run uses `tests/visual/scenes/config.toml`, never your own config, a
 private D-Bus session bus, and a fixture in place of the system: no click in
@@ -493,9 +492,8 @@ gniri msg debug unplug --back
 Under a fixture that is the only way to get one: no notification server
 runs there.
 
-`nest` prints the sockets of the nested session. With `GNIRI_SOCKET` set to
-the `gniri_socket` path in `target/visual/logs/nest.ready`, `gniri msg`
-reaches that shell. Without `--scene` the nested shell uses the real
+`nest` prints the sockets of the nested session. With the `GNIRI_SOCKET` it
+names, `gniri msg` reaches that shell. Without `--scene` the nested shell uses the real
 services: what you click there happens. It is then also an agent of the
 real NetworkManager and BlueZ for as long as it runs: joining a Wi-Fi
 network from its menu asks for the password in its window, and a

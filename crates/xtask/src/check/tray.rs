@@ -7,18 +7,18 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 
 use super::{
-    Checker, TOOLTIP, WALLPAPER, commands, has_state, on_stage, on_surface, output_size, panel,
-    sent, surface, texts,
+    Checker, TOOLTIP, Tally, commands, has_state, on_stage, on_surface, output_size, panel, sent,
+    surface, texts,
 };
-use crate::scene::{self, Scene};
-use crate::session::{self, Session, SessionOptions, wait_until_within};
+use crate::session;
+use crate::session::{Session, wait_until_within};
 use crate::tree;
 
 /// The applications' indicators in the bar, with the `tray` scene's: what
 /// shows where, what a click of each button asks of an application, and
 /// the menus, the overflow's among them. What the shell asked is read back
 /// from the command log; no application is behind the indicators.
-pub(super) fn tray() -> Result<(usize, usize)> {
+pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     const MENU: &str = ".tray-menu";
     /// `-arrow-rise`: how far a menu is from the bar.
     const RISE: f64 = 6.0;
@@ -27,23 +27,14 @@ pub(super) fn tray() -> Result<(usize, usize)> {
     const VPN: &str = ":1.44/StatusNotifierItem";
     const PRINTER: &str = ":1.45/StatusNotifierItem";
 
-    let fixture = Scene::load("tray")?.write_fixture("check-tray", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-tray".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let (width, height) = output_size(&session)?;
-    let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
+    let mut checker = Checker::with_scene(tally, "tray")?;
+    let (width, height) = output_size(&checker.session)?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
     let shots = session::visual_dir()?.join("tray");
     fs::create_dir_all(&shots)?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
 
     // The bar's buttons of the tray, by the name each has in the dump:
     // its application's, or "more" for the overflow's.
@@ -600,11 +591,5 @@ pub(super) fn tray() -> Result<(usize, usize)> {
         Ok(on_stage(session, MENU)?.is_none())
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

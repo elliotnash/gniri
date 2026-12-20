@@ -5,15 +5,15 @@ use std::fs;
 use anyhow::Result;
 
 use super::{
-    BAR, Checker, fixture_session, key, key_until, near, on_path, on_surface, pixel, surface,
-    text_of, texts, type_text,
+    BAR, Checker, Tally, key, key_until, near, on_path, on_surface, pixel, surface, text_of, texts,
+    type_text,
 };
-use crate::session::{self, Session};
+use crate::session::Session;
 
 /// The lock screen, locking the nested session for real: the compositor
 /// hides everything else, keys reach only the lock surface, and only the
 /// fixture's password ends it. No PAM: a scene's lock screen never asks it.
-pub(super) fn lock_screen() -> Result<(usize, usize)> {
+pub(super) fn lock_screen(tally: &mut Tally) -> Result<()> {
     const CLOCK: &str = ".unlock-dialog-clock";
     const PROMPT: &str = ".login-dialog-prompt-layout";
     const MESSAGE: &str = ".login-dialog-message";
@@ -21,22 +21,17 @@ pub(super) fn lock_screen() -> Result<(usize, usize)> {
     if !on_path("wtype") {
         println!("lock screen");
         println!("  skip wtype is not installed");
-        return Ok((0, 0));
+        return Ok(());
     }
-    let session = fixture_session(
-        "check-lock",
+    let mut checker = Checker::with_fixture(
+        tally,
         r#"
         time = "2026-11-13T22:08:00"
         user = { name = "user", real_name = "Example User" }
         lock = { password = "sesame" }
         "#,
     )?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
-    let log = session::visual_dir()?.join("logs/check-lock-lock.log");
+    let log = checker.session.log("lock")?;
     let on_lock = |session: &Session, selector: &str| on_surface(session, "gniri-lock", selector);
 
     println!("lock screen");
@@ -160,11 +155,5 @@ pub(super) fn lock_screen() -> Result<(usize, usize)> {
         Ok(status.code() == Some(0))
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

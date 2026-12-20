@@ -1,40 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::fs;
-
 use anyhow::Result;
 use niri_ipc::Action;
 
 use super::{
-    Checker, WALLPAPER, WINDOW, click_with, commands, has_state, on_stage, output_size, panel,
-    sent, surface, text_of, texts,
+    Checker, Tally, WALLPAPER, WINDOW, click_with, commands, has_state, on_stage, output_size,
+    panel, sent, surface, text_of, texts,
 };
-use crate::scene::{self, Scene};
-use crate::session::{self, Session, SessionOptions};
+use crate::session;
+use crate::session::{Session, SessionOptions};
 use crate::tree;
 
 /// Caffeine: its toggle, its menu and its indicator over a scene's
 /// services, and then the real thing, where niri counts the idle time and
 /// is asked to hold it still.
-pub(super) fn caffeine() -> Result<(usize, usize)> {
+pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     const TOGGLE: &str = ".quick-toggle-has-menu:3";
     const CUP: &str = "#panelRight .caffeine-status";
 
-    let fixture = Scene::load("caffeine")?.write_fixture("check-caffeine", None)?;
-    let session = Session::start(&SessionOptions {
-        name: "check-caffeine".to_owned(),
-        niri_config: None,
-        renderer: "vulkan".to_owned(),
-        gniri_args: scene::gniri_args(Some(&fixture), Some(WALLPAPER)),
-    })?;
-    let (width, height) = output_size(&session)?;
-    let mut pointer =
-        crate::pointer::Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
+    let mut checker = Checker::with_scene(tally, "caffeine")?;
+    let (width, height) = output_size(&checker.session)?;
+    let mut pointer = crate::pointer::Pointer::connect(
+        &checker.session.wayland_socket(),
+        (width as u32, height as u32),
+    )?;
     let last_sent = |session: &Session| -> Result<Option<String>> {
         Ok(commands(session)?
             .into_iter()
@@ -212,62 +201,32 @@ pub(super) fn caffeine() -> Result<(usize, usize)> {
         Ok(last_sent(session)?.as_deref() == Some("Locked(true)"))
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    let (real_passed, real_failed) = caffeine_for_real()?;
-    Ok((passed + real_passed, failed + real_failed))
+    checker.session.quit()?;
+    caffeine_for_real(tally)
 }
 
 /// Caffeine with no fixture: niri has its `org.freedesktop.ScreenSaver` on
 /// the nested session's own bus, and the screen fades after two seconds
 /// without input unless gniri asked niri to hold the idle time still.
-fn caffeine_for_real() -> Result<(usize, usize)> {
+fn caffeine_for_real(tally: &mut Tally) -> Result<()> {
     const IDLE: std::time::Duration = std::time::Duration::from_secs(2);
 
-    let logs = session::visual_dir()?.join("logs");
-    let niri_config = logs.join("check-caffeine.kdl");
-    let nested = session::workspace_root().join("tests/visual/niri/test.kdl");
-    // niri only takes its names on the bus in a session of its own, unless
-    // it is told to.
-    fs::write(
-        &niri_config,
-        format!(
-            "include \"{}\"\ndebug {{\n    dbus-interfaces-in-non-session-instances\n}}\n",
-            nested.display()
-        ),
+    let mut checker = Checker::start(
+        tally,
+        SessionOptions {
+            // Nothing here may reach the real screen or the real session: no
+            // dimming, no lock.
+            config: Some(format!(
+                "[idle]\nblank_after = {}\ndim = false\n\
+                 [lock]\nautomatic = false\non_suspend = false\n\
+                 [caffeine]\nrestore = true\n",
+                IDLE.as_secs()
+            )),
+            wallpaper: Some(WALLPAPER.to_owned()),
+            niri_config: session::niri_config("idle"),
+            ..Default::default()
+        },
     )?;
-    let config = logs.join("check-caffeine.toml");
-    // Nothing here may reach the real screen or the real session: no
-    // dimming, no lock.
-    fs::write(
-        &config,
-        format!(
-            "[idle]\nblank_after = {}\ndim = false\n\
-             [lock]\nautomatic = false\non_suspend = false\n\
-             [caffeine]\nrestore = true\n",
-            IDLE.as_secs()
-        ),
-    )?;
-    let session = Session::start(&SessionOptions {
-        name: "check-caffeine-niri".to_owned(),
-        niri_config: Some(niri_config),
-        renderer: "vulkan".to_owned(),
-        gniri_args: vec![
-            "--config".to_owned(),
-            config.display().to_string(),
-            "--wallpaper".to_owned(),
-            WALLPAPER.to_owned(),
-        ],
-    })?;
-    let mut checker = Checker {
-        session,
-        passed: 0,
-        failed: 0,
-    };
     let fading = |session: &Session| Ok(surface(session, "gniri-fade")?.is_some());
 
     println!("caffeine with niri's own idle time");
@@ -320,11 +279,5 @@ fn caffeine_for_real() -> Result<(usize, usize)> {
         Ok(left(session)?.is_some())
     });
 
-    let Checker {
-        session,
-        passed,
-        failed,
-    } = checker;
-    session.quit()?;
-    Ok((passed, failed))
+    checker.session.quit()
 }

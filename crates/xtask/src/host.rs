@@ -63,11 +63,9 @@ impl Host {
         let runtime = RuntimeDir::create()?;
         let name = "gniri-host";
         let socket = runtime.path().join(name);
-        let logs = session::visual_dir()?.join("logs");
-        // Kept apart from the user's, as the nested session keeps its
-        // settings apart: their monitors.xml is not the host's.
-        let config = session::visual_dir()?.join("host-config");
-        fs::create_dir_all(&config)?;
+        // The user's monitors.xml is not the host's.
+        let config = runtime.path().join("config");
+        fs::create_dir(&config)?;
 
         // A bus of its own, where mutter owns names that the user's session
         // may already have.
@@ -86,7 +84,8 @@ impl Host {
             bail!("dbus-daemon gave the headless host no bus address");
         }
 
-        let log = File::create(logs.join("host-mutter.log"))?;
+        let log_path = runtime.path().join("mutter.log");
+        let log = File::create(&log_path)?;
         let mut mutter = Command::new("mutter");
         runtime.apply(&mut mutter);
         mutter
@@ -117,12 +116,15 @@ impl Host {
         while !(host.socket.exists() && host.display_config("GetCurrentState", &[]).is_ok()) {
             if let Some(status) = host.mutter.ended()? {
                 bail!(
-                    "the headless mutter exited ({status}); see {}",
-                    logs.join("host-mutter.log").display()
+                    "the headless mutter exited ({status}):\n{}",
+                    session::tail(&log_path)
                 );
             }
             if started.elapsed() > START_TIMEOUT {
-                bail!("the headless mutter was not ready within {START_TIMEOUT:?}");
+                bail!(
+                    "the headless mutter was not ready within {START_TIMEOUT:?}:\n{}",
+                    session::tail(&log_path)
+                );
             }
             std::thread::sleep(Duration::from_millis(50));
         }
