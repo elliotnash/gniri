@@ -13,6 +13,7 @@ pub mod choices;
 pub mod layout;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -217,7 +218,7 @@ pub struct Dash {
 #[serde(default, deny_unknown_fields)]
 pub struct State {
     /// Every application that is to be shown, by name.
-    pub installed: Vec<App>,
+    pub installed: Arc<Vec<App>>,
     /// How they are arranged: GNOME's own arrangement until the user has
     /// dragged something. A scene that says nothing has them in name
     /// order, as its captures were taken.
@@ -248,7 +249,7 @@ impl Model for State {
         match event {
             Event::Installed(mut installed) => {
                 sort_by_name(&mut installed);
-                self.installed = installed;
+                self.installed = Arc::new(installed);
             }
         }
     }

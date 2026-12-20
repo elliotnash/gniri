@@ -27,7 +27,7 @@ gtk4-layer-shell = { version = "0.8", features = ["v1_3"] }
 # ext-session-lock, from the same C library as the layer shell.
 gtk4-session-lock = { version = "0.4", features = ["v1_2"] }
 clap = { version = "4", features = ["derive"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 toml = "1"
 async-channel = "2"

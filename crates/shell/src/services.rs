@@ -5,6 +5,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gniri_config::Config;
@@ -419,7 +420,9 @@ impl Services {
                     log_ref,
                 );
                 // Through the event, which puts a scene's list in order.
-                apps.inject(apps::Event::Installed(fixture.apps.installed));
+                apps.inject(apps::Event::Installed(Arc::unwrap_or_clone(
+                    fixture.apps.installed,
+                )));
                 Self {
                     apps,
                     app_actions: Service::fake(

@@ -48,31 +48,28 @@ pub fn app_of(item: &Item, apps: &apps::State, windows: &[Window]) -> String {
 /// The indicators that show, each with the id it is arranged by: its
 /// application's, and a number after it for an application's second.
 pub fn identify(services: &Services) -> Vec<(String, Item)> {
-    let items: Vec<Item> = services.tray.state.with(|state| {
-        state
-            .items
-            .iter()
-            .filter(|item| item.visible())
-            .cloned()
-            .collect()
-    });
-    let apps = services.apps.state.with(Clone::clone);
-    let windows = services.niri.with(|niri| niri.windows.clone());
     let mut seen: HashMap<String, usize> = HashMap::new();
-    items
-        .into_iter()
-        .map(|item| {
-            let app = app_of(&item, &apps, &windows);
-            let count = seen.entry(app.clone()).or_insert(0);
-            *count += 1;
-            let id = if *count == 1 {
-                app
-            } else {
-                format!("{app}#{count}")
-            };
-            (id, item)
+    let mut identified = |item: &Item, apps: &apps::State, windows: &[Window]| {
+        let app = app_of(item, apps, windows);
+        let count = seen.entry(app.clone()).or_insert(0);
+        *count += 1;
+        let id = if *count == 1 {
+            app
+        } else {
+            format!("{app}#{count}")
+        };
+        (id, item.clone())
+    };
+    services.tray.state.with(|tray| {
+        services.apps.state.with(|apps| {
+            services.niri.with(|niri| {
+                let shown = tray.items.iter().filter(|item| item.visible());
+                shown
+                    .map(|item| identified(item, apps, &niri.windows))
+                    .collect()
+            })
         })
-        .collect()
+    })
 }
 
 /// Where the indicators that show go, as items, and the ids they were
@@ -253,6 +250,8 @@ pub fn show_icon(image: &gtk::Image, item: &Item) -> bool {
 mod tests {
     use gniri_services::apps::App;
 
+    use std::sync::Arc;
+
     use super::*;
 
     fn app(id: &str, class: Option<&str>) -> App {
@@ -277,11 +276,11 @@ mod tests {
     #[test]
     fn an_indicator_belongs_to_the_application_of_its_process() {
         let apps = apps::State {
-            installed: vec![
+            installed: Arc::new(vec![
                 app("com.automattic.Beeper", None),
                 app("solaar", None),
                 app("teams-for-linux", Some("teams-for-linux")),
-            ],
+            ]),
             ..apps::State::default()
         };
         let window = |pid: u32, app_id: &str| Window {
