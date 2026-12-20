@@ -27,6 +27,7 @@ use zbus::Variant;
 
 use super::{
     ALL_RESULTS, Command, Event, Image, MAX_RESULTS, ProviderInfo, ResultItem, filter_results,
+    first_results,
 };
 use crate::bus;
 use crate::desktop_entry::{self, DesktopEntry, bare_id};
@@ -299,15 +300,14 @@ impl<T> Tasks<T> {
 }
 
 /// What a provider said to one search.
+#[derive(Clone)]
 struct Answer {
     provider: String,
-    results: Vec<ResultItem>,
-    total: usize,
-    /// The ids of everything it found, of which `results` describes the
-    /// first few.
+    /// The ids of everything it found.
     found: Vec<String>,
-    /// `results` describes as many as are wanted of a provider that is
-    /// expanded.
+    /// What the first few of those are.
+    results: Vec<ResultItem>,
+    /// `results` has as many as are wanted of a provider that is expanded.
     all: bool,
 }
 
@@ -411,31 +411,28 @@ async fn answer(
     let (results, found) = in_time(&provider, timeout, asked).await.unwrap_or_default();
     Answer {
         provider: provider.info.id,
-        results,
-        total: found.len(),
         found,
+        results,
         all,
     }
 }
 
-/// More of what a provider has already found: as many as are wanted of a
-/// provider that is expanded. A failure keeps what was shown.
-async fn answer_all(
+/// `answer` with as many results as are wanted of a provider that is
+/// expanded. A failure keeps those it has.
+async fn in_full(
     connection: zbus::Connection,
     provider: ProviderSpec,
-    found: Vec<String>,
-    shown: Vec<ResultItem>,
+    mut answer: Answer,
     timeout: Duration,
 ) -> Answer {
-    let described = describe(&connection, &provider, &found, ALL_RESULTS);
-    let results = in_time(&provider, timeout, described).await;
-    Answer {
-        provider: provider.info.id,
-        results: results.unwrap_or(shown),
-        total: found.len(),
-        found,
-        all: true,
+    answer.all = true;
+    if answer.results.len() < filter_results(&answer.found, ALL_RESULTS).len() {
+        let described = describe(&connection, &provider, &answer.found, ALL_RESULTS);
+        if let Some(results) = in_time(&provider, timeout, described).await {
+            answer.results = results;
+        }
     }
+    answer
 }
 
 /// Calls a method nobody waits for the reply of: opening a result.
@@ -477,6 +474,10 @@ enum Wake {
     Told,
 }
 
+fn find<'a>(providers: &'a [ProviderSpec], id: &str) -> Option<&'a ProviderSpec> {
+    providers.iter().find(|provider| provider.info.id == id)
+}
+
 /// Announces the providers `load` finds for `options` and answers the
 /// shell's commands with them, until the shell's ends of the channels
 /// close. A provider that has not answered a search after `timeout` has
@@ -506,8 +507,8 @@ pub async fn serve(
     let mut terms: Vec<String> = Vec::new();
     let mut asking: Tasks<Answer> = Tasks::new();
     let mut telling: Tasks<()> = Tasks::new();
-    // What each provider found for the terms, and what of it was shown.
-    let mut found: HashMap<String, (Vec<String>, Vec<ResultItem>)> = HashMap::new();
+    // What each provider has answered to it.
+    let mut answers: HashMap<String, Answer> = HashMap::new();
     // The provider all of whose results are wanted.
     let mut expanded: Option<String> = None;
 
@@ -538,22 +539,14 @@ pub async fn serve(
             Wake::Command(Command::Search(new_terms)) => Some(new_terms),
             Wake::Command(Command::Expand(provider)) => {
                 expanded = provider;
-                // Its answer to the search that runs, if it has given it,
-                // told again in full.
-                let known = expanded.as_ref().and_then(|id| {
-                    Some((
-                        providers.iter().find(|other| other.info.id == *id)?,
-                        found.get(id)?,
-                    ))
-                });
-                if let Some((provider, (ids, shown))) = known
-                    && shown.len() < filter_results(ids, ALL_RESULTS).len()
+                let known = expanded.as_ref().and_then(|id| answers.get(id));
+                if let Some(answer) = known
+                    && let Some(provider) = find(&providers, &answer.provider)
                 {
-                    asking.add(answer_all(
+                    asking.add(in_full(
                         connection.clone(),
                         provider.clone(),
-                        ids.clone(),
-                        shown.clone(),
+                        answer.clone(),
                         timeout,
                     ));
                 }
@@ -564,7 +557,7 @@ pub async fn serve(
                 result,
                 terms,
             }) => {
-                if let Some(provider) = providers.iter().find(|other| other.info.id == provider) {
+                if let Some(provider) = find(&providers, &provider) {
                     telling.add(tell(
                         connection.clone(),
                         provider.clone(),
@@ -575,7 +568,7 @@ pub async fn serve(
                 None
             }
             Wake::Command(Command::LaunchSearch { provider, terms }) => {
-                if let Some(provider) = providers.iter().find(|other| other.info.id == provider) {
+                if let Some(provider) = find(&providers, &provider) {
                     telling.add(tell(
                         connection.clone(),
                         provider.clone(),
@@ -586,33 +579,27 @@ pub async fn serve(
                 None
             }
             Wake::Answer(answer) => {
-                // A provider expanded while its answer was on the way:
-                // the rest of what it found is asked for at once.
-                if !answer.all
-                    && expanded.as_ref() == Some(&answer.provider)
-                    && let Some(provider) = providers
-                        .iter()
-                        .find(|other| other.info.id == answer.provider)
-                    && answer.results.len() < filter_results(&answer.found, ALL_RESULTS).len()
+                let wanted = expanded.as_ref() == Some(&answer.provider);
+                // It was expanded while its answer was on the way.
+                if wanted
+                    && !answer.all
+                    && let Some(provider) = find(&providers, &answer.provider)
                 {
-                    asking.add(answer_all(
+                    asking.add(in_full(
                         connection.clone(),
                         provider.clone(),
-                        answer.found.clone(),
-                        answer.results.clone(),
+                        answer.clone(),
                         timeout,
                     ));
                 }
-                found.insert(
-                    answer.provider.clone(),
-                    (answer.found, answer.results.clone()),
-                );
+                let limit = if wanted { ALL_RESULTS } else { MAX_RESULTS };
                 let event = Event::Results {
                     terms: terms.clone(),
-                    provider: answer.provider,
-                    results: answer.results,
-                    total: answer.total,
+                    provider: answer.provider.clone(),
+                    results: first_results(&answer.results, limit),
+                    total: answer.found.len(),
                 };
+                answers.insert(answer.provider.clone(), answer);
                 if events.send(event).await.is_err() {
                     return Ok(());
                 }
@@ -625,7 +612,7 @@ pub async fn serve(
         };
         // Whatever the last search still waits for is of no use.
         asking.clear();
-        found.clear();
+        answers.clear();
         terms = new_terms;
         if terms.is_empty() {
             continue;
@@ -700,7 +687,7 @@ Version=2
 
     /// Entries for every id but "org.example.Missing"; "org.example.Hidden"
     /// is not for menus.
-    fn find(id: &str) -> Option<DesktopEntry> {
+    fn entry_of(id: &str) -> Option<DesktopEntry> {
         let id = bare_id(id);
         let name = match id {
             "org.example.Missing" => return None,
@@ -725,7 +712,7 @@ Version=2
     #[test]
     fn reads_a_provider_from_its_key_file() {
         let niri = ["niri".to_owned()];
-        let files = provider(FILES, &find, &niri).unwrap();
+        let files = provider(FILES, &entry_of, &niri).unwrap();
         assert_eq!(
             files,
             ProviderSpec {
@@ -744,7 +731,7 @@ Version=2
             &format!(
                 "# A comment\n[Other]\nVersion=1\n\n{FILES}AutoStart=false\n[More]\nBusName=x\n"
             ),
-            &find,
+            &entry_of,
             &niri,
         )
         .unwrap();
@@ -755,7 +742,7 @@ Version=2
     #[test]
     fn leaves_out_what_is_no_usable_provider() {
         let niri = ["niri".to_owned()];
-        let read = |text: &str| provider(text, &find, &niri);
+        let read = |text: &str| provider(text, &entry_of, &niri);
         assert_eq!(read("[Desktop Entry]\nName=Not a provider"), None);
         assert_eq!(read(&FILES.replace("Version=2\n", "")), None, "version 1");
         assert_eq!(read(&FILES.replace("Version=2", "Version=1")), None);
@@ -801,8 +788,8 @@ Version=2
             enabled: false,
             disabled: Vec::new(),
         };
-        assert!(load_providers(&dirs, find, &["niri".to_owned()], &none).is_empty());
-        let providers = load_providers(&dirs, find, &["niri".to_owned()], &options);
+        assert!(load_providers(&dirs, entry_of, &["niri".to_owned()], &none).is_empty());
+        let providers = load_providers(&dirs, entry_of, &["niri".to_owned()], &options);
         let ids: Vec<&str> = providers
             .iter()
             .map(|provider| provider.info.id.as_str())
@@ -818,7 +805,7 @@ Version=2
             ]
         );
 
-        let all = load_providers(&dirs, find, &["niri".to_owned()], &Options::default());
+        let all = load_providers(&dirs, entry_of, &["niri".to_owned()], &Options::default());
         assert!(
             all.iter()
                 .any(|provider| provider.info.id == "org.example.Off")

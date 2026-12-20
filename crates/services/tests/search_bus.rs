@@ -619,6 +619,21 @@ fn an_expanded_provider_shows_everything_it_found() {
     search.state.predict(&command);
     search.send(command);
     assert_eq!(shown(&search.state, FILES).len(), 5);
+
+    // And all of them once more.
+    let command = Command::Expand(Some(FILES.to_owned()));
+    search.state.predict(&command);
+    search.send(command);
+    search.wait("all of Files again", |state| shown(state, FILES).len() == 7);
+
+    // What was asked for and is no longer wanted when it comes.
+    search_for(&mut search, "slow");
+    let command = Command::Expand(None);
+    search.state.predict(&command);
+    search.send(command);
+    search.wait("the last search to start", search::State::searching);
+    search.wait("the last answers", |state| !state.searching());
+    assert_eq!(shown(&search.state, FILES).len(), 5);
 }
 
 #[test]
