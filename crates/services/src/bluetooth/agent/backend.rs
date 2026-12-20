@@ -16,7 +16,8 @@ use zbus::{Message, ObjectPath, OwnedObjectPath};
 
 use super::{Answer, Command, Event, Kind, Request, passkey_text};
 use crate::bus::{self, PROPERTIES, Wakes};
-use crate::values::{Properties, flag, non_empty, read};
+use crate::object_manager::{self, Change};
+use crate::values::{flag, non_empty, read};
 
 const BLUEZ: &str = "org.bluez";
 const DEVICE: &str = "org.bluez.Device1";
@@ -32,7 +33,7 @@ pub const CAPABILITY: &str = "KeyboardDisplay";
     default_path = "/org/bluez"
 )]
 trait AgentManager {
-    /// Asking must not start BlueZ: see the Bluetooth backend.
+    /// Asking must not start BlueZ, which gnome-bluetooth does not either.
     #[zbus(no_autostart)]
     fn register_agent(&self, agent: &ObjectPath<'_>, capability: &str) -> zbus::Result<()>;
     #[zbus(no_autostart)]
@@ -359,21 +360,19 @@ impl Runner {
 
     /// A shown PIN goes when its device is paired or the link is gone.
     async fn signal(&mut self, message: &Message) {
-        let header = message.header();
-        if header.sender().map(|sender| sender.as_str()) != self.owner.as_deref() {
-            return;
-        }
         let Some(active) = &self.active else { return };
-        if active.reply.is_some() || header.path().map(|path| path.as_str()) != Some(&active.device)
-        {
+        if active.reply.is_some() || !bus::is_from(message, self.owner.as_deref()) {
             return;
         }
-        let body = message.body();
-        let Ok((interface, changed, _)) = body.deserialize::<(String, Properties, Vec<String>)>()
+        let Some(Change::Properties {
+            path,
+            interface,
+            properties: changed,
+        }) = object_manager::change(message)
         else {
             return;
         };
-        if interface != DEVICE {
+        if path != active.device || interface != DEVICE {
             return;
         }
         if read(&changed, "Paired") == Some(true) || read(&changed, "Connected") == Some(false) {

@@ -31,6 +31,7 @@ use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use super::{Adapter, Command, Device, Event, State, Status};
 use crate::bus::{self, PROPERTIES, Wakes, merge};
+use crate::object_manager::{self, Change, Interfaces};
 use crate::rfkill;
 use crate::values::{Properties, read};
 
@@ -38,21 +39,6 @@ const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
 const BATTERY: &str = "org.bluez.Battery1";
-const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
-
-type Interfaces = HashMap<String, Properties>;
-
-#[zbus::proxy(
-    interface = "org.freedesktop.DBus.ObjectManager",
-    default_service = "org.bluez",
-    default_path = "/"
-)]
-trait ObjectManager {
-    /// Asking must not start BlueZ: gnome-bluetooth does not either
-    /// (`G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START`).
-    #[zbus(no_autostart)]
-    fn get_managed_objects(&self) -> zbus::Result<HashMap<OwnedObjectPath, Interfaces>>;
-}
 
 /// Overwrites `field` if `properties` has `name`: a change signal carries
 /// only what changed.
@@ -146,6 +132,12 @@ pub struct Objects {
 }
 
 impl Objects {
+    pub fn add_all(&mut self, path: &str, interfaces: &Interfaces) {
+        for (interface, properties) in interfaces {
+            self.add(path, interface, properties);
+        }
+    }
+
     /// An interface appeared, with all its properties.
     pub fn add(&mut self, path: &str, interface: &str, properties: &Properties) {
         match interface {
@@ -574,7 +566,6 @@ enum Wake {
 
 struct Backend {
     connection: zbus::Connection,
-    manager: ObjectManagerProxy<'static>,
     rfkill: PathBuf,
     events: Sender<Event>,
 
@@ -595,12 +586,12 @@ struct Backend {
 }
 
 impl Backend {
-    /// Reads everything again, beside the loop.
-    fn load(&mut self) {
+    /// Reads everything `owner` has, beside the loop.
+    fn load(&mut self, owner: String) {
         self.held = Some(Vec::new());
-        let manager = self.manager.clone();
+        let connection = self.connection.clone();
         self.calls.start(async move {
-            let objects = manager.get_managed_objects().await;
+            let objects = object_manager::objects(&connection, &owner, "/").await;
             Finished::Loaded(objects.unwrap_or_else(|error| {
                 eprintln!("gniri: bluetooth: cannot list BlueZ's objects: {error}");
                 HashMap::new()
@@ -618,41 +609,22 @@ impl Backend {
     }
 
     fn signal(&mut self, message: &zbus::Message) {
-        let header = message.header();
-        if header.sender().map(|sender| sender.as_str()) != self.owner.as_deref() {
+        if !bus::is_from(message, self.owner.as_deref()) {
             return;
         }
-        let (Some(interface), Some(member), Some(path)) =
-            (header.interface(), header.member(), header.path())
-        else {
-            return;
-        };
-        let body = message.body();
-        match (interface.as_str(), member.as_str()) {
-            (PROPERTIES, "PropertiesChanged") => {
-                if let Ok((interface, changed, _invalidated)) =
-                    body.deserialize::<(String, Properties, Vec<String>)>()
-                {
-                    self.objects.change(path.as_str(), &interface, &changed);
+        match object_manager::change(message) {
+            Some(Change::Added { path, interfaces }) => self.objects.add_all(&path, &interfaces),
+            Some(Change::Removed { path, interfaces }) => {
+                for interface in &interfaces {
+                    self.objects.remove(&path, interface);
                 }
             }
-            (OBJECT_MANAGER, "InterfacesAdded") => {
-                if let Ok((path, interfaces)) = body.deserialize::<(OwnedObjectPath, Interfaces)>()
-                {
-                    for (interface, properties) in &interfaces {
-                        self.objects.add(path.as_str(), interface, properties);
-                    }
-                }
-            }
-            (OBJECT_MANAGER, "InterfacesRemoved") => {
-                if let Ok((path, interfaces)) = body.deserialize::<(OwnedObjectPath, Vec<String>)>()
-                {
-                    for interface in &interfaces {
-                        self.objects.remove(path.as_str(), interface);
-                    }
-                }
-            }
-            _ => {}
+            Some(Change::Properties {
+                path,
+                interface,
+                properties,
+            }) => self.objects.change(&path, &interface, &properties),
+            None => {}
         }
     }
 
@@ -711,9 +683,7 @@ impl Backend {
             Finished::Loaded(objects) => {
                 self.objects.clear();
                 for (path, interfaces) in &objects {
-                    for (interface, properties) in interfaces {
-                        self.objects.add(path.as_str(), interface, properties);
-                    }
+                    self.objects.add_all(path.as_str(), interfaces);
                 }
                 for message in self.held.take().unwrap_or_default() {
                     self.signal(&message);
@@ -789,7 +759,6 @@ pub async fn run_with(
     commands: Receiver<Command>,
     rfkill: &Path,
 ) -> zbus::Result<()> {
-    let manager = ObjectManagerProxy::new(&connection).await?;
     let owners = bus::follow_owner(&connection, BLUEZ).await?;
     // One stream for all of BlueZ's signals keeps them in the order BlueZ
     // sent them: a device removed and added again must not arrive as added
@@ -805,7 +774,6 @@ pub async fn run_with(
 
     let mut backend = Backend {
         connection,
-        manager,
         rfkill: rfkill.to_owned(),
         events,
         objects: Objects::default(),
@@ -831,11 +799,11 @@ pub async fn run_with(
             Next::Wake(None) => break,
             Next::Wake(Some(Wake::Owner(owner))) => {
                 backend.forget();
-                backend.owner = owner;
+                backend.owner = owner.clone();
                 // No BlueZ is an ordinary answer: it is not installed, or is
                 // only started when an adapter appears.
-                if backend.owner.is_some() {
-                    backend.load();
+                if let Some(owner) = owner {
+                    backend.load(owner);
                 }
                 false
             }

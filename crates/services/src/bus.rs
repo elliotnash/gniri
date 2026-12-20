@@ -271,6 +271,15 @@ pub async fn follow_owner(
         .filter(move |owner| last.replace(owner.clone()).as_ref() != Some(owner)))
 }
 
+/// Whether `message` is from the connection `owner`. A match rule may name a
+/// service, but zbus hands a connection's signals to every stream whose rule
+/// fits all but the sender, so a signal can be somebody else's.
+pub fn is_from(message: &zbus::Message, owner: Option<&str>) -> bool {
+    let header = message.header();
+    let sender = header.sender().map(|sender| sender.as_str());
+    sender.is_some() && sender == owner
+}
+
 /// Runs `work` with a queue of what `streams` yield, until either ends.
 ///
 /// zbus stops reading a connection, for every backend on it, while one of

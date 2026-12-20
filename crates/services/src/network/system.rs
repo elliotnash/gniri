@@ -13,7 +13,8 @@ use zbus::{OwnedVariant, Variant};
 use super::security::{Flags, MODE_ADHOC, Security};
 use super::{Command, Connection, Network, State, Status, Vpn, Wifi, Wired, arrange};
 use crate::collate::collate;
-use crate::values::{boolean, bytes, integer, text, texts};
+use crate::object_manager::Interfaces;
+use crate::values::{Properties, boolean, bytes, integer, text, texts};
 
 pub const MANAGER: &str = "org.freedesktop.NetworkManager";
 pub const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
@@ -383,8 +384,26 @@ struct Group<'a> {
 }
 
 impl System {
-    /// Stores a property; says whether the shell could see a difference.
-    pub fn set(&mut self, path: &str, interface: &str, name: &str, value: &Variant<'_>) -> bool {
+    /// Stores interfaces an object has; says whether the shell could see a
+    /// difference.
+    pub fn add(&mut self, path: &str, interfaces: &Interfaces) -> bool {
+        let mut changed = false;
+        for (interface, properties) in interfaces {
+            changed |= self.update(path, interface, properties);
+        }
+        changed
+    }
+
+    /// Stores properties; says whether the shell could see a difference.
+    pub fn update(&mut self, path: &str, interface: &str, properties: &Properties) -> bool {
+        let mut changed = false;
+        for (name, value) in properties {
+            changed |= self.set(path, interface, name, value);
+        }
+        changed
+    }
+
+    fn set(&mut self, path: &str, interface: &str, name: &str, value: &Variant<'_>) -> bool {
         let path = path.to_owned();
         match interface {
             MANAGER => self.manager.set(name, value),

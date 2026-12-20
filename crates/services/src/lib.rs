@@ -33,6 +33,7 @@ pub mod network;
 pub mod night_light;
 pub mod niri;
 pub mod notifications;
+mod object_manager;
 pub mod picture;
 pub mod polkit;
 pub mod power;
