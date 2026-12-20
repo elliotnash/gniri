@@ -1321,6 +1321,18 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
 - **Subdirectories are only watched from above**, as in GNOME: a new entry
   in an existing `applications/wine/` shows with the next other change.
 
+## Media control
+
+- **The cover and its ring are kept as a picture.** GTK 4.24 draws strokes, and
+  some round corners, with cairo instead of the GPU. It did so again for every
+  frame in which the words beside them moved, which was over a third of what the
+  control cost. The picture is made anew when the ring takes a step, about every
+  0.7 seconds, and while a cover fades in there is none.
+- **What is left is frames.** One costs about the same whatever moves in it, so
+  what counts is how many there are: 30 a second while words light up, and as
+  many as the screen shows while a line scrolls or gives way to the next.
+  Nothing is drawn while the player is paused.
+
 ## Lyrics
 
 - **Providers.** Asked for 16 well-known songs in December 2026, LRCLIB had

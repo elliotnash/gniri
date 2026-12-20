@@ -34,14 +34,12 @@ use gtk::prelude::*;
 
 use crate::services::Services;
 use crate::widgets::sliding;
-use cover::Cover;
+use cover::{Cover, RING_STEPS};
 use words::{Motion, Pace, Words};
 
 /// How often words that light up are drawn. The light's edge is soft: it
 /// needs half the frames that scrolling does.
 const FRAME: Duration = Duration::from_micros(1_000_000 / 30);
-/// How many steps the ring closes in: each a quarter of a pixel.
-const RING_STEPS: u32 = 320;
 
 struct Inner {
     services: Rc<Services>,
@@ -152,11 +150,10 @@ impl Inner {
             };
             let at = player.position.at(now);
             let at = player.length.map_or(at, |length| at.min(length));
-            self.cover.set_progress(
-                player
-                    .length
-                    .map(|length| at.as_secs_f64() / length.as_secs_f64()),
-            );
+            let steps = player
+                .length
+                .map(|length| (at.as_secs_f64() / length.as_secs_f64() * RING_STEPS as f64) as u32);
+            self.cover.set_steps(steps.unwrap_or(0));
 
             let over = self
                 .better
@@ -177,7 +174,10 @@ impl Inner {
                     self.words.show(&player.title, Pace::Round(shown))
                 }
             };
-            let ring = player.length.map(|length| at + length / RING_STEPS);
+            let ring = player
+                .length
+                .zip(steps)
+                .map(|(length, steps)| length * (steps + 1) / RING_STEPS);
             let next = [ring, lyrics.next_change(at)].into_iter().flatten().min();
             let next = next.and_then(|next| player.position.until(next, now));
             if player.position.runs() {

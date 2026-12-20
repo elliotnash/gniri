@@ -24,11 +24,29 @@ const RING_RADIUS: f32 = 6.5;
 /// How strongly the part of the ring that is left to go shows.
 const TRACK: f32 = 0.28;
 const FADE_MS: u32 = 450;
+/// How many steps the ring closes in: each a quarter of a pixel.
+pub const RING_STEPS: u32 = 320;
+/// Around the picture of it all, for its edge to be smooth wherever between
+/// two pixels it is.
+const MARGIN: f32 = 1.0;
+/// How much finer than the screen that picture is, for the same reason.
+const FINENESS: f64 = 2.0;
 
 #[derive(Clone, Default, PartialEq)]
 struct Art {
     texture: Option<gdk::Texture>,
     accent: Option<Accent>,
+}
+
+/// All that a cover at rest looks like.
+#[derive(Clone, PartialEq)]
+struct Look {
+    art: Art,
+    foreground: gdk::RGBA,
+    /// How many of its steps the ring has closed.
+    steps: u32,
+    /// The screen's.
+    scale: f64,
 }
 
 /// The ring from the end of its top left corner, clockwise.
@@ -67,7 +85,11 @@ mod imp {
         pub(super) before: RefCell<Art>,
         /// How much of `art` shows over `before`.
         pub(super) fade: Cell<f64>,
-        pub(super) progress: Cell<Option<f64>>,
+        pub(super) steps: Cell<u32>,
+        /// GTK would draw the ring and the round corners anew, and without
+        /// the GPU, for every frame in which something beside them moves.
+        drawn: RefCell<Option<(Look, gdk::Texture)>>,
+        rescaled: RefCell<Option<(gdk::Surface, glib::SignalHandlerId)>>,
     }
 
     #[glib::object_subclass]
@@ -80,25 +102,95 @@ mod imp {
     impl ObjectImpl for Ringed {}
 
     impl WidgetImpl for Ringed {
+        fn realize(&self) {
+            self.parent_realize();
+            let widget = self.obj();
+            let surface = widget.native().and_then(|native| native.surface());
+            self.rescaled.replace(surface.map(|surface| {
+                let widget = widget.downgrade();
+                let handler = surface.connect_scale_notify(move |_| {
+                    if let Some(widget) = widget.upgrade() {
+                        widget.queue_draw();
+                    }
+                });
+                (surface, handler)
+            }));
+        }
+
+        fn unrealize(&self) {
+            if let Some((surface, handler)) = self.rescaled.take() {
+                surface.disconnect(handler);
+            }
+            self.drawn.take();
+            self.parent_unrealize();
+        }
+
         fn measure(&self, _orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             (SIZE as i32, SIZE as i32, -1, -1)
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let widget = self.obj();
-            let foreground = widget.color();
-            let fade = self.fade.get();
-            let (art, before) = (self.art.borrow(), self.before.borrow());
+            let look = Look {
+                art: self.art.borrow().clone(),
+                foreground: widget.color(),
+                steps: self.steps.get(),
+                scale: widget
+                    .native()
+                    .and_then(|native| native.surface())
+                    .map_or(1.0, |surface| surface.scale()),
+            };
             snapshot.save();
             snapshot.translate(&graphene::Point::new(
                 (widget.width() as f32 - SIZE) / 2.0,
                 (widget.height() as f32 - SIZE) / 2.0,
             ));
+            if self.fade.get() < 1.0 || !self.draw_kept(snapshot, &look) {
+                self.draw(snapshot, &look);
+            }
+            snapshot.restore();
+        }
+    }
+
+    impl Ringed {
+        /// Draws the picture there is of `look`, after making one if need
+        /// be. Returns whether it could.
+        fn draw_kept(&self, snapshot: &gtk::Snapshot, look: &Look) -> bool {
+            let fineness = (look.scale * FINENESS) as f32;
+            let pixels = ((SIZE + 2.0 * MARGIN) * fineness).ceil();
+            let mut drawn = self.drawn.borrow_mut();
+            if drawn.as_ref().is_none_or(|(of, _)| of != look) {
+                let widget = self.obj();
+                let picture = gtk::Snapshot::new();
+                picture.scale(fineness, fineness);
+                picture.translate(&graphene::Point::new(MARGIN, MARGIN));
+                self.draw(&picture, look);
+                let texture = widget
+                    .native()
+                    .and_then(|native| native.renderer())
+                    .zip(picture.to_node())
+                    .map(|(renderer, node)| {
+                        let bounds = graphene::Rect::new(0.0, 0.0, pixels, pixels);
+                        renderer.render_texture(node, Some(&bounds))
+                    });
+                *drawn = texture.map(|texture| (look.clone(), texture));
+            }
+            let Some((_, texture)) = &*drawn else {
+                return false;
+            };
+            let size = pixels / fineness;
+            snapshot.append_texture(texture, &graphene::Rect::new(-MARGIN, -MARGIN, size, size));
+            true
+        }
+
+        fn draw(&self, snapshot: &gtk::Snapshot, look: &Look) {
+            let (art, foreground) = (&look.art, look.foreground);
+            let fade = self.fade.get();
             if fade < 1.0 {
-                self.draw_art(snapshot, &before, &foreground);
+                self.draw_art(snapshot, &self.before.borrow(), &foreground);
             }
             snapshot.push_opacity(fade);
-            self.draw_art(snapshot, &art, &foreground);
+            self.draw_art(snapshot, art, &foreground);
             snapshot.pop();
 
             let dark = foreground.red() + foreground.green() + foreground.blue() > 1.5;
@@ -113,19 +205,15 @@ mod imp {
             let stroke = gsk::Stroke::new(RING);
             stroke.set_line_cap(gsk::LineCap::Round);
             snapshot.append_stroke(&ring, &stroke, &colour.with_alpha(TRACK));
-            let progress = self.progress.get().unwrap_or(0.0);
-            if progress >= 1.0 {
+            if look.steps >= RING_STEPS {
                 snapshot.append_stroke(&ring, &stroke, &colour);
-            } else if progress > 0.0
-                && let Some(done) = start_of(&ring, progress)
+            } else if look.steps > 0
+                && let Some(done) = start_of(&ring, f64::from(look.steps) / f64::from(RING_STEPS))
             {
                 snapshot.append_stroke(&done, &stroke, &colour);
             }
-            snapshot.restore();
         }
-    }
 
-    impl Ringed {
         fn draw_art(&self, snapshot: &gtk::Snapshot, art: &Art, foreground: &gdk::RGBA) {
             let start = (SIZE - ART) / 2.0;
             let place = graphene::Rect::new(start, start, ART, ART);
@@ -260,9 +348,9 @@ impl Cover {
         self.fade.jump(1.0);
     }
 
-    /// How much of the song is over, from 0 to 1, where that is known.
-    pub fn set_progress(&self, progress: Option<f64>) {
-        if self.widget.imp().progress.replace(progress) != progress {
+    /// How many of [`RING_STEPS`] the ring has closed.
+    pub fn set_steps(&self, steps: u32) {
+        if self.widget.imp().steps.replace(steps) != steps {
             self.widget.queue_draw();
         }
     }
