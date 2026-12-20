@@ -42,7 +42,7 @@ use gniri_core::Subscription;
 use gniri_services::tray::{self, Command, Item, MenuItem, Toggle};
 use gtk::{gdk, glib};
 
-use super::{activation_token, point_under, show_icon};
+use super::{Icon, activation_token, point_under};
 use crate::menus::TrayMenu;
 use crate::panel;
 use crate::services::Services;
@@ -284,17 +284,15 @@ impl View {
             for widget in self.row_widgets(&key) {
                 widget.add_css_class("tray-dragging");
             }
-            let image = gtk::Image::builder()
-                .css_classes(["system-status-icon"])
-                .build();
-            show_icon(&image, &item);
+            let icon = Icon::new(&["system-status-icon"]);
+            icon.show(&item);
             let ghost = gtk::Box::builder()
                 .css_classes(["tray-drag-ghost"])
                 .halign(gtk::Align::Start)
                 .valign(gtk::Align::Start)
                 .can_target(false)
                 .build();
-            ghost.append(&image);
+            ghost.append(&icon.image);
             overlay.add_overlay(&ghost);
             if let Some(drag) = self.drag.borrow_mut().as_mut() {
                 drag.started = true;
@@ -503,15 +501,13 @@ impl View {
     /// An indicator's row in the overflow's menu: its menu unfolds under
     /// it, or where it has none it is activated.
     fn overflow_row(self: &Rc<Self>, item: &Item) {
-        let image = gtk::Image::builder()
-            .css_classes(["popup-menu-icon", "tray-menu-icon"])
-            .valign(gtk::Align::Center)
-            .build();
-        show_icon(&image, item);
+        let icon = Icon::new(&["popup-menu-icon", "tray-menu-icon"]);
+        icon.image.set_valign(gtk::Align::Center);
+        icon.show(item);
         let place = (item.key.clone(), 0);
         let menu = item.menu.as_ref().filter(|_| item.has_menu());
         if let Some(menu) = menu {
-            let fold = self.fold_row(&place, 0, Some(image.upcast()), item.name(), &self.items);
+            let fold = self.fold_row(&place, 0, Some(icon.image.upcast()), item.name(), &self.items);
             self.fill(&fold.content, &item.key, &menu.items, 1);
             self.folds.borrow_mut().insert(place, fold);
             return;
@@ -522,7 +518,7 @@ impl View {
             .xalign(0.0)
             .hexpand(true)
             .build();
-        let button = popup_menu::item(&[image.upcast(), label.upcast()]);
+        let button = popup_menu::item(&[icon.image.upcast(), label.upcast()]);
         button.set_sensitive(item.activates);
         button.connect_clicked({
             let (view, key) = (Rc::downgrade(self), item.key.clone());

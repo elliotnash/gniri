@@ -12,6 +12,7 @@ pub mod menu;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gniri_services::apps;
 use gniri_services::niri::Window;
@@ -191,10 +192,39 @@ fn texture(pixmap: &tray::Pixmap) -> gdk::Texture {
     .upcast()
 }
 
+/// An indicator's icon. It is chosen anew when the scale it is drawn at
+/// changes, as a picture is too small or too large then: a widget that is not
+/// in a window yet goes by the scale of the first output.
+pub struct Icon {
+    pub image: gtk::Image,
+    shown: Rc<RefCell<Option<Item>>>,
+}
+
+impl Icon {
+    pub fn new(classes: &[&str]) -> Self {
+        let image = gtk::Image::builder().css_classes(classes).build();
+        let shown = Rc::new(RefCell::new(None));
+        image.connect_scale_factor_notify({
+            let shown = Rc::clone(&shown);
+            move |image| {
+                if let Some(item) = shown.borrow().as_ref() {
+                    show_icon(image, item);
+                }
+            }
+        });
+        Self { image, shown }
+    }
+
+    pub fn show(&self, item: &Item) {
+        show_icon(&self.image, item);
+        self.shown.replace(Some(item.clone()));
+    }
+}
+
 /// Shows `item`'s icon in `image`: its icon theme name, as the symbolic
 /// icon of that name where the theme has one, so that it is drawn as the
 /// bar's own icons are; else the picture it sent.
-pub fn show_icon(image: &gtk::Image, item: &Item) {
+fn show_icon(image: &gtk::Image, item: &Item) {
     let symbolic = set_icon(image, item);
     set_class(image, "symbolic", symbolic);
 }

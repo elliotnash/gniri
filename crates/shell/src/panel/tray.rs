@@ -43,7 +43,7 @@ use crate::menus::{Menu, TrayMenu};
 use crate::services::Services;
 use crate::surfaces::tooltip::Tooltip;
 use crate::timer::Timer;
-use crate::tray::{self, activation_token, point_under, show_icon};
+use crate::tray::{self, Icon, activation_token, point_under};
 use crate::widgets::set_class;
 use crate::widgets::sliding;
 
@@ -166,10 +166,15 @@ struct Drag {
 struct Indicator {
     key: String,
     button: gtk::Button,
-    image: gtk::Image,
+    icon: Icon,
     label: gtk::Label,
     /// What it was last shown as, its menu aside.
     shown: RefCell<Option<Item>>,
+}
+
+struct StandIn {
+    button: gtk::Button,
+    icon: Icon,
 }
 
 struct Inner {
@@ -193,7 +198,7 @@ struct Inner {
     drag: RefCell<Option<Drag>>,
     /// What stands in for an indicator dragged out of the overflow's menu,
     /// while it is over the bar.
-    stand_in: RefCell<Option<gtk::Button>>,
+    stand_in: RefCell<Option<StandIn>>,
 }
 
 impl Inner {
@@ -378,15 +383,13 @@ impl Inner {
     }
 
     fn indicator(self: &Rc<Self>, key: &str) -> Indicator {
-        let image = gtk::Image::builder()
-            .css_classes(["system-status-icon"])
-            .build();
+        let icon = Icon::new(&["system-status-icon"]);
         let label = gtk::Label::builder()
             .css_classes(["tray-label"])
             .visible(false)
             .build();
         let content = sliding::row(0);
-        content.append(&image);
+        content.append(&icon.image);
         content.append(&label);
         let button = button(&content);
         button.add_css_class("tray-button");
@@ -473,7 +476,7 @@ impl Inner {
         Indicator {
             key: key.to_owned(),
             button,
-            image,
+            icon,
             label,
             shown: RefCell::new(None),
         }
@@ -504,7 +507,9 @@ impl Inner {
     /// otherwise swing between two.
     fn place_at(&self, x: f64, except: Option<&str>) -> Option<usize> {
         self.row.native()?;
-        if let Some(stand_in) = self.stand_in.borrow().as_ref()
+        if let Some(StandIn {
+            button: stand_in, ..
+        }) = self.stand_in.borrow().as_ref()
             && stand_in.parent().is_some()
             && let Some(bounds) = sliding::at_rest(stand_in)
             && x >= f64::from(bounds.x())
@@ -643,36 +648,30 @@ impl Inner {
     fn preview(self: &Rc<Self>, shown: Option<(&Item, usize)>) {
         let Some((item, place)) = shown else {
             if let Some(stand_in) = self.stand_in.take() {
-                self.row.remove(&stand_in);
+                self.row.remove(&stand_in.button);
             }
             for indicator in self.indicators.borrow().iter() {
                 sliding::show(&indicator.button, true);
             }
             return;
         };
-        let stand_in = self
-            .stand_in
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                let image = gtk::Image::builder()
-                    .css_classes(["system-status-icon"])
-                    .build();
-                let stand_in = button(&image);
-                stand_in.add_css_class("tray-button");
-                stand_in.add_css_class("tray-dragging");
-                stand_in.set_can_target(false);
-                stand_in
-            })
-            .clone();
-        if let Some(image) = stand_in.child().and_downcast::<gtk::Image>() {
-            show_icon(&image, item);
-        }
+        let mut stand_in = self.stand_in.borrow_mut();
+        let stand_in = stand_in.get_or_insert_with(|| {
+            let icon = Icon::new(&["system-status-icon"]);
+            let button = button(&icon.image);
+            button.add_css_class("tray-button");
+            button.add_css_class("tray-dragging");
+            button.set_can_target(false);
+            StandIn { button, icon }
+        });
+        stand_in.icon.show(item);
+        let stand_in = &stand_in.button;
         // A full bar gives up its last indicator to make room.
         let room = tray::room(&self.services);
         let indicators = self.indicators.borrow();
         if room == 0 {
             if stand_in.parent().is_some() {
-                self.row.remove(&stand_in);
+                self.row.remove(stand_in);
             }
             return;
         }
@@ -685,7 +684,7 @@ impl Inner {
             .checked_sub(1)
             .and_then(|before| indicators.get(before))
             .map(|indicator| indicator.button.clone().upcast::<gtk::Widget>());
-        sliding::put_after(&self.row, &stand_in, after.as_ref());
+        sliding::put_after(&self.row, stand_in, after.as_ref());
     }
 
     /// Puts the indicators where they go now.
@@ -753,7 +752,7 @@ fn show(indicator: &Indicator, item: &Item) {
     if indicator.shown.borrow().as_ref() == Some(&bare) {
         return;
     }
-    show_icon(&indicator.image, item);
+    indicator.icon.show(item);
     match item.label.as_deref() {
         Some(text) => {
             indicator.label.set_label(text);
