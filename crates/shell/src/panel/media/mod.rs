@@ -4,16 +4,6 @@
 //! closes as the song goes on, the line that is sung or the song's title,
 //! and over its end, under the pointer, the player's buttons.
 //!
-//! ```text
-//! box.panel-button.media-button
-//!   overlay
-//!     box
-//!       button.media-cover
-//!       .media-words
-//!     box.media-controls
-//!       button            previous, play or pause, next
-//! ```
-//!
 //! A click on the cover plays or pauses, and one anywhere else brings the
 //! player up, as on its card in the date menu.
 
@@ -40,8 +30,8 @@ use crate::widgets::sliding;
 use cover::{Cover, RING_STEPS};
 use words::{Motion, Pace, Words};
 
-/// How often words that light up are drawn. The light's edge is soft: it
-/// needs half the frames that scrolling does.
+/// How often words that light up are drawn, which their light's soft edge
+/// needs no more than. A line that scrolls is drawn at every frame.
 const FRAME: Duration = Duration::from_micros(1_000_000 / 30);
 
 struct Inner {
