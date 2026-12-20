@@ -38,6 +38,7 @@ pub mod rfkill;
 pub mod search;
 pub mod session;
 pub mod state;
+pub mod thread;
 pub mod toggles;
 pub mod tray;
 pub mod user;

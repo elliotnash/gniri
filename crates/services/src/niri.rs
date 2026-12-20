@@ -320,22 +320,19 @@ pub fn socket_path() -> Option<PathBuf> {
 pub fn watch(socket: &Path) -> async_channel::Receiver<Message> {
     let (sender, receiver) = async_channel::unbounded();
     let socket = socket.to_owned();
-    let spawned = std::thread::Builder::new()
-        .name("niri-events".to_owned())
-        .spawn({
-            let sender = sender.clone();
-            move || {
-                let reason = match read_events(&socket, &sender) {
-                    Ok(()) => return, // The receiver went away.
-                    Err(reason) => reason,
-                };
-                let _ = sender.send_blocking(Message::Disconnected(reason));
-            }
-        });
-    if let Err(error) = spawned {
-        let _ = sender.send_blocking(Message::Disconnected(format!(
-            "cannot start the event thread: {error}"
-        )));
+    let spawned = crate::thread::spawn("niri-events", {
+        let sender = sender.clone();
+        move || {
+            let reason = match read_events(&socket, &sender) {
+                Ok(()) => return, // The receiver went away.
+                Err(reason) => reason,
+            };
+            let _ = sender.send_blocking(Message::Disconnected(reason));
+        }
+    });
+    if !spawned {
+        let reason = "there is no thread to read its events".to_owned();
+        let _ = sender.send_blocking(Message::Disconnected(reason));
     }
     receiver
 }

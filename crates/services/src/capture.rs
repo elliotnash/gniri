@@ -155,18 +155,15 @@ impl Capturer {
         let mut queue = connection.new_event_queue();
         let handle = queue.handle();
         connection.display().get_registry(&handle, ());
-        let thread = std::thread::Builder::new()
-            .name("capture".to_owned())
-            .spawn({
-                let shared = Arc::clone(&shared);
-                move || {
-                    let mut client = Client { shared };
-                    // Ends when the compositor goes away.
-                    while queue.blocking_dispatch(&mut client).is_ok() {}
-                }
-            });
-        if let Err(error) = thread {
-            eprintln!("gniri: capture: cannot start a thread: {error}");
+        let reading = crate::thread::spawn("capture", {
+            let shared = Arc::clone(&shared);
+            move || {
+                let mut client = Client { shared };
+                // Ends when the compositor goes away.
+                while queue.blocking_dispatch(&mut client).is_ok() {}
+            }
+        });
+        if !reading {
             return Self::default();
         }
         Self {

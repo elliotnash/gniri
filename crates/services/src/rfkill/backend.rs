@@ -28,6 +28,7 @@ use futures_lite::StreamExt;
 use super::{Command, Event, State};
 use crate::bus::merge;
 use crate::model::Link;
+use crate::thread;
 
 pub const DEVICE: &str = "/dev/rfkill";
 
@@ -260,22 +261,13 @@ fn spawn_on(device: PathBuf, shown: bool) -> Link<State> {
     let (link, events, commands) = Link::new();
     let (record_sender, records) = async_channel::unbounded();
 
-    let reader = {
+    thread::spawn("rfkill-read", {
         let device = device.clone();
-        std::thread::Builder::new()
-            .name("rfkill-read".to_owned())
-            .spawn(move || read(&device, &record_sender))
-    };
-    let keeper = std::thread::Builder::new()
-        .name("rfkill".to_owned())
-        .spawn(move || {
-            futures_lite::future::block_on(keep(&device, shown, records, events, commands));
-        });
-    for spawned in [reader, keeper] {
-        if let Err(error) = spawned {
-            eprintln!("gniri: rfkill: cannot start a thread: {error}");
-        }
-    }
+        move || read(&device, &record_sender)
+    });
+    thread::spawn("rfkill", move || {
+        futures_lite::future::block_on(keep(&device, shown, records, events, commands));
+    });
     link
 }
 

@@ -228,12 +228,7 @@ impl Keyring {
     /// Runs `future` apart, on a thread of its own: what the keyring does
     /// may wait on the user, and the agent goes on meanwhile.
     pub fn spawn(&self, future: impl std::future::Future<Output = ()> + Send + 'static) {
-        let spawned = std::thread::Builder::new()
-            .name("keyring".to_owned())
-            .spawn(move || futures_lite::future::block_on(future));
-        if let Err(error) = spawned {
-            eprintln!("gniri: network agent: cannot start a thread: {error}");
-        }
+        crate::thread::spawn("keyring", move || futures_lite::future::block_on(future));
     }
 
     async fn service(&self) -> zbus::Result<SecretServiceProxy<'static>> {

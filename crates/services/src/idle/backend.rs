@@ -22,6 +22,7 @@ use wayland_protocols::ext::idle_notify::v1::client::{
 
 use super::{Command, Event, State, Timer};
 use crate::model::Link;
+use crate::thread;
 
 struct Shared {
     timers: Vec<(Timer, Duration)>,
@@ -177,7 +178,7 @@ pub fn spawn(timers: Vec<(Timer, Duration)>) -> Link<State> {
     let mut queue = connection.new_event_queue::<Client>();
     let handle = queue.handle();
 
-    let reader = std::thread::Builder::new().name("idle".to_owned()).spawn({
+    let reading = thread::spawn("idle", {
         let (connection, shared, handle) =
             (connection.clone(), Arc::clone(&shared), handle.clone());
         move || {
@@ -187,26 +188,20 @@ pub fn spawn(timers: Vec<(Timer, Duration)>) -> Link<State> {
             while queue.blocking_dispatch(&mut client).is_ok() {}
         }
     });
-    if let Err(error) = reader {
-        eprintln!("gniri: idle: cannot start a thread: {error}");
+    if !reading {
         return link;
     }
 
-    let writer = std::thread::Builder::new()
-        .name("idle-commands".to_owned())
-        .spawn(move || {
-            while let Ok(Command::SetTimers(timers)) = commands.recv_blocking() {
-                shared
-                    .lock()
-                    .expect("no thread panics holding it")
-                    .replace(timers, &handle);
-                if connection.flush().is_err() {
-                    break;
-                }
+    thread::spawn("idle-commands", move || {
+        while let Ok(Command::SetTimers(timers)) = commands.recv_blocking() {
+            shared
+                .lock()
+                .expect("no thread panics holding it")
+                .replace(timers, &handle);
+            if connection.flush().is_err() {
+                break;
             }
-        });
-    if let Err(error) = writer {
-        eprintln!("gniri: idle: cannot start a thread: {error}");
-    }
+        }
+    });
     link
 }

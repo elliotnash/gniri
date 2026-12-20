@@ -26,6 +26,7 @@ use futures_lite::stream::StreamExt;
 use futures_lite::{FutureExt, Stream};
 
 use crate::model::{Link, Model};
+use crate::thread;
 
 type Task = Box<dyn FnOnce(zbus::Connection) -> Pin<Box<dyn Future<Output = ()>>> + Send>;
 
@@ -77,38 +78,33 @@ impl Bus {
         if self.tasks.is_empty() {
             return;
         }
-        let (name, thread) = match self.kind {
+        let (name, thread_name) = match self.kind {
             Kind::System => ("system", "system-bus"),
             Kind::Session => ("session", "session-bus"),
         };
-        let spawned = std::thread::Builder::new()
-            .name(thread.to_owned())
-            .spawn(move || {
-                futures_lite::future::block_on(async move {
-                    let connection = match self.kind {
-                        Kind::System => zbus::Connection::system().await,
-                        Kind::Session => zbus::Connection::session().await,
-                    };
-                    let connection = match connection {
-                        Ok(connection) => connection,
-                        Err(error) => {
-                            eprintln!("gniri: cannot reach the {name} bus: {error}");
-                            return;
-                        }
-                    };
-                    let mut all: Pin<Box<dyn Future<Output = ()>>> = Box::pin(async {});
-                    for task in self.tasks {
-                        let next = task(connection.clone());
-                        all = Box::pin(async move {
-                            futures_lite::future::zip(all, next).await;
-                        });
+        thread::spawn(thread_name, move || {
+            futures_lite::future::block_on(async move {
+                let connection = match self.kind {
+                    Kind::System => zbus::Connection::system().await,
+                    Kind::Session => zbus::Connection::session().await,
+                };
+                let connection = match connection {
+                    Ok(connection) => connection,
+                    Err(error) => {
+                        eprintln!("gniri: cannot reach the {name} bus: {error}");
+                        return;
                     }
-                    all.await;
-                });
+                };
+                let mut all: Pin<Box<dyn Future<Output = ()>>> = Box::pin(async {});
+                for task in self.tasks {
+                    let next = task(connection.clone());
+                    all = Box::pin(async move {
+                        futures_lite::future::zip(all, next).await;
+                    });
+                }
+                all.await;
             });
-        if let Err(error) = spawned {
-            eprintln!("gniri: cannot start the {name} bus thread: {error}");
-        }
+        });
     }
 }
 

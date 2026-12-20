@@ -26,6 +26,7 @@ use super::{
     history,
 };
 use crate::model::Link;
+use crate::thread;
 
 /// Where the backend looks and listens.
 #[derive(Clone, Debug, Default)]
@@ -119,12 +120,7 @@ pub fn spawn_with(places: Places) -> Link<State> {
             Ok(listener) => {
                 let _ = events.try_send(Event::Available(true));
                 let work = work.clone();
-                let started = std::thread::Builder::new()
-                    .name("claude-socket".to_owned())
-                    .spawn(move || accept(listener, work));
-                if let Err(error) = started {
-                    eprintln!("gniri: claude: cannot start a thread: {error}");
-                }
+                thread::spawn("claude-socket", move || accept(listener, work));
             }
             Err(error) => eprintln!(
                 "gniri: claude: cannot listen on {}: {error}",
@@ -133,43 +129,33 @@ pub fn spawn_with(places: Places) -> Link<State> {
         }
     }
 
-    let forwarded = std::thread::Builder::new()
-        .name("claude-commands".to_owned())
-        .spawn({
-            let work = work.clone();
-            move || {
-                while let Ok(command) = commands.recv_blocking() {
-                    if work.send(Work::Command(command)).is_err() {
-                        return;
-                    }
-                }
+    thread::spawn("claude-commands", move || {
+        while let Ok(command) = commands.recv_blocking() {
+            if work.send(Work::Command(command)).is_err() {
+                return;
             }
-        });
-    let worked = std::thread::Builder::new()
-        .name("claude".to_owned())
-        .spawn(move || {
-            let mut worker = Worker {
-                places,
-                events,
-                records: Vec::new(),
-                unread: HashSet::new(),
-                answers: HashMap::new(),
-                pending: Vec::new(),
-                bridges: HashMap::new(),
-                index: history::Index::default(),
-                history: None,
-                sent: None,
-                usage: Vec::new(),
-                lease: None,
-            };
-            worker.refresh(Part::Sessions);
-            worker.refresh(Part::ComputerUse);
-            worker.read_history();
-            worker.run(&queue);
-        });
-    if let Err(error) = forwarded.and(worked) {
-        eprintln!("gniri: claude: cannot start a thread: {error}");
-    }
+        }
+    });
+    thread::spawn("claude", move || {
+        let mut worker = Worker {
+            places,
+            events,
+            records: Vec::new(),
+            unread: HashSet::new(),
+            answers: HashMap::new(),
+            pending: Vec::new(),
+            bridges: HashMap::new(),
+            index: history::Index::default(),
+            history: None,
+            sent: None,
+            usage: Vec::new(),
+            lease: None,
+        };
+        worker.refresh(Part::Sessions);
+        worker.refresh(Part::ComputerUse);
+        worker.read_history();
+        worker.run(&queue);
+    });
     link
 }
 
@@ -195,9 +181,7 @@ fn accept(listener: UnixListener, work: mpsc::Sender<Work>) {
         next += 1;
         let connection = next;
         let work = work.clone();
-        let _ = std::thread::Builder::new()
-            .name("claude-connection".to_owned())
-            .spawn(move || read(connection, stream, &work));
+        thread::spawn("claude-connection", move || read(connection, stream, &work));
     }
 }
 

@@ -27,6 +27,7 @@ use wayland_protocols_wlr::gamma_control::v1::client::{
 
 use super::{gamma_table, white_point};
 use crate::model::Link;
+use crate::thread;
 use crate::toggles::{Command, Event, State};
 
 struct Output {
@@ -275,45 +276,37 @@ pub fn spawn(temperature: u32) -> (Link<State>, Tuner) {
         target: Some((Arc::clone(&shared), connection.clone())),
     };
 
-    let reader = std::thread::Builder::new()
-        .name("night-light".to_owned())
-        .spawn({
-            let (connection, shared) = (connection.clone(), Arc::clone(&shared));
-            move || {
-                let mut queue = connection.new_event_queue();
-                let handle = queue.handle();
-                connection.display().get_registry(&handle, ());
-                let mut client = Client {
-                    shared,
-                    manager: None,
-                };
-                // Ends when the compositor goes away.
-                while queue.blocking_dispatch(&mut client).is_ok() {}
-            }
-        });
-    if let Err(error) = reader {
-        eprintln!("gniri: night light: cannot start a thread: {error}");
+    let reading = thread::spawn("night-light", {
+        let (connection, shared) = (connection.clone(), Arc::clone(&shared));
+        move || {
+            let mut queue = connection.new_event_queue();
+            let handle = queue.handle();
+            connection.display().get_registry(&handle, ());
+            let mut client = Client {
+                shared,
+                manager: None,
+            };
+            // Ends when the compositor goes away.
+            while queue.blocking_dispatch(&mut client).is_ok() {}
+        }
+    });
+    if !reading {
         return (link, Tuner::default());
     }
 
-    let writer = std::thread::Builder::new()
-        .name("night-light-commands".to_owned())
-        .spawn(move || {
-            while let Ok(Command::Set(on)) = commands.recv_blocking() {
-                let mut shared = shared.lock().expect("no thread panics holding it");
-                shared.on = on;
-                for output in &shared.outputs {
-                    shared.apply(output);
-                }
-                shared.report();
-                drop(shared);
-                if connection.flush().is_err() {
-                    break;
-                }
+    thread::spawn("night-light-commands", move || {
+        while let Ok(Command::Set(on)) = commands.recv_blocking() {
+            let mut shared = shared.lock().expect("no thread panics holding it");
+            shared.on = on;
+            for output in &shared.outputs {
+                shared.apply(output);
             }
-        });
-    if let Err(error) = writer {
-        eprintln!("gniri: night light: cannot start a thread: {error}");
-    }
+            shared.report();
+            drop(shared);
+            if connection.flush().is_err() {
+                break;
+            }
+        }
+    });
     (link, tuner)
 }

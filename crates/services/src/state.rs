@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::apps::{Choices, Layout, Usage};
 use crate::caffeine;
+use crate::thread;
 use crate::tray::Arrangement;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -119,10 +120,7 @@ pub fn keep(path: PathBuf) -> mpsc::Sender<Change> {
             }
         }
     };
-    let started = std::thread::Builder::new().name("state".to_owned());
-    if let Err(error) = started.spawn(write) {
-        eprintln!("gniri: cannot start a thread: {error}");
-    }
+    thread::spawn("state", write);
     changes
 }
 

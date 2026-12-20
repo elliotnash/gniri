@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use gniri_services::mpris::{self, Player};
 use gniri_services::notifications::{self, Image, Urgency, markup};
+use gniri_services::thread;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use serde::{Deserialize, Serialize};
@@ -143,33 +144,28 @@ where
 /// hands each change to the main loop.
 pub fn follow() -> async_channel::Receiver<Vec<Listed>> {
     let (sender, receiver) = async_channel::unbounded();
-    let spawned = std::thread::Builder::new()
-        .name("lock-notifications".to_owned())
-        .spawn(move || {
-            let mut known: Option<Vec<Listed>> = None;
-            loop {
-                let request = Request::LockNotifications(known.clone());
-                match ipc::send(Role::Shell, &request)
-                    .ok()
-                    .and_then(|value| serde_json::from_value::<Vec<Listed>>(value).ok())
-                {
-                    Some(listed) => {
-                        if known.as_ref() != Some(&listed) {
-                            if sender.send_blocking(listed.clone()).is_err() {
-                                return;
-                            }
-                            known = Some(listed);
+    thread::spawn("lock-notifications", move || {
+        let mut known: Option<Vec<Listed>> = None;
+        loop {
+            let request = Request::LockNotifications(known.clone());
+            match ipc::send(Role::Shell, &request)
+                .ok()
+                .and_then(|value| serde_json::from_value::<Vec<Listed>>(value).ok())
+            {
+                Some(listed) => {
+                    if known.as_ref() != Some(&listed) {
+                        if sender.send_blocking(listed.clone()).is_err() {
+                            return;
                         }
+                        known = Some(listed);
                     }
-                    // No shell to ask (a lock screen started by hand), or
-                    // one that went: ask again later.
-                    None => std::thread::sleep(Duration::from_secs(5)),
                 }
+                // No shell to ask (a lock screen started by hand), or
+                // one that went: ask again later.
+                None => std::thread::sleep(Duration::from_secs(5)),
             }
-        });
-    if let Err(error) = spawned {
-        eprintln!("gniri: lock: cannot start a thread: {error}");
-    }
+        }
+    });
     receiver
 }
 

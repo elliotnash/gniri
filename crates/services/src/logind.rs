@@ -113,25 +113,20 @@ pub async fn session(
 pub fn watch_unlock(unlock: impl Fn() -> bool + Send + 'static) {
     use futures_lite::StreamExt;
 
-    let spawned = std::thread::Builder::new()
-        .name("logind".to_owned())
-        .spawn(move || {
-            let watched: zbus::Result<()> = futures_lite::future::block_on(async {
-                let connection = zbus::Connection::system().await?;
-                let session = session(&connection, session_id_from_env().as_deref()).await?;
-                let mut unlocks = session.receive_unlock_requested().await?;
-                while unlocks.next().await.is_some() {
-                    if !unlock() {
-                        break;
-                    }
+    crate::thread::spawn("logind", move || {
+        let watched: zbus::Result<()> = futures_lite::future::block_on(async {
+            let connection = zbus::Connection::system().await?;
+            let session = session(&connection, session_id_from_env().as_deref()).await?;
+            let mut unlocks = session.receive_unlock_requested().await?;
+            while unlocks.next().await.is_some() {
+                if !unlock() {
+                    break;
                 }
-                Ok(())
-            });
-            if let Err(error) = watched {
-                eprintln!("gniri: not listening for logind's unlock signal: {error}");
             }
+            Ok(())
         });
-    if let Err(error) = spawned {
-        eprintln!("gniri: cannot start a thread: {error}");
-    }
+        if let Err(error) = watched {
+            eprintln!("gniri: not listening for logind's unlock signal: {error}");
+        }
+    });
 }

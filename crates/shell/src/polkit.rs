@@ -14,7 +14,7 @@ use std::rc::Rc;
 use gniri_core::Subscription;
 use gniri_services::polkit::{self, Command, Event, Prompt, State};
 use gniri_services::user::User;
-use gniri_services::{Bus, Fixture, Link, niri};
+use gniri_services::{Bus, Fixture, Link, niri, thread};
 use gtk::glib;
 use gtk::prelude::*;
 
@@ -69,15 +69,12 @@ fn focused_output() -> Option<String> {
 /// there and never writes to it (`PolkitAgent` in app.rs).
 fn end_with_shell(app: &adw::Application) {
     let (closed, on_close) = async_channel::bounded::<()>(1);
-    let watch = std::thread::Builder::new()
-        .name("shell".to_owned())
-        .spawn(move || {
-            // Returns once the pipe is closed, or cannot be read.
-            let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-            let _ = closed.send_blocking(());
-        });
-    if let Err(error) = watch {
-        eprintln!("gniri: polkit: cannot watch for the shell to end: {error}");
+    let watching = thread::spawn("shell", move || {
+        // Returns once the pipe is closed, or cannot be read.
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        let _ = closed.send_blocking(());
+    });
+    if !watching {
         return;
     }
     let app = app.clone();

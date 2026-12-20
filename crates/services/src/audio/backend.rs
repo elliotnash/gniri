@@ -84,10 +84,7 @@ pub fn spawn() -> Link<State> {
 /// `unix:/run/user/1000/pulse/native`) rather than the one libpulse finds.
 pub fn spawn_at(server: Option<String>) -> Link<State> {
     let (link, events, commands) = Link::new();
-    let thread = std::thread::Builder::new().name("gniri-audio".to_owned());
-    if let Err(error) = thread.spawn(move || run(server, events, commands)) {
-        eprintln!("gniri: audio: cannot start a thread: {error}");
-    }
+    crate::thread::spawn("audio", move || run(server, events, commands));
     link
 }
 

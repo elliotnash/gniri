@@ -31,7 +31,7 @@ use gniri_core::{FixedClock, LocalTime, Store};
 use gniri_services::auth::{self, Authenticator, Message, Outcome};
 use gniri_services::session::locker::{LOCKED_LINE, REFUSED_STATUS};
 use gniri_services::user::User;
-use gniri_services::{Bus, logind, mpris};
+use gniri_services::{Bus, logind, mpris, thread};
 use gtk::{gdk, glib};
 
 use crate::Cli;
@@ -118,17 +118,14 @@ impl Lock {
             status.message = None;
         });
         let (authenticator, reports) = (Arc::clone(&self.authenticator), self.reports.clone());
-        let spawned = std::thread::Builder::new()
-            .name("authenticate".to_owned())
-            .spawn(move || {
-                let tell = |message: Message| {
-                    let _ = reports.send_blocking(Report::Say(message));
-                };
-                let outcome = authenticator.check(&password, &tell);
-                let _ = reports.send_blocking(Report::Checked(outcome));
-            });
-        if let Err(error) = spawned {
-            eprintln!("gniri: lock: cannot start a thread: {error}");
+        let checking = thread::spawn("authenticate", move || {
+            let tell = |message: Message| {
+                let _ = reports.send_blocking(Report::Say(message));
+            };
+            let outcome = authenticator.check(&password, &tell);
+            let _ = reports.send_blocking(Report::Checked(outcome));
+        });
+        if !checking {
             self.status.update(|status| status.checking = false);
         }
     }
@@ -216,33 +213,28 @@ fn watch_fingerprint(
     wake: async_channel::Receiver<()>,
     reports: async_channel::Sender<Report>,
 ) {
-    let spawned = std::thread::Builder::new()
-        .name("fingerprint".to_owned())
-        .spawn(move || {
-            while wake.recv_blocking().is_ok() {
-                while wanted.load(Ordering::SeqCst) {
-                    let tell = |message: Message| {
-                        if wanted.load(Ordering::SeqCst) {
-                            let _ = reports.send_blocking(Report::Say(message));
-                        }
-                    };
-                    match auth::fingerprint(&user, &tell) {
-                        Outcome::Granted => {
-                            let _ = reports.send_blocking(Report::Unlock);
-                            return;
-                        }
-                        // Not recognised, or nobody tried in time: again,
-                        // after a breath, for as long as a prompt shows.
-                        Outcome::Denied => std::thread::sleep(std::time::Duration::from_secs(1)),
-                        // No reader, or no finger enrolled.
-                        Outcome::Unavailable(_) => return,
+    thread::spawn("fingerprint", move || {
+        while wake.recv_blocking().is_ok() {
+            while wanted.load(Ordering::SeqCst) {
+                let tell = |message: Message| {
+                    if wanted.load(Ordering::SeqCst) {
+                        let _ = reports.send_blocking(Report::Say(message));
                     }
+                };
+                match auth::fingerprint(&user, &tell) {
+                    Outcome::Granted => {
+                        let _ = reports.send_blocking(Report::Unlock);
+                        return;
+                    }
+                    // Not recognised, or nobody tried in time: again,
+                    // after a breath, for as long as a prompt shows.
+                    Outcome::Denied => std::thread::sleep(std::time::Duration::from_secs(1)),
+                    // No reader, or no finger enrolled.
+                    Outcome::Unavailable(_) => return,
                 }
             }
-        });
-    if let Err(error) = spawned {
-        eprintln!("gniri: lock: cannot start a thread: {error}");
-    }
+        }
+    });
 }
 
 /// Tells whoever started this process that the screen is covered.
