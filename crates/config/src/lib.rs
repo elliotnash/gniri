@@ -198,10 +198,9 @@ impl Default for DateMenu {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WeekStart {
-    #[default]
     Sunday,
     Monday,
     Saturday,
