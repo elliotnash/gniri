@@ -303,19 +303,23 @@ impl IconGrid {
         grid
     }
 
-    /// Replaces the icons. The arrows stay on top of them.
+    /// Replaces the icons, which may be some of the same. The arrows stay on
+    /// top of them.
     fn set_tiles(&self, tiles: Vec<Tile>) {
         let imp = self.imp();
         for tile in imp.tiles.take() {
-            tile.button.unparent();
+            if !tiles.iter().any(|kept| kept.button == tile.button) {
+                tile.button.unparent();
+            }
         }
-        let arrows = imp.arrows.borrow();
-        let below = arrows.as_ref().map(|arrows| &arrows[0]);
+        let mut previous: Option<gtk::Widget> = None;
         for tile in &tiles {
             tile.set_icon_size(imp.icon_size.get());
-            tile.button.insert_before(self, below);
+            if tile.button.parent().is_none() || tile.button.prev_sibling() != previous {
+                tile.button.insert_after(self, previous.as_ref());
+            }
+            previous = Some(tile.button.clone().upcast());
         }
-        drop(arrows);
         imp.order.replace(None);
         imp.placed.replace(Vec::new());
         imp.moving.replace(Vec::new());
@@ -520,6 +524,21 @@ impl Shown {
         }
     }
 
+    fn same_item(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::App { id, .. }, Self::App { id: other, .. })
+            | (Self::Folder { id, .. }, Self::Folder { id: other, .. }) => id == other,
+            _ => false,
+        }
+    }
+
+    fn fill(&self, tile: &Tile) {
+        match self {
+            Self::App { name, icon, .. } => tile.set(name, icon.as_deref()),
+            Self::Folder { name, icons, .. } => tile.set_folder(name, icons),
+        }
+    }
+
     /// The same tile, whether or not its application runs.
     fn same_tile(&self, other: &Self) -> bool {
         match (self, other) {
@@ -654,8 +673,32 @@ impl Inner {
                 }
             }
         } else {
-            self.drop_on.take();
-            let tiles = wanted.iter().map(|item| self.build_tile(item)).collect();
+            let mut old: Vec<(Shown, Tile)> = {
+                let tiles = self.grid.imp().tiles.borrow();
+                self.shown.take().into_iter().zip(tiles.clone()).collect()
+            };
+            if let Some((_, tile)) = self.drop_on.take().and_then(|index| old.get(index)) {
+                tile.set_drop(false);
+                tile.set_folder_preview(false);
+            }
+            let tiles = wanted
+                .iter()
+                .map(|item| {
+                    let Some(index) = old.iter().position(|(shown, _)| shown.same_item(item))
+                    else {
+                        return self.build_tile(item);
+                    };
+                    let (shown, tile) = old.remove(index);
+                    if !shown.same_tile(item) {
+                        item.fill(&tile);
+                    }
+                    if let Shown::App { running, .. } = item {
+                        tile.set_running(*running);
+                    }
+                    tile.set_selected(false);
+                    tile
+                })
+                .collect();
             self.grid.set_tiles(tiles);
         }
         self.shown.replace(wanted);
@@ -666,10 +709,7 @@ impl Inner {
     fn refresh_icons(&self) {
         let shown = self.shown.borrow();
         for (tile, item) in self.grid.imp().tiles.borrow().iter().zip(shown.iter()) {
-            match item {
-                Shown::App { name, icon, .. } => tile.set(name, icon.as_deref()),
-                Shown::Folder { name, icons, .. } => tile.set_folder(name, icons),
-            }
+            item.fill(tile);
         }
     }
 
@@ -696,14 +736,9 @@ impl Inner {
 
     fn build_tile(self: &Rc<Self>, item: &Shown) -> Tile {
         match item {
-            Shown::App {
-                id,
-                name,
-                icon,
-                running,
-            } => {
+            Shown::App { id, running, .. } => {
                 let tile = Tile::new(LARGEST_ICON);
-                tile.set(name, icon.as_deref());
+                item.fill(&tile);
                 tile.set_running(*running);
                 tile.button.connect_clicked({
                     let (services, id) = (Rc::clone(&self.services), id.clone());
@@ -716,9 +751,9 @@ impl Inner {
                 });
                 tile
             }
-            Shown::Folder { id, name, icons } => {
+            Shown::Folder { id, .. } => {
                 let tile = Tile::new_folder(LARGEST_ICON);
-                tile.set_folder(name, icons);
+                item.fill(&tile);
                 tile.button.connect_clicked({
                     let (services, id) = (Rc::clone(&self.services), id.clone());
                     move |_| {
