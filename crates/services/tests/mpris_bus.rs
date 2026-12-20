@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
-use gniri_services::bus::PATIENCE;
+use gniri_services::bus::{PATIENCE, within};
 use gniri_services::mpris::{self, Command, Status};
 use zbus::Variant;
 use zbus::object_server::SignalEmitter;
@@ -145,6 +145,14 @@ fn a_player_that_starts_later() {
     });
     assert_eq!(players.state.shown().count(), 1);
     assert_eq!(players.state.players[0].title, "First Song");
+
+    // It has no `Position`, so nothing says it has started over.
+    while players.link.events.try_recv().is_ok() {}
+    let moved = block_on(within(
+        Duration::from_millis(1500),
+        players.link.events.recv(),
+    ));
+    assert_eq!(moved, None);
 }
 
 /// A player that plays, `micros` into its track each time it is asked.

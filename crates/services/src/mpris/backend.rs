@@ -172,7 +172,8 @@ struct Worker {
     owners: HashMap<String, String>,
     /// The Flatpak each sandboxed player runs in, by bus name.
     sandboxes: HashMap<String, String>,
-    /// Where each player that plays is thought to be, by bus name.
+    /// Where each player that plays and says where it is is thought to be, by
+    /// bus name.
     playing: HashMap<String, Position>,
     /// The players that did not answer in time, by bus name.
     late: HashSet<String>,
@@ -204,7 +205,8 @@ impl Worker {
                     self.sandboxes.get(bus_name).map(String::as_str),
                     DesktopEntry::find,
                 );
-                if player.status == Status::Playing {
+                // One that never says where it is has only its start to go by.
+                if player.status == Status::Playing && time(&playback, "Position").is_some() {
                     self.playing.insert(bus_name.to_owned(), player.position);
                     self.check_after(CHECK_AFTER_CHANGE);
                 }
