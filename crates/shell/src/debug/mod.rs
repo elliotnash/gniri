@@ -3,6 +3,7 @@
 //! Tools for tests and for looking inside the running shell.
 
 pub mod dump;
+pub mod frames;
 pub mod window;
 
 use std::rc::Rc;

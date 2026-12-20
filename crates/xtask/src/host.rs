@@ -56,7 +56,7 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn start() -> Result<Self> {
+    pub fn start(refresh: u32) -> Result<Self> {
         // What the host's bus starts stays apart from the user's, as in a
         // nested session.
         let runtime = RuntimeDir::create()?;
@@ -95,7 +95,7 @@ impl Host {
         let mutter = mutter
             .args(["--headless", "--wayland", "--no-x11"])
             .arg("--virtual-monitor")
-            .arg(format!("{}x{}", MONITOR.0, MONITOR.1))
+            .arg(format!("{}x{}@{refresh}", MONITOR.0, MONITOR.1))
             .arg("--wayland-display")
             .arg(name)
             .env("DBUS_SESSION_BUS_ADDRESS", &bus_address)

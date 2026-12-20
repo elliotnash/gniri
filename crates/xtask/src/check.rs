@@ -18,7 +18,7 @@ use crate::scene::{self, Scene};
 use crate::session::{self, Session, SessionOptions, wait_until_within};
 use crate::tree;
 
-const WALLPAPER: &str = "#808080";
+pub const WALLPAPER: &str = "#808080";
 const WINDOW: &str = "#f6f5f4";
 /// A pixel of the bar with nothing of the bar's on it, and in the overview
 /// well clear of the workspace niri shows behind the bar and of its
@@ -144,7 +144,7 @@ fn pointer_to(session: &Session, x: i32, y: i32) -> Result<()> {
 
 /// The output's logical size: that of the wallpaper surface, which covers
 /// it.
-fn output_size(session: &Session) -> Result<(i32, i32)> {
+pub fn output_size(session: &Session) -> Result<(i32, i32)> {
     let wallpaper = surface(session, "gniri-wallpaper")?
         .ok_or_else(|| anyhow!("no wallpaper surface is mapped"))?;
     let size = |key: &str| {
@@ -157,7 +157,7 @@ fn output_size(session: &Session) -> Result<(i32, i32)> {
 }
 
 /// One of gniri's mapped surfaces, by namespace.
-fn surface(session: &Session, namespace: &str) -> Result<Option<Value>> {
+pub fn surface(session: &Session, namespace: &str) -> Result<Option<Value>> {
     let mut dump = session.dump_tree()?;
     let surfaces = dump["surfaces"]
         .as_array_mut()
@@ -207,7 +207,7 @@ fn click_with(
 
 /// Where a surface's top left corner is on the output. The stage covers
 /// the output; a banner is centred under the panel.
-fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> {
+pub fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> {
     let panel_height = || -> Result<f64> {
         Ok(self::surface(session, "gniri-panel")?
             .and_then(|panel| panel["height"].as_f64())

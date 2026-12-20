@@ -2,6 +2,7 @@
 
 //! `cargo xtask`: development and visual-test driver for gniri.
 
+mod bench;
 mod check;
 mod diff;
 mod host;
@@ -31,6 +32,15 @@ struct Cli {
     /// at scale 1.25, instead of as windows on the screen.
     #[arg(long, global = true)]
     headless: bool,
+    /// How many frames a second the headless host's monitor shows.
+    #[arg(
+        long,
+        global = true,
+        value_name = "HZ",
+        default_value_t = 60,
+        requires = "headless"
+    )]
+    refresh: u32,
 }
 
 #[derive(Subcommand)]
@@ -77,6 +87,8 @@ enum Command {
         #[arg(long)]
         destdir: Option<PathBuf>,
     },
+    /// Measure what the shell costs while it moves, in a release build.
+    Bench(bench::Options),
     /// Check how the shell behaves in a live nested session.
     Check {
         /// Only this part: panel, overview, quick-settings, caffeine, notifications,
@@ -136,7 +148,9 @@ fn run() -> Result<bool> {
     // Stopped when it goes out of scope, after the sessions in it.
     let _host = match cli.command {
         Command::Install { .. } | Command::Uninstall { .. } => None,
-        _ if cli.headless => Some(host::Host::start().context("starting the headless host")?),
+        _ if cli.headless => {
+            Some(host::Host::start(cli.refresh).context("starting the headless host")?)
+        }
         _ => None,
     };
     match cli.command {
@@ -186,6 +200,7 @@ fn run() -> Result<bool> {
             no_build: true,
             uninstall: true,
         }),
+        Command::Bench(options) => bench::run(&options),
         Command::Check { part } => check::run(part.as_deref()),
     }
 }

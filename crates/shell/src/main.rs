@@ -186,6 +186,9 @@ enum DebugRequest {
     /// Print the last 10,000 commands the shell has sent to its services,
     /// each with when it was sent, as JSON.
     Commands,
+    /// Print how many frames each surface has drawn since this was last
+    /// asked, and the microseconds they took, as JSON.
+    Frames,
     /// Open a panel menu.
     OpenMenu {
         menu: menus::Menu,
@@ -311,6 +314,7 @@ impl Message {
                 DebugRequest::DumpTree => ipc::Request::DumpTree,
                 DebugRequest::Sync => ipc::Request::Sync,
                 DebugRequest::Commands => ipc::Request::Commands,
+                DebugRequest::Frames => ipc::Request::Frames,
                 DebugRequest::OpenMenu { menu, output } => ipc::Request::OpenMenu { menu, output },
                 DebugRequest::OpenSubmenu { submenu } => ipc::Request::OpenSubmenu(submenu),
                 DebugRequest::OpenGroup { source } => ipc::Request::OpenGroup(source),

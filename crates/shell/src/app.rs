@@ -782,6 +782,9 @@ fn handle(
         | ipc::Request::LockNotifications(_)
         | ipc::Request::Modal => Ok(Value::Null),
         ipc::Request::Commands => Ok(Value::Array(services.commands.entries())),
+        ipc::Request::Frames => {
+            serde_json::to_value(debug::frames::take(app)).map_err(|error| error.to_string())
+        }
         ipc::Request::OpenMenu { menu, output } => {
             let output = output.or_else(|| outputs.default_output());
             services

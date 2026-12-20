@@ -55,6 +55,9 @@ pub enum Request {
     /// List the last commands the shell has sent to its services, each
     /// with when it was sent.
     Commands,
+    /// What each surface has drawn since this was last asked
+    /// (`debug::frames`).
+    Frames,
     /// Open a panel menu, on `output` or the first output with a panel.
     OpenMenu {
         menu: Menu,

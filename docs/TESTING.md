@@ -389,6 +389,28 @@ compositor and GTK do before that moment, and anything that needs two
 outputs at once; those are on the list for the real session below. The
 change of scale in the same part is the compositor's own.
 
+## What it costs
+
+```
+cargo xtask --headless --refresh 120 bench                       # every scenario, about ten minutes
+cargo xtask --headless --refresh 120 bench date-menu --save now  # those that start with date-menu
+cargo xtask --headless --refresh 120 bench --against now         # and the change since
+cargo xtask --headless --refresh 120 bench osd --record          # a profile of one round
+```
+
+`bench` plays a scene with animations on in a release build, then opens,
+scrolls or types something in it a few times (`crates/xtask/src/bench.rs`).
+For the round in the middle it prints the instructions gniri and niri ran in
+user space and, for each surface, its frames and how long one took on the main
+thread. Run nothing else meanwhile. It needs `perf` and no privileges.
+
+Results and profiles are in `target/visual/bench/`. A profile is of the main
+thread: `perf report -i target/visual/bench/osd.perf --no-inline`. GTK's
+functions have names in it only where its debug symbols are installed.
+
+`gniri msg debug frames` gives the same count of frames from any shell, since
+it was last asked.
+
 ## Adding a component
 
 1. Add it to `EXTRACTS` in `tools/gnome-ref/extract.py`, run the script,

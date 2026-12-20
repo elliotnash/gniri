@@ -294,16 +294,31 @@ fn on_path(program: &str) -> bool {
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
+static RELEASE: AtomicBool = AtomicBool::new(false);
+
+/// Has sessions run a release build, with the symbols a profiler needs.
+pub fn build_for_release() {
+    RELEASE.store(true, Ordering::Relaxed);
+}
+
 fn build_gniri(root: &Path) -> Result<PathBuf> {
-    let status = Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "--package", "gniri"])
+    let release = RELEASE.load(Ordering::Relaxed);
+    let mut command = Command::new(env!("CARGO"));
+    command.args(["build", "--quiet", "--package", "gniri"]);
+    if release {
+        command
+            .arg("--release")
+            .env("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only");
+    }
+    let status = command
         .current_dir(root)
         .status()
         .context("running cargo build")?;
     if !status.success() {
         bail!("building gniri failed");
     }
-    Ok(root.join("target/debug/gniri"))
+    let profile = if release { "release" } else { "debug" };
+    Ok(root.join("target").join(profile).join("gniri"))
 }
 
 impl Session {
@@ -508,9 +523,21 @@ impl Session {
     }
 
     /// PID of the gniri process inside the session.
-    #[allow(dead_code)]
     pub fn gniri_pid(&self) -> u32 {
         self.gniri_pid
+    }
+
+    /// PID of the nested compositor.
+    pub fn niri_pid(&self) -> Result<u32> {
+        fs::read_dir("/proc")?
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+            .find(|process| {
+                parent_of(*process as i32) == Some(self.process.id())
+                    && fs::read_to_string(format!("/proc/{process}/comm"))
+                        .is_ok_and(|name| name.trim() == "niri")
+            })
+            .ok_or_else(|| anyhow!("the session has no niri"))
     }
 
     /// Stops the shell, as systemd would, and starts it again with the same

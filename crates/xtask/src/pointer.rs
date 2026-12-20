@@ -132,6 +132,14 @@ impl Pointer {
         self.flush()
     }
 
+    /// Scrolls by `amount` logical pixels, as fingers on a touchpad do.
+    pub fn scroll(&self, amount: f64) -> Result<()> {
+        use wayland_client::protocol::wl_pointer::{Axis, AxisSource};
+        self.pointer.axis_source(AxisSource::Finger);
+        self.pointer.axis(self.time(), Axis::VerticalScroll, amount);
+        self.flush()
+    }
+
     fn click_button(&mut self, button: u32, spot: (f64, f64)) -> Result<()> {
         self.move_to(spot)?;
         std::thread::sleep(Duration::from_millis(60));

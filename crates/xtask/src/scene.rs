@@ -160,6 +160,13 @@ impl Scene {
         self
     }
 
+    /// Lets things move, which a scene's shell otherwise does not.
+    pub fn moving(mut self) -> Self {
+        self.fixture
+            .insert("animations".to_owned(), toml::Value::Boolean(true));
+        self
+    }
+
     /// Runs the scene in a fresh nested session and captures the result.
     ///
     /// `run` names the log files and the screenshot; `wallpaper` is an image
