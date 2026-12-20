@@ -18,6 +18,7 @@ pub mod bus;
 pub mod caffeine;
 pub mod capture;
 pub mod claude;
+mod collate;
 pub mod desktop_entry;
 pub mod events;
 pub mod fixture;

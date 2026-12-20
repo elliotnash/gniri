@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::collate::collate;
 use crate::model::Model;
 
 /// How many networks the Wi-Fi menu lists (`MAX_VISIBLE_NETWORKS`), and how
@@ -263,17 +264,6 @@ impl Network {
             .then(other.secure.cmp(&self.secure))
             .then_with(|| collate(&self.ssid, &other.ssid))
     }
-}
-
-/// Stands in for `g_utf8_collate`, which sorts by the locale's rules: like
-/// those, letters come before their case does.
-fn collate(one: &str, two: &str) -> Ordering {
-    let fold = |text: &str| {
-        text.chars()
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
-    fold(one).cmp(&fold(two)).then_with(|| one.cmp(two))
 }
 
 /// Puts rows in the order the Wi-Fi menu lists them and keeps one per
@@ -785,6 +775,7 @@ mod tests {
             row("open", 60, false, false),
             row("zebra", 60, true, false),
             row("Alpha", 60, true, false),
+            row("Beta", 60, true, false),
             row("beta", 60, true, false),
             row("strong", 90, false, false),
             row("known-weak", 10, true, true),
@@ -799,6 +790,7 @@ mod tests {
                 "strong",
                 "Alpha",
                 "beta",
+                "Beta",
                 "zebra",
                 "open"
             ]

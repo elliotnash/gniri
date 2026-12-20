@@ -15,6 +15,7 @@ use std::cmp::Ordering;
 
 use serde::Deserialize;
 
+use crate::collate::collate;
 use crate::model::Model;
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -156,16 +157,6 @@ impl Device {
             // Only so that the order never depends on where it started.
             .then_with(|| self.address.cmp(&other.address))
     }
-}
-
-/// Stands in for JavaScript's `localeCompare`, which needs the Unicode
-/// collation tables: letter case matters only between otherwise equal
-/// names, and then lower case comes first. Accented letters sort after "z"
-/// here instead of with their base letter.
-fn collate(a: &str, b: &str) -> Ordering {
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| b.cmp(a))
 }
 
 impl State {

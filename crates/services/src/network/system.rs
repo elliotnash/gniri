@@ -10,10 +10,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use zbus::{OwnedVariant, Variant};
 
-use crate::values::{boolean, bytes, integer, text, texts};
-
 use super::security::{Flags, MODE_ADHOC, Security};
-use super::{Command, Connection, Network, State, Status, Vpn, Wifi, Wired, arrange, collate};
+use super::{Command, Connection, Network, State, Status, Vpn, Wifi, Wired, arrange};
+use crate::collate::collate;
+use crate::values::{boolean, bytes, integer, text, texts};
 
 pub const MANAGER: &str = "org.freedesktop.NetworkManager";
 pub const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
