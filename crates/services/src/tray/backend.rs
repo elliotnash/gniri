@@ -323,22 +323,18 @@ fn methods(xml: &str, interface: &str) -> Vec<String> {
 
 /// The names a process's application may go by: its sandbox's, its
 /// systemd unit's and its command's.
-fn process_hints(pid: u32) -> Vec<String> {
-    let mut hints: Vec<String> = process_app::sandboxed(pid)
+fn process_names(pid: u32) -> Vec<String> {
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let arguments: Vec<String> = line
+        .split(|byte| *byte == 0)
+        .filter(|argument| !argument.is_empty())
+        .map(|argument| String::from_utf8_lossy(argument).into_owned())
+        .collect();
+    process_app::sandboxed(pid)
         .into_iter()
         .chain(process_app::of_unit(pid))
-        .collect();
-    if let Ok(line) = std::fs::read(format!("/proc/{pid}/cmdline")) {
-        let arguments: Vec<String> = line
-            .split(|byte| *byte == 0)
-            .filter(|argument| !argument.is_empty())
-            .map(|argument| String::from_utf8_lossy(argument).into_owned())
-            .collect();
-        if let Some(name) = command_name(&arguments) {
-            hints.push(name);
-        }
-    }
-    hints
+        .chain(command_name(&arguments))
+        .collect()
 }
 
 /// What the host knows of one item besides what the shell is told.
@@ -354,6 +350,8 @@ struct Tracked {
     /// It takes an activation token before it is asked to raise a window
     /// (`ProvideXdgActivationToken`, KDE's addition).
     takes_tokens: bool,
+    /// The names its process's application may go by.
+    process_names: Vec<String>,
     /// What it was last reported as, its menu aside.
     reported: Item,
     menu: Option<Menu>,
@@ -554,13 +552,14 @@ impl Worker {
         let methods = methods(&introspection, ITEM);
         let has = |method: &str| methods.iter().any(|name| name == method);
         let pid = bus::process_id(&self.connection, &owner).await;
+        let process_names = pid.map(process_names).unwrap_or_default();
 
         let menu_path = menu_path(&properties);
         let mut item = item_of(&key, properties);
         item.activates = has("Activate");
         item.context_menu = has("ContextMenu");
         item.pid = pid;
-        item.app_hints = hints(pid, &item);
+        item.app_hints = hints(&process_names, &item);
         let tracked = Tracked {
             key: key.clone(),
             bus_name,
@@ -568,6 +567,7 @@ impl Worker {
             owner,
             menu_path,
             takes_tokens: has("ProvideXdgActivationToken"),
+            process_names,
             reported: item.clone(),
             menu: None,
         };
@@ -626,7 +626,7 @@ impl Worker {
         item.activates = old.activates;
         item.context_menu = old.context_menu;
         item.pid = old.pid;
-        item.app_hints = hints(old.pid, &item);
+        item.app_hints = hints(&tracked.process_names, &item);
         let menu_moved = tracked.menu_path != menu_path;
         let changed = item != tracked.reported;
         let tracked = &mut self.items[index];
@@ -853,15 +853,13 @@ impl Worker {
 
 /// The names an item's application may go by: its process's, then what
 /// it calls itself.
-fn hints(pid: Option<u32>, item: &Item) -> Vec<String> {
-    let mut hints = pid.map(process_hints).unwrap_or_default();
-    hints.extend([item.id.clone(), item.title.clone()]);
-    let mut seen = Vec::new();
-    hints.retain(|hint| {
-        let new = !hint.trim().is_empty() && !seen.contains(hint);
-        seen.push(hint.clone());
-        new
-    });
+fn hints(process_names: &[String], item: &Item) -> Vec<String> {
+    let mut hints: Vec<String> = Vec::new();
+    for name in process_names.iter().chain([&item.id, &item.title]) {
+        if !name.trim().is_empty() && !hints.contains(name) {
+            hints.push(name.clone());
+        }
+    }
     hints
 }
 
