@@ -31,6 +31,10 @@
 //!     box.app-grid-running-dot
 //! ```
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::SystemTime;
+
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 
@@ -39,13 +43,35 @@ use crate::widgets::square::SquareBin;
 /// What GNOME shows for an application without an icon of its own.
 const FALLBACK_ICON: &str = "application-x-executable";
 
+/// What was read from each file, and when that was written.
+type Pictures = HashMap<String, (SystemTime, glib::WeakRef<gdk::Texture>)>;
+
+thread_local! {
+    static PICTURES: RefCell<Pictures> = RefCell::default();
+}
+
+/// The picture in the file at `path`, which all that show it share.
+fn picture(path: &str) -> Option<gdk::Texture> {
+    let written = std::fs::metadata(path).and_then(|file| file.modified());
+    let written = written.ok()?;
+    PICTURES.with_borrow_mut(|pictures| {
+        let kept = pictures.get(path).filter(|(then, _)| *then == written);
+        if let Some(picture) = kept.and_then(|(_, picture)| picture.upgrade()) {
+            return Some(picture);
+        }
+        let picture = gdk::Texture::from_filename(path).ok()?;
+        pictures.insert(path.to_owned(), (written, picture.downgrade()));
+        Some(picture)
+    })
+}
+
 /// Shows an application's icon in `image`: `icon` is a name from the icon
 /// theme or the path of a picture, as a desktop entry's `Icon` key is.
 pub fn set_app_icon(image: &gtk::Image, icon: Option<&str>) {
     match icon {
-        Some(path) if path.starts_with('/') => match gdk::Texture::from_filename(path) {
-            Ok(texture) => image.set_paintable(Some(&texture)),
-            Err(_) => image.set_icon_name(Some(FALLBACK_ICON)),
+        Some(path) if path.starts_with('/') => match picture(path) {
+            Some(picture) => image.set_paintable(Some(&picture)),
+            None => image.set_icon_name(Some(FALLBACK_ICON)),
         },
         Some(name) if gtk::IconTheme::for_display(&image.display()).has_icon(name) => {
             image.set_icon_name(Some(name));
