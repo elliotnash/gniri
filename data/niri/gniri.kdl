@@ -12,7 +12,7 @@ blur {
 }
 
 // What opens over windows blurs them. Without this rule niri blurs only the
-// wallpaper ("xray"), which is what the panel wants and is much cheaper.
+// wallpaper ("xray"), as it does behind the panel.
 layer-rule {
     match namespace="^gniri-(stage|banner|claude-card|claude-peek|osd|dialog|overview|quick-search|tooltip)$"
 

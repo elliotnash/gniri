@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Bare classes, and before the rules that give these buttons anything, which
-// `all` would take away again (docs/DECISIONS.md, M2).
+// `all` would take away again (docs/DECISIONS.md, M1).
 .pager-button,
 .calendar-day {
     all: unset;
