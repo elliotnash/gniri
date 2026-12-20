@@ -497,6 +497,10 @@ impl Connection {
         let Some(awaited) = &self.awaited else {
             return;
         };
+        if now > awaited.until {
+            self.awaited = None;
+            return;
+        }
         let waits = self
             .snapshot
             .waits_for_profile(awaited.direction, &awaited.device);
@@ -504,8 +508,6 @@ impl Connection {
             let actions = self.snapshot.select(awaited.direction, &awaited.device);
             self.awaited = None;
             self.perform(&actions);
-        } else if now > awaited.until {
-            self.awaited = None;
         }
     }
 
