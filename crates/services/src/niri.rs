@@ -170,16 +170,30 @@ pub struct Tracker {
 
 impl Tracker {
     /// Takes one event in. [`Tracker::state`] is what it all comes to.
-    pub fn apply(&mut self, event: Event) {
-        // niri-ipc panics on the end of a screencast it has not seen start,
+    pub fn apply(&mut self, mut event: Event) {
+        // niri-ipc panics on news of anything it has not heard of before,
         // and `read_events` skips what it cannot read.
-        if let Event::CastStopped { stream_id } = &event
-            && !self.raw.casts.casts.contains_key(stream_id)
-        {
-            return;
+        let workspaces = &self.raw.workspaces.workspaces;
+        let windows = &self.raw.windows.windows;
+        let known = match &mut event {
+            Event::WorkspaceActivated { id, .. }
+            | Event::WorkspaceActiveWindowChanged {
+                workspace_id: id, ..
+            } => workspaces.contains_key(id),
+            Event::WindowClosed { id } => windows.contains_key(id),
+            Event::WindowLayoutsChanged { changes } => {
+                changes.retain(|(id, _)| windows.contains_key(id));
+                true
+            }
+            Event::KeyboardLayoutSwitched { .. } => {
+                self.raw.keyboard_layouts.keyboard_layouts.is_some()
+            }
+            Event::CastStopped { stream_id } => self.raw.casts.casts.contains_key(stream_id),
+            _ => true,
+        };
+        if known {
+            let _ = self.raw.apply(event);
         }
-        // `apply` hands back events it does not know; nothing to do with them.
-        let _ = self.raw.apply(event);
     }
 
     pub fn state(&mut self) -> State {
@@ -498,6 +512,27 @@ mod tests {
         }
     }
 
+    fn window(id: u64) -> niri_ipc::Window {
+        niri_ipc::Window {
+            id,
+            title: None,
+            app_id: None,
+            pid: None,
+            workspace_id: Some(1),
+            is_focused: false,
+            is_floating: false,
+            is_urgent: false,
+            layout: niri_ipc::WindowLayout {
+                pos_in_scrolling_layout: None,
+                tile_size: (0.0, 0.0),
+                window_size: (0, 0),
+                tile_pos_in_workspace_view: None,
+                window_offset_in_tile: (0.0, 0.0),
+            },
+            focus_timestamp: None,
+        }
+    }
+
     fn ids(state: &State, output: &str) -> Vec<(u64, bool)> {
         state
             .workspaces_on(output)
@@ -620,11 +655,30 @@ mod tests {
     }
 
     #[test]
-    fn the_end_of_a_screencast_whose_start_was_skipped_changes_nothing() {
+    fn news_of_what_was_skipped_changes_nothing() {
         let mut tracker = Tracker::default();
-        let before = tracker.after(Event::OverviewOpenedOrClosed { is_open: true });
-        let after = tracker.after(Event::CastStopped { stream_id: 7 });
-        assert_eq!(before, after);
+        let before = tracker.after(Event::WindowsChanged {
+            windows: vec![window(1)],
+        });
+        let layout = window(1).layout;
+        for event in [
+            Event::WorkspaceActivated {
+                id: 7,
+                focused: true,
+            },
+            Event::WorkspaceActiveWindowChanged {
+                workspace_id: 7,
+                active_window_id: None,
+            },
+            Event::WindowClosed { id: 7 },
+            Event::WindowLayoutsChanged {
+                changes: vec![(7, layout.clone()), (1, layout)],
+            },
+            Event::KeyboardLayoutSwitched { idx: 1 },
+            Event::CastStopped { stream_id: 7 },
+        ] {
+            assert_eq!(tracker.after(event), before);
+        }
     }
 
     #[test]
@@ -689,22 +743,10 @@ mod tests {
     #[test]
     fn windows_are_listed_by_id_with_their_application_and_focus() {
         let window = |id, app_id: &str, is_focused| niri_ipc::Window {
-            id,
-            title: Some(format!("Window {id}")),
             app_id: Some(app_id.to_owned()),
-            pid: None,
-            workspace_id: Some(1),
             is_focused,
-            is_floating: false,
-            is_urgent: false,
-            layout: niri_ipc::WindowLayout {
-                pos_in_scrolling_layout: None,
-                tile_size: (0.0, 0.0),
-                window_size: (0, 0),
-                tile_pos_in_workspace_view: None,
-                window_offset_in_tile: (0.0, 0.0),
-            },
             focus_timestamp: is_focused.then_some(niri_ipc::Timestamp { secs: 5, nanos: 7 }),
+            ..window(id)
         };
         let mut tracker = Tracker::default();
         let state = tracker.after(Event::WindowsChanged {
@@ -744,26 +786,16 @@ mod tests {
 
     #[test]
     fn a_window_as_large_as_its_output_covers_it() {
-        let window = |id, workspace, size, focused_at, is_floating| niri_ipc::Window {
-            id,
-            title: None,
-            app_id: None,
-            pid: None,
-            workspace_id: Some(workspace),
-            is_focused: false,
-            is_floating,
-            is_urgent: false,
-            layout: niri_ipc::WindowLayout {
-                pos_in_scrolling_layout: None,
-                tile_size: size,
-                window_size: (0, 0),
-                tile_pos_in_workspace_view: None,
-                window_offset_in_tile: (0.0, 0.0),
-            },
-            focus_timestamp: Some(niri_ipc::Timestamp {
+        let window = |id, workspace, tile_size, focused_at, is_floating| {
+            let mut window = window(id);
+            window.workspace_id = Some(workspace);
+            window.is_floating = is_floating;
+            window.layout.tile_size = tile_size;
+            window.focus_timestamp = Some(niri_ipc::Timestamp {
                 secs: focused_at,
                 nanos: 0,
-            }),
+            });
+            window
         };
         let showing = |shown: u64, active_window: u64| {
             let mut tracker = Tracker::default();
