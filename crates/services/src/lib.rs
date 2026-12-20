@@ -31,6 +31,7 @@ pub mod network;
 pub mod night_light;
 pub mod niri;
 pub mod notifications;
+pub mod picture;
 pub mod polkit;
 pub mod power;
 pub mod process_app;

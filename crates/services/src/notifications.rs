@@ -14,12 +14,12 @@ pub mod markup;
 
 use gniri_core::tr;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use gniri_core::LocalTime;
 use serde::Deserialize;
 
 use crate::model::Model;
+pub use crate::picture::Image;
 
 /// messageTray.js `MAX_NOTIFICATIONS_IN_QUEUE`.
 const MAX_NOTIFICATIONS_IN_QUEUE: usize = 3;
@@ -46,75 +46,6 @@ impl Urgency {
             _ => Self::Normal,
         }
     }
-}
-
-/// Raw pixels from an `image-data` hint: 8 bits per sample, RGB or RGBA.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pixels {
-    pub width: i32,
-    pub height: i32,
-    pub rowstride: i32,
-    pub has_alpha: bool,
-    pub data: Vec<u8>,
-}
-
-/// A picture a notification or its source comes with.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Image {
-    /// An icon of the icon theme.
-    Name(String),
-    File(PathBuf),
-    /// Any other address: on the web, or one GIO can read.
-    Uri(String),
-    /// Shared, since the state is copied on every change.
-    #[serde(skip)]
-    Pixels(Arc<Pixels>),
-}
-
-impl Image {
-    /// `FdoNotificationDaemon._iconForNotificationData`: a path, a file URI
-    /// or an icon name.
-    pub fn from_hint(text: &str) -> Option<Self> {
-        if text.is_empty() {
-            None
-        } else if let Some(path) = text.strip_prefix("file://") {
-            Some(Self::File(PathBuf::from(percent_decode(path))))
-        } else if text.starts_with('/') {
-            Some(Self::File(PathBuf::from(text)))
-        } else {
-            Some(Self::Name(text.to_owned()))
-        }
-    }
-
-    /// Whether this is an icon the theme draws in the text colour.
-    pub fn is_symbolic(&self) -> bool {
-        matches!(self, Self::Name(name) if name.ends_with("-symbolic"))
-    }
-}
-
-/// Decodes `%XX` escapes; anything malformed is kept as it is.
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let escape = (bytes[index] == b'%')
-            .then(|| text.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
-        match escape {
-            Some(byte) => {
-                decoded.push(byte);
-                index += 3;
-            }
-            None => {
-                decoded.push(bytes[index]);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 /// A button on a notification.
@@ -901,25 +832,7 @@ mod tests {
     }
 
     #[test]
-    fn images_from_hints() {
-        assert_eq!(Image::from_hint(""), None);
-        assert_eq!(
-            Image::from_hint("mail-unread-symbolic"),
-            Some(Image::Name("mail-unread-symbolic".to_owned()))
-        );
-        assert!(
-            Image::from_hint("mail-unread-symbolic")
-                .unwrap()
-                .is_symbolic()
-        );
-        assert_eq!(
-            Image::from_hint("/tmp/cover.png"),
-            Some(Image::File(PathBuf::from("/tmp/cover.png")))
-        );
-        assert_eq!(
-            Image::from_hint("file:///tmp/a%20cover.png"),
-            Some(Image::File(PathBuf::from("/tmp/a cover.png")))
-        );
+    fn urgencies_from_hints() {
         assert_eq!(Urgency::from_hint(2), Urgency::Critical);
         assert_eq!(Urgency::from_hint(7), Urgency::Normal);
     }

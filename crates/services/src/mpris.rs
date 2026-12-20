@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Deserializer};
 
 use crate::model::Model;
-pub use crate::notifications::Image;
+pub use crate::picture::Image;
 
 /// The bus names media players take start with this.
 pub const PREFIX: &str = "org.mpris.MediaPlayer2.";

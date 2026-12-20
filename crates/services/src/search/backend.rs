@@ -18,19 +18,17 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 use futures_lite::future::or;
-use zbus::{OwnedVariant, Variant};
+use zbus::Variant;
 
 use super::{
     ALL_RESULTS, Command, Event, Image, MAX_RESULTS, ProviderInfo, ResultItem, filter_results,
 };
 use crate::desktop_entry::{self, DesktopEntry};
-use crate::notifications::Pixels;
 use crate::values::{Properties, non_empty};
 
 const INTERFACE: &str = "org.gnome.Shell.SearchProvider2";
@@ -254,30 +252,6 @@ fn icon_from_string(text: &str) -> Option<Image> {
     }
 }
 
-/// The `icon-data` of a result: width, height, rowstride, has-alpha, bits
-/// per sample, channels and the pixels. `None` for anything GdkPixbuf's
-/// RGB format could not hold.
-fn icon_pixels(value: &OwnedVariant) -> Option<Pixels> {
-    let (width, height, rowstride, has_alpha, bits_per_sample, channels, data) =
-        <(i32, i32, i32, bool, i32, i32, Vec<u8>)>::try_from(value.try_clone().ok()?).ok()?;
-    let expected_channels = if has_alpha { 4 } else { 3 };
-    if width <= 0 || height <= 0 || bits_per_sample != 8 || channels != expected_channels {
-        return None;
-    }
-    // The last row may stop at its last pixel, short of the rowstride.
-    let needed = i64::from(height - 1) * i64::from(rowstride) + i64::from(width * channels);
-    if rowstride < width * channels || (data.len() as i64) < needed {
-        return None;
-    }
-    Some(Pixels {
-        width,
-        height,
-        rowstride,
-        has_alpha,
-        data,
-    })
-}
-
 /// `RemoteSearchProvider.createIcon`: the first of `icon`, `gicon` and
 /// `icon-data` that is there decides.
 fn meta_icon(meta: &Properties) -> Option<Image> {
@@ -288,8 +262,7 @@ fn meta_icon(meta: &Properties) -> Option<Image> {
         return icon_from_string(&text);
     }
     meta.get("icon-data")
-        .and_then(icon_pixels)
-        .map(|pixels| Image::Pixels(Arc::new(pixels)))
+        .and_then(|data| Image::from_pixels(data))
 }
 
 /// The results `metas` describe, one for each of `ids` in order
@@ -862,7 +835,7 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use zbus::{Array, Structure};
+    use zbus::{Array, OwnedVariant, Structure};
 
     use super::*;
 

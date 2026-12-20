@@ -21,8 +21,7 @@ use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
 
 use super::{
-    Action, ClosedReason, Command, Event, Image, Incoming, Notification, Pixels, Sound, State,
-    Urgency,
+    Action, ClosedReason, Command, Event, Image, Incoming, Notification, Sound, State, Urgency,
 };
 use crate::bus::{Wakes, merge};
 use crate::desktop_entry::DesktopEntry;
@@ -156,30 +155,6 @@ fn hint_urgency(hints: &Properties) -> Urgency {
         .map_or(Urgency::Normal, Urgency::from_hint)
 }
 
-/// The `image-data` hint: width, height, rowstride, has-alpha, bits per
-/// sample, channels and the pixels. `None` for anything GdkPixbuf's RGB
-/// format could not hold.
-fn hint_pixels(value: &OwnedVariant) -> Option<Pixels> {
-    let (width, height, rowstride, has_alpha, bits_per_sample, channels, data) =
-        <(i32, i32, i32, bool, i32, i32, Vec<u8>)>::try_from(value.try_clone().ok()?).ok()?;
-    let expected_channels = if has_alpha { 4 } else { 3 };
-    if width <= 0 || height <= 0 || bits_per_sample != 8 || channels != expected_channels {
-        return None;
-    }
-    // The last row may stop at its last pixel, short of the rowstride.
-    let needed = i64::from(height - 1) * i64::from(rowstride) + i64::from(width * channels);
-    if rowstride < width * channels || (data.len() as i64) < needed {
-        return None;
-    }
-    Some(Pixels {
-        width,
-        height,
-        rowstride,
-        has_alpha,
-        data,
-    })
-}
-
 /// `FdoNotificationDaemon._imageForNotificationData`, with the older names
 /// the hints had in versions 1.1 and 1.0 of the specification.
 fn hint_image(hints: &Properties) -> Option<Image> {
@@ -188,10 +163,8 @@ fn hint_image(hints: &Properties) -> Option<Image> {
         .get("image-data")
         .or_else(|| hints.get("image_data"))
         .or_else(|| hints.get("icon_data").filter(|_| path.is_none()));
-    if let Some(pixels) = data.and_then(hint_pixels) {
-        return Some(Image::Pixels(std::sync::Arc::new(pixels)));
-    }
-    path.as_deref().and_then(Image::from_hint)
+    data.and_then(|data| Image::from_pixels(data))
+        .or_else(|| Image::from_hint(&path?))
 }
 
 /// What a `Notify` call asks for, as an event for the shell. `id` is the
@@ -627,35 +600,5 @@ mod tests {
         assert_eq!(urgency(Value::I32(0)), Urgency::Low);
         assert_eq!(urgency(Value::I32(258)), Urgency::Normal, "no such level");
         assert_eq!(urgency(Value::from("2")), Urgency::Normal);
-    }
-
-    #[test]
-    fn image_data() {
-        let pixels = |width: i32, height: i32, rowstride: i32, alpha: bool, bytes: usize| {
-            let channels = if alpha { 4 } else { 3 };
-            let value: OwnedVariant = Value::from((
-                width,
-                height,
-                rowstride,
-                alpha,
-                8i32,
-                channels,
-                vec![0u8; bytes],
-            ))
-            .try_into()
-            .unwrap();
-            hint_pixels(&value)
-        };
-        assert!(pixels(2, 2, 8, true, 16).is_some());
-        assert!(
-            pixels(2, 2, 8, false, 14).is_some(),
-            "a short last row is fine"
-        );
-        assert!(pixels(2, 2, 8, true, 12).is_none(), "too few bytes");
-        assert!(pixels(2, 2, 4, true, 16).is_none(), "rows overlap");
-        assert!(pixels(0, 2, 8, true, 16).is_none());
-
-        let value: OwnedVariant = Value::from("not pixels").try_into().unwrap();
-        assert!(hint_pixels(&value).is_none());
     }
 }

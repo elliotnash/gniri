@@ -13,7 +13,7 @@ pub mod backend;
 use serde::Deserialize;
 
 use crate::model::Model;
-pub use crate::notifications::Image;
+pub use crate::picture::Image;
 
 /// search.js `MAX_LIST_SEARCH_RESULTS_ROWS`: how many results of one
 /// provider are shown.

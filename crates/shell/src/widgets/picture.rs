@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use gniri_services::notifications::{Image, Pixels};
+use gniri_services::picture::{Image, Pixels};
 use gniri_services::web;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
