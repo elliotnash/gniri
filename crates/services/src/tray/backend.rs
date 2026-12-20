@@ -1,19 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The StatusNotifierWatcher, served on the session bus, and the host that
-//! follows the items registered with it. Port of what
-//! `statusNotifierWatcher.js`, `appIndicator.js` and `dbusMenu.js` of
-//! GNOME's AppIndicator extension do.
-//!
-//! Applications register their items with whoever owns
-//! `org.kde.StatusNotifierWatcher`. That is gniri where nothing else has
-//! the name; where something does (another panel), gniri registers as a
-//! host with it and follows the items it lists, and takes the name over
-//! if it goes.
-//!
-//! Each item's properties and its menu are read when it registers and
-//! again when it says they changed. An item that does not answer is given
-//! up on after a while ([`PATIENCE`]).
+//! follows its items. Where another program owns the watcher's name, gniri
+//! is a host of that one instead, and takes the name over if it goes.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

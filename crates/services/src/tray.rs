@@ -1,16 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! App indicators: the icons applications put in the bar, and their menus.
-//!
-//! GNOME Shell has none. Applications show them through KDE's
-//! StatusNotifierItem protocol (which libappindicator, Qt and Electron
-//! speak) and give them a menu over the DBusMenu protocol
-//! (`com.canonical.dbusmenu`). Where the protocols leave a choice, this
-//! follows GNOME's AppIndicator extension (`appIndicator.js`,
-//! `dbusMenu.js`), which is how GNOME users know them.
-//!
-//! gniri is the watcher the applications register their items with, and
-//! the host that shows them ([`backend`]).
+//! App indicators: the icons applications put in the bar, and their menus,
+//! over KDE's StatusNotifierItem and DBusMenu (`com.canonical.dbusmenu`).
+//! gniri is the watcher items register with and the host that shows them.
 
 mod arrangement;
 pub mod backend;
@@ -76,7 +68,7 @@ impl Pixmap {
 }
 
 /// An icon as an item gives it: a name, pictures in several sizes, or
-/// both (the name is tried first, as `appIndicator.js` does).
+/// both (the name is tried first).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Icon {
@@ -129,9 +121,8 @@ impl Tooltip {
 pub enum Toggle {
     #[default]
     None,
-    /// A check box: `Ornament.CHECK` when on.
     Check(bool),
-    /// One of a group of choices: `Ornament.DOT` when on.
+    /// One of a group of choices.
     Radio(bool),
 }
 
@@ -207,7 +198,7 @@ impl MenuItem {
 }
 
 /// The entries of a menu that show: the visible ones, without a line at
-/// either end or two lines in a row (`PopupMenuBase._updateSeparatorVisibility`).
+/// either end or two lines in a row.
 pub fn shown(items: &[MenuItem]) -> Vec<&MenuItem> {
     let mut rows: Vec<&MenuItem> = Vec::new();
     for item in items.iter().filter(|item| item.visible) {
@@ -284,7 +275,6 @@ pub struct Item {
 }
 
 impl Item {
-    /// Whether it shows at all.
     pub fn visible(&self) -> bool {
         self.status != Status::Passive && !self.shown_icon().is_empty()
     }
@@ -304,9 +294,8 @@ impl Item {
         self.menu.as_ref().is_some_and(|menu| !menu.is_empty())
     }
 
-    /// What a primary click does (`IndicatorStatusIcon`, with the click
-    /// that activates being the single one): activate the item, or open
-    /// its menu where it is only a menu or cannot be activated.
+    /// Whether a primary click opens the menu rather than activating the
+    /// item: where it is only a menu or cannot be activated.
     pub fn click_opens_menu(&self) -> bool {
         self.has_menu() && (self.item_is_menu || !self.activates)
     }
