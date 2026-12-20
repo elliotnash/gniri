@@ -100,6 +100,11 @@ are tested against a capture of GNOME's dark style (docs/TESTING.md). See
 - **Bluetooth.** A device that is connecting shows text where GNOME shows a
   spinner. As in GNOME, the menu lists the devices that are set up and does
   not look for new ones: see "Bluetooth pairing".
+- **Airplane mode** reads and writes `/dev/rfkill` itself, where GNOME asks
+  gnome-settings-daemon. A modem's WWAN switch does not count, the kernel
+  handles the airplane mode key, an rfkill module that loads late is not
+  waited for, and Bluetooth is not unblocked a second time for machines whose
+  platform switch brings back an adapter that is still blocked.
 - **Sound.** The slider ends at 100%; GNOME's over-amplification setting is
   not supported. The level meter of any mixer does not count as recording,
   where GNOME skips only its own settings and pavucontrol. A sink whose card
