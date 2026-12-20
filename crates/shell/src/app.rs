@@ -83,7 +83,7 @@ struct Running {
     _outputs: Rc<Outputs>,
     _dialogs: Rc<dialogs::Host>,
     _quick_search: crate::surfaces::quick_search::Host,
-    _ipc: Option<gio::SocketService>,
+    _ipc: Option<ipc::Server>,
     _subscriptions: Vec<gniri_core::Subscription>,
     _polkit: Option<PolkitAgent>,
     _config_watch: Option<Rc<ConfigWatch>>,
@@ -130,11 +130,7 @@ pub fn run(cli: Cli) -> glib::ExitCode {
             }
         }
     });
-    app.connect_shutdown(move |_| {
-        if running.borrow_mut().take().is_some() {
-            ipc::cleanup(ipc::Role::Shell);
-        }
-    });
+    app.connect_shutdown(move |_| drop(running.take()));
     crate::watchdog::start();
     // Pass no arguments: clap already consumed them.
     let status = app.run_with_args::<&str>(&[]);
@@ -238,12 +234,7 @@ pub fn run_helper(
             }
         }
     });
-    app.connect_shutdown(move |_| {
-        if !kept.borrow().is_empty() {
-            kept.borrow_mut().clear();
-            ipc::cleanup(role);
-        }
-    });
+    app.connect_shutdown(move |_| drop(kept.take()));
     app.run_with_args::<&str>(&[]);
     EXIT_STATUS.with(|status| glib::ExitCode::from(status.get()))
 }

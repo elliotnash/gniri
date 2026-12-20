@@ -365,14 +365,23 @@ pub fn hold(role: Role, request: &Request) -> Option<UnixStream> {
 /// A reply that may take a while to be ready.
 pub type Pending = std::pin::Pin<Box<dyn std::future::Future<Output = Reply>>>;
 
+/// Answers requests until it is dropped.
+pub struct Server {
+    _service: gio::SocketService,
+    path: PathBuf,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// Starts answering requests. `handle` runs on the main loop.
 ///
-/// Returns the listener, which must be kept alive, or `None` (after saying
-/// why on stderr) if the socket cannot be set up: the shell works without.
-pub fn serve(
-    role: Role,
-    handle: impl Fn(Request) -> Pending + 'static,
-) -> Option<gio::SocketService> {
+/// Returns `None` (after saying why on stderr) if the socket cannot be set
+/// up: the shell works without.
+pub fn serve(role: Role, handle: impl Fn(Request) -> Pending + 'static) -> Option<Server> {
     let path = socket_path(role)?;
     // A socket file left by a shell that crashed would block the bind. If
     // nothing answers on it, it is stale.
@@ -434,12 +443,8 @@ pub fn serve(
         });
         true
     });
-    Some(service)
-}
-
-/// Removes the socket file at exit.
-pub fn cleanup(role: Role) {
-    if let Some(path) = socket_path(role) {
-        let _ = std::fs::remove_file(path);
-    }
+    Some(Server {
+        _service: service,
+        path,
+    })
 }
