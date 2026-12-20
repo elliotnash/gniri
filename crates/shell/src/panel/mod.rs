@@ -5,7 +5,8 @@
 //! Layout as in GNOME's user session: activities on the left, the clock in
 //! the centre, and on the right the screen-sharing indicator, the keyboard
 //! layout and the system status button. Before those, the applications'
-//! indicators, which GNOME shows only with its AppIndicator extension.
+//! indicators, which GNOME shows only with its AppIndicator extension, and
+//! before the clock what is playing, which GNOME does not show.
 
 mod activities;
 mod arrow;
@@ -15,6 +16,7 @@ mod computer_use;
 
 pub use computer_use::tool_name as computer_use_tool;
 mod keyboard;
+mod media;
 mod screencast;
 mod status;
 pub mod tray;
@@ -52,7 +54,14 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     left.append(&activities::build(services, output, &mut subscriptions));
     let claude = claude::build(services, output, &mut subscriptions);
     left.append(&claude);
+    // What is playing goes before the clock and over the padding there, where
+    // it has to come after it as a child to get the pointer.
+    centre.set_direction(match gtk::Widget::default_direction() {
+        gtk::TextDirection::Rtl => gtk::TextDirection::Ltr,
+        _ => gtk::TextDirection::Rtl,
+    });
     centre.append(&clock::build(services, output, &mut subscriptions));
+    centre.append(&media::build(services, &mut subscriptions));
     right.append(&tray::build(services, output, &mut subscriptions));
     right.append(&screencast::build(services, &mut subscriptions));
     right.append(&computer_use::build(services, output, &mut subscriptions));

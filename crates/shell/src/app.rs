@@ -892,6 +892,7 @@ fn handle(
             services.claude.inject(Event::Sessions(sessions));
             Ok(Value::Null)
         }
+        ipc::Request::Media { status, at } => debug::media(services, status, at),
         ipc::Request::Idle { timer, resumed } => {
             use gniri_services::idle::Event;
             let timer = timer.timer();

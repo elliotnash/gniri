@@ -6,6 +6,7 @@ pub mod dump;
 pub mod window;
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gniri_services::notifications::{Action, Event, Image, Incoming, Notification, Sound, Urgency};
 
@@ -64,4 +65,37 @@ pub fn notify(services: &Rc<Services>, notify: ipc::Notify) -> u32 {
         .notifications
         .inject(Event::Notify(Box::new(incoming)));
     id
+}
+
+/// Has the first media player do something, as if it had said so.
+pub fn media(
+    services: &Rc<Services>,
+    status: Option<ipc::MediaStatus>,
+    at: Option<f64>,
+) -> Result<serde_json::Value, String> {
+    use gniri_services::mpris::{Event, Position, Status};
+    let mut player = services
+        .mpris
+        .state
+        .with(|state| state.players.first().cloned())
+        .ok_or("there is no media player")?;
+    if let Some(status) = status {
+        player.status = match status {
+            ipc::MediaStatus::Playing => Status::Playing,
+            ipc::MediaStatus::Paused => Status::Paused,
+            ipc::MediaStatus::Stopped => Status::Stopped,
+        };
+    }
+    let now = Instant::now();
+    let at = match at {
+        Some(at) => Duration::try_from_secs_f64(at).map_err(|error| error.to_string())?,
+        None => player.position.at(now),
+    };
+    player.position = if player.status == Status::Playing {
+        Position::running(at, now, 1.0)
+    } else {
+        Position::resting(at)
+    };
+    services.mpris.inject(Event::Player(Box::new(player)));
+    Ok(serde_json::Value::Null)
 }

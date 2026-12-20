@@ -281,6 +281,14 @@ enum DebugRequest {
         #[arg(long)]
         answer: Option<String>,
     },
+    /// Have the scene's media player do something. Its song goes on once it
+    /// is told to play.
+    Media {
+        status: Option<ipc::MediaStatus>,
+        /// Go to this second of the song.
+        #[arg(long)]
+        at: Option<f64>,
+    },
 }
 
 impl Message {
@@ -330,6 +338,7 @@ impl Message {
                 DebugRequest::ClaudeTurn { session, answer } => {
                     ipc::Request::ClaudeTurn { session, answer }
                 }
+                DebugRequest::Media { status, at } => ipc::Request::Media { status, at },
             },
         }
     }

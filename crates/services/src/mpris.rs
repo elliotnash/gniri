@@ -93,6 +93,13 @@ impl Position {
             .map_or(self.was, |gone| self.was.saturating_add(gone))
     }
 
+    /// How long until it is `at`, unless it is not on its way there.
+    pub fn until(&self, at: Duration, now: Instant) -> Option<Duration> {
+        self.since?;
+        let left = at.checked_sub(self.at(now))?;
+        Duration::try_from_secs_f64(left.as_secs_f64() / self.rate).ok()
+    }
+
     pub fn runs(&self) -> bool {
         self.since.is_some()
     }
@@ -371,8 +378,11 @@ mod tests {
         let mut position = Position::running(seconds(10), start, 1.5);
         assert_eq!(position.at(start), seconds(10));
         assert_eq!(position.at(later), seconds(16));
+        assert_eq!(position.until(seconds(22), later), Some(seconds(4)));
+        assert_eq!(position.until(seconds(12), later), None, "it is past that");
         position.rest(later);
         assert_eq!(position.at(later + seconds(60)), seconds(16));
+        assert_eq!(position.until(seconds(22), later), None);
         position.run(later + seconds(60));
         assert_eq!(position.at(later + seconds(62)), seconds(19));
 

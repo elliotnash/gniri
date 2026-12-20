@@ -92,6 +92,12 @@ pub enum Request {
         session: String,
         answer: Option<String>,
     },
+    /// Have the scene's media player do something, or go to a second of its
+    /// song.
+    Media {
+        status: Option<MediaStatus>,
+        at: Option<f64>,
+    },
     /// Report an idle timer as passed, or as over, as the compositor would.
     Idle {
         timer: IdleTimer,
@@ -234,6 +240,13 @@ pub enum Urgency {
     Low,
     Normal,
     Critical,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+pub enum MediaStatus {
+    Playing,
+    Paused,
+    Stopped,
 }
 
 /// A point in the idle time ([`gniri_services::idle::Timer`]).

@@ -72,7 +72,8 @@ skips each of these with a note when its tools are not installed:
 - **Notifications**: gniri's own server on a private bus, talked to with
   `notify-send` and with plain bus calls
   (`crates/services/tests/notifications_bus.rs`). Needs only `dbus-daemon`.
-- **Media players**: a bare python-dbusmock object standing in for a player
+- **Media players**: a bare python-dbusmock object standing in for a player,
+  and one the test serves itself, which needs only `dbus-daemon`
   (`crates/services/tests/mpris_bus.rs`).
 - **The session**: python-dbusmock's logind and a stand-in for the screen
   locker (`crates/services/tests/session_bus.rs`): locking on request,
@@ -188,8 +189,9 @@ captured in: `cargo xtask shot look --scene quick-settings --light
 
 Some scenes have no GNOME capture to compare with and exist to be looked
 at: `cargo xtask shot look --scene date-menu-media --wallpaper '#808080'`
-(a media player's card), `date-menu-group` (an opened group),
-`date-menu-long` (more notifications than fit),
+(a media player's card), `media` (what is playing, beside the clock),
+`date-menu-group` (an opened group), `date-menu-long` (more notifications
+than fit),
 `date-menu-empty`, `quick-settings-busy`, `quick-settings-vpn` (the same
 with the VPN menu open), `end-session` (the dialog that
 asks before powering off), `wifi-password` (the one that asks for a
@@ -272,6 +274,7 @@ part's name after `check` runs that one alone.
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
 | `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does, that their lines do not light up under the pointer |
 | `tray` | The applications' indicators in the bar: what shows where, what each click asks of an application, their menus and the overflow's, tooltips |
+| `media` | What is playing, beside the clock: what shows, its buttons, the words changing as the song goes on, coming and going, its setting |
 | `claude` | The Claude indicator, the workspace dots and arrows that say where a session wants you and what a click on each does, the windows marked urgent, its card and its menu: answering questions and permission prompts with keys and clicks, the card's keyboard, the sessions by what they need, the plan's limits, replying, going to a session; finding, resuming and starting sessions from the quick search; the computer-use pill and taking the desktop back |
 | `quick-search` | The quick search: what it finds, its keys, what Enter does, the paths it opens, its filters and menus, the overview's text carried over |
 | `installing` | Applications installed, changed and removed while gniri runs, without the overview having been opened; an icon that arrives after its application |
@@ -308,6 +311,11 @@ leaves `bar.png`, `menu.png` (a submenu unfolded), `overflow.png` and
 `tooltip.png` under `target/visual/tray/`. The backend is checked on a
 private bus by `crates/services/tests/tray_bus.rs`, with stand-ins for
 an Electron application, a libappindicator one and another watcher.
+
+`media` uses the same pointer on the `media` scene's player, whose song stands
+still until `gniri msg debug media playing`; `--at 30` goes to a second of it.
+It leaves `hover.png` under `target/visual/media/`. The `media-motion` scene is
+the same with animations, for watching.
 
 `claude` uses the same pointer and types with `wtype`, and is skipped
 without it. Its sessions are the `claude` scene's; what the menu asked of

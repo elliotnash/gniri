@@ -17,6 +17,7 @@ extension, and is written in Rust with GTK 4 and libadwaita.
 - Quick settings for sound, networks, VPNs, Bluetooth, power, brightness, dark
   style, night light and Caffeine (which keeps the screen awake)
 - Notifications, calendar, world clocks and media controls
+- What's playing, beside the clock
 - Search, dash and app grid in niri's overview
 - Quick search that opens over whatever you're doing
 - Lock screen, with automatic dimming and locking
@@ -154,6 +155,12 @@ terminal or script: see `gniri msg --help`.
 
 Click the icons on the right for quick settings, or the clock for your calendar,
 notifications and music.
+
+**Music:** while something plays, its cover and title sit left of the clock, and
+the ring around the cover fills as the song goes on. Point at it for the
+buttons, click the cover to pause, or click the title to open the player. The
+title gives way to lyrics, but they're made up for now: gniri doesn't look up
+real ones yet. To hide all of this, set `media = false` under `[panel]`.
 
 Every monitor gets a bar. To choose which ones do, set `outputs` under `[panel]`.
 

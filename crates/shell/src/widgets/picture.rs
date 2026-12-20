@@ -35,10 +35,14 @@ struct Addresses {
     waiting: Vec<Waiting>,
 }
 
+type Done = Box<dyn FnOnce(Option<&gdk::Texture>)>;
+
 struct Waiting {
-    image: glib::WeakRef<gtk::Image>,
+    /// The image it is for, if it is for one: it waits for one picture at a
+    /// time.
+    image: Option<glib::WeakRef<gtk::Image>>,
     uri: String,
-    fallback: String,
+    done: Done,
 }
 
 thread_local! {
@@ -49,16 +53,30 @@ thread_local! {
 /// `image` shows until then, as `StIcon` does, or the icon called
 /// `fallback` if it cannot be read.
 fn show_uri(image: &gtk::Image, uri: &str, fallback: &str) {
+    let (weak, fallback) = (image.downgrade(), fallback.to_owned());
+    let done = move |texture: Option<&gdk::Texture>| {
+        let Some(image) = weak.upgrade() else {
+            return;
+        };
+        match texture {
+            Some(texture) => image.set_paintable(Some(texture)),
+            None => image.set_icon_name(Some(&fallback)),
+        }
+    };
+    read_uri(uri, Some(image), Box::new(done));
+}
+
+fn read_uri(uri: &str, image: Option<&gtk::Image>, done: Done) {
     let loaded = ADDRESSES.with_borrow(|addresses| addresses.loaded.get(uri)?.upgrade());
     if let Some(texture) = loaded {
-        image.set_paintable(Some(&texture));
+        done(Some(&texture));
         return;
     }
     let start = ADDRESSES.with_borrow_mut(|addresses| {
         addresses.waiting.push(Waiting {
-            image: image.downgrade(),
+            image: image.map(|image| image.downgrade()),
             uri: uri.to_owned(),
-            fallback: fallback.to_owned(),
+            done,
         });
         addresses.loading.insert(uri.to_owned())
     });
@@ -91,15 +109,27 @@ fn show_uri(image: &gtk::Image, uri: &str, fallback: &str) {
             waiting
         });
         for waiting in waiting {
-            let Some(image) = waiting.image.upgrade() else {
-                continue;
-            };
-            match &texture {
-                Some(texture) => image.set_paintable(Some(texture)),
-                None => image.set_icon_name(Some(&waiting.fallback)),
-            }
+            (waiting.done)(texture.as_ref());
         }
     });
+}
+
+/// Reads `picture` without holding the shell up, and hands it to `done`:
+/// nothing for an icon's name or what cannot be read.
+pub fn read(picture: &Image, done: impl FnOnce(Option<gdk::Texture>) + 'static) {
+    match picture {
+        Image::Name(_) => done(None),
+        Image::Pixels(pixels) => done(Some(texture(pixels))),
+        Image::Uri(uri) => read_uri(uri, None, Box::new(|texture| done(texture.cloned()))),
+        // Not kept by its name: some players write every cover to one file.
+        Image::File(path) => {
+            let path = path.clone();
+            glib::spawn_future_local(async move {
+                let read = gio::spawn_blocking(move || gdk::Texture::from_filename(path)).await;
+                done(read.ok().and_then(Result::ok));
+            });
+        }
+    }
 }
 
 /// Shows `picture` in `image`, or the icon called `fallback` if there is
@@ -108,9 +138,10 @@ fn show_uri(image: &gtk::Image, uri: &str, fallback: &str) {
 /// address is shown once it is read, so what `image` shows can change later.
 pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool {
     ADDRESSES.with_borrow_mut(|addresses| {
-        addresses
-            .waiting
-            .retain(|waiting| waiting.image.upgrade().is_some_and(|other| other != *image));
+        addresses.waiting.retain(|waiting| match &waiting.image {
+            Some(other) => other.upgrade().is_some_and(|other| other != *image),
+            None => true,
+        });
     });
     match picture {
         Some(Image::Name(name)) => {

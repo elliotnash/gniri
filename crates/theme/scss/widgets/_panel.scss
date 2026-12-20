@@ -9,6 +9,7 @@
 //     button.panel-button#panelActivities     .panel-button#panelActivities
 //       box.workspace-indicators                StBoxLayout
 //         box.workspace-dot                     .workspace-dot (.active)
+//     box.panel-button.media-button           (none: GNOME has nothing like it)
 //     button.panel-button.clock-display       .panel-button.clock-display
 //       box.clock-display-box                   .clock-display-box
 //         label.clock                           .clock
@@ -128,6 +129,52 @@ $panel_button_hpadding: $base_padding * 2;
 
         &.screen-sharing-indicator {
             @include panel_button($bg: $privacy_indicator_color, $fg: $_base_color_light, $style: filled);
+        }
+
+        // what is playing
+        &.media-button {
+            $hover_transition: 180ms ease-out;
+
+            padding: 0;
+            // Over the clock's padding, to its pill, and as much on the
+            // other side for the two to stay in the middle together.
+            margin: 0 (-$panel_button_hpadding) 0 $panel_button_hpadding;
+            transition:
+                background-color 150ms $st_transition_easing,
+                color 150ms $st_transition_easing,
+                opacity 250ms ease-out;
+
+            &:dir(rtl) { margin: 0 $panel_button_hpadding 0 (-$panel_button_hpadding); }
+
+            &.paused { opacity: .55; }
+
+            // As in the clock's pill.
+            .media-words label { padding-bottom: 0; }
+
+            button { all: unset; }
+
+            .media-controls {
+                opacity: 0;
+                transform: translateX(6px);
+                transition: opacity $hover_transition, transform $hover_transition;
+
+                button {
+                    min-width: 22px;
+                    min-height: 22px;
+                    border-radius: $forced_circular_radius;
+                    transition: background-color 150ms $st_transition_easing;
+                    -gtk-icon-size: 13px;
+
+                    &:hover { background-color: color-mix(in srgb, currentColor 17%, transparent); }
+                    &:active { background-color: color-mix(in srgb, currentColor 30%, transparent); }
+                    &:disabled { opacity: .4; }
+                }
+            }
+
+            &:hover .media-controls {
+                opacity: 1;
+                transform: none;
+            }
         }
 
         // clock

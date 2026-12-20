@@ -275,6 +275,29 @@ BlueZ's agent all the time.
   application again, which normally brings its window up; whether it gets
   the focus is niri's decision.
 
+### Beside the clock
+
+GNOME shows what is playing only in the date menu. gniri also shows it in the
+bar, and `[panel] media = false` leaves it out.
+
+- **Where it is.** Left of the clock, which slides over for it and is no longer
+  in the middle of the bar. The date menu still opens in the middle.
+- **Which player.** The one it showed before, for as long as that plays, then
+  another that does. Paused, a player stays, dimmed; stopped, or if it has not
+  played since gniri started, it does not show.
+- **The ring** around the cover closes as the song goes on, in the cover's
+  strongest colour, made light or dark enough for the bar. A grey cover leaves
+  it in the bar's text colour, and a stream without an end leaves it empty.
+- **The words** are the line that is sung, which lights up meanwhile, or the
+  song's title where nothing is. What does not fit in 200px scrolls: a line
+  with the singer, a title back and forth. Without animations nothing scrolls
+  or lights up.
+- **The lyrics are made up.** Every song has the same ones
+  (`crates/services/src/lyrics.rs`) until gniri looks real ones up.
+- **Its buttons** fade in under the pointer over the end of the words, so the
+  bar keeps still. A click on the cover plays or pauses, and one on the words
+  does what one on the player's card does.
+
 ## On-screen display
 
 - The level bar glides to a new value over 100 ms while the display

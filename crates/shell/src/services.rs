@@ -944,6 +944,19 @@ impl Services {
         true
     }
 
+    /// Brings a media player's window up. Its own `Raise` may be refused the
+    /// focus; starting the application again is what brings its window up.
+    pub fn raise_player(&self, player: &mpris::Player) {
+        let started = player
+            .app
+            .as_deref()
+            .is_some_and(|app| self.launch_app(app));
+        if !started && player.can_raise {
+            self.mpris
+                .send(mpris::Command::Raise(player.bus_name.clone()));
+        }
+    }
+
     /// Starts an installed application for one of its desktop entry's
     /// `Actions` (`shell_app_launch_action`). Returns false if the entry
     /// has no such action, or no way to run it.

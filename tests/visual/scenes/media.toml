@@ -1,0 +1,23 @@
+# What is playing, beside the clock: for `cargo xtask check media` and for
+# looking at. GNOME has nothing like it to compare with. The song stands
+# still until `gniri msg debug media playing`.
+
+[fixture]
+time = "2026-11-14T08:28:00"
+power = { profile = "performance", battery = { percentage = 91 } }
+audio = { output = { volume = 0.3 } }
+network = { primary = { kind = "wifi", strength = 70 } }
+
+[[fixture.mpris.players]]
+bus_name = "org.mpris.MediaPlayer2.example"
+name = "Music"
+app = "org.gnome.Music"
+status = "playing"
+title = "Low Tide"
+artists = ["Marlow Fen"]
+cover = { file = "tests/visual/covers/low-tide.jpg" }
+length = 214
+position = 64.9
+can_play = true
+can_go_next = true
+can_go_previous = true

@@ -111,14 +111,26 @@ impl Clock {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Panel {
     /// Show the charge level as a number beside the battery icon.
     pub show_battery_percentage: bool,
+    /// Show what is playing beside the clock.
+    pub media: bool,
     /// Outputs that get a panel, by connector name (`niri msg outputs`).
     /// Unset means every output.
     pub outputs: Option<Vec<String>>,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            show_battery_percentage: false,
+            media: true,
+            outputs: None,
+        }
+    }
 }
 
 impl Panel {

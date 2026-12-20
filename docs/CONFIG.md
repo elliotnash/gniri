@@ -81,6 +81,7 @@ The clock in the middle of the top bar.
 | Key | Default | |
 |---|---|---|
 | `show_battery_percentage` | `false` | The charge as a number beside the battery icon. |
+| `media` | `true` | What is playing, left of the clock. |
 | `outputs` | every output | The outputs that get a top bar, by connector name: `["eDP-1"]`. `niri msg outputs` lists the names. |
 
 The search entry and the dash in the overview belong with the bar: an

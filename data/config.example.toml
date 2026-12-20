@@ -41,6 +41,9 @@
 # Show the battery charge as a number beside the icon. Default: false.
 # show_battery_percentage = true
 
+# What is playing, left of the clock. Default: true.
+# media = false
+
 # Outputs that get a panel, by connector name (see `niri msg outputs`).
 # Default: every output.
 # outputs = ["eDP-1"]

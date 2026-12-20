@@ -96,17 +96,7 @@ fn media_card(inner: &Rc<Inner>, bus_name: &str) -> MediaCard {
                 return;
             };
             services.menus.update(|menus| menus.close());
-            // The player's own `Raise` may be refused focus; starting the
-            // application again is what brings its window up.
-            let started = player
-                .app
-                .as_deref()
-                .is_some_and(|app| services.launch_app(app));
-            if !started && player.can_raise {
-                services
-                    .mpris
-                    .send(mpris::Command::Raise(bus_name.to_owned()));
-            }
+            services.raise_player(&player);
         }
     };
     MediaCard::new(bus_name, send, raise)
