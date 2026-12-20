@@ -9,7 +9,7 @@ use gniri_services::search::Command;
 
 use crate::overview::Overview;
 use crate::quick_search::{QuickSearch, path};
-use crate::services::{Services, search_options};
+use crate::services::Services;
 
 pub fn start(services: &Rc<Services>) -> [Subscription; 6] {
     let ask = {
@@ -35,12 +35,7 @@ pub fn start(services: &Rc<Services>) -> [Subscription; 6] {
     };
     let configure = {
         let services = Rc::clone(services);
-        move |hidden: &Vec<String>| {
-            let options = services
-                .config
-                .with(|config| search_options(config, hidden));
-            services.search.send(Command::Configure(options));
-        }
+        move |_: &Vec<String>| services.find_search_providers()
     };
     let forget = {
         let services = Rc::clone(services);

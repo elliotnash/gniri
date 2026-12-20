@@ -561,6 +561,14 @@ fn the_choice_of_providers_can_change_while_running() {
     search.wait("no provider", |state| state.providers.is_empty());
     search.send(Command::Configure(Options::default()));
     search.wait("both providers again", |state| ids(state) == [FILES, NOTES]);
+
+    // One that is installed now.
+    const TASKS: &str = "org.example.Tasks";
+    installed.provider(TASKS, "Tasks", "");
+    search.send(Command::Configure(Options::default()));
+    search.wait("the new provider", |state| {
+        ids(state) == [FILES, NOTES, TASKS]
+    });
 }
 
 /// The names of what `id` shows.
@@ -720,4 +728,16 @@ fn a_provider_left_out_mid_search_takes_only_its_own_results_away() {
     });
     assert_eq!(search.state.terms, terms("report"), "the search goes on");
     assert_eq!(shown(&search.state, FILES).len(), 5);
+
+    // The same choice again: nobody is asked anything.
+    search.send(Command::Configure(Options {
+        enabled: true,
+        disabled: vec![NOTES.to_owned()],
+    }));
+    search.send(Command::LaunchSearch {
+        provider: FILES.to_owned(),
+        terms: terms("report"),
+    });
+    wait_for_call(&bus, FILES, "LaunchSearch");
+    assert_eq!(calls(&bus, FILES, "GetInitialResultSet").len(), 2);
 }

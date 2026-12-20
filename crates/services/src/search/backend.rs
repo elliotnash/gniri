@@ -530,7 +530,11 @@ pub async fn serve(
                 // The providers that are left are asked again for what is
                 // being searched for; until they answer, the state keeps
                 // what they found before.
-                providers = load(&options);
+                let now = load(&options);
+                if now == providers {
+                    continue;
+                }
+                providers = now;
                 if announce(&providers).await.is_err() {
                     return Ok(());
                 }

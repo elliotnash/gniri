@@ -29,7 +29,10 @@ pub fn watch_installed(services: &Rc<Services>) -> gio::AppInfoMonitor {
             let services = Rc::clone(&services);
             settle.set(SETTLE, move || {
                 icon::reload_theme();
-                glib::spawn_future_local(refresh(services));
+                glib::spawn_future_local(async move {
+                    refresh(Rc::clone(&services)).await;
+                    services.find_search_providers();
+                });
             });
         }
     });

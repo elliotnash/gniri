@@ -506,6 +506,15 @@ impl Services {
         self.config.set(config);
     }
 
+    /// Has the search look again for the providers to ask.
+    pub fn find_search_providers(&self) {
+        let options = self.config.with(|config| {
+            self.search_hidden
+                .with(|hidden| search_options(config, hidden))
+        });
+        self.search.send(search::Command::Configure(options));
+    }
+
     /// The XKB registry's short layout names, read on first use: most people
     /// have one layout and never need it.
     pub fn layout_names(&self) -> &LayoutNames {
@@ -616,7 +625,7 @@ impl Maker<'_> {
 
 /// The `[search]` settings as the search service takes them, with the
 /// providers that were hidden from the search left out too.
-pub fn search_options(config: &Config, hidden: &[String]) -> search::Options {
+fn search_options(config: &Config, hidden: &[String]) -> search::Options {
     search::Options {
         enabled: config.search.providers,
         disabled: config
