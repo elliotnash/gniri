@@ -13,8 +13,6 @@ mod arrow;
 mod claude;
 mod clock;
 mod computer_use;
-
-pub use computer_use::tool_name as computer_use_tool;
 mod keyboard;
 mod marker;
 mod media;
@@ -28,12 +26,15 @@ use gniri_core::Subscription;
 use gniri_services::claude::Attention;
 use gtk::prelude::*;
 
+use crate::menus::PanelMenu;
 use crate::services::Services;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::set_class;
 use crate::widgets::sliding;
 
+pub use computer_use::tool_name as computer_use_tool;
 pub use tray::open_menu as open_tray_menu;
+
 /// The bar and what keeps it up to date. Dropping it stops the updates.
 pub struct Bar {
     pub widget: gtk::CenterBox,
@@ -125,6 +126,33 @@ fn mark(widget: &impl IsA<gtk::Widget>, attention: Attention) {
     ] {
         set_class(widget, class, attention == wanted);
     }
+}
+
+/// Has a click on `button` open `menu`, or close it, and the button look
+/// pressed while it is open.
+fn open_on_click(
+    button: &gtk::Button,
+    menu: PanelMenu,
+    services: &Rc<Services>,
+    output: Option<&str>,
+    subscriptions: &mut Vec<Subscription>,
+) {
+    let output: Option<String> = output.map(str::to_owned);
+    button.connect_clicked({
+        let (services, output) = (Rc::clone(services), output.clone());
+        move |_| {
+            services
+                .menus
+                .update(|menus| menus.toggle(menu, output.as_deref()));
+        }
+    });
+    subscriptions.push(services.menus.select(
+        move |menus| menus.is_open(menu, output.as_deref()),
+        {
+            let button = button.clone();
+            move |open| set_checked(&button, *open)
+        },
+    ));
 }
 
 /// Sets or clears the `:checked` look GNOME gives a panel button whose menu

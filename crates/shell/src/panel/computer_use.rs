@@ -8,11 +8,10 @@
 use std::rc::Rc;
 
 use gniri_core::Subscription;
-use gniri_services::claude::Lease;
 use gtk::prelude::*;
 
-use super::{button, source};
-use crate::menus::ClaudeMenu;
+use super::button;
+use super::claude::open_menu_on_click;
 use crate::services::Services;
 use crate::widgets::set_class;
 use crate::widgets::sliding;
@@ -37,21 +36,7 @@ pub fn build(
 
     let button = button(&content);
     button.add_css_class("computer-use-indicator");
-    button.connect_clicked({
-        let (services, output) = (Rc::clone(services), output.map(str::to_owned));
-        move |button| {
-            if let Some(source) = source(button) {
-                let menu = ClaudeMenu {
-                    source,
-                    keyboard: false,
-                    unfold: None,
-                };
-                services
-                    .menus
-                    .update(|menus| menus.toggle_claude(menu, output.as_deref()));
-            }
-        }
-    });
+    subscriptions.push(open_menu_on_click(&button, services, output));
 
     let show = {
         let (button, services) = (button.clone(), Rc::downgrade(services));
@@ -60,11 +45,11 @@ pub fn build(
                 return;
             };
             let enabled = services.config.with(|config| config.claude.enabled);
-            let lease: Option<Lease> = services
+            let lease = services
                 .claude
                 .state
-                .with(|state| state.computer_use.clone())
-                .filter(|_| enabled);
+                .with(|state| state.computer_use.clone());
+            let lease = lease.filter(|_| enabled);
             sliding::show(&button, lease.is_some());
             let Some(lease) = lease else {
                 return;
@@ -84,7 +69,6 @@ pub fn build(
             button.update_property(&[gtk::accessible::Property::Label(says)]);
         }
     };
-    show();
     subscriptions.push(
         services
             .claude
@@ -99,6 +83,5 @@ pub fn build(
             .config
             .select(|config| config.claude.enabled, move |_| show()),
     );
-    subscriptions.push(super::claude::checked_under_menu(services, output, &button));
     button
 }

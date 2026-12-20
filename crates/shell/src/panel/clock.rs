@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gniri_core::{Subscription, panel_clock_text};
 use gtk::prelude::*;
 
-use super::{button, set_checked};
+use super::{button, open_on_click};
 use crate::menus::PanelMenu;
 use crate::services::Services;
 use crate::style::pixels;
@@ -72,21 +72,12 @@ pub fn build(
         },
     ));
 
-    let output: Option<String> = output.map(str::to_owned);
-    button.connect_clicked({
-        let (services, output) = (Rc::clone(services), output.clone());
-        move |_| {
-            services
-                .menus
-                .update(|menus| menus.toggle(PanelMenu::DateMenu, output.as_deref()));
-        }
-    });
-    subscriptions.push(services.menus.select(
-        move |menus| menus.is_open(PanelMenu::DateMenu, output.as_deref()),
-        {
-            let button = button.clone();
-            move |open| set_checked(&button, *open)
-        },
-    ));
+    open_on_click(
+        &button,
+        PanelMenu::DateMenu,
+        services,
+        output,
+        subscriptions,
+    );
     button
 }
