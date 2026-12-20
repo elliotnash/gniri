@@ -10,6 +10,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use zbus::{OwnedVariant, Variant};
 
+use crate::values::{boolean, bytes, integer, text, texts};
+
 use super::security::{Flags, MODE_ADHOC, Security};
 use super::{Command, Connection, Network, State, Status, Vpn, Wifi, Wired, arrange, collate};
 
@@ -168,59 +170,8 @@ fn object(path: &str) -> Option<&str> {
     (!path.is_empty() && path != "/").then_some(path)
 }
 
-fn boolean(value: &Variant<'_>) -> Option<bool> {
-    match value {
-        Variant::Bool(value) => Some(*value),
-        _ => None,
-    }
-}
-
-/// Any integer: mocks are not always exact about widths.
-fn integer(value: &Variant<'_>) -> Option<i64> {
-    match *value {
-        Variant::U8(value) => Some(value.into()),
-        Variant::I16(value) => Some(value.into()),
-        Variant::U16(value) => Some(value.into()),
-        Variant::I32(value) => Some(value.into()),
-        Variant::U32(value) => Some(value.into()),
-        Variant::I64(value) => Some(value),
-        Variant::U64(value) => value.try_into().ok(),
-        _ => None,
-    }
-}
-
 fn unsigned(value: &Variant<'_>) -> Option<u32> {
     integer(value)?.try_into().ok()
-}
-
-/// A string or an object path.
-fn text(value: &Variant<'_>) -> Option<String> {
-    match value {
-        Variant::Str(value) => Some(value.as_str().to_owned()),
-        Variant::ObjectPath(value) => Some(value.as_str().to_owned()),
-        _ => None,
-    }
-}
-
-fn texts(value: &Variant<'_>) -> Option<Vec<String>> {
-    match value {
-        Variant::Array(values) => values.inner().iter().map(text).collect(),
-        _ => None,
-    }
-}
-
-fn bytes(value: &Variant<'_>) -> Option<Vec<u8>> {
-    match value {
-        Variant::Array(values) => values
-            .inner()
-            .iter()
-            .map(|value| match value {
-                Variant::U8(byte) => Some(*byte),
-                _ => None,
-            })
-            .collect(),
-        _ => None,
-    }
 }
 
 /// Stores a decoded value; says whether that changed anything.

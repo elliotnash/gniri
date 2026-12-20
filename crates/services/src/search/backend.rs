@@ -31,6 +31,7 @@ use super::{
 };
 use crate::desktop_entry::{self, DesktopEntry};
 use crate::notifications::Pixels;
+use crate::values::{Properties, non_empty};
 
 const INTERFACE: &str = "org.gnome.Shell.SearchProvider2";
 /// remoteSearch.js `KEY_FILE_GROUP`.
@@ -277,20 +278,13 @@ fn icon_pixels(value: &OwnedVariant) -> Option<Pixels> {
     })
 }
 
-type Meta = HashMap<String, OwnedVariant>;
-
-fn meta_text(meta: &Meta, key: &str) -> Option<String> {
-    let text: &str = meta.get(key)?.downcast_ref().ok()?;
-    Some(text.to_owned()).filter(|text| !text.is_empty())
-}
-
 /// `RemoteSearchProvider.createIcon`: the first of `icon`, `gicon` and
 /// `icon-data` that is there decides.
-fn meta_icon(meta: &Meta) -> Option<Image> {
+fn meta_icon(meta: &Properties) -> Option<Image> {
     if let Some(icon) = meta.get("icon") {
         return serialized_icon(icon);
     }
-    if let Some(text) = meta_text(meta, "gicon") {
+    if let Some(text) = non_empty(meta, "gicon") {
         return icon_from_string(&text);
     }
     meta.get("icon-data")
@@ -302,7 +296,7 @@ fn meta_icon(meta: &Meta) -> Option<Image> {
 /// (`SearchResultsBase._ensureResultActors`). As in GNOME Shell an answer
 /// with the wrong number of entries, or with an entry that has no name or
 /// no id, is no answer at all.
-pub fn results(ids: &[String], metas: &[Meta]) -> Result<Vec<ResultItem>, String> {
+pub fn results(ids: &[String], metas: &[Properties]) -> Result<Vec<ResultItem>, String> {
     if metas.len() != ids.len() {
         return Err(format!(
             "expected {} result metas but got {}",
@@ -313,14 +307,14 @@ pub fn results(ids: &[String], metas: &[Meta]) -> Result<Vec<ResultItem>, String
     ids.iter()
         .zip(metas)
         .map(|(id, meta)| {
-            let name = meta_text(meta, "name");
-            match (name, meta_text(meta, "id")) {
+            let name = non_empty(meta, "name");
+            match (name, non_empty(meta, "id")) {
                 (Some(name), Some(_)) => Ok(ResultItem {
                     id: id.clone(),
                     name,
-                    description: meta_text(meta, "description"),
+                    description: non_empty(meta, "description"),
                     icon: meta_icon(meta),
-                    clipboard_text: meta_text(meta, "clipboardText"),
+                    clipboard_text: non_empty(meta, "clipboardText"),
                 }),
                 _ => Err("a result meta without a name or an id".to_owned()),
             }
@@ -495,10 +489,11 @@ async fn describe(
     if shown.is_empty() {
         return Ok(Vec::new());
     }
-    let metas: Vec<Meta> = call_with_list(connection, provider, "GetResultMetas", shown.clone())
-        .await?
-        .body()
-        .deserialize()?;
+    let metas: Vec<Properties> =
+        call_with_list(connection, provider, "GetResultMetas", shown.clone())
+            .await?
+            .body()
+            .deserialize()?;
     results(&shown, &metas).map_err(zbus::Error::Failure)
 }
 
@@ -1028,7 +1023,7 @@ Version=2
         value.try_into().unwrap()
     }
 
-    fn meta(entries: Vec<(&str, Variant<'static>)>) -> Meta {
+    fn meta(entries: Vec<(&str, Variant<'static>)>) -> Properties {
         entries
             .into_iter()
             .map(|(key, value)| (key.to_owned(), owned(value)))
@@ -1133,7 +1128,7 @@ Version=2
             ("icon-data", icon_data(2, 8, vec![0; 8])),
         ]);
         assert_eq!(meta_icon(&two), Some(Image::Name("second".to_owned())));
-        assert_eq!(meta_icon(&Meta::new()), None);
+        assert_eq!(meta_icon(&Properties::new()), None);
     }
 
     #[test]

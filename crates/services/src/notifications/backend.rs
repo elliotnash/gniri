@@ -28,6 +28,7 @@ use crate::bus::{Wakes, merge};
 use crate::desktop_entry::DesktopEntry;
 use crate::model::Model;
 use crate::process_app;
+use crate::values::{Properties, flag, integer, non_empty};
 
 pub const NAME: &str = "org.freedesktop.Notifications";
 pub const PATH: &str = "/org/freedesktop/Notifications";
@@ -147,28 +148,12 @@ impl Server {
     ) -> zbus::Result<()>;
 }
 
-fn hint_bool(hints: &HashMap<String, OwnedVariant>, name: &str) -> bool {
-    hints
-        .get(name)
-        .is_some_and(|value| value.downcast_ref::<bool>().unwrap_or(false))
-}
-
-fn hint_string(hints: &HashMap<String, OwnedVariant>, name: &str) -> Option<String> {
-    let text: &str = hints.get(name)?.downcast_ref().ok()?;
-    Some(text.to_owned()).filter(|text| !text.is_empty())
-}
-
 /// The `urgency` hint is a byte, but not every client sends one.
-fn hint_urgency(hints: &HashMap<String, OwnedVariant>) -> Urgency {
-    let Some(value) = hints.get("urgency") else {
-        return Urgency::Normal;
-    };
-    let level = value
-        .downcast_ref::<u8>()
-        .ok()
-        .or_else(|| value.downcast_ref::<i32>().ok().map(|level| level as u8))
-        .or_else(|| value.downcast_ref::<u32>().ok().map(|level| level as u8));
-    level.map_or(Urgency::Normal, Urgency::from_hint)
+fn hint_urgency(hints: &Properties) -> Urgency {
+    hints
+        .get("urgency")
+        .and_then(|value| integer(value)?.try_into().ok())
+        .map_or(Urgency::Normal, Urgency::from_hint)
 }
 
 /// The `image-data` hint: width, height, rowstride, has-alpha, bits per
@@ -197,8 +182,8 @@ fn hint_pixels(value: &OwnedVariant) -> Option<Pixels> {
 
 /// `FdoNotificationDaemon._imageForNotificationData`, with the older names
 /// the hints had in versions 1.1 and 1.0 of the specification.
-fn hint_image(hints: &HashMap<String, OwnedVariant>) -> Option<Image> {
-    let path = hint_string(hints, "image-path").or_else(|| hint_string(hints, "image_path"));
+fn hint_image(hints: &Properties) -> Option<Image> {
+    let path = non_empty(hints, "image-path").or_else(|| non_empty(hints, "image_path"));
     let data = hints
         .get("image-data")
         .or_else(|| hints.get("image_data"))
@@ -222,7 +207,7 @@ pub fn incoming(
         .sandbox
         .as_deref()
         .and_then(&find_app)
-        .or_else(|| hint_string(&call.hints, "desktop-entry").and_then(|id| find_app(&id)))
+        .or_else(|| non_empty(&call.hints, "desktop-entry").and_then(|id| find_app(&id)))
         .or_else(|| find_app(&call.app_name));
 
     // Pairs of key and label; "default" is the notification itself.
@@ -271,16 +256,16 @@ pub fn incoming(
             urgency: hint_urgency(&call.hints),
             actions,
             default_action,
-            resident: hint_bool(&call.hints, "resident"),
-            transient: hint_bool(&call.hints, "transient"),
+            resident: flag(&call.hints, "resident"),
+            transient: flag(&call.hints, "transient"),
             acknowledged: false,
-            system: hint_string(&call.hints, "x-gnome-privacy-scope").as_deref() == Some("system"),
+            system: non_empty(&call.hints, "x-gnome-privacy-scope").as_deref() == Some("system"),
             // A sound of the theme wins over a file, as in
             // `MessageTray.Sound.play`.
-            sound: hint_string(&call.hints, "sound-name")
+            sound: non_empty(&call.hints, "sound-name")
                 .map(Sound::Name)
                 .or_else(|| {
-                    hint_string(&call.hints, "sound-file").map(|path| Sound::File(path.into()))
+                    non_empty(&call.hints, "sound-file").map(|path| Sound::File(path.into()))
                 }),
             time,
         },
@@ -632,6 +617,16 @@ mod tests {
             find,
         );
         assert_eq!(by_sandbox.source_key, "app:org.example.Chat");
+    }
+
+    #[test]
+    fn an_urgency_is_any_kind_of_number() {
+        let urgency =
+            |value: Value<'static>| hint_urgency(&call("", &[], vec![("urgency", value)]).hints);
+        assert_eq!(urgency(Value::U8(2)), Urgency::Critical);
+        assert_eq!(urgency(Value::I32(0)), Urgency::Low);
+        assert_eq!(urgency(Value::I32(258)), Urgency::Normal, "no such level");
+        assert_eq!(urgency(Value::from("2")), Urgency::Normal);
     }
 
     #[test]

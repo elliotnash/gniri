@@ -8,18 +8,17 @@
 //! the PIN stays up until the device is paired, the link drops, or the
 //! user gives up.
 
-use std::collections::HashMap;
-
 use async_channel::{Receiver, Sender};
 use futures_lite::{StreamExt, future};
 use zbus::fdo::DBusProxy;
 use zbus::message::{Header, Type};
 use zbus::names::BusName;
 use zbus::proxy::CacheProperties;
-use zbus::{MatchRule, Message, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant};
+use zbus::{MatchRule, Message, MessageStream, ObjectPath, OwnedObjectPath};
 
 use super::{Answer, Command, Event, Kind, Request, passkey_text};
 use crate::bus::{Wakes, merge};
+use crate::values::{Properties, flag, non_empty, read};
 
 const BLUEZ: &str = "org.bluez";
 const DEVICE: &str = "org.bluez.Device1";
@@ -264,35 +263,22 @@ impl Runner {
     }
 
     async fn device(&self, path: &str) -> DeviceInfo {
-        let properties: HashMap<String, OwnedVariant> = match self
+        let properties: Properties = match self
             .connection
             .call_method(Some(BLUEZ), path, Some(PROPERTIES), "GetAll", &(DEVICE))
             .await
         {
             Ok(reply) => reply.body().deserialize().unwrap_or_default(),
-            Err(_) => HashMap::new(),
+            Err(_) => Properties::new(),
         };
-        let text = |name: &str| {
-            properties
-                .get(name)
-                .and_then(|value| value.try_clone().ok())
-                .and_then(|value| String::try_from(value).ok())
-                .filter(|text| !text.is_empty())
-        };
-        let flag = |name: &str| {
-            properties
-                .get(name)
-                .and_then(|value| value.try_clone().ok())
-                .and_then(|value| bool::try_from(value).ok())
-                .unwrap_or(false)
-        };
+        let text = |name: &str| non_empty(&properties, name);
         DeviceInfo {
             name: text("Alias")
                 .or_else(|| text("Name"))
                 .or_else(|| text("Address"))
                 .unwrap_or_else(|| address_from_path(path)),
             keyboard: text("Icon").as_deref() == Some("input-keyboard"),
-            paired: flag("Paired"),
+            paired: flag(&properties, "Paired"),
         }
     }
 
@@ -390,21 +376,14 @@ impl Runner {
             return;
         }
         let body = message.body();
-        let Ok((interface, changed, _)) =
-            body.deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>()
+        let Ok((interface, changed, _)) = body.deserialize::<(String, Properties, Vec<String>)>()
         else {
             return;
         };
         if interface != DEVICE {
             return;
         }
-        let flag = |name: &str| {
-            changed
-                .get(name)
-                .and_then(|value| value.try_clone().ok())
-                .and_then(|value| bool::try_from(value).ok())
-        };
-        if flag("Paired") == Some(true) || flag("Connected") == Some(false) {
+        if read(&changed, "Paired") == Some(true) || read(&changed, "Connected") == Some(false) {
             self.end(Ok(Answer::Accepted)).await;
         }
     }

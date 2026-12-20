@@ -22,9 +22,10 @@ use serde::Deserialize;
 use zbus::{OwnedVariant, Variant};
 
 use crate::model::Model;
+use crate::values::{self, Properties};
 
 /// A connection's settings as NetworkManager sends them: groups of keys.
-pub type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
+pub type Settings = HashMap<String, Properties>;
 
 // `NMSecretAgentGetSecretsFlags`.
 /// The user may be asked.
@@ -189,45 +190,30 @@ fn value<'a>(settings: &'a Settings, group: &str, key: &str) -> Option<&'a Varia
 }
 
 fn text(settings: &Settings, group: &str, key: &str) -> String {
-    match value(settings, group, key) {
-        Some(Variant::Str(text)) => text.as_str().to_owned(),
-        _ => String::new(),
-    }
+    value(settings, group, key)
+        .and_then(values::text)
+        .unwrap_or_default()
 }
 
 fn number(settings: &Settings, group: &str, key: &str) -> u32 {
-    match value(settings, group, key) {
-        Some(Variant::U32(number)) => *number,
-        Some(Variant::I32(number)) => u32::try_from(*number).unwrap_or(0),
-        _ => 0,
-    }
+    value(settings, group, key)
+        .and_then(|value| values::integer(value)?.try_into().ok())
+        .unwrap_or(0)
 }
 
 /// The first of a list of strings.
 fn first(settings: &Settings, group: &str, key: &str) -> String {
-    match value(settings, group, key) {
-        Some(Variant::Array(items)) => match items.inner().first() {
-            Some(Variant::Str(text)) => text.as_str().to_owned(),
-            _ => String::new(),
-        },
-        _ => String::new(),
-    }
+    value(settings, group, key)
+        .and_then(|value| values::texts(value)?.into_iter().next())
+        .unwrap_or_default()
 }
 
 /// A network's name for showing. Stands in for `nm_utils_ssid_to_utf8`,
 /// which also guesses at the encoding of a name that is not UTF-8.
 fn ssid(settings: &Settings) -> String {
-    let bytes: Vec<u8> = match value(settings, "802-11-wireless", "ssid") {
-        Some(Variant::Array(items)) => items
-            .inner()
-            .iter()
-            .filter_map(|item| match item {
-                Variant::U8(byte) => Some(*byte),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    let bytes = value(settings, "802-11-wireless", "ssid")
+        .and_then(values::bytes)
+        .unwrap_or_default();
     String::from_utf8_lossy(&bytes).into_owned()
 }
 

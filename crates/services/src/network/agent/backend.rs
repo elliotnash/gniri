@@ -22,7 +22,9 @@ use zbus::names::BusName;
 use zbus::{OwnedObjectPath, OwnedVariant, Variant, proxy::CacheProperties};
 
 use super::keyring::{self, Keyring};
-use super::{ALLOW_INTERACTION, Command, Event, REQUEST_NEW, Request, Settings, request, secrets};
+use super::{
+    ALLOW_INTERACTION, Command, Event, REQUEST_NEW, Request, Settings, request, secrets, text,
+};
 use crate::bus::{Wakes, merge};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
@@ -313,7 +315,7 @@ impl Runner {
             let finder = keyring.clone();
             self.looked_up += 1;
             let number = self.looked_up;
-            let uuid = keyring::text(&get.settings, "connection", "uuid").unwrap_or_default();
+            let uuid = text(&get.settings, "connection", "uuid");
             let setting_name = get.setting_name.clone();
             let found = self.found.clone();
             keyring.spawn(async move {
@@ -419,7 +421,7 @@ impl Runner {
                     let _ = reply.send(Ok(())).await;
                     return;
                 };
-                let uuid = keyring::text(&settings, "connection", "uuid").unwrap_or_default();
+                let uuid = text(&settings, "connection", "uuid");
                 keyring.clone().spawn(async move {
                     // "The request could not be completed. Keyring result: …"
                     let deleted = keyring.delete(&uuid).await.map_err(|error| {

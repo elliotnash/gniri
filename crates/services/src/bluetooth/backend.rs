@@ -33,6 +33,7 @@ use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 use super::{Adapter, Command, Device, Event, State, Status};
 use crate::bus::{Wakes, merge};
 use crate::rfkill;
+use crate::values::{Properties, read};
 
 const BLUEZ: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
@@ -40,9 +41,6 @@ const DEVICE: &str = "org.bluez.Device1";
 const BATTERY: &str = "org.bluez.Battery1";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";
-
-/// The properties of one interface of one object.
-pub type Properties = HashMap<String, OwnedVariant>;
 
 type Interfaces = HashMap<String, Properties>;
 
@@ -56,10 +54,6 @@ trait ObjectManager {
     /// (`G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START`).
     #[zbus(no_autostart)]
     fn get_managed_objects(&self) -> zbus::Result<HashMap<OwnedObjectPath, Interfaces>>;
-}
-
-fn read<T: TryFrom<OwnedVariant>>(properties: &Properties, name: &str) -> Option<T> {
-    T::try_from(properties.get(name)?.try_clone().ok()?).ok()
 }
 
 /// Overwrites `field` if `properties` has `name`: a change signal carries

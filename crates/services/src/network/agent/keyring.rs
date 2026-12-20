@@ -19,7 +19,8 @@ use std::collections::HashMap;
 use futures_lite::StreamExt;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
-use super::Settings;
+use super::{Settings, text};
+use crate::values::{Properties, read};
 
 const SCHEMA: &str = "org.freedesktop.NetworkManager.Connection";
 const UUID: &str = "connection-uuid";
@@ -113,17 +114,8 @@ trait Prompt {
     fn completed(&self, dismissed: bool, result: Variant<'_>) -> zbus::Result<()>;
 }
 
-/// A string from a connection's settings, or nothing.
-pub fn text(settings: &Settings, group: &str, key: &str) -> Option<String> {
-    let value = settings.get(group)?.get(key)?;
-    String::try_from(value.try_clone().ok()?).ok()
-}
-
-fn flags(group: &HashMap<String, OwnedVariant>, key: &str) -> u32 {
-    group
-        .get(key)
-        .and_then(|value| u32::try_from(value).ok())
-        .unwrap_or(0)
+fn flags(group: &Properties, key: &str) -> u32 {
+    read(group, key).unwrap_or(0)
 }
 
 /// The key that holds the flags of the secret `key`: the four WEP keys
@@ -138,7 +130,7 @@ fn flags_key(key: &str) -> String {
 /// `is_connection_always_ask`: some secret of the connection is never
 /// kept, so there is no use looking for any; the user is asked.
 pub fn always_ask(settings: &Settings) -> bool {
-    let kind = text(settings, "connection", "type").unwrap_or_default();
+    let kind = text(settings, "connection", "type");
     // "Be a bit paranoid and only consider secrets from settings relevant
     // to the connection type."
     let groups: &[&str] = match kind.as_str() {
@@ -320,7 +312,7 @@ impl Keyring {
     /// Keeps what of `settings` is the agent's to keep, in place of what
     /// was kept for the connection before (`shell_network_agent_save_secrets`).
     pub async fn save(&self, settings: &Settings) -> zbus::Result<()> {
-        let uuid = text(settings, "connection", "uuid").unwrap_or_default();
+        let uuid = text(settings, "connection", "uuid");
         if uuid.is_empty() {
             return Ok(());
         }
@@ -331,7 +323,7 @@ impl Keyring {
         if kept.is_empty() {
             return Ok(());
         }
-        let id = text(settings, "connection", "id").unwrap_or_default();
+        let id = text(settings, "connection", "id");
         let service = self.service().await?;
         let (_, session) = service.open_session("plain", &Variant::from("")).await?;
         let mut collection = self.collection(DEFAULT).await?;
@@ -518,9 +510,6 @@ mod tests {
         let merged = with_secrets(&before, &answer);
         let group = &merged["802-11-wireless-security"];
         assert_eq!(group.len(), 3);
-        assert_eq!(
-            text(&merged, "802-11-wireless-security", "psk").as_deref(),
-            Some("secret")
-        );
+        assert_eq!(text(&merged, "802-11-wireless-security", "psk"), "secret");
     }
 }

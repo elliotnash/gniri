@@ -36,6 +36,7 @@ use super::{
 };
 use crate::bus::{Wakes, merge, within};
 use crate::process_app;
+use crate::values::{boolean, bytes, integer, plain, text, texts};
 
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
@@ -162,55 +163,6 @@ struct Properties {
     menu: Option<OwnedObjectPath>,
     #[serde(rename = "XAyatanaLabel", with = "as_variant::optional")]
     label: Option<String>,
-}
-
-/// What a variant holds, past any variants it is wrapped in.
-fn plain<'a, 'v>(value: &'a Variant<'v>) -> &'a Variant<'v> {
-    match value {
-        Variant::Variant(inner) => plain(inner),
-        other => other,
-    }
-}
-
-fn text(value: &Variant<'_>) -> Option<String> {
-    match plain(value) {
-        Variant::Str(text) => Some(text.to_string()),
-        Variant::ObjectPath(path) => Some(path.as_str().to_owned()),
-        _ => None,
-    }
-}
-
-fn boolean(value: &Variant<'_>) -> Option<bool> {
-    match plain(value) {
-        Variant::Bool(value) => Some(*value),
-        _ => None,
-    }
-}
-
-fn integer(value: &Variant<'_>) -> Option<i64> {
-    match plain(value) {
-        Variant::U8(value) => Some(i64::from(*value)),
-        Variant::I16(value) => Some(i64::from(*value)),
-        Variant::U16(value) => Some(i64::from(*value)),
-        Variant::I32(value) => Some(i64::from(*value)),
-        Variant::U32(value) => Some(i64::from(*value)),
-        Variant::I64(value) => Some(*value),
-        _ => None,
-    }
-}
-
-fn bytes(value: &Variant<'_>) -> Option<Vec<u8>> {
-    match plain(value) {
-        Variant::Array(array) => array
-            .inner()
-            .iter()
-            .map(|byte| match byte {
-                Variant::U8(byte) => Some(*byte),
-                _ => None,
-            })
-            .collect(),
-        _ => None,
-    }
 }
 
 /// `a(iiay)`, read loosely.
@@ -756,12 +708,7 @@ impl Worker {
                 .body()
                 .deserialize::<OwnedVariant>()
                 .ok()
-                .and_then(|value| match plain(&value) {
-                    Variant::Array(array) => {
-                        array.inner().iter().map(text).collect::<Option<Vec<_>>>()
-                    }
-                    _ => None,
-                })
+                .and_then(|value| texts(&value))
                 .unwrap_or_default(),
             _ => Vec::new(),
         };

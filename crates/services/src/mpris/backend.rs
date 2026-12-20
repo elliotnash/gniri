@@ -15,12 +15,13 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
 use gniri_core::tr;
-use zbus::OwnedVariant;
+use zbus::Variant;
 
 use super::{Command, Event, Image, PREFIX, Player, Position, Status};
 use crate::bus::{Wakes, merge};
 use crate::desktop_entry::DesktopEntry;
 use crate::process_app;
+use crate::values::{Properties, flag, integer, non_empty, plain, read};
 
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const ROOT: &str = "org.mpris.MediaPlayer2";
@@ -31,8 +32,6 @@ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const CHECK_AFTER_CHANGE: Duration = Duration::from_secs(1);
 /// Not every player says when it jumps.
 const CHECK_WHILE_PLAYING: Duration = Duration::from_secs(5);
-
-type Properties = HashMap<String, OwnedVariant>;
 
 enum Work {
     /// A player's bus name has an owner.
@@ -112,26 +111,13 @@ fn is_browser(bus_name: &str, app: Option<&DesktopEntry>) -> bool {
         || app.is_some_and(|app| app.categories.iter().any(|kind| kind == "WebBrowser"))
 }
 
-fn text(properties: &Properties, name: &str) -> Option<String> {
-    let value: &str = properties.get(name)?.downcast_ref().ok()?;
-    Some(value.to_owned())
-}
-
-fn flag(properties: &Properties, name: &str) -> bool {
-    properties
-        .get(name)
-        .is_some_and(|value| value.downcast_ref::<bool>().unwrap_or(false))
-}
-
 /// A time in microseconds, which players do not agree on the type of.
 fn time(properties: &Properties, name: &str) -> Option<Duration> {
     let value = properties.get(name)?;
-    let micros = value
-        .downcast_ref::<i64>()
-        .ok()
-        .and_then(|micros| u64::try_from(micros).ok())
-        .or_else(|| value.downcast_ref::<u64>().ok())
-        .or_else(|| value.downcast_ref::<f64>().ok().map(|micros| micros as u64))?;
+    let micros = match plain(value) {
+        Variant::F64(micros) => *micros as u64,
+        _ => integer(value)?.try_into().ok()?,
+    };
     Some(Duration::from_micros(micros))
 }
 
@@ -140,9 +126,7 @@ fn position(playback: &Properties, status: Status) -> Position {
     if status != Status::Playing {
         return Position::resting(at);
     }
-    let rate = playback
-        .get("Rate")
-        .and_then(|rate| rate.downcast_ref::<f64>().ok())
+    let rate = read::<f64>(playback, "Rate")
         .filter(|rate| *rate > 0.0)
         .unwrap_or(1.0);
     Position::running(at, Instant::now(), rate)
@@ -158,32 +142,20 @@ pub fn player(
     sandbox: Option<&str>,
     find_app: impl Fn(&str) -> Option<DesktopEntry>,
 ) -> Player {
-    let metadata: Properties = playback
-        .get("Metadata")
-        .and_then(|value| value.try_clone().ok())
-        .and_then(|value| Properties::try_from(value).ok())
-        .unwrap_or_default();
-    let artists = metadata
-        .get("xesam:artist")
-        .and_then(|value| value.try_clone().ok())
-        .and_then(|value| Vec::<String>::try_from(value).ok())
-        .unwrap_or_else(|| vec![tr("Unknown artist")]);
-    let title = text(&metadata, "xesam:title").unwrap_or_else(|| tr("Unknown title"));
-    let cover = text(&metadata, "mpris:artUrl")
-        .filter(|url| !url.is_empty())
-        .and_then(|url| {
-            if url.starts_with("file://") {
-                Image::from_hint(&url)
-            } else {
-                Some(Image::Uri(url))
-            }
-        });
-
-    let app = sandbox.and_then(&find_app).or_else(|| {
-        text(root, "DesktopEntry")
-            .filter(|id| !id.is_empty())
-            .and_then(|id| find_app(&id))
+    let metadata: Properties = read(playback, "Metadata").unwrap_or_default();
+    let artists = read(&metadata, "xesam:artist").unwrap_or_else(|| vec![tr("Unknown artist")]);
+    let title = read::<String>(&metadata, "xesam:title").unwrap_or_else(|| tr("Unknown title"));
+    let cover = non_empty(&metadata, "mpris:artUrl").and_then(|url| {
+        if url.starts_with("file://") {
+            Image::from_hint(&url)
+        } else {
+            Some(Image::Uri(url))
+        }
     });
+
+    let app = sandbox
+        .and_then(&find_app)
+        .or_else(|| non_empty(root, "DesktopEntry").and_then(|id| find_app(&id)));
     let browser = is_browser(bus_name, app.as_ref());
     let (name, icon, app) = match app {
         Some(app) => (
@@ -191,10 +163,14 @@ pub fn player(
             app.icon.as_deref().and_then(Image::from_hint),
             Some(app.id),
         ),
-        None => (text(root, "Identity").unwrap_or_default(), None, None),
+        None => (
+            read::<String>(root, "Identity").unwrap_or_default(),
+            None,
+            None,
+        ),
     };
 
-    let status = text(playback, "PlaybackStatus")
+    let status = read::<String>(playback, "PlaybackStatus")
         .map(|status| Status::from_property(&status))
         .unwrap_or_default();
 
@@ -206,7 +182,7 @@ pub fn player(
         status,
         title,
         artists,
-        album: text(&metadata, "xesam:album").filter(|album| !album.trim().is_empty()),
+        album: read::<String>(&metadata, "xesam:album").filter(|album| !album.trim().is_empty()),
         cover,
         length: time(&metadata, "mpris:length").filter(|length| !length.is_zero()),
         position: position(playback, status),
@@ -495,9 +471,8 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
-    use zbus::Variant as Value;
-
     use super::*;
+    use zbus::Variant as Value;
 
     fn properties(entries: Vec<(&str, Value<'static>)>) -> Properties {
         entries
