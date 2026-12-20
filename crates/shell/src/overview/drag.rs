@@ -28,7 +28,7 @@ use super::folder::FolderDialog;
 use super::layout::{DragLocation, reorder_target};
 use crate::services::Services;
 use crate::timer::Timer;
-use crate::widgets::motion;
+use crate::widgets::motion::Eased;
 use crate::widgets::picture;
 
 /// appDisplay.js `DELAYED_MOVE_TIMEOUT`: how long the pointer rests at a
@@ -48,7 +48,7 @@ const PAGE_SWITCH_EDGE: f64 = 20.0;
 const POPDOWN_DIALOG: Duration = Duration::from_millis(500);
 /// dnd.js `SNAP_BACK_ANIMATION_TIME`: a drag let go of where nothing takes
 /// it goes back.
-const SNAP_BACK: Duration = Duration::from_millis(250);
+const SNAP_BACK_MS: u32 = 250;
 
 /// Where a dragged icon came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +188,8 @@ struct Inner {
     /// A press on something that can be dragged, and where.
     pending: RefCell<Option<Press>>,
     drag: RefCell<Option<Drag>>,
+    /// An icon that nothing took is on its way back.
+    going_back: Cell<bool>,
     /// Where the pointer is.
     pointer: Cell<(f64, f64)>,
 }
@@ -735,8 +737,7 @@ impl Inner {
             .as_ref()
             .filter(|widget| widget.is_mapped())
             .and_then(|widget| widget.compute_point(&self.layer, &graphene::Point::new(0.0, 0.0)));
-        let animated = motion::animated();
-        let (Some(home), true) = (home, animated) else {
+        let Some(home) = home else {
             self.layer.remove(&drag.icon);
             if let Some(hidden) = hidden {
                 hidden.set_opacity(1.0);
@@ -745,28 +746,24 @@ impl Inner {
         };
         let (x, y) = self.layer.child_position(&drag.icon);
         let (to_x, to_y) = (f64::from(home.x()), f64::from(home.y()));
-        let (layer, icon) = (self.layer.clone(), drag.icon.clone());
-        let target = adw::CallbackAnimationTarget::new({
+        let (layer, icon) = (self.layer.clone(), drag.icon);
+        let way = Eased::new(&self.layer, 0.0, {
             let (layer, icon) = (layer.clone(), icon.clone());
             move |progress| {
                 layer.move_(&icon, x + (to_x - x) * progress, y + (to_y - y) * progress);
             }
         });
-        let animation = adw::TimedAnimation::builder()
-            .widget(&self.layer)
-            .value_from(0.0)
-            .value_to(1.0)
-            .duration(SNAP_BACK.as_millis() as u32)
-            .easing(adw::Easing::EaseOutQuad)
-            .target(&target)
-            .build();
-        animation.connect_done(move |_| {
+        self.going_back.set(true);
+        let inner = Rc::downgrade(self);
+        way.ease(1.0, SNAP_BACK_MS, adw::Easing::EaseOutQuad, move || {
             layer.remove(&icon);
             if let Some(hidden) = &hidden {
                 hidden.set_opacity(1.0);
             }
+            if let Some(inner) = inner.upgrade() {
+                inner.going_back.set(false);
+            }
         });
-        animation.play();
     }
 }
 
@@ -791,6 +788,7 @@ impl Dragging {
             dash: Rc::clone(dash),
             pending: RefCell::new(None),
             drag: RefCell::new(None),
+            going_back: Cell::new(false),
             pointer: Cell::new((0.0, 0.0)),
         });
 
@@ -804,14 +802,8 @@ impl Dragging {
                 let Some(inner) = inner.upgrade() else {
                     return;
                 };
-                // No drag while one goes back, nor of anything but an icon.
-                let source = inner
-                    .drag
-                    .borrow()
-                    .is_none()
-                    .then(|| inner.source_at((x, y)))
-                    .flatten();
-                match source {
+                let busy = inner.drag.borrow().is_some() || inner.going_back.get();
+                match inner.source_at((x, y)).filter(|_| !busy) {
                     Some((source, widget, index)) => {
                         inner.pending.replace(Some((source, (x, y), widget, index)));
                     }
