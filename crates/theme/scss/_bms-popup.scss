@@ -15,97 +15,6 @@
     }
 }
 
-// Messages. base.css and dark.css.
-//
-// A banner is a blurred surface of its own, like a menu, and like a menu's
-// its shadow is painted under it too.
-.notification-banner {
-    color: $bms_popup_fg_color;
-    background-color: bms-fold($bms_popup_tint, $bms_menu_backdrop);
-    border-color: $bms_popup_border_color;
-    // The extension rounds a banner as the messages in the list are.
-    border-radius: $modal_radius + 2px;
-}
-
-// In the list a message is a sheet of white on the menu.
-$bms_second_in_stack_color: rgba(255, 255, 255, bms-pick(0.05, 0.54));
-$bms_lower_in_stack_color: rgba(255, 255, 255, bms-pick(0.02, 0.44));
-
-.message-list .message {
-    color: $bms_popup_fg_color;
-    background-color: $bms_card_color;
-    border-color: $bms_card_border_color;
-
-    &:hover { background-color: $bms_card_hover_color; }
-    &:focus-visible, &:active { background-color: $bms_card_active_color; }
-
-    &.second-in-stack { background-color: $bms_second_in_stack_color; }
-    &.lower-in-stack { background-color: $bms_lower_in_stack_color; }
-}
-
-.message {
-    .message-header,
-    .message-header .message-header-content .event-time,
-    .message-header .message-header-content .message-source-title,
-    .message-header .message-source-icon {
-        color: $bms_dim_fg_color;
-    }
-
-    .message-box .message-content .message-title { color: $bms_popup_fg_color; }
-}
-
-.notification-button,
-.message .message-header .message-expand-button,
-.message .message-header .message-close-button,
-.message-notification-group .message-collapse-button,
-.message-list-controls .message-list-clear-button {
-    @include bms-button(0.1, 0.15, 0.3);
-}
-
-.message-list-controls .message-list-clear-button {
-    @include bms-focus-ring;
-}
-
-.notification-button:disabled,
-.message-list-controls .message-list-clear-button:disabled {
-    color: bms-ink(0.35);
-    background-color: bms-ink(0.05);
-}
-
-.message-media-control {
-    color: $bms_popup_fg_color;
-    background-color: transparent;
-
-    &:hover { background-color: bms-ink(0.15); }
-    &:active { background-color: bms-ink(0.3); }
-    &:focus-visible, &:checked { background-color: bms-ink(0.1); }
-    &:disabled { color: $bms_disabled_fg_color; }
-}
-
-// The lock screen is dark in both styles, and so are its media cards.
-@if $bms_light {
-    .unlock-dialog-notifications-container .message {
-        .message-header,
-        .message-header .message-header-content .event-time,
-        .message-header .message-header-content .message-source-title,
-        .message-header .message-source-icon {
-            color: rgba(255, 255, 255, 0.68);
-        }
-
-        .message-box .message-content .message-title { color: rgba(255, 255, 255, 0.9); }
-
-        .message-icon.message-themed-icon { background-color: rgba(255, 255, 255, 0.07); }
-
-        .message-header .message-expand-button {
-            color: rgba(255, 255, 255, 0.9);
-            background-color: rgba(255, 255, 255, 0.1);
-
-            &:hover, &:focus-visible { background-color: rgba(255, 255, 255, 0.15); }
-            &:active { background-color: rgba(255, 255, 255, 0.3); }
-        }
-    }
-}
-
 // The date menu. dark.css.
 .calendar {
     color: $bms_popup_fg_color;
@@ -368,9 +277,6 @@ $tooltip_backdrop: 0.75;
 
 :root {
     --gniri-bms-menu-color: #{bms-fold($bms_popup_tint, $bms_menu_backdrop)};
-    --gniri-bms-second-in-stack-color: #{$bms_second_in_stack_color};
-    --gniri-bms-lower-in-stack-color: #{$bms_lower_in_stack_color};
-    --gniri-bms-banner-radius: #{$modal_radius + 2px};
 }
 
 // Claude Code's menu (widgets/_claude.scss).
