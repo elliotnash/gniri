@@ -1,6 +1,6 @@
 [package]
 name = "gniri"
-description = "A GNOME Shell lookalike for the niri compositor"
+description = "A desktop shell for the niri compositor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

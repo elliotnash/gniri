@@ -9,7 +9,7 @@
 # and take any `spawn-at-startup "gniri"` out of niri's config.
 
 [Unit]
-Description=gniri, a GNOME Shell lookalike for niri
+Description=gniri, a desktop shell for niri
 PartOf=graphical-session.target
 After=graphical-session.target
 Requisite=graphical-session.target

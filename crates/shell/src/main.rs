@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! gniri: a GNOME Shell lookalike for the niri compositor.
+//! gniri: a desktop shell for the niri compositor.
 
 mod app;
 mod app_menu;

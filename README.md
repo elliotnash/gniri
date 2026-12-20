@@ -6,8 +6,9 @@
 > Bug reports and pull requests are still welcome.
 
 gniri is a desktop shell for the [niri](https://github.com/YaLTeR/niri)
-compositor. It looks and works like GNOME Shell 51 with the blur-my-shell
-extension, and is written in Rust with GTK 4 and libadwaita.
+compositor, written in Rust with GTK 4 and libadwaita. It started as a close
+copy of GNOME Shell 51 with the blur-my-shell extension, and is growing a style
+of its own.
 
 ![Quick settings open over a terminal and Files](docs/images/desktop.svg)
 
