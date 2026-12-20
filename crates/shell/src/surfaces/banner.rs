@@ -366,10 +366,11 @@ impl Inner {
                         let expired = self.timed_out.get() && !critical && !self.pointer_in.get();
                         if expired {
                             self.hide(true, true);
-                        } else if self.pointer_in.get() && !expanded {
-                            if let Some(showing) = &*self.showing.borrow() {
-                                showing.message.expand();
-                            }
+                        } else if self.pointer_in.get()
+                            && !expanded
+                            && let Some(showing) = &*self.showing.borrow()
+                        {
+                            showing.message.expand();
                         }
                     }
                 }
