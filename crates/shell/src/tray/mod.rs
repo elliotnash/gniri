@@ -20,6 +20,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::services::Services;
+use crate::widgets::{picture, set_class};
 
 /// `.system-status-icon { icon-size }`: an indicator is drawn this large.
 pub const ICON_SIZE: i32 = 16;
@@ -192,15 +193,20 @@ fn texture(pixmap: &tray::Pixmap) -> gdk::Texture {
 
 /// Shows `item`'s icon in `image`: its icon theme name, as the symbolic
 /// icon of that name where the theme has one, so that it is drawn as the
-/// bar's own icons are; else the picture it sent. Returns whether what is
-/// shown is symbolic.
-pub fn show_icon(image: &gtk::Image, item: &Item) -> bool {
+/// bar's own icons are; else the picture it sent.
+pub fn show_icon(image: &gtk::Image, item: &Item) {
+    let symbolic = set_icon(image, item);
+    set_class(image, "symbolic", symbolic);
+}
+
+/// Returns whether the icon is a symbolic one.
+fn set_icon(image: &gtk::Image, item: &Item) -> bool {
     let icon = item.shown_icon();
     let display = image.display();
     let size = ICON_SIZE * image.scale_factor();
     if let Some(name) = icon.name.as_deref() {
         if name.starts_with('/') {
-            if let Ok(texture) = gdk::Texture::from_filename(name) {
+            if let Some(texture) = picture::read_file(name.as_ref()) {
                 image.set_paintable(Some(&texture));
                 return false;
             }

@@ -287,9 +287,7 @@ impl View {
             let image = gtk::Image::builder()
                 .css_classes(["system-status-icon"])
                 .build();
-            if show_icon(&image, &item) {
-                image.add_css_class("symbolic");
-            }
+            show_icon(&image, &item);
             let ghost = gtk::Box::builder()
                 .css_classes(["tray-drag-ghost"])
                 .halign(gtk::Align::Start)
@@ -509,9 +507,7 @@ impl View {
             .css_classes(["popup-menu-icon", "tray-menu-icon"])
             .valign(gtk::Align::Center)
             .build();
-        if show_icon(&image, item) {
-            image.add_css_class("symbolic");
-        }
+        show_icon(&image, item);
         let place = (item.key.clone(), 0);
         let menu = item.menu.as_ref().filter(|_| item.has_menu());
         if let Some(menu) = menu {

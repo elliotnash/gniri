@@ -29,6 +29,7 @@ use super::layout::{DragLocation, reorder_target};
 use crate::services::Services;
 use crate::timer::Timer;
 use crate::widgets::motion;
+use crate::widgets::picture;
 
 /// appDisplay.js `DELAYED_MOVE_TIMEOUT`: how long the pointer rests at a
 /// place before the icons make room there.
@@ -257,7 +258,7 @@ impl Inner {
                     .state
                     .with(|apps| apps.app(app).and_then(|app| app.icon.clone()));
                 let image = super::icon::image(size);
-                super::icon::set_app_icon(&image, icon.as_deref());
+                picture::show_app(&image, icon.as_deref());
                 Some(image.upcast())
             }
         }

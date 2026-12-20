@@ -664,7 +664,7 @@ impl Inner {
             })
             .clone();
         if let Some(image) = stand_in.child().and_downcast::<gtk::Image>() {
-            set_class(&image, "symbolic", show_icon(&image, item));
+            show_icon(&image, item);
         }
         // A full bar gives up its last indicator to make room.
         let room = tray::room(&self.services);
@@ -752,11 +752,7 @@ fn show(indicator: &Indicator, item: &Item) {
     if indicator.shown.borrow().as_ref() == Some(&bare) {
         return;
     }
-    set_class(
-        &indicator.image,
-        "symbolic",
-        show_icon(&indicator.image, item),
-    );
+    show_icon(&indicator.image, item);
     match item.label.as_deref() {
         Some(text) => {
             indicator.label.set_label(text);

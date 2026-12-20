@@ -6,12 +6,38 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use gniri_services::picture::{Image, Pixels};
 use gniri_services::web;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
+
+/// The icon of an application or a result without one of its own.
+pub const UNKNOWN_APP: &str = "application-x-executable";
+
+/// What was read from each file, and when that was written.
+type Files = HashMap<PathBuf, (SystemTime, glib::WeakRef<gdk::Texture>)>;
+
+thread_local! {
+    static FILES: RefCell<Files> = RefCell::default();
+}
+
+/// The picture in the file at `path`, which all that show it share.
+pub fn read_file(path: &Path) -> Option<gdk::Texture> {
+    let written = std::fs::metadata(path).and_then(|file| file.modified());
+    let written = written.ok()?;
+    FILES.with_borrow_mut(|files| {
+        let kept = files.get(path).filter(|(then, _)| *then == written);
+        if let Some(texture) = kept.and_then(|(_, texture)| texture.upgrade()) {
+            return Some(texture);
+        }
+        let texture = gdk::Texture::from_filename(path).ok()?;
+        files.insert(path.to_owned(), (written, texture.downgrade()));
+        Some(texture)
+    })
+}
 
 fn texture(pixels: &Pixels) -> gdk::Texture {
     let format = if pixels.has_alpha {
@@ -196,38 +222,39 @@ pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool
             None => true,
         });
     });
-    match picture {
-        Some(Image::Name(name)) => {
-            let known = gtk::IconTheme::for_display(&image.display()).has_icon(name);
-            let name = if known { name.as_str() } else { fallback };
+    let texture = match picture {
+        Some(Image::Name(name)) if has_icon(image, name) => {
             image.set_icon_name(Some(name));
-            name.ends_with("-symbolic")
+            return is_symbolic(name);
         }
-        Some(Image::File(path)) => match gdk::Texture::from_filename(path) {
-            Ok(texture) => {
-                image.set_paintable(Some(&texture));
-                false
-            }
-            Err(_) => {
-                image.set_icon_name(Some(fallback));
-                fallback.ends_with("-symbolic")
-            }
-        },
         Some(Image::Uri(uri)) => {
             show_uri(image, uri, fallback);
-            image
-                .icon_name()
-                .is_some_and(|name| name.ends_with("-symbolic"))
+            return image.icon_name().is_some_and(|name| is_symbolic(&name));
         }
-        Some(Image::Pixels(pixels)) => {
-            image.set_paintable(Some(&texture(pixels)));
-            false
-        }
-        None => {
-            image.set_icon_name(Some(fallback));
-            fallback.ends_with("-symbolic")
-        }
+        Some(Image::File(path)) => read_file(path),
+        Some(Image::Pixels(pixels)) => Some(texture(pixels)),
+        Some(Image::Name(_)) | None => None,
+    };
+    if let Some(texture) = texture {
+        image.set_paintable(Some(&texture));
+        return false;
     }
+    image.set_icon_name(Some(fallback));
+    is_symbolic(fallback)
+}
+
+fn has_icon(image: &gtk::Image, name: &str) -> bool {
+    gtk::IconTheme::for_display(&image.display()).has_icon(name)
+}
+
+fn is_symbolic(name: &str) -> bool {
+    name.ends_with("-symbolic")
+}
+
+/// Shows an application's icon in `image`: a name from the icon theme or the
+/// path of a picture, as a desktop entry's `Icon` key is.
+pub fn show_app(image: &gtk::Image, icon: Option<&str>) {
+    show(image, icon.and_then(Image::from_hint).as_ref(), UNKNOWN_APP);
 }
 
 #[cfg(test)]

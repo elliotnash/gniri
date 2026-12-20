@@ -27,8 +27,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ipc::{self, Request, Role};
 use crate::messages::media::MediaCard;
-use crate::overview::icon::set_app_icon;
 use crate::services::Services;
+use crate::widgets::picture;
 
 /// One application's line on the lock screen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,7 +268,7 @@ fn icon(name: Option<&str>) -> gtk::Image {
     let image = gtk::Image::builder()
         .css_classes(["unlock-dialog-notification-icon"])
         .build();
-    set_app_icon(&image, name);
+    picture::show_app(&image, name);
     image
 }
 

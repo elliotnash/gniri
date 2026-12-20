@@ -99,8 +99,6 @@ const SYMBOL_SIZE: i32 = 16;
 /// `.quick-search-card-button { min-width }`, and its card's padding.
 const CARD_BUTTON_SIZE: i32 = 36;
 const CARD_BUTTON_MARGIN: i32 = 14;
-/// What a result without a picture of its own shows.
-const FALLBACK_ICON: &str = "application-x-executable";
 
 /// Where the card goes on an output of `width` by `height`: its width, the
 /// gap above it, and the most its results may take before they scroll.
@@ -181,7 +179,7 @@ fn symbol(name: &str) -> gtk::Widget {
 /// A provider's picture for a result: a symbolic icon goes in a badge.
 fn result_icon(icon: Option<&gniri_services::search::Image>) -> gtk::Widget {
     let image = app_icon::image(ROW_ICON_SIZE);
-    if picture::show(&image, icon, FALLBACK_ICON) {
+    if picture::show(&image, icon, picture::UNKNOWN_APP) {
         image.set_pixel_size(SYMBOL_SIZE);
         image.add_css_class("quick-search-symbol");
     }
@@ -827,7 +825,7 @@ impl View {
                 .unwrap_or_else(|| (id.to_owned(), None))
         });
         let image = app_icon::image(APP_ICON_SIZE);
-        app_icon::set_app_icon(&image, icon.as_deref());
+        picture::show_app(&image, icon.as_deref());
         let name_label = label(&name, "quick-search-app-name");
         name_label.set_xalign(0.5);
         let content = gtk::Box::builder()
@@ -948,7 +946,7 @@ impl View {
                     .state
                     .with(|apps| apps.app_of_window(&window).cloned());
                 let image = app_icon::image(ROW_ICON_SIZE);
-                app_icon::set_app_icon(&image, app.as_ref().and_then(|app| app.icon.as_deref()));
+                picture::show_app(&image, app.as_ref().and_then(|app| app.icon.as_deref()));
                 let app_name = app
                     .map(|app| app.name)
                     .or(window.app_id.clone())

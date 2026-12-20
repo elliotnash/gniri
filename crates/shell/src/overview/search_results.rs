@@ -66,8 +66,6 @@ const GRID_ICON_SIZE: i32 = 96;
 const LIST_ICON_SIZE: i32 = 24;
 /// `ProviderInfo.PROVIDER_ICON_SIZE`
 const PROVIDER_ICON_SIZE: i32 = 32;
-/// What a result without a picture of its own shows.
-const FALLBACK_ICON: &str = "application-x-executable";
 
 /// `Highlighter.highlight` (js/misc/util.js): `text` as Pango markup with
 /// every occurrence of a search term in bold, whatever its case.
@@ -193,7 +191,7 @@ impl Inner {
 
     fn provider_info(self: &Rc<Self>, provider: &Provider) -> gtk::Button {
         let image = icon::image(PROVIDER_ICON_SIZE);
-        icon::set_app_icon(&image, provider.icon.as_deref());
+        picture::show_app(&image, provider.icon.as_deref());
         // The details are as tall as the icon; the name is in the middle
         // of what the line under it leaves.
         let details = gtk::Box::builder()
@@ -254,7 +252,7 @@ impl Inner {
         // Without a picture GNOME shows none at all.
         if result.icon.is_some() {
             let image = icon::image(LIST_ICON_SIZE);
-            picture::show(&image, result.icon.as_ref(), FALLBACK_ICON);
+            picture::show(&image, result.icon.as_ref(), picture::UNKNOWN_APP);
             title.append(&image);
         }
         title.append(

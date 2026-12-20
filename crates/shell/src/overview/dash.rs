@@ -48,6 +48,7 @@ use super::layout::{self, DashMetrics};
 use crate::services::Services;
 use crate::timer::Timer;
 use crate::widgets::motion::{Eased, animated};
+use crate::widgets::picture;
 use crate::widgets::scale_bin::ScaleBin;
 
 /// The dash's own lengths in the theme (crates/theme/scss/widgets/_dash.scss),
@@ -382,13 +383,13 @@ impl Inner {
     fn refresh_icons(&self) {
         for item in self.items.borrow().iter() {
             let (_, _, icon) = &item.shown;
-            icon::set_app_icon(&item.button.image, icon.as_deref());
+            picture::show_app(&item.button.image, icon.as_deref());
         }
     }
 
     fn build_item(self: &Rc<Self>, item: &DashItem) -> Item {
         let button = DashButton::new("overview-tile", self.icon_size.get());
-        icon::set_app_icon(&button.image, item.icon.as_deref());
+        picture::show_app(&button.image, item.icon.as_deref());
         button.button.set_widget_name(&item.name);
         button
             .button
