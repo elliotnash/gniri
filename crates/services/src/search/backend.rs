@@ -207,7 +207,8 @@ async fn in_full(
     answer
 }
 
-/// Calls a method nobody waits for the reply of: opening a result.
+/// Calls a method nobody waits for the reply of: opening a result. The bus
+/// may have to start the provider for it.
 async fn tell<B>(
     connection: zbus::Connection,
     provider: ProviderSpec,
@@ -216,23 +217,15 @@ async fn tell<B>(
 ) where
     B: serde::Serialize + zbus::DynamicType,
 {
-    let called = async {
-        if !callable(&connection, &provider).await {
-            return Ok(());
-        }
-        connection
-            .call_method(
-                Some(provider.bus_name.as_str()),
-                provider.object_path.as_str(),
-                Some(INTERFACE),
-                method,
-                &body,
-            )
-            .await
-            .map(drop)
-    };
-    let result: zbus::Result<()> = called.await;
-    if let Err(error) = result {
+    if !callable(&connection, &provider).await {
+        return;
+    }
+    let object = (
+        provider.bus_name.as_str(),
+        provider.object_path.as_str(),
+        INTERFACE,
+    );
+    if let Err(error) = bus::call(&connection, object, method, &body, bus::STARTING).await {
         eprintln!("gniri: search: {}: {method}: {error}", provider.info.id);
     }
 }
