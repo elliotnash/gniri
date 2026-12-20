@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use super::{Checker, Tally, click, count_on_stage, on_path, on_stage, texts};
+use super::{Checker, Tally, click, count_on_stage, on_stage, texts};
 use crate::session::Session;
 
 /// The date menu's calendar events and world clocks, from the
@@ -36,19 +36,14 @@ pub(super) fn calendar_and_clocks(tally: &mut Tally) -> Result<()> {
     checker.expect("and the days that have events are marked", |session| {
         Ok(count_on_stage(session, "calendar-day-with-events")? == 5)
     });
-    if on_path("wlrctl") {
-        click(&checker.session, ".calendar-day.calendar-day-with-events:3")?;
-        checker.expect("another day shows its own", |session| {
-            let list = texts_of(session, ".events-list")?;
-            Ok(
-                list == ["Dentist", "\u{2007}3:00 PM \u{2013} \u{2007}3:30 PM"]
-                    && texts_of(session, ".events-title")? == ["November 20"],
-            )
-        });
-    } else {
-        println!("  skip wlrctl is not installed");
-    }
-
+    click(&checker.session, ".calendar-day.calendar-day-with-events:3")?;
+    checker.expect("another day shows its own", |session| {
+        let list = texts_of(session, ".events-list")?;
+        Ok(
+            list == ["Dentist", "\u{2007}3:00 PM \u{2013} \u{2007}3:30 PM"]
+                && texts_of(session, ".events-title")? == ["November 20"],
+        )
+    });
     println!("world clocks");
     checker.expect("the clocks are in the order of their offset", |session| {
         let cities: Vec<String> = texts_of(session, ".world-clocks-grid")?

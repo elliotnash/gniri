@@ -30,12 +30,13 @@ mod tray;
 mod vpn;
 
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
 use crate::scene::Scene;
-use crate::session::{Session, SessionOptions, wait_until_within};
+use crate::session::{self, Session, SessionOptions, wait_until_within};
 use crate::tree;
 
 pub const WALLPAPER: &str = "#808080";
@@ -96,7 +97,7 @@ impl<'a> Checker<'a> {
 
     /// Records one check: polls `done` and reports what it was waiting for.
     fn expect(&mut self, what: &str, done: impl FnMut(&Session) -> Result<bool>) {
-        self.expect_within(what, std::time::Duration::from_secs(3), done);
+        self.expect_within(what, Duration::from_secs(3), done);
     }
 
     /// The same for something that takes its time, such as a banner
@@ -104,7 +105,7 @@ impl<'a> Checker<'a> {
     fn expect_within(
         &mut self,
         what: &str,
-        limit: std::time::Duration,
+        limit: Duration,
         mut done: impl FnMut(&Session) -> Result<bool>,
     ) {
         let session = &self.session;
@@ -183,38 +184,6 @@ fn near(a: [u8; 3], b: [u8; 3]) -> bool {
     a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2)
 }
 
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
-}
-
-/// Moves the nested session's pointer to a logical position. `wlrctl` only
-/// moves relatively, so go far past the bottom-right corner first, where
-/// the compositor stops the pointer at the output's edge. (The top-left
-/// corner would do too, but is niri's hot corner.)
-fn pointer_to(session: &Session, x: i32, y: i32) -> Result<()> {
-    let (width, height) = output_size(session)?;
-    pointer(session, &["move", "10000", "10000"])?;
-    pointer(
-        session,
-        &["move", &(x - width).to_string(), &(y - height).to_string()],
-    )
-}
-
-/// The output's logical size: that of the wallpaper surface, which covers
-/// it.
-pub fn output_size(session: &Session) -> Result<(i32, i32)> {
-    let wallpaper = surface(session, "gniri-wallpaper")?
-        .ok_or_else(|| anyhow!("no wallpaper surface is mapped"))?;
-    let size = |key: &str| {
-        wallpaper[key]
-            .as_i64()
-            .map(|value| value as i32)
-            .ok_or_else(|| anyhow!("the wallpaper surface has no {key}"))
-    };
-    Ok((size("width")?, size("height")?))
-}
-
 /// One of gniri's mapped surfaces, by namespace.
 pub fn surface(session: &Session, namespace: &str) -> Result<Option<Value>> {
     let mut dump = session.dump_tree()?;
@@ -233,35 +202,9 @@ fn menu_has_keyboard(session: &Session) -> Result<bool> {
         && surface(session, "gniri-stage")?.is_some_and(|stage| stage["keyboard"] == true))
 }
 
-/// Clicks the middle of the widget `selector` picks on the stage.
+/// Clicks the widget `selector` picks on the stage.
 fn click(session: &Session, selector: &str) -> Result<()> {
     click_on(session, "gniri-stage", selector)
-}
-
-/// Clicks a widget on the stage with the harness's own pointer, once the
-/// widget shows it.
-fn click_with(
-    session: &Session,
-    pointer: &mut crate::pointer::Pointer,
-    selector: &str,
-) -> Result<()> {
-    session.gniri_msg(&["debug", "sync"])?;
-    wait_until_within(
-        &format!("the pointer to be on {selector}"),
-        std::time::Duration::from_secs(3),
-        || {
-            let Some(node) = on_stage(session, selector)? else {
-                return Ok(false);
-            };
-            let [x, y, width, height] = tree::rect(&node, "box")?;
-            pointer.move_to((x + width / 2.0, y + height / 2.0))?;
-            std::thread::sleep(std::time::Duration::from_millis(60));
-            Ok(on_stage(session, selector)?.is_some_and(|node| has_state(&node, "hover")))
-        },
-    )?;
-    pointer.press()?;
-    std::thread::sleep(std::time::Duration::from_millis(30));
-    pointer.release()
 }
 
 /// Where a surface's top left corner is on the output. The stage covers
@@ -285,7 +228,7 @@ pub fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> 
     if surface["namespace"] != "gniri-banner" {
         return Ok((0.0, 0.0));
     }
-    let (output_width, _) = output_size(session)?;
+    let (output_width, _) = session.output_size()?;
     let width = surface["width"]
         .as_f64()
         .ok_or_else(|| anyhow!("the surface has no width"))?;
@@ -294,108 +237,52 @@ pub fn surface_origin(session: &Session, surface: &Value) -> Result<(f64, f64)> 
 
 const TOOLTIP: &str = "gniri-tooltip";
 
-/// Clicks the middle of the widget `selector` picks on the surface called
-/// `namespace`.
-///
-/// The click waits until the widget shows the pointer over it: each
-/// `wlrctl` call is a client of its own, whose requests the compositor may
-/// handle a moment later, and the surface may only just have been mapped.
-fn click_on(session: &Session, namespace: &str, selector: &str) -> Result<()> {
-    hover_on(session, namespace, selector)?;
-    pointer(session, &["click", "left"])
+/// The box on the output of the widget `selector` picks on a surface.
+pub fn area(session: &Session, namespace: &str, selector: &str) -> Result<[f64; 4]> {
+    let found = surface(session, namespace)?.ok_or_else(|| anyhow!("{namespace} is not mapped"))?;
+    let (left, top) = surface_origin(session, &found)?;
+    let [x, y, width, height] = tree::rect(tree::select(&found["tree"], selector)?, "box")?;
+    Ok([left + x, top + y, width, height])
 }
 
-/// Moves the pointer to the middle of a widget, and waits until it shows
-/// the pointer over it.
-fn hover_on(session: &Session, namespace: &str, selector: &str) -> Result<()> {
-    let target = || -> Result<(i32, i32)> {
-        // A banner or a menu that was just asked for slides into place;
-        // where its widgets are is only settled once it has been drawn
-        // there.
-        session.gniri_msg(&["debug", "sync"])?;
-        let found =
-            surface(session, namespace)?.ok_or_else(|| anyhow!("{namespace} is not mapped"))?;
-        let (left, top) = surface_origin(session, &found)?;
-        let [x, y, width, height] = tree::rect(tree::select(&found["tree"], selector)?, "box")?;
-        Ok((
-            (left + x + width / 2.0).round() as i32,
-            (top + y + height / 2.0).round() as i32,
-        ))
-    };
-    let (mut x, mut y) = target()?;
-    let mut attempts = 0;
-    loop {
-        attempts += 1;
-        let reached = hover_at(session, x, y, "the widget", || {
+/// The middle of [`area`].
+pub fn spot(session: &Session, namespace: &str, selector: &str) -> Result<(f64, f64)> {
+    let [x, y, width, height] = area(session, namespace, selector)?;
+    Ok((x + width / 2.0, y + height / 2.0))
+}
+
+/// Puts the pointer on a widget and waits until the widget shows it. Until
+/// the compositor has the surface under the pointer, which takes it a moment
+/// for one just mapped, a click goes to what is behind.
+fn hover_on(session: &Session, namespace: &str, selector: &str) -> Result<(f64, f64)> {
+    session.gniri_msg(&["debug", "sync"])?;
+    let mut at = (0.0, 0.0);
+    wait_until_within(
+        &format!("the pointer to be on {selector}"),
+        Duration::from_secs(3),
+        || {
+            if on_surface(session, namespace, selector)?.is_none() {
+                return Ok(false);
+            }
+            // Each time anew: the surface may still be laid out.
+            at = spot(session, namespace, selector)?;
+            session.pointer()?.nudge_to(at)?;
+            std::thread::sleep(Duration::from_millis(50));
             Ok(on_surface(session, namespace, selector)?
                 .is_some_and(|widget| has_state(&widget, "hover")))
-        });
-        match reached {
-            Ok(()) => break,
-            Err(error) if attempts == 2 => return Err(error),
-            // A surface that was mapped a moment ago can still be laid
-            // out anew when the compositor tells it its size: look again
-            // where the widget is.
-            Err(_) => (x, y) = target()?,
-        }
-    }
-    Ok(())
+        },
+    )?;
+    Ok(at)
 }
 
-/// Moves the pointer to a place and waits until `hovered` says the widget
-/// there has it. The compositor may apply the two moves that take the
-/// pointer there in the wrong order, which leaves it somewhere else; then
-/// they are made again.
-fn hover_at(
-    session: &Session,
-    x: i32,
-    y: i32,
-    what: &str,
-    mut hovered: impl FnMut() -> Result<bool>,
-) -> Result<()> {
-    let mut attempts = 0;
-    loop {
-        attempts += 1;
-        pointer_to(session, x, y)?;
-        let reached = wait_until_within(
-            &format!("the pointer to reach {what}"),
-            std::time::Duration::from_secs(1),
-            || {
-                nudge(session)?;
-                hovered()
-            },
-        );
-        match reached {
-            Ok(()) => return Ok(()),
-            Err(error) if attempts == 3 => return Err(error),
-            Err(_) => {}
-        }
-    }
-}
-
-/// Moves the pointer a pixel and back. A surface that is mapped under a
-/// resting pointer is not told the pointer is there until it moves.
-fn nudge(session: &Session) -> Result<()> {
-    pointer(session, &["move", "1", "0"])?;
-    pointer(session, &["move", "-1", "0"])
+fn click_on(session: &Session, namespace: &str, selector: &str) -> Result<()> {
+    let at = hover_on(session, namespace, selector)?;
+    session.pointer()?.click(at)
 }
 
 /// Clicks the status button at the right end of the panel.
 fn click_status_button(session: &Session) -> Result<()> {
-    const BUTTON: &str = "#panelRight .panel-button:0";
-    let panel = panel(session)?;
-    let [x, y, width, height] = tree::rect(tree::select(&panel, BUTTON)?, "box")?;
-    hover_at(
-        session,
-        (x + width / 2.0).round() as i32,
-        (y + height / 2.0).round() as i32,
-        "the status button",
-        || {
-            let panel = self::panel(session)?;
-            Ok(has_state(tree::select(&panel, BUTTON)?, "hover"))
-        },
-    )?;
-    pointer(session, &["click", "left"])
+    click_on(session, "gniri-panel", "#panelRight .panel-button:0")
 }
 
 /// A node on the stage, if a menu is open and has it.
@@ -465,11 +352,9 @@ fn key_until(
     for _ in 0..4 {
         session.gniri_msg(&["debug", "sync"])?;
         key(session, name)?;
-        let arrived = wait_until_within(
-            "the key to arrive",
-            std::time::Duration::from_millis(700),
-            || done(session),
-        );
+        let arrived = wait_until_within("the key to arrive", Duration::from_millis(700), || {
+            done(session)
+        });
         if arrived.is_ok() {
             break;
         }
@@ -529,24 +414,6 @@ fn text_of(node: &Value, selector: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Runs one `wlrctl pointer` action.
-fn pointer(session: &Session, arguments: &[&str]) -> Result<()> {
-    let status = session
-        .client_command("wlrctl")
-        .arg("pointer")
-        .args(arguments)
-        .status()
-        .context("running wlrctl")?;
-    if !status.success() {
-        bail!("wlrctl pointer {} failed", arguments.join(" "));
-    }
-    // Every call is a Wayland client of its own, and the compositor reads
-    // its clients in no promised order: without a pause, two moves in a row
-    // can be applied the wrong way round.
-    std::thread::sleep(std::time::Duration::from_millis(30));
-    Ok(())
-}
-
 /// The middle of the node called `name` below the node `within` picks on
 /// the overview's surface, on the output.
 fn overview_spot(session: &Session, within: &str, name: &str) -> Result<(f64, f64)> {
@@ -585,7 +452,7 @@ fn tile_names(session: &Session, within: &str) -> Result<Vec<String>> {
 }
 
 /// Longer than a banner stays up by itself.
-const BANNER_TIME: std::time::Duration = std::time::Duration::from_secs(7);
+const BANNER_TIME: Duration = Duration::from_secs(7);
 
 /// Whether niri's overview is open.
 fn checker_overview_open(session: &Session) -> Result<bool> {
@@ -671,6 +538,9 @@ pub fn run(only: Option<&str>) -> Result<bool> {
     {
         let names: Vec<&str> = PARTS.iter().map(|(part, _)| *part).collect();
         bail!("no part called {name:?}; there are: {}", names.join(", "));
+    }
+    if !session::on_path("wtype") {
+        bail!("wtype, which types in the nested session, is not installed");
     }
     let (mut passed, mut failed) = (0, 0);
     for (name, part) in PARTS {

@@ -1,33 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::time::Duration;
+
 use anyhow::{Result, anyhow};
 use niri_ipc::Action;
 
 use super::{
-    Checker, Tally, commands, key, on_path, on_surface, output_size, overview_spot, surface,
-    surface_origin, tile_names, type_text,
+    Checker, Tally, commands, key, on_surface, overview_spot, surface, surface_origin, tile_names,
+    type_text,
 };
-use crate::session;
-use crate::session::Session;
+use crate::session::{self, Session};
 use crate::tree;
 
-/// App folders, and dragging icons in the overview, with the harness's own
-/// pointer: GNOME's drags are a pointer held down and moved, which
-/// `wlrctl` cannot do.
+/// App folders, and dragging icons in the overview.
 pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     const GRID: &str = ".app-display";
     const DIALOG: &str = ".app-folder-dialog";
     const DASH: &str = "#dash";
     /// Long enough for the icons to make room, or another to show a folder
     /// would be made, before letting go.
-    const REST: std::time::Duration = std::time::Duration::from_millis(800);
+    const REST: Duration = Duration::from_millis(800);
 
     let mut checker = Checker::with_scene(tally, "app-grid-folders")?;
-    let (width, height) = output_size(&checker.session)?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
-    )?;
+    let (width, height) = checker.session.output_size()?;
     let grid = |session: &Session| tile_names(session, GRID);
     let dialog = |session: &Session| tile_names(session, DIALOG);
     let dash = |session: &Session| tile_names(session, DASH);
@@ -37,14 +32,6 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
             .filter(|command| command.starts_with("apps: Arrange"))
             .count())
     };
-    let click = |pointer: &mut crate::pointer::Pointer, spot: (f64, f64)| -> Result<()> {
-        pointer.move_to(spot)?;
-        std::thread::sleep(std::time::Duration::from_millis(60));
-        pointer.press()?;
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        pointer.release()
-    };
-
     checker.session.action(Action::OpenOverview {})?;
     checker.session.gniri_msg(&["debug", "show-apps"])?;
     println!("folders");
@@ -63,7 +50,7 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     });
     checker.session.gniri_msg(&["debug", "sync"])?;
     let spot = overview_spot(&checker.session, GRID, "Utilities")?;
-    click(&mut pointer, spot)?;
+    checker.session.pointer()?.click(spot)?;
     checker.expect("a click on a folder opens it", |session| {
         Ok(dialog(session)?
             == [
@@ -79,7 +66,10 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
             .and_then(|label| label["text"].as_str().map(str::to_owned))
             .is_some_and(|name| !name.is_empty()))
     });
-    click(&mut pointer, (20.0, f64::from(height) / 2.0))?;
+    checker
+        .session
+        .pointer()?
+        .click((20.0, f64::from(height) / 2.0))?;
     checker.expect("a click beside it closes it", |session| {
         Ok(dialog(session)?.is_empty())
     });
@@ -93,10 +83,10 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     // Held over the other one a moment: it shows the folder it would
     // make. The picture is for looking at
     // (target/visual/drag-folder-preview.png).
-    pointer.move_to(camera)?;
-    pointer.press()?;
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    pointer.glide_to(characters)?;
+    checker.session.pointer()?.move_to(camera)?;
+    checker.session.pointer()?.press()?;
+    std::thread::sleep(Duration::from_millis(50));
+    checker.session.pointer()?.glide_to(characters)?;
     std::thread::sleep(REST);
     checker.expect("held over another, that one shows the folder", |session| {
         Ok(on_surface(session, "gniri-overview", ".overview-tile.drop")?.is_some())
@@ -104,7 +94,7 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     checker
         .session
         .screenshot(&session::visual_dir()?.join("drag-folder-preview.png"))?;
-    pointer.release()?;
+    checker.session.pointer()?.release()?;
     checker.expect(
         "an application dropped on another makes a folder of the two",
         |session| {
@@ -124,16 +114,19 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     let boxes = overview_spot(&checker.session, GRID, "Boxes")?;
     // Beside Boxes, towards the icon after it: the place after it.
     let tile = 145.0_f64.min(f64::from(width) / 10.0);
-    pointer.move_to(maps)?;
-    pointer.press()?;
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    pointer.glide_to((boxes.0 + tile * 0.45, boxes.1))?;
+    checker.session.pointer()?.move_to(maps)?;
+    checker.session.pointer()?.press()?;
+    std::thread::sleep(Duration::from_millis(50));
+    checker
+        .session
+        .pointer()?
+        .glide_to((boxes.0 + tile * 0.45, boxes.1))?;
     std::thread::sleep(REST);
     // Room made where it would go (target/visual/drag-room.png).
     checker
         .session
         .screenshot(&session::visual_dir()?.join("drag-room.png"))?;
-    pointer.release()?;
+    checker.session.pointer()?.release()?;
     checker.expect("one dropped beside another goes there", |session| {
         Ok(grid(session)?.starts_with(&[
             "Utilities".to_owned(),
@@ -145,7 +138,7 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     checker.session.gniri_msg(&["debug", "sync"])?;
     let clocks = overview_spot(&checker.session, GRID, "Clocks")?;
     let office = overview_spot(&checker.session, GRID, "Office")?;
-    pointer.drag(clocks, office, REST)?;
+    checker.session.pointer()?.drag(clocks, office, REST)?;
     checker.expect("one dropped on a folder goes into it", |session| {
         Ok(!grid(session)?.iter().any(|name| name == "Clocks"))
     });
@@ -160,22 +153,28 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     checker.session.gniri_msg(&["debug", "sync"])?;
     let spreadsheets = overview_spot(&checker.session, DIALOG, "Spreadsheets")?;
     let writer = overview_spot(&checker.session, DIALOG, "Writer")?;
-    pointer.drag(spreadsheets, (writer.0 - tile * 0.45, writer.1), REST)?;
+    checker
+        .session
+        .pointer()?
+        .drag(spreadsheets, (writer.0 - tile * 0.45, writer.1), REST)?;
     checker.expect("its applications are put in another order", |session| {
         Ok(dialog(session)? == ["Spreadsheets", "Writer", "Presentations", "Clocks"])
     });
     checker.session.gniri_msg(&["debug", "sync"])?;
     let presentations = overview_spot(&checker.session, DIALOG, "Presentations")?;
     // Out of the dialog, long enough for it to close, and into the grid.
-    pointer.move_to(presentations)?;
-    pointer.press()?;
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    pointer.glide_to((30.0, f64::from(height) / 2.0))?;
-    std::thread::sleep(std::time::Duration::from_millis(900));
+    checker.session.pointer()?.move_to(presentations)?;
+    checker.session.pointer()?.press()?;
+    std::thread::sleep(Duration::from_millis(50));
+    checker
+        .session
+        .pointer()?
+        .glide_to((30.0, f64::from(height) / 2.0))?;
+    std::thread::sleep(Duration::from_millis(900));
     checker.expect("dragged out of it, it closes", |session| {
         Ok(dialog(session)?.is_empty())
     });
-    pointer.release()?;
+    checker.session.pointer()?.release()?;
     checker.expect("and the application is in the grid again", |session| {
         Ok(grid(session)?.iter().any(|name| name == "Presentations"))
     });
@@ -194,32 +193,29 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
         )?;
         (left + x + w / 2.0, top + y + h / 2.0)
     };
-    click(&mut pointer, edit)?;
+    checker.session.pointer()?.click(edit)?;
     checker.expect("its name can be changed", |session| {
         Ok(on_surface(session, "gniri-overview", ".folder-name-entry")?.is_some())
     });
-    if on_path("wtype") {
-        type_text(&checker.session, "Work")?;
-        key(&checker.session, "Return")?;
-        checker.expect("and the new name is the folder's", |session| {
-            Ok(on_surface(session, "gniri-overview", ".folder-name-label")?
-                .is_some_and(|label| label["text"] == "Work"))
-        });
-        key(&checker.session, "Escape")?;
-        checker.expect("in the grid too", |session| {
-            Ok(dialog(session)?.is_empty() && grid(session)?.iter().any(|name| name == "Work"))
-        });
-    } else {
-        println!("  skip wtype is not installed");
-        checker.session.gniri_msg(&["debug", "close-folder"])?;
-    }
-
+    type_text(&checker.session, "Work")?;
+    key(&checker.session, "Return")?;
+    checker.expect("and the new name is the folder's", |session| {
+        Ok(on_surface(session, "gniri-overview", ".folder-name-label")?
+            .is_some_and(|label| label["text"] == "Work"))
+    });
+    key(&checker.session, "Escape")?;
+    checker.expect("in the grid too", |session| {
+        Ok(dialog(session)?.is_empty() && grid(session)?.iter().any(|name| name == "Work"))
+    });
     println!("the dash");
     checker.session.gniri_msg(&["debug", "sync"])?;
     let favorites = dash(&checker.session)?.len();
     let help = overview_spot(&checker.session, GRID, "Help")?;
     let first = overview_spot(&checker.session, DASH, "Zen Browser")?;
-    pointer.drag(help, (first.0 + 10.0, first.1), REST)?;
+    checker
+        .session
+        .pointer()?
+        .drag(help, (first.0 + 10.0, first.1), REST)?;
     checker.expect(
         "an application dragged to the dash is pinned there",
         |session| {
@@ -239,7 +235,7 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
         let [x, y, w, h] = tree::rect(tree::select(&found["tree"], ".show-apps")?, "box")?;
         (left + x + w / 2.0, top + y + h / 2.0)
     };
-    pointer.drag(pinned, show_apps, REST)?;
+    checker.session.pointer()?.drag(pinned, show_apps, REST)?;
     checker.expect("dropped on the apps button, it is unpinned", |session| {
         Ok(dash(session)?.len() == favorites && grid(session)?.iter().any(|name| name == "Help"))
     });
@@ -250,11 +246,13 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     let order = grid(&checker.session)?;
     let boxes = overview_spot(&checker.session, GRID, "Boxes")?;
     // The search entry takes nothing.
-    pointer.drag(boxes, (f64::from(width) / 2.0, 70.0), REST)?;
+    checker
+        .session
+        .pointer()?
+        .drag(boxes, (f64::from(width) / 2.0, 70.0), REST)?;
     checker.expect("changes nothing", |session| {
         Ok(arranged(session)? == before && grid(session)? == order)
     });
 
-    drop(pointer);
     checker.session.quit()
 }

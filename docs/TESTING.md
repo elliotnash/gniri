@@ -12,9 +12,9 @@ cargo xtask --headless check    # any of these, with nothing on the screen
 `diff`, `check` and `report` run gniri inside a nested niri window, so they
 need a running Wayland session with the screen unlocked (a locked screen
 stalls nested niri completely). You can keep working in other windows. They
-also need ImageMagick (`magick`); `check` uses `wlrctl` for pointer input,
-`wtype` for keys and `wl-mirror` to share the screen, and skips those checks
-without them.
+also need ImageMagick (`magick`), and `check` needs `wtype` for keys. Its
+pointer is its own (`crates/xtask/src/pointer.rs`). The checks that share the
+screen use `wl-mirror` and are skipped without it.
 
 With `--headless`, before or after the command, the nested window goes
 into a headless mutter that xtask starts and stops around the run, and
@@ -313,13 +313,10 @@ gniri asks a translation for out of the source and looks for it in GNOME's
 installed catalogs: a text that is a character off would never be
 translated, and nobody reading English would see why.
 
-`folders` drags with a pointer of the harness's own
-(`crates/xtask/src/pointer.rs`, a client of the nested compositor's
-virtual pointer), since `wlrctl` can click but not hold a button down. It
-leaves two pictures of drags under way, `target/visual/drag-room.png` and
+`folders` leaves two pictures of drags under way, `target/visual/drag-room.png` and
 `drag-folder-preview.png`, to look at.
 
-`app-menus` uses the same pointer, which has a second button, with the
+`app-menus` clicks with the second button, with the
 `app-menu` scene's applications: one with actions of its own, one that
 says it has a single window, and one the scene has on the session bus
 with a quit action and no new window. It leaves `dash.png`, `grid.png`
@@ -357,8 +354,7 @@ the `claude-desktop` scene, checks the computer-use pill.
 The service is checked against stand-ins for the hook and the plugin by
 the tests of `crates/services/src/claude/backend.rs`.
 
-`quick-search` types with `wtype` and is skipped without it; its clicks
-need `wlrctl`. It leaves `scrolled.png` (the results faded where they
+`quick-search` leaves `scrolled.png` (the results faded where they
 scroll on), `section-menu.png`, `help.png`, `path.png`,
 `path-missing.png`, `tooltip-help.png` and `tooltip.png` under
 `target/visual/quick-search/`. A search's menu opens on the stage over

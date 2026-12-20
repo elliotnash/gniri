@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use niri_ipc::Action;
 
 use super::{
-    Checker, Tally, click, click_status_button, commands, has_state, on_path, on_stage, panel,
-    pointer, pointer_to, sent, surface, text_of, texts,
+    Checker, Tally, click, click_status_button, commands, has_state, key, on_stage, panel, sent,
+    surface, text_of, texts,
 };
 use crate::session::Session;
 use crate::tree;
@@ -88,125 +88,100 @@ pub(super) fn quick_settings(tally: &mut Tally) -> Result<()> {
     });
 
     println!("quick settings with the pointer");
-    if on_path("wlrctl") {
-        click_status_button(&checker.session)?;
-        checker.expect("clicking the status button opens the menu", menu_is_open);
+    click_status_button(&checker.session)?;
+    checker.expect("clicking the status button opens the menu", menu_is_open);
 
-        click(&checker.session, DARK_STYLE)?;
-        checker.expect("clicking Dark Style asks to turn it off", |session| {
-            sent(session, "dark-style: Set(false)")
-        });
-        checker.expect("and the toggle is no longer checked", |session| {
-            Ok(on_stage(session, DARK_STYLE)?.is_some_and(|toggle| !has_state(&toggle, "checked")))
-        });
+    click(&checker.session, DARK_STYLE)?;
+    checker.expect("clicking Dark Style asks to turn it off", |session| {
+        sent(session, "dark-style: Set(false)")
+    });
+    checker.expect("and the toggle is no longer checked", |session| {
+        Ok(on_stage(session, DARK_STYLE)?.is_some_and(|toggle| !has_state(&toggle, "checked")))
+    });
 
-        click(&checker.session, &format!("{WIFI} .quick-toggle"))?;
-        checker.expect("clicking Wi-Fi asks to switch it off", |session| {
-            sent(session, "network: SetWifiEnabled(false)")
-        });
+    click(&checker.session, &format!("{WIFI} .quick-toggle"))?;
+    checker.expect("clicking Wi-Fi asks to switch it off", |session| {
+        sent(session, "network: SetWifiEnabled(false)")
+    });
 
-        click(
-            &checker.session,
-            &format!("{POWER_MODE} .quick-toggle-menu-button"),
-        )?;
-        let power_mode_open = |session: &Session| -> Result<bool> {
-            Ok(on_stage(session, ".quick-toggle-menu")?
-                .and_then(|menu| text_of(&menu, ".title"))
-                .as_deref()
-                == Some("Power Mode"))
-        };
-        checker.expect(
-            "clicking Power Mode's arrow opens its menu",
-            power_mode_open,
-        );
-        click(
-            &checker.session,
-            &format!("{POWER_MODE} .quick-toggle-menu-button"),
-        )?;
-        checker.expect("clicking the arrow again closes the menu", |session| {
-            Ok(on_stage(session, ".quick-toggle-menu")?.is_none()
-                && on_stage(session, ".quick-settings")?.is_some())
-        });
-        click(
-            &checker.session,
-            &format!("{POWER_MODE} .quick-toggle-menu-button"),
-        )?;
-        checker.expect("(and once more opens it)", power_mode_open);
-        click(
-            &checker.session,
-            ".quick-toggle-menu .popup-menu-section .popup-menu-item:1",
-        )?;
-        checker.expect("choosing Balanced asks for that profile", |session| {
-            sent(session, "power: SetProfile(Balanced)")
-        });
-        checker.expect("closes the submenu and updates the toggle", |session| {
-            let closed = on_stage(session, ".quick-toggle-menu")?.is_none();
-            let toggle = on_stage(session, POWER_MODE)?;
-            Ok(closed
-                && toggle.is_some_and(|toggle| {
-                    text_of(&toggle, ".quick-toggle-subtitle").as_deref() == Some("Balanced")
-                        && !has_state(&toggle, "checked")
-                }))
-        });
+    click(
+        &checker.session,
+        &format!("{POWER_MODE} .quick-toggle-menu-button"),
+    )?;
+    let power_mode_open = |session: &Session| -> Result<bool> {
+        Ok(on_stage(session, ".quick-toggle-menu")?
+            .and_then(|menu| text_of(&menu, ".title"))
+            .as_deref()
+            == Some("Power Mode"))
+    };
+    checker.expect(
+        "clicking Power Mode's arrow opens its menu",
+        power_mode_open,
+    );
+    click(
+        &checker.session,
+        &format!("{POWER_MODE} .quick-toggle-menu-button"),
+    )?;
+    checker.expect("clicking the arrow again closes the menu", |session| {
+        Ok(on_stage(session, ".quick-toggle-menu")?.is_none()
+            && on_stage(session, ".quick-settings")?.is_some())
+    });
+    click(
+        &checker.session,
+        &format!("{POWER_MODE} .quick-toggle-menu-button"),
+    )?;
+    checker.expect("(and once more opens it)", power_mode_open);
+    click(
+        &checker.session,
+        ".quick-toggle-menu .popup-menu-section .popup-menu-item:1",
+    )?;
+    checker.expect("choosing Balanced asks for that profile", |session| {
+        sent(session, "power: SetProfile(Balanced)")
+    });
+    checker.expect("closes the submenu and updates the toggle", |session| {
+        let closed = on_stage(session, ".quick-toggle-menu")?.is_none();
+        let toggle = on_stage(session, POWER_MODE)?;
+        Ok(closed
+            && toggle.is_some_and(|toggle| {
+                text_of(&toggle, ".quick-toggle-subtitle").as_deref() == Some("Balanced")
+                    && !has_state(&toggle, "checked")
+            }))
+    });
 
-        click(&checker.session, ".quick-slider:1 .slider")?;
-        checker.expect(
-            "clicking the middle of the brightness slider sets it to half",
-            |session| {
-                // The newest brightness command, such as "brightness: Set(0.5)".
-                let level = commands(session)?.iter().rev().find_map(|command| {
-                    command
-                        .strip_prefix("brightness: Set(")?
-                        .strip_suffix(')')?
-                        .parse::<f64>()
-                        .ok()
-                });
-                Ok(level.is_some_and(|level| (level - 0.5).abs() < 0.02))
-            },
-        );
-
-        // Well away from the menu. Nothing there shows the pointer
-        // arriving, so give the compositor a moment to move it.
-        pointer_to(&checker.session, 200, 500)?;
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        pointer(&checker.session, &["click", "left"])?;
-        checker.expect("clicking outside the menu closes it", menu_is_closed);
-
-        if on_path("wtype") {
-            click_status_button(&checker.session)?;
-            checker.expect("(the menu is open again)", menu_is_open);
-            checker
-                .session
-                .gniri_msg(&["debug", "open-submenu", "wifi"])?;
-            let escape = |session: &Session| -> Result<()> {
-                let status = session
-                    .client_command("wtype")
-                    .args(["-k", "Escape"])
-                    .status()
-                    .context("running wtype")?;
-                if !status.success() {
-                    bail!("wtype failed");
-                }
-                Ok(())
-            };
-            escape(&checker.session)?;
-            checker.expect("Escape closes the submenu first", |session| {
-                Ok(on_stage(session, ".quick-toggle-menu")?.is_none()
-                    && on_stage(session, ".quick-settings")?.is_some())
+    click(&checker.session, ".quick-slider:1 .slider")?;
+    checker.expect(
+        "clicking the middle of the brightness slider sets it to half",
+        |session| {
+            // The newest brightness command, such as "brightness: Set(0.5)".
+            let level = commands(session)?.iter().rev().find_map(|command| {
+                command
+                    .strip_prefix("brightness: Set(")?
+                    .strip_suffix(')')?
+                    .parse::<f64>()
+                    .ok()
             });
-            escape(&checker.session)?;
-            checker.expect("and then the menu", menu_is_closed);
-        } else {
-            println!("  skip wtype is not installed");
-        }
+            Ok(level.is_some_and(|level| (level - 0.5).abs() < 0.02))
+        },
+    );
 
-        click_status_button(&checker.session)?;
-        checker.expect("(the menu is open again)", menu_is_open);
-        click_status_button(&checker.session)?;
-        checker.expect("clicking the status button again closes it", menu_is_closed);
-    } else {
-        println!("  skip wlrctl is not installed");
-    }
+    checker.session.pointer()?.click((200.0, 500.0))?;
+    checker.expect("clicking outside the menu closes it", menu_is_closed);
 
+    click_status_button(&checker.session)?;
+    checker.expect("(the menu is open again)", menu_is_open);
+    checker
+        .session
+        .gniri_msg(&["debug", "open-submenu", "wifi"])?;
+    key(&checker.session, "Escape")?;
+    checker.expect("Escape closes the submenu first", |session| {
+        Ok(on_stage(session, ".quick-toggle-menu")?.is_none()
+            && on_stage(session, ".quick-settings")?.is_some())
+    });
+    key(&checker.session, "Escape")?;
+    checker.expect("and then the menu", menu_is_closed);
+    click_status_button(&checker.session)?;
+    checker.expect("(the menu is open again)", menu_is_open);
+    click_status_button(&checker.session)?;
+    checker.expect("clicking the status button again closes it", menu_is_closed);
     checker.session.quit()
 }

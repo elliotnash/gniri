@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fs;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use niri_ipc::{Action, Request, Response};
 use serde_json::Value;
 
 use super::{
-    Checker, Tally, WINDOW, commands, has_state, key, key_until, key_with, on_path, on_stage,
-    on_surface, output_size, panel, sent, surface, surface_origin, text_of, texts, type_text,
+    Checker, Tally, WINDOW, click_on, commands, has_state, key, key_until, key_with, on_stage,
+    on_surface, panel, sent, surface, text_of, texts, type_text,
 };
 use crate::scene::Scene;
 use crate::session;
-use crate::session::{Session, wait_until_within};
+use crate::session::Session;
 use crate::tree;
 
 /// The Claude indicator and its menu, over the sessions of the `claude`
@@ -24,50 +25,10 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     const ARROWS: &str = "11111111-0000-0000-0000-000000000004";
     const CARD: &str = "gniri-claude-card";
 
-    if !on_path("wtype") {
-        println!("claude: skipped, wtype is not installed");
-        return Ok(());
-    }
-
     let mut checker = Checker::with_scene(tally, "claude")?;
     let shots = session::visual_dir()?.join("claude");
     fs::create_dir_all(&shots)?;
-    let (width, height) = output_size(&checker.session)?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
-    )?;
-
-    // Clicks the widget `selector` picks on the surface `namespace`, once
-    // it has the pointer: until the compositor has the surface under the
-    // pointer a click goes to what is behind.
-    let press = |pointer: &mut crate::pointer::Pointer,
-                 session: &Session,
-                 namespace: &str,
-                 selector: &str|
-     -> Result<()> {
-        let spot = || -> Result<(f64, f64)> {
-            session.gniri_msg(&["debug", "sync"])?;
-            let found =
-                surface(session, namespace)?.ok_or_else(|| anyhow!("{namespace} is not mapped"))?;
-            let (left, top) = surface_origin(session, &found)?;
-            let [x, y, width, height] = tree::rect(tree::select(&found["tree"], selector)?, "box")?;
-            Ok((left + x + width / 2.0, top + y + height / 2.0))
-        };
-        let at = spot()?;
-        wait_until_within(
-            "the pointer to reach the widget",
-            std::time::Duration::from_secs(3),
-            || {
-                pointer.move_to((at.0 + 1.0, at.1))?;
-                pointer.move_to(at)?;
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                Ok(on_surface(session, namespace, selector)?
-                    .is_some_and(|widget| has_state(&widget, "hover")))
-            },
-        )?;
-        pointer.click(at)
-    };
+    let (width, _) = checker.session.output_size()?;
 
     let indicator = |session: &Session| -> Result<Value> {
         on_surface(session, "gniri-panel", INDICATOR)?
@@ -229,7 +190,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         },
     );
     checker.session.gniri_msg(&["debug", "sync"])?;
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300));
     checker
         .session
         .screenshot(&shots.join("card-several.png"))?;
@@ -320,7 +281,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     });
 
     println!("claude: putting an ask away");
-    press(&mut pointer, &checker.session, CARD, ".claude-card-close")?;
+    click_on(&checker.session, CARD, ".claude-card-close")?;
     checker.expect("the card's close button puts it away", |session| {
         Ok(card(session)?.is_none())
     });
@@ -329,8 +290,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         Ok(on_stage(session, MENU)?.is_some())
     });
     let board = row(&checker.session, "Board bring-up notes")?;
-    press(
-        &mut pointer,
+    click_on(
         &checker.session,
         "gniri-stage",
         &format!("{board} .claude-session-go"),
@@ -343,12 +303,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         Ok(on_card(session, ".claude-card-detail")?.as_deref()
             == Some("make flash PORT=/dev/ttyACM0"))
     });
-    press(
-        &mut pointer,
-        &checker.session,
-        CARD,
-        ".claude-card-option:1",
-    )?;
+    click_on(&checker.session, CARD, ".claude-card-option:1")?;
     checker.expect(
         "No… opens a field for what to do instead, and takes the keyboard",
         |session| {
@@ -370,13 +325,12 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     });
 
     println!("claude: replying");
-    press(&mut pointer, &checker.session, "gniri-panel", INDICATOR)?;
+    click_on(&checker.session, "gniri-panel", INDICATOR)?;
     checker.expect("a click on the indicator opens the menu", |session| {
         Ok(on_stage(session, MENU)?.is_some())
     });
     let microscope = row(&checker.session, "Microscope camera")?;
-    press(
-        &mut pointer,
+    click_on(
         &checker.session,
         "gniri-stage",
         &format!("{microscope} .claude-session-expand"),
@@ -390,7 +344,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     });
     type_text(&checker.session, "thanks")?;
     checker.session.gniri_msg(&["debug", "sync"])?;
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300));
     checker.session.screenshot(&shots.join("reply.png"))?;
     key(&checker.session, "Return")?;
     checker.expect(
@@ -414,8 +368,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
             && sent(session, "niri: UnsetWindowUrgent")?)
     });
     let microscope = row(&checker.session, "Microscope camera")?;
-    press(
-        &mut pointer,
+    click_on(
         &checker.session,
         "gniri-stage",
         &format!("{microscope} .claude-session-expand"),
@@ -435,8 +388,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
 
     checker.session.gniri_msg(&["claude", "menu"])?;
     let arrows = row(&checker.session, "Quick search arrow keys")?;
-    press(
-        &mut pointer,
+    click_on(
         &checker.session,
         "gniri-stage",
         &format!("{arrows} .claude-session-expand"),
@@ -459,8 +411,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         Ok(on_stage(session, MENU)?.is_some())
     });
     let arrows = row(&checker.session, "Quick search arrow keys")?;
-    press(
-        &mut pointer,
+    click_on(
         &checker.session,
         "gniri-stage",
         &format!("{arrows} .claude-session-go"),
@@ -506,12 +457,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
             Ok(titles(session)? == ["Fix the tray's submenu labels", "Tray icons blurry at 1.25"])
         },
     );
-    press(
-        &mut pointer,
-        &checker.session,
-        SEARCH,
-        ".quick-search-row:1",
-    )?;
+    click_on(&checker.session, SEARCH, ".quick-search-row:1")?;
     checker.expect(
         "one that ran is resumed in a terminal, in its folder",
         |session| {
@@ -542,12 +488,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
                 ])
         },
     );
-    press(
-        &mut pointer,
-        &checker.session,
-        SEARCH,
-        ".quick-search-row:0",
-    )?;
+    click_on(&checker.session, SEARCH, ".quick-search-row:0")?;
     checker.expect("which starts Claude Code there on it", |session| {
         launched(
             session,
@@ -595,7 +536,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     );
     checker.session.gniri_msg(&["debug", "sync"])?;
     checker.session.screenshot(&shots.join("peeks.png"))?;
-    press(&mut pointer, &checker.session, PEEK, ".claude-peek-answer")?;
+    click_on(&checker.session, PEEK, ".claude-peek-answer")?;
     checker.expect(
         "its answer opens the menu with its session unfolded, and the turns go",
         |session| {
@@ -610,15 +551,10 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     );
     key(&checker.session, "Escape")?;
 
-    drop(pointer);
     checker.session.quit()?;
 
     println!("claude: clicking the workspace dots");
     let mut checker = Checker::with_scene(tally, "claude-screens")?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
-    )?;
     // The arrows, with what each points at.
     let arrows = |session: &Session| -> Result<Vec<Vec<String>>> {
         let mut found = Vec::new();
@@ -689,17 +625,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         };
         Ok(window.and_then(|window| window.title))
     };
-    let click =
-        |pointer: &mut crate::pointer::Pointer, session: &Session, selector: &str| -> Result<()> {
-            session.gniri_msg(&["debug", "sync"])?;
-            let bar = panel(session)?;
-            let [x, y, width, height] = tree::rect(tree::select(&bar, selector)?, "box")?;
-            let at = (x + width / 2.0, y + height / 2.0);
-            pointer.move_to((at.0 + 1.0, at.1))?;
-            pointer.move_to(at)?;
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            pointer.click(at)
-        };
+    let click = |session: &Session, selector: &str| click_on(session, "gniri-panel", selector);
     Scene::load("claude-screens")?.play(&checker.session)?;
     let before = places(&checker.session)?;
     checker.expect(
@@ -715,11 +641,11 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         Ok(!classes.contains(&"claude-waiting") && !classes.contains(&"claude-finished"))
     });
     // Finished turns pop up once no card shows.
-    press(&mut pointer, &checker.session, CARD, ".claude-card-close")?;
+    click_on(&checker.session, CARD, ".claude-card-close")?;
     checker.expect("the other session's card is next", |session| {
         Ok(question(session)?.as_deref() == Some("Allow Bash?"))
     });
-    press(&mut pointer, &checker.session, CARD, ".claude-card-close")?;
+    click_on(&checker.session, CARD, ".claude-card-close")?;
     checker.expect("and then none", |session| Ok(card(session)?.is_none()));
     const BILLS_TURN: &[&str] = &["debug", "claude-turn", BILLS];
     checker.session.gniri_msg(BILLS_TURN)?;
@@ -749,8 +675,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         let rect = |session: &Session| tree::rect(tree::select(&panel(session)?, selector)?, "box");
         let [x, y, width, height] = rect(&checker.session)?;
         let at = (x + width / 2.0, y + height / 2.0);
-        pointer.move_to((at.0 + 1.0, at.1))?;
-        pointer.move_to(at)?;
+        checker.session.pointer()?.nudge_to(at)?;
         checker.expect(&format!("the pointer highlights {of} alone"), |session| {
             let bar = panel(session)?;
             let mut hovered = 0;
@@ -774,7 +699,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         let [dot, indicator] = places(session)?;
         Ok(dot == before[0] && indicator == before[1] + 10.0)
     });
-    click(&mut pointer, &checker.session, ".claude-arrow.right")?;
+    click(&checker.session, ".claude-arrow.right")?;
     checker.expect("a click on an arrow goes to its session", |session| {
         Ok(sent(session, &format!("claude: Seen(\"{BILLS}\")"))?
             && sent(session, "niri: FocusWindow(1000003)")?)
@@ -782,7 +707,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.expect("whose arrow goes, and the indicator moves back", |session| {
         Ok(arrows(session)? == [["left", "claude-waiting"]] && places(session)? == before)
     });
-    click(&mut pointer, &checker.session, ".workspace-dot:1")?;
+    click(&checker.session, ".workspace-dot:1")?;
     checker.expect(
         "a click on a marked dot goes to its session's terminal",
         |session| {
@@ -790,7 +715,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
                 && focused(session)?.as_deref() == Some("✳ Microscope camera"))
         },
     );
-    click(&mut pointer, &checker.session, ".workspace-dot:0")?;
+    click(&checker.session, ".workspace-dot:0")?;
     checker.expect("also to one that waits", |session| {
         Ok(active(session)? == Some(0)
             && focused(session)?.as_deref() == Some("✳ Board bring-up notes"))
@@ -798,7 +723,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.expect("whose window is then not urgent", |session| {
         Ok(urgent_windows(session)?.is_empty())
     });
-    click(&mut pointer, &checker.session, ".workspace-dot:1")?;
+    click(&checker.session, ".workspace-dot:1")?;
     checker.expect("a click on a plain dot goes to its workspace", |session| {
         Ok(active(session)? == Some(1))
     });
@@ -812,27 +737,22 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         };
         Ok(overview.is_open)
     };
-    click(&mut pointer, &checker.session, ".workspace-dot:1")?;
+    click(&checker.session, ".workspace-dot:1")?;
     checker.expect(
         "a click on the active workspace's dot opens the overview",
         overview_open,
     );
 
-    drop(pointer);
     checker.session.quit()?;
 
     println!("claude: driving the desktop");
     const PILL: &str = ".computer-use-indicator";
     let mut checker = Checker::with_scene(tally, "claude-desktop")?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
-    )?;
     checker.expect("a pill says what Claude does on the desktop", |session| {
         Ok(on_surface(session, "gniri-panel", PILL)?
             .is_some_and(|pill| texts(&pill) == ["type text"]))
     });
-    press(&mut pointer, &checker.session, "gniri-panel", PILL)?;
+    click_on(&checker.session, "gniri-panel", PILL)?;
     checker.expect(
         "it opens the Claude menu under it, naming the session that drives",
         |session| {
@@ -848,12 +768,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
                 && !has_state(&indicator(session)?, "checked"))
         },
     );
-    press(
-        &mut pointer,
-        &checker.session,
-        "gniri-stage",
-        ".claude-desktop-stop",
-    )?;
+    click_on(&checker.session, "gniri-stage", ".claude-desktop-stop")?;
     checker.expect("which takes the desktop back", |session| {
         Ok(
             launched(session, &["niri-computer-use", "stop"])?
@@ -861,7 +776,6 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         )
     });
 
-    drop(pointer);
     checker.session.quit()
 }
 

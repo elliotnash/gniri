@@ -3,8 +3,7 @@
 use anyhow::Result;
 
 use super::{
-    Checker, Tally, has_state, key, menu_has_keyboard, on_path, on_surface, surface, texts,
-    type_text,
+    Checker, Tally, has_state, key, menu_has_keyboard, on_surface, surface, texts, type_text,
 };
 use crate::session::Session;
 
@@ -15,11 +14,6 @@ pub(super) fn authentication_dialog(tally: &mut Tally) -> Result<()> {
     const AUTHENTICATE: &str = ".modal-dialog-button:1";
     const ENTRY: &str = ".prompt-dialog-password-entry";
 
-    if !on_path("wtype") {
-        println!("authentication dialog");
-        println!("  skip wtype is not installed");
-        return Ok(());
-    }
     let mut checker = Checker::with_fixture(
         tally,
         r#"

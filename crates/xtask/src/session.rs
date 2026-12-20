@@ -10,7 +10,7 @@
 //! a private `XDG_RUNTIME_DIR` (crates/xtask/src/runtime.rs), so nothing it
 //! does leaks into the real session.
 
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
@@ -26,6 +26,7 @@ use niri_ipc::socket::Socket;
 use niri_ipc::{Action, Event, Request, Response};
 
 use crate::host;
+use crate::pointer::Pointer;
 use crate::processes::Group;
 use crate::runtime::{self, RuntimeDir};
 
@@ -92,6 +93,7 @@ pub struct Session {
     /// The name of the nested compositor's socket in `runtime`. The host's
     /// may well have the same name, in the user's runtime directory.
     wayland_display: String,
+    pointer: RefCell<Option<Pointer>>,
     /// The language the session's processes run in.
     language: Language,
     /// The session's `XDG_RUNTIME_DIR`, removed after the session has ended.
@@ -339,7 +341,7 @@ fn host_session_is_locked() -> bool {
 }
 
 /// True if `program` is on PATH.
-fn on_path(program: &str) -> bool {
+pub fn on_path(program: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
@@ -525,6 +527,7 @@ impl Session {
             helpers: RefCell::new(Vec::new()),
             niri_socket: PathBuf::from(field("niri_socket")?),
             wayland_display: field("wayland_display")?,
+            pointer: RefCell::new(None),
             language: options.language,
             runtime,
         };
@@ -539,16 +542,10 @@ impl Session {
                 "the nested output to have its size",
                 Duration::from_secs(5),
                 || {
-                    let Response::Outputs(outputs) = session.request(Request::Outputs)? else {
+                    let Ok((width, height)) = session.output_size() else {
                         return Ok(false);
                     };
-                    let Some(logical) = outputs.values().find_map(|output| output.logical) else {
-                        return Ok(false);
-                    };
-                    let short = (
-                        NESTED_SIZE.0 - logical.width as i32,
-                        NESTED_SIZE.1 - logical.height as i32,
-                    );
+                    let short = (NESTED_SIZE.0 - width as i32, NESTED_SIZE.1 - height as i32);
                     if short == (0, 0) {
                         return Ok(true);
                     }
@@ -686,6 +683,30 @@ impl Session {
             Response::OverviewState(overview) => Ok(overview.is_open),
             other => bail!("unexpected reply to OverviewState: {other:?}"),
         }
+    }
+
+    /// The output's size in logical pixels.
+    pub fn output_size(&self) -> Result<(u32, u32)> {
+        let Response::Outputs(outputs) = self.request(Request::Outputs)? else {
+            bail!("unexpected reply to Outputs");
+        };
+        outputs
+            .values()
+            .find_map(|output| output.logical)
+            .map(|logical| (logical.width, logical.height))
+            .ok_or_else(|| anyhow!("the session has no output"))
+    }
+
+    /// The session's pointer, which is there once it is first asked for.
+    pub fn pointer(&self) -> Result<RefMut<'_, Pointer>> {
+        let mut pointer = self.pointer.borrow_mut();
+        if pointer.is_none() {
+            let size = self.output_size()?;
+            *pointer = Some(Pointer::connect(&self.wayland_socket(), size)?);
+        }
+        Ok(RefMut::map(pointer, |pointer| {
+            pointer.as_mut().expect("it was made above")
+        }))
     }
 
     /// The application id of the window with the keyboard focus, if a
@@ -868,7 +889,6 @@ impl Session {
         Ok(dump)
     }
 
-    /// Runs a command as a client of the nested compositor (for `wlrctl`).
     /// Runs `gniri msg <arguments>` against this session's shell and
     /// returns what it printed.
     pub fn gniri_msg(&self, arguments: &[&str]) -> Result<String> {
@@ -903,6 +923,7 @@ impl Session {
         Ok(())
     }
 
+    /// A program that is to run as a client of the nested compositor.
     pub fn client_command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
         command.env("WAYLAND_DISPLAY", &self.wayland_display);
@@ -977,6 +998,8 @@ impl Session {
     }
 
     fn end(&mut self, limit: Duration) -> Result<()> {
+        // While there is still a compositor to take its leave of.
+        self.pointer.take();
         // niri may close the socket before replying; that still means it quit.
         let _ = self.action(Action::Quit {
             skip_confirmation: true,

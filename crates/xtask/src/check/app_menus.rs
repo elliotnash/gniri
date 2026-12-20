@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fs;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use niri_ipc::Action;
 use serde_json::Value;
 
 use super::{
-    Checker, Tally, WINDOW, checker_overview_open, commands, count_on, count_on_stage, has_state,
-    key, key_until, on_stage, output_size, overview_spot, sent, surface, surface_origin, texts,
+    Checker, Tally, WINDOW, area, checker_overview_open, commands, count_on, count_on_stage,
+    has_state, key, key_until, on_stage, overview_spot, sent, surface, surface_origin, texts,
     tile_names, type_text,
 };
 use crate::session;
@@ -29,11 +30,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     const RISE: f64 = 6.0;
 
     let mut checker = Checker::with_scene(tally, "app-menu")?;
-    let (width, height) = output_size(&checker.session)?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
-    )?;
+    let (_, height) = checker.session.output_size()?;
     let shots = session::visual_dir()?.join("app-menus");
     fs::create_dir_all(&shots)?;
 
@@ -64,14 +61,6 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
         });
         found.ok_or_else(|| anyhow!("the menu has no {label:?}"))
     };
-    // The box of the node `selector` picks on a surface, on the output.
-    let on_output = |session: &Session, namespace: &str, selector: &str| -> Result<[f64; 4]> {
-        let found =
-            surface(session, namespace)?.ok_or_else(|| anyhow!("{namespace} is not mapped"))?;
-        let (left, top) = surface_origin(session, &found)?;
-        let [x, y, width, height] = tree::rect(tree::select(&found["tree"], selector)?, "box")?;
-        Ok([left + x, top + y, width, height])
-    };
     // The tile called `name` below `within`, on the output.
     let tile = |session: &Session, within: &str, name: &str| -> Result<[f64; 4]> {
         let found =
@@ -100,19 +89,14 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     };
     // Right-clicks the icon called `name`, until its menu shows: a click
     // on a surface that was only just laid out can miss.
-    let open = |pointer: &mut crate::pointer::Pointer,
-                session: &Session,
-                within: &str,
-                name: &str|
-     -> Result<()> {
+    let open = |session: &Session, within: &str, name: &str| -> Result<()> {
         for _ in 0..3 {
             session.gniri_msg(&["debug", "sync"])?;
-            pointer.right_click(overview_spot(session, within, name)?)?;
-            let shown = wait_until_within(
-                "the menu to show",
-                std::time::Duration::from_secs(1),
-                || Ok(on_stage(session, MENU)?.is_some()),
-            );
+            let icon = overview_spot(session, within, name)?;
+            session.pointer()?.right_click(icon)?;
+            let shown = wait_until_within("the menu to show", Duration::from_secs(1), || {
+                Ok(on_stage(session, MENU)?.is_some())
+            });
             if shown.is_ok() {
                 session.gniri_msg(&["debug", "sync"])?;
                 return Ok(());
@@ -123,23 +107,21 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     // Clicks the item called `label` of the open menu, once the item has
     // the pointer: the stage was only just mapped, and until the
     // compositor has it under the pointer a click goes to what is behind.
-    let choose =
-        |pointer: &mut crate::pointer::Pointer, session: &Session, label: &str| -> Result<()> {
-            session.gniri_msg(&["debug", "sync"])?;
-            let [x, y, width, height] = tree::rect(&item(session, label)?, "box")?;
-            let spot = (x + width / 2.0, y + height / 2.0);
-            wait_until_within(
-                "the pointer to reach the item",
-                std::time::Duration::from_secs(3),
-                || {
-                    pointer.move_to((spot.0 + 1.0, spot.1))?;
-                    pointer.move_to(spot)?;
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                    Ok(has_state(&item(session, label)?, "hover"))
-                },
-            )?;
-            pointer.click(spot)
-        };
+    let choose = |session: &Session, label: &str| -> Result<()> {
+        session.gniri_msg(&["debug", "sync"])?;
+        let [x, y, width, height] = tree::rect(&item(session, label)?, "box")?;
+        let spot = (x + width / 2.0, y + height / 2.0);
+        wait_until_within(
+            "the pointer to reach the item",
+            Duration::from_secs(3),
+            || {
+                session.pointer()?.nudge_to(spot)?;
+                std::thread::sleep(Duration::from_millis(50));
+                Ok(has_state(&item(session, label)?, "hover"))
+            },
+        )?;
+        session.pointer()?.click(spot)
+    };
 
     for app in [
         "app.zen_browser.zen",
@@ -169,7 +151,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     );
 
     println!("app menus: the dash");
-    open(&mut pointer, &checker.session, DASH, "Zen Browser")?;
+    open(&checker.session, DASH, "Zen Browser")?;
     checker.expect(
         "a right click on a favourite that runs opens its menu",
         |session| {
@@ -184,7 +166,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
             .is_some_and(|menu| texts(&menu).contains(&"gniri debug window".to_owned())))
     });
     checker.expect("above the item, the rise away, and centred", |session| {
-        let [x, y, width, height] = on_output(session, "gniri-stage", MENU)?;
+        let [x, y, width, height] = area(session, "gniri-stage", MENU)?;
         let [item_x, item_y, item_width, _] = tile(session, DASH, "Zen Browser")?;
         Ok((y + height - (item_y - RISE)).abs() < 1.0
             && (x + width / 2.0 - (item_x + item_width / 2.0)).abs() <= 1.0)
@@ -215,7 +197,10 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     );
     for (index, line) in lines.iter().enumerate() {
         let [x, y, width, height] = tree::rect(line, "box")?;
-        pointer.move_to((x + width / 2.0, y + height / 2.0))?;
+        checker
+            .session
+            .pointer()?
+            .move_to((x + width / 2.0, y + height / 2.0))?;
         let what = match texts(line).first() {
             Some(heading) => format!("the heading {heading:?} does not light up under the pointer"),
             None => "a line between items does not light up under the pointer".to_owned(),
@@ -230,14 +215,17 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
         .session
         .screenshot(&shots.join("dash-separator.png"))?;
 
-    pointer.click((40.0, f64::from(height) / 2.0))?;
+    checker
+        .session
+        .pointer()?
+        .click((40.0, f64::from(height) / 2.0))?;
     checker.expect("a click beside the menu closes it", |session| {
         Ok(on_stage(session, MENU)?.is_none() && marked(session)? == 0)
     });
     checker.expect("and leaves the overview open", checker_overview_open);
 
-    open(&mut pointer, &checker.session, DASH, "Zen Browser")?;
-    choose(&mut pointer, &checker.session, "Unpin")?;
+    open(&checker.session, DASH, "Zen Browser")?;
+    choose(&checker.session, "Unpin")?;
     checker.expect(
         "Unpin takes it out of the favourites; it runs, so it stays",
         |session| {
@@ -247,11 +235,11 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
                 && dash.iter().skip(5).any(|name| name == "Zen Browser"))
         },
     );
-    open(&mut pointer, &checker.session, DASH, "Zen Browser")?;
+    open(&checker.session, DASH, "Zen Browser")?;
     checker.expect("its menu then offers to pin it", |session| {
         Ok(menu(session)?.contains(&"Pin to Dash".to_owned()))
     });
-    choose(&mut pointer, &checker.session, "Pin to Dash")?;
+    choose(&checker.session, "Pin to Dash")?;
     checker.expect(
         "Pin to Dash puts it after the other favourites",
         |session| {
@@ -261,7 +249,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
         },
     );
 
-    open(&mut pointer, &checker.session, DASH, "Files")?;
+    open(&checker.session, DASH, "Files")?;
     checker.expect(
         "one that does not run has its entry's actions, no windows and no Quit",
         |session| {
@@ -271,7 +259,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
             ))
         },
     );
-    choose(&mut pointer, &checker.session, "Search for Files")?;
+    choose(&checker.session, "Search for Files")?;
     checker.expect("an action starts the application for it", |session| {
         sent(session, "launch-app-action: org.gnome.Nautilus search")
     });
@@ -280,7 +268,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     });
 
     checker.session.action(Action::OpenOverview {})?;
-    open(&mut pointer, &checker.session, DASH, "Settings")?;
+    open(&checker.session, DASH, "Settings")?;
     checker.expect(
         "the one instance of an application that offers no new window has none",
         |session| {
@@ -290,7 +278,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
             ))
         },
     );
-    choose(&mut pointer, &checker.session, "Quit")?;
+    choose(&checker.session, "Quit")?;
     checker.expect("Quit asks an application that is on the bus", |session| {
         sent(
             session,
@@ -299,18 +287,18 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     });
     checker.expect("and the overview stays", checker_overview_open);
 
-    open(&mut pointer, &checker.session, DASH, "Ghostty")?;
+    open(&checker.session, DASH, "Ghostty")?;
     checker.expect(
         "an application that is not on the bus can have another window",
         |session| Ok(menu(session)?.contains(&"New Window".to_owned())),
     );
-    choose(&mut pointer, &checker.session, "New Window")?;
+    choose(&checker.session, "New Window")?;
     checker.expect("which starts it once more", |session| {
         sent(session, "launch-app: \"com.mitchellh.ghostty\"")
     });
     checker.session.action(Action::OpenOverview {})?;
-    open(&mut pointer, &checker.session, DASH, "Ghostty")?;
-    choose(&mut pointer, &checker.session, "Quit")?;
+    open(&checker.session, DASH, "Ghostty")?;
+    choose(&checker.session, "Quit")?;
     checker.expect(
         "Quit closes its windows, and it leaves the dash",
         |session| {
@@ -322,13 +310,14 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     println!("app menus: a long press");
     checker.session.gniri_msg(&["debug", "sync"])?;
     let started = logged(&checker.session, "launch-app")?;
-    pointer.move_to(overview_spot(&checker.session, DASH, "Calendar")?)?;
-    std::thread::sleep(std::time::Duration::from_millis(60));
-    pointer.press()?;
+    let calendar = overview_spot(&checker.session, DASH, "Calendar")?;
+    checker.session.pointer()?.move_to(calendar)?;
+    std::thread::sleep(Duration::from_millis(60));
+    checker.session.pointer()?.press()?;
     checker.expect("holding an icon down opens its menu", |session| {
         Ok(is(menu(session)?, &["New Window", "Unpin", "App Details"]))
     });
-    pointer.release()?;
+    checker.session.pointer()?.release()?;
     checker.expect("and letting go does not start it", |session| {
         Ok(logged(session, "launch-app")? == started && on_stage(session, MENU)?.is_some())
     });
@@ -344,7 +333,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     checker.expect("the grid shows", |session| {
         Ok(grid(session)?.iter().any(|name| name == "Maps"))
     });
-    open(&mut pointer, &checker.session, GRID, "Maps")?;
+    open(&checker.session, GRID, "Maps")?;
     checker.expect("an icon of the grid has a menu too", |session| {
         Ok(is(
             menu(session)?,
@@ -354,14 +343,14 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     checker.expect(
         "beside the icon, the rise away, and level with it",
         |session| {
-            let [x, y, _, height] = on_output(session, "gniri-stage", MENU)?;
+            let [x, y, _, height] = area(session, "gniri-stage", MENU)?;
             let [icon_x, icon_y, icon_width, icon_height] = tile(session, GRID, "Maps")?;
             Ok((x - (icon_x + icon_width + RISE)).abs() < 1.0
                 && (y + height / 2.0 - (icon_y + icon_height / 2.0)).abs() <= 1.0)
         },
     );
     checker.session.screenshot(&shots.join("grid.png"))?;
-    choose(&mut pointer, &checker.session, "Pin to Dash")?;
+    choose(&checker.session, "Pin to Dash")?;
     checker.expect(
         "Pin to Dash moves it from the grid to the dash",
         |session| {
@@ -369,7 +358,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
                 && !grid(session)?.iter().any(|name| name == "Maps"))
         },
     );
-    open(&mut pointer, &checker.session, GRID, "Notes")?;
+    open(&checker.session, GRID, "Notes")?;
     checker.session.action(Action::CloseOverview {})?;
     checker.expect("a menu goes with the overview", |session| {
         Ok(surface(session, "gniri-stage")?.is_none())
@@ -381,7 +370,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     checker.expect("a search finds an application", |session| {
         Ok(tile_names(session, RESULTS)? == ["Notes"])
     });
-    open(&mut pointer, &checker.session, RESULTS, "Notes")?;
+    open(&checker.session, RESULTS, "Notes")?;
     checker.expect("whose icon has its menu there as well", |session| {
         Ok(is(
             menu(session)?,
@@ -400,11 +389,9 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     for _ in 0..4 {
         checker.session.gniri_msg(&["debug", "sync"])?;
         type_text(&checker.session, "notes")?;
-        let arrived = wait_until_within(
-            "the text to arrive",
-            std::time::Duration::from_millis(700),
-            || Ok(tile_names(&checker.session, RESULTS)? == ["Notes"]),
-        );
+        let arrived = wait_until_within("the text to arrive", Duration::from_millis(700), || {
+            Ok(tile_names(&checker.session, RESULTS)? == ["Notes"])
+        });
         if arrived.is_ok() {
             break;
         }
@@ -440,7 +427,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
     });
     // A menu the pointer opened has the keyboard on nothing until a key
     // is pressed.
-    open(&mut pointer, &checker.session, DASH, "Notes")?;
+    open(&checker.session, DASH, "Notes")?;
     checker.expect(
         "a menu the pointer opened shows no item as chosen",
         |session| {
@@ -470,12 +457,11 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
 
     println!("app menus: a window");
     checker.session.action(Action::OpenOverview {})?;
-    open(&mut pointer, &checker.session, DASH, "Zen Browser")?;
-    choose(&mut pointer, &checker.session, "gniri debug window")?;
+    open(&checker.session, DASH, "Zen Browser")?;
+    choose(&checker.session, "gniri debug window")?;
     checker.expect("a window's item goes to the window", |session| {
         Ok(sent(session, "niri: FocusWindow(")? && !session.overview_is_open()?)
     });
 
-    drop(pointer);
     checker.session.quit()
 }

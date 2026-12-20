@@ -2,13 +2,13 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 
 use super::{
-    Checker, TOOLTIP, Tally, commands, has_state, on_stage, on_surface, output_size, panel, sent,
-    surface, texts,
+    Checker, TOOLTIP, Tally, commands, has_state, on_stage, on_surface, panel, sent, surface, texts,
 };
 use crate::session;
 use crate::session::{Session, wait_until_within};
@@ -28,11 +28,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     const PRINTER: &str = ":1.45/StatusNotifierItem";
 
     let mut checker = Checker::with_scene(tally, "tray")?;
-    let (width, height) = output_size(&checker.session)?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
-    )?;
+    let (width, height) = checker.session.output_size()?;
     let shots = session::visual_dir()?.join("tray");
     fs::create_dir_all(&shots)?;
 
@@ -96,31 +92,21 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     // Clicks with `button` on the indicator `name` until a menu shows (or,
     // with `menu` false, once): a click on a surface only just laid out
     // can miss.
-    let press = |pointer: &mut crate::pointer::Pointer,
-                 session: &Session,
-                 name: &str,
-                 how: &str|
-     -> Result<()> {
+    let press = |session: &Session, name: &str, how: &str| -> Result<()> {
         session.gniri_msg(&["debug", "sync"])?;
         let at = spot(session, name)?;
         match how {
-            "right" => pointer.right_click(at),
-            "middle" => pointer.middle_click(at),
-            _ => pointer.click(at),
+            "right" => session.pointer()?.right_click(at),
+            "middle" => session.pointer()?.middle_click(at),
+            _ => session.pointer()?.click(at),
         }
     };
-    let open = |pointer: &mut crate::pointer::Pointer,
-                session: &Session,
-                name: &str,
-                how: &str|
-     -> Result<()> {
+    let open = |session: &Session, name: &str, how: &str| -> Result<()> {
         for _ in 0..3 {
-            press(pointer, session, name, how)?;
-            let shown = wait_until_within(
-                "the menu to show",
-                std::time::Duration::from_secs(1),
-                || Ok(on_stage(session, MENU)?.is_some()),
-            );
+            press(session, name, how)?;
+            let shown = wait_until_within("the menu to show", Duration::from_secs(1), || {
+                Ok(on_stage(session, MENU)?.is_some())
+            });
             if shown.is_ok() {
                 session.gniri_msg(&["debug", "sync"])?;
                 return Ok(());
@@ -131,23 +117,21 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     // Clicks the entry called `label` of the open menu, once it has the
     // pointer: until the compositor has the stage under the pointer a
     // click goes to what is behind.
-    let choose =
-        |pointer: &mut crate::pointer::Pointer, session: &Session, label: &str| -> Result<()> {
-            session.gniri_msg(&["debug", "sync"])?;
-            let [x, y, width, height] = tree::rect(&entry(session, label)?, "box")?;
-            let spot = (x + width / 2.0, y + height / 2.0);
-            wait_until_within(
-                "the pointer to reach the entry",
-                std::time::Duration::from_secs(3),
-                || {
-                    pointer.move_to((spot.0 + 1.0, spot.1))?;
-                    pointer.move_to(spot)?;
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                    Ok(has_state(&entry(session, label)?, "hover"))
-                },
-            )?;
-            pointer.click(spot)
-        };
+    let choose = |session: &Session, label: &str| -> Result<()> {
+        session.gniri_msg(&["debug", "sync"])?;
+        let [x, y, width, height] = tree::rect(&entry(session, label)?, "box")?;
+        let spot = (x + width / 2.0, y + height / 2.0);
+        wait_until_within(
+            "the pointer to reach the entry",
+            Duration::from_secs(3),
+            || {
+                session.pointer()?.nudge_to(spot)?;
+                std::thread::sleep(Duration::from_millis(50));
+                Ok(has_state(&entry(session, label)?, "hover"))
+            },
+        )?;
+        session.pointer()?.click(spot)
+    };
     let away = (f64::from(width) / 2.0, f64::from(height) / 2.0);
 
     println!("tray: the bar");
@@ -203,16 +187,16 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     checker.session.screenshot(&shots.join("bar.png"))?;
 
     println!("tray: clicks");
-    press(&mut pointer, &checker.session, "org.example.Chat", "left")?;
+    press(&checker.session, "org.example.Chat", "left")?;
     checker.expect(
         "a click on an indicator that can be activated activates it",
         |session| sent_now(session, &format!("tray: Activate {{ key: {CHAT:?}")),
     );
     checker.expect("and opens no menu", |session| {
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
         Ok(on_stage(session, MENU)?.is_none())
     });
-    press(&mut pointer, &checker.session, "org.example.Chat", "middle")?;
+    press(&checker.session, "org.example.Chat", "middle")?;
     checker.expect("a middle click is its secondary activation", |session| {
         sent_now(
             session,
@@ -220,7 +204,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         )
     });
 
-    open(&mut pointer, &checker.session, "org.example.Chat", "right")?;
+    open(&checker.session, "org.example.Chat", "right")?;
     checker.expect("a right click opens its menu", |session| {
         Ok(menu(session)?
             == [
@@ -273,7 +257,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         },
     );
 
-    choose(&mut pointer, &checker.session, "Status")?;
+    choose(&checker.session, "Status")?;
     checker.expect("a submenu unfolds under its entry", |session| {
         Ok(menu(session)?
             == [
@@ -298,7 +282,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         Ok(has_state(&entry(session, "Invisible")?, "insensitive"))
     });
     checker.session.screenshot(&shots.join("menu.png"))?;
-    choose(&mut pointer, &checker.session, "Status")?;
+    choose(&checker.session, "Status")?;
     checker.expect("a second click folds it", |session| {
         Ok(!menu(session)?.contains(&"Online".to_owned())
             && sent_now(
@@ -306,8 +290,8 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
                 &format!("tray: MenuClosed {{ key: {CHAT:?}, id: 5 }}"),
             )?)
     });
-    choose(&mut pointer, &checker.session, "Status")?;
-    choose(&mut pointer, &checker.session, "Away")?;
+    choose(&checker.session, "Status")?;
+    choose(&checker.session, "Away")?;
     checker.expect("choosing an entry tells the application", |session| {
         sent_now(session, &format!("tray: Click {{ key: {CHAT:?}, id: 7"))
     });
@@ -323,7 +307,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         },
     );
 
-    open(&mut pointer, &checker.session, "solaar", "left")?;
+    open(&checker.session, "solaar", "left")?;
     checker.expect(
         "a click on one that cannot be activated opens its menu",
         |session| {
@@ -333,22 +317,22 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
             )
         },
     );
-    press(&mut pointer, &checker.session, "solaar", "left")?;
+    press(&checker.session, "solaar", "left")?;
     checker.expect("a second click closes it", |session| {
         Ok(on_stage(session, MENU)?.is_none())
     });
-    open(&mut pointer, &checker.session, "solaar", "left")?;
-    open(&mut pointer, &checker.session, "org.example.Sync", "right")?;
+    open(&checker.session, "solaar", "left")?;
+    open(&checker.session, "org.example.Sync", "right")?;
     checker.expect("another indicator's menu takes its place", |session| {
         Ok(menu(session)? == ["Up to date", "Pause Syncing"])
     });
-    pointer.click(away)?;
+    checker.session.pointer()?.click(away)?;
     checker.expect("a click beside the menu closes it", |session| {
         Ok(on_stage(session, MENU)?.is_none())
     });
 
     println!("tray: the overflow");
-    open(&mut pointer, &checker.session, "more", "left")?;
+    open(&checker.session, "more", "left")?;
     checker.expect(
         "the overflow's menu has a row for each indicator the bar has no room for",
         |session| Ok(menu(session)? == ["VPN", "Printer"]),
@@ -356,7 +340,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     checker.expect("its button looks pressed meanwhile", |session| {
         Ok(has_state(&button(session, "more")?, "checked"))
     });
-    choose(&mut pointer, &checker.session, "VPN")?;
+    choose(&checker.session, "VPN")?;
     checker.expect("a row unfolds the indicator's menu", |session| {
         Ok(
             menu(session)? == ["VPN", "Connected to Office", "Disconnect", "Printer"]
@@ -367,7 +351,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         )
     });
     checker.session.screenshot(&shots.join("overflow.png"))?;
-    choose(&mut pointer, &checker.session, "Printer")?;
+    choose(&checker.session, "Printer")?;
     checker.expect(
         "one with no menu is activated, and the menu closes",
         |session| {
@@ -385,17 +369,17 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     println!("tray: what an indicator says");
     checker.session.gniri_msg(&["debug", "sync"])?;
     let chat = spot(&checker.session, "org.example.Chat")?;
-    pointer.glide_to(chat)?;
+    checker.session.pointer()?.glide_to(chat)?;
     checker.expect_within(
         "resting on an indicator shows its tooltip under the bar",
-        std::time::Duration::from_secs(3),
+        Duration::from_secs(3),
         |session| {
             Ok(on_surface(session, TOOLTIP, ".gniri-tooltip")?
                 .is_some_and(|label| texts(&label) == ["Chat\n3 unread messages\nfrom 2 people"]))
         },
     );
     checker.session.screenshot(&shots.join("tooltip.png"))?;
-    pointer.glide_to(away)?;
+    checker.session.pointer()?.glide_to(away)?;
     checker.expect("leaving it takes the tooltip away", |session| {
         Ok(surface(session, TOOLTIP)?.is_none())
     });
@@ -410,8 +394,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     };
     // Presses on `from` once what is there shows the pointer on it
     // (`hovered`), goes to `to` as a hand would and lets go.
-    let drag = |pointer: &mut crate::pointer::Pointer,
-                session: &Session,
+    let drag = |session: &Session,
                 from: (f64, f64),
                 hovered: &dyn Fn(&Session) -> Result<bool>,
                 to: (f64, f64),
@@ -420,25 +403,23 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         session.gniri_msg(&["debug", "sync"])?;
         wait_until_within(
             "the pointer to reach what is dragged",
-            std::time::Duration::from_secs(3),
+            Duration::from_secs(3),
             || {
-                pointer.move_to((from.0 + 1.0, from.1))?;
-                pointer.move_to(from)?;
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                session.pointer()?.nudge_to(from)?;
+                std::thread::sleep(Duration::from_millis(50));
                 hovered(session)
             },
         )?;
-        pointer.press()?;
-        pointer.glide_to(to)?;
+        session.pointer()?.press()?;
+        session.pointer()?.glide_to(to)?;
         // Resting there a moment, as a hand would before letting go.
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        pointer.move_to((to.0 + 1.0, to.1))?;
-        pointer.move_to(to)?;
+        std::thread::sleep(Duration::from_millis(150));
+        session.pointer()?.nudge_to(to)?;
         session.gniri_msg(&["debug", "sync"])?;
         if let Some(shot) = shot {
             session.screenshot(shot)?;
         }
-        pointer.release()
+        session.pointer()?.release()
     };
     // Where things are once they are laid out: a menu rebuilt a moment ago
     // has rows that have no place yet.
@@ -472,7 +453,6 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         right_of(&checker.session, "org.example.Weather")?,
     );
     drag(
-        &mut pointer,
         &checker.session,
         from,
         &on_button("org.example.Chat"),
@@ -499,7 +479,6 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         spot(&checker.session, "more")?,
     );
     drag(
-        &mut pointer,
         &checker.session,
         from,
         &on_button("solaar"),
@@ -514,7 +493,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
                 "org.example.Chat",
             ])
     });
-    open(&mut pointer, &checker.session, "more", "left")?;
+    open(&checker.session, "more", "left")?;
     checker.expect("for the head of the overflow", |session| {
         Ok(menu(session)? == ["Solaar", "VPN", "Printer"])
     });
@@ -524,7 +503,6 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         first_place(&checker.session)?,
     );
     drag(
-        &mut pointer,
         &checker.session,
         from,
         &on_row("Printer"),
@@ -550,14 +528,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         row(&checker.session, "VPN")?,
         first_place(&checker.session)?,
     );
-    drag(
-        &mut pointer,
-        &checker.session,
-        from,
-        &on_row("VPN"),
-        to,
-        None,
-    )?;
+    drag(&checker.session, from, &on_row("VPN"), to, None)?;
     checker.expect(
         "onto a full bar it pushes the bar's last indicator out",
         |session| {
@@ -576,7 +547,6 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
         row(&checker.session, "Solaar")?,
     );
     drag(
-        &mut pointer,
         &checker.session,
         from,
         &on_row("Chat"),
@@ -586,7 +556,7 @@ pub(super) fn tray(tally: &mut Tally) -> Result<()> {
     checker.expect("a row dragged down the menu goes there", |session| {
         Ok(menu(session)? == ["Solaar", "Chat"])
     });
-    pointer.click(away)?;
+    checker.session.pointer()?.click(away)?;
     checker.expect("the menu closes as before", |session| {
         Ok(on_stage(session, MENU)?.is_none())
     });

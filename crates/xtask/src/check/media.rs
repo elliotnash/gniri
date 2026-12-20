@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fs;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 
 use super::{
-    Checker, Tally, WALLPAPER, commands, has_state, on_surface, output_size, panel, sent, texts,
+    Checker, Tally, WALLPAPER, commands, has_state, hover_on, on_surface, panel, sent, texts,
 };
 use crate::scene::Scene;
 use crate::session;
-use crate::session::{Session, SessionOptions, wait_until_within};
+use crate::session::{Session, SessionOptions};
 use crate::tree;
 
 /// What is playing, beside the clock, with the `media` scene's player. No
@@ -36,11 +37,7 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
             ..Default::default()
         },
     )?;
-    let (width, height) = output_size(&checker.session)?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
-    )?;
+    let (width, height) = checker.session.output_size()?;
     let away = (f64::from(width) / 2.0, f64::from(height) / 2.0);
     let shots = session::visual_dir()?.join("media");
     fs::create_dir_all(&shots)?;
@@ -66,29 +63,7 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
             .filter(|sent| **sent == command)
             .count())
     };
-    // Puts the pointer on what `selector` picks in the pill, and waits for
-    // it to light up.
-    let hover = |pointer: &mut crate::pointer::Pointer,
-                 session: &Session,
-                 selector: &str|
-     -> Result<(f64, f64)> {
-        let mut spot = away;
-        wait_until_within(
-            "the pointer to reach the pill",
-            std::time::Duration::from_secs(3),
-            || {
-                let found = on_surface(session, "gniri-panel", selector)?
-                    .ok_or_else(|| anyhow!("the bar has no {selector:?}"))?;
-                spot = middle(&found)?;
-                pointer.move_to((spot.0 + 1.0, spot.1))?;
-                pointer.move_to(spot)?;
-                std::thread::sleep(std::time::Duration::from_millis(30));
-                Ok(on_surface(session, "gniri-panel", selector)?
-                    .is_some_and(|found| has_state(&found, "hover")))
-            },
-        )?;
-        Ok(spot)
-    };
+    let hover = |session: &Session, selector: &str| hover_on(session, "gniri-panel", selector);
 
     let go = |session: &Session, arguments: &[&str]| -> Result<()> {
         let mut message = vec!["debug", "media"];
@@ -122,7 +97,7 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
     });
 
     println!("media: clicks");
-    hover(&mut pointer, &checker.session, PILL)?;
+    hover(&checker.session, PILL)?;
     checker.session.settle()?;
     checker.session.screenshot(&shots.join("hover.png"))?;
     for (index, command, icon) in [
@@ -136,8 +111,8 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
             "gniri-panel",
             &format!("{button} GtkImage"),
         )?;
-        let spot = hover(&mut pointer, &checker.session, &button)?;
-        pointer.click(spot)?;
+        let spot = hover(&checker.session, &button)?;
+        checker.session.pointer()?.click(spot)?;
         checker.expect(&format!("its button asks for {command}"), |session| {
             Ok(sent_times(session, command)? == 1
                 && shown.as_ref().is_some_and(|shown| shown["icon"] == icon))
@@ -147,8 +122,8 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
         Ok(pill(session)?.is_some_and(|pill| tree::classes(&pill).contains(&"paused")))
     };
     checker.expect("paused, it stays, dimmed", |session| paused(session));
-    let spot = hover(&mut pointer, &checker.session, ".media-cover")?;
-    pointer.click(spot)?;
+    let spot = hover(&checker.session, ".media-cover")?;
+    checker.session.pointer()?.click(spot)?;
     checker.expect("a click on the cover plays on", |session| {
         Ok(sent_times(session, "PlayPause")? == 2 && !paused(session)?)
     });
@@ -156,15 +131,18 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
         Ok(!sent(session, "launch-app")?)
     });
     // The start of the line, which the buttons do not cover.
-    hover(&mut pointer, &checker.session, PILL)?;
+    hover(&checker.session, PILL)?;
     let words = on_surface(&checker.session, "gniri-panel", ".media-words")?
         .ok_or_else(|| anyhow!("the pill has no words"))?;
     let [x, y, _, high] = tree::rect(&words, "box")?;
-    pointer.click((x + 8.0, y + high / 2.0))?;
+    checker
+        .session
+        .pointer()?
+        .click((x + 8.0, y + high / 2.0))?;
     checker.expect("a click on the words does", |session| {
         sent(session, "launch-app: \"org.gnome.Music\"")
     });
-    pointer.move_to(away)?;
+    checker.session.pointer()?.move_to(away)?;
 
     println!("media: under the pointer");
     // A line much longer than its room.
@@ -176,8 +154,7 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
     let clock = tree::rect(tree::select(&panel(&checker.session)?, ".clock")?, "box")?;
     let at_clock = (clock[0] + 6.0, clock[1] + clock[3] / 2.0);
     checker.expect("the clock beside it has the pointer to itself", |session| {
-        pointer.move_to((at_clock.0 + 1.0, at_clock.1))?;
-        pointer.move_to(at_clock)?;
+        session.pointer()?.nudge_to(at_clock)?;
         let clock = on_surface(session, "gniri-panel", CLOCK)?;
         Ok(clock.is_some_and(|clock| has_state(&clock, "hover"))
             && pill(session)?.is_some_and(|pill| !has_state(&pill, "hover")))
@@ -194,17 +171,17 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
         "with the pointer there, a short title moves neither",
         |session| Ok(line(session)? == TITLE && both(session)? == held),
     );
-    hover(&mut pointer, &checker.session, PILL)?;
+    hover(&checker.session, PILL)?;
     checker.expect("nor does the way from one to the other", |session| {
         Ok(both(session)? == held)
     });
-    pointer.move_to(away)?;
+    checker.session.pointer()?.move_to(away)?;
     checker.expect(
         "with the pointer gone, the title takes its own room",
         |session| Ok(both(session)?[0][2] < held[0][2] - 50.0),
     );
     const BUTTON: &str = ".media-controls GtkButton:2";
-    hover(&mut pointer, &checker.session, BUTTON)?;
+    hover(&checker.session, BUTTON)?;
     checker.session.settle()?;
     let (held, button) = (both(&checker.session)?, place(&checker.session, BUTTON)?);
     go(&checker.session, &["paused", "--at", "8"])?;
@@ -216,7 +193,7 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
                 && place(session, BUTTON)? == button)
         },
     );
-    pointer.move_to(away)?;
+    checker.session.pointer()?.move_to(away)?;
     checker.expect("and gets its room once the pointer is gone", |session| {
         Ok(both(session)?[0][2] > held[0][2] + 50.0)
     });
@@ -234,7 +211,7 @@ pub(super) fn media(tally: &mut Tally) -> Result<()> {
     });
     checker.expect_within(
         "and the next one after it",
-        std::time::Duration::from_secs(6),
+        Duration::from_secs(6),
         |session| {
             let line = line(session)?;
             Ok(!line.is_empty() && !line.contains(&first))

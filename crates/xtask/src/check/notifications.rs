@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::time::Duration;
+
 use anyhow::{Result, anyhow};
 
 use super::{
     BANNER_TIME, Checker, Tally, click, click_on, click_status_button, commands, count_on_stage,
-    has_state, hover_at, key, on_path, on_stage, on_surface, panel, pointer, sent, surface,
-    text_of,
+    has_state, key, on_stage, on_surface, panel, sent, surface, text_of,
 };
 use crate::session::Session;
 use crate::tree;
@@ -89,39 +90,30 @@ pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
         |session| Ok(on_surface(session, BANNER, ".notification-button")?.is_some()),
     );
     // Longer than a banner's four seconds.
-    std::thread::sleep(std::time::Duration::from_millis(4600));
+    std::thread::sleep(Duration::from_millis(4600));
     checker.expect("and stays until it is dealt with", |session| {
         Ok(banner_title(session)?.as_deref() == Some("Battery"))
     });
-    if on_path("wlrctl") {
-        click_on(&checker.session, BANNER, ".notification-button")?;
-        checker.expect("clicking its button tells the application", |session| {
-            sent(
-                session,
-                &format!("notifications: InvokeAction {{ id: {critical}, key: \"fix\""),
-            )
-        });
-        checker.expect("and takes the banner down", no_banner);
+    click_on(&checker.session, BANNER, ".notification-button")?;
+    checker.expect("clicking its button tells the application", |session| {
+        sent(
+            session,
+            &format!("notifications: InvokeAction {{ id: {critical}, key: \"fix\""),
+        )
+    });
+    checker.expect("and takes the banner down", no_banner);
 
-        notify(
-            &checker.session,
-            &["--urgency", "critical", "Disk", "Nearly full"],
-        )?;
-        checker.expect("(another critical banner)", |session| {
-            Ok(banner_title(session)?.as_deref() == Some("Disk"))
-        });
-        click_on(&checker.session, BANNER, ".message-close-button")?;
-        checker.expect("its close button dismisses it", |session| {
-            Ok(sent(session, "notifications: Dismiss(")? && surface(session, BANNER)?.is_none())
-        });
-    } else {
-        println!("  skip wlrctl is not installed");
-        checker
-            .session
-            .gniri_msg(&["debug", "open-menu", "date-menu"])?;
-        checker.session.gniri_msg(&["debug", "close-menu"])?;
-    }
-
+    notify(
+        &checker.session,
+        &["--urgency", "critical", "Disk", "Nearly full"],
+    )?;
+    checker.expect("(another critical banner)", |session| {
+        Ok(banner_title(session)?.as_deref() == Some("Disk"))
+    });
+    click_on(&checker.session, BANNER, ".message-close-button")?;
+    checker.expect("its close button dismisses it", |session| {
+        Ok(sent(session, "notifications: Dismiss(")? && surface(session, BANNER)?.is_none())
+    });
     println!("date menu");
     checker
         .session
@@ -163,121 +155,93 @@ pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
         },
     );
 
-    if on_path("wlrctl") {
-        const SYSTEM: &str = "#system";
-        click(
-            &checker.session,
-            &format!("{SYSTEM} .message:0 .message-title"),
-        )?;
-        checker.expect(
-            "clicking a stack of notifications opens the group",
-            |session| {
-                let header = on_stage(session, &format!("{SYSTEM} .message-group-header"))?;
-                let third = on_stage(session, &format!("{SYSTEM} .message:2"))?;
-                Ok(header.is_some()
-                    && third.is_some_and(|card| !tree::classes(&card).contains(&"lower-in-stack")))
-            },
-        );
-        checker.expect("and fades the other groups back", |session| {
-            Ok(count_on_stage(session, "shaded")? > 0)
-        });
-        if on_path("wtype") {
-            key(&checker.session, "Escape")?;
-            checker.expect("Escape closes the group first", |session| {
-                Ok(
-                    on_stage(session, &format!("{SYSTEM} .message-group-header"))?.is_none()
-                        && on_stage(session, ".datemenu-popover")?.is_some(),
-                )
-            });
-        } else {
-            println!("  skip wtype is not installed");
-            click(
-                &checker.session,
-                &format!("{SYSTEM} .message-collapse-button"),
-            )?;
-        }
-        click(
-            &checker.session,
-            &format!("{SYSTEM} .message:0 .message-close-button"),
-        )?;
-        checker.expect("closing a closed group dismisses all of it", |session| {
-            Ok(sent(session, "notifications: DismissSource(\"system\")")?
-                && on_stage(session, SYSTEM)?.is_none())
-        });
+    const SYSTEM: &str = "#system";
+    click(
+        &checker.session,
+        &format!("{SYSTEM} .message:0 .message-title"),
+    )?;
+    checker.expect(
+        "clicking a stack of notifications opens the group",
+        |session| {
+            let header = on_stage(session, &format!("{SYSTEM} .message-group-header"))?;
+            let third = on_stage(session, &format!("{SYSTEM} .message:2"))?;
+            Ok(header.is_some()
+                && third.is_some_and(|card| !tree::classes(&card).contains(&"lower-in-stack")))
+        },
+    );
+    checker.expect("and fades the other groups back", |session| {
+        Ok(count_on_stage(session, "shaded")? > 0)
+    });
+    key(&checker.session, "Escape")?;
+    checker.expect("Escape closes the group first", |session| {
+        Ok(
+            on_stage(session, &format!("{SYSTEM} .message-group-header"))?.is_none()
+                && on_stage(session, ".datemenu-popover")?.is_some(),
+        )
+    });
+    click(
+        &checker.session,
+        &format!("{SYSTEM} .message:0 .message-close-button"),
+    )?;
+    checker.expect("closing a closed group dismisses all of it", |session| {
+        Ok(sent(session, "notifications: DismissSource(\"system\")")?
+            && on_stage(session, SYSTEM)?.is_none())
+    });
 
-        click(&checker.session, ".calendar-change-month-forward")?;
-        checker.expect("the arrow shows the next month", |session| {
-            Ok(on_stage(session, ".calendar")?
-                .and_then(|calendar| text_of(&calendar, ".calendar-month-label"))
-                .as_deref()
-                == Some("December"))
-        });
-        checker.expect("and wakes the today button", |session| {
-            Ok(on_stage(session, ".datemenu-today-button")?
-                .is_some_and(|button| !has_state(&button, "insensitive")))
-        });
-        click(&checker.session, ".datemenu-today-button")?;
-        checker.expect("which goes back to today", |session| {
-            Ok(on_stage(session, ".calendar")?
-                .and_then(|calendar| text_of(&calendar, ".calendar-month-label"))
-                .as_deref()
-                == Some("November"))
-        });
-        click(&checker.session, ".calendar-day:8")?;
-        checker.expect("choosing a day names it on the events card", |session| {
-            Ok(on_stage(session, ".events-title")?
-                .and_then(|title| title["text"].as_str().map(str::to_owned))
-                .as_deref()
-                == Some("November 2"))
-        });
+    click(&checker.session, ".calendar-change-month-forward")?;
+    checker.expect("the arrow shows the next month", |session| {
+        Ok(on_stage(session, ".calendar")?
+            .and_then(|calendar| text_of(&calendar, ".calendar-month-label"))
+            .as_deref()
+            == Some("December"))
+    });
+    checker.expect("and wakes the today button", |session| {
+        Ok(on_stage(session, ".datemenu-today-button")?
+            .is_some_and(|button| !has_state(&button, "insensitive")))
+    });
+    click(&checker.session, ".datemenu-today-button")?;
+    checker.expect("which goes back to today", |session| {
+        Ok(on_stage(session, ".calendar")?
+            .and_then(|calendar| text_of(&calendar, ".calendar-month-label"))
+            .as_deref()
+            == Some("November"))
+    });
+    click(&checker.session, ".calendar-day:8")?;
+    checker.expect("choosing a day names it on the events card", |session| {
+        Ok(on_stage(session, ".events-title")?
+            .and_then(|title| title["text"].as_str().map(str::to_owned))
+            .as_deref()
+            == Some("November 2"))
+    });
 
-        click(&checker.session, ".message-list-clear-button")?;
-        checker.expect("Clear empties the list", |session| {
-            Ok(sent(session, "notifications: Clear")?
-                && count_on_stage(session, "message")? == 0
-                && on_stage(session, ".message-list-placeholder")?.is_some())
-        });
+    click(&checker.session, ".message-list-clear-button")?;
+    checker.expect("Clear empties the list", |session| {
+        Ok(sent(session, "notifications: Clear")?
+            && count_on_stage(session, "message")? == 0
+            && on_stage(session, ".message-list-placeholder")?.is_some())
+    });
 
-        click(&checker.session, ".world-clocks-button")?;
-        checker.expect(
-            "a card starts its application and closes the menu",
-            |session| {
-                Ok(sent(session, "launch-app: \"org.gnome.clocks\"")?
-                    && surface(session, "gniri-stage")?.is_none())
-            },
-        );
+    click(&checker.session, ".world-clocks-button")?;
+    checker.expect(
+        "a card starts its application and closes the menu",
+        |session| {
+            Ok(sent(session, "launch-app: \"org.gnome.clocks\"")?
+                && surface(session, "gniri-stage")?.is_none())
+        },
+    );
 
-        let click_clock = |session: &Session| -> Result<()> {
-            let panel = panel(session)?;
-            let [x, y, width, height] = tree::rect(tree::select(&panel, CLOCK)?, "box")?;
-            hover_at(
-                session,
-                (x + width / 2.0).round() as i32,
-                (y + height / 2.0).round() as i32,
-                "the clock",
-                || {
-                    let panel = self::panel(session)?;
-                    Ok(has_state(tree::select(&panel, CLOCK)?, "hover"))
-                },
-            )?;
-            pointer(session, &["click", "left"])
-        };
-        click_clock(&checker.session)?;
-        checker.expect("clicking the clock opens the menu", menu_is_open);
-        click_status_button(&checker.session)?;
-        checker.expect("the status button swaps it for quick settings", |session| {
-            Ok(on_stage(session, ".quick-settings")?.is_some()
-                && on_stage(session, ".datemenu-popover")?.is_none())
-        });
-        click_clock(&checker.session)?;
-        checker.expect("and the clock swaps back", menu_is_open);
-        click_clock(&checker.session)?;
-        checker.expect("clicking the clock again closes it", menu_is_closed);
-    } else {
-        println!("  skip wlrctl is not installed");
-        checker.session.gniri_msg(&["debug", "close-menu"])?;
-    }
-
+    let click_clock = |session: &Session| click_on(session, "gniri-panel", CLOCK);
+    click_clock(&checker.session)?;
+    checker.expect("clicking the clock opens the menu", menu_is_open);
+    click_status_button(&checker.session)?;
+    checker.expect("the status button swaps it for quick settings", |session| {
+        Ok(on_stage(session, ".quick-settings")?.is_some()
+            && on_stage(session, ".datemenu-popover")?.is_none())
+    });
+    click_clock(&checker.session)?;
+    checker.expect("and the clock swaps back", menu_is_open);
+    click_clock(&checker.session)?;
+    checker.expect("clicking the clock again closes it", menu_is_closed);
     println!("do not disturb");
     checker
         .session
@@ -285,58 +249,53 @@ pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
     checker.expect("(quick settings are open)", |session| {
         Ok(on_stage(session, ".quick-settings")?.is_some())
     });
-    if on_path("wlrctl") {
-        // The toggles that show depend on the scene; find this one by name.
-        let stage = surface(&checker.session, "gniri-stage")?
-            .ok_or_else(|| anyhow!("the quick settings menu did not open"))?;
-        let mut titles = Vec::new();
-        tree::walk(&stage["tree"], &mut |node| {
-            if tree::classes(node).contains(&"quick-toggle") {
-                titles.push(text_of(node, ".quick-toggle-title").unwrap_or_default());
-            }
-        });
-        let index = titles
-            .iter()
-            .position(|title| title == "Do Not Disturb")
-            .ok_or_else(|| anyhow!("no Do Not Disturb toggle among {titles:?}"))?;
-        click(&checker.session, &format!(".quick-toggle:{index}"))?;
-        checker.expect("the toggle asks for quiet", |session| {
-            sent(session, "do-not-disturb: Set(true)")
-        });
-        checker.session.gniri_msg(&["debug", "close-menu"])?;
-        checker.expect("(the menu is closed)", menu_is_closed);
-        notify(
-            &checker.session,
-            &["--app", "Tester", "--sound", "bell", "Hush", "Not now"],
-        )?;
-        notify(
-            &checker.session,
-            &[
-                "--urgency",
-                "critical",
-                "--sound",
-                "alarm-clock-elapsed",
-                "Fire",
-                "Now",
-            ],
-        )?;
-        checker.expect(
-            "then only a critical notification gets a banner",
-            |session| Ok(banner_title(session)?.as_deref() == Some("Fire")),
-        );
-        checker.expect("and only its sound plays", |session| {
-            let sounds: Vec<String> = commands(session)?
-                .into_iter()
-                .filter(|command| command.starts_with("sound: "))
-                .collect();
-            Ok(sounds
-                .last()
-                .is_some_and(|sound| sound.contains("alarm-clock-elapsed"))
-                && !sounds.iter().any(|sound| sound.contains("\"bell\"")))
-        });
-    } else {
-        println!("  skip wlrctl is not installed");
-    }
-
+    // The toggles that show depend on the scene; find this one by name.
+    let stage = surface(&checker.session, "gniri-stage")?
+        .ok_or_else(|| anyhow!("the quick settings menu did not open"))?;
+    let mut titles = Vec::new();
+    tree::walk(&stage["tree"], &mut |node| {
+        if tree::classes(node).contains(&"quick-toggle") {
+            titles.push(text_of(node, ".quick-toggle-title").unwrap_or_default());
+        }
+    });
+    let index = titles
+        .iter()
+        .position(|title| title == "Do Not Disturb")
+        .ok_or_else(|| anyhow!("no Do Not Disturb toggle among {titles:?}"))?;
+    click(&checker.session, &format!(".quick-toggle:{index}"))?;
+    checker.expect("the toggle asks for quiet", |session| {
+        sent(session, "do-not-disturb: Set(true)")
+    });
+    checker.session.gniri_msg(&["debug", "close-menu"])?;
+    checker.expect("(the menu is closed)", menu_is_closed);
+    notify(
+        &checker.session,
+        &["--app", "Tester", "--sound", "bell", "Hush", "Not now"],
+    )?;
+    notify(
+        &checker.session,
+        &[
+            "--urgency",
+            "critical",
+            "--sound",
+            "alarm-clock-elapsed",
+            "Fire",
+            "Now",
+        ],
+    )?;
+    checker.expect(
+        "then only a critical notification gets a banner",
+        |session| Ok(banner_title(session)?.as_deref() == Some("Fire")),
+    );
+    checker.expect("and only its sound plays", |session| {
+        let sounds: Vec<String> = commands(session)?
+            .into_iter()
+            .filter(|command| command.starts_with("sound: "))
+            .collect();
+        Ok(sounds
+            .last()
+            .is_some_and(|sound| sound.contains("alarm-clock-elapsed"))
+            && !sounds.iter().any(|sound| sound.contains("\"bell\"")))
+    });
     checker.session.quit()
 }

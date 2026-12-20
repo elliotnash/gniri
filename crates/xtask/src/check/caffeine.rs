@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::time::Duration;
+
 use anyhow::Result;
 use niri_ipc::Action;
 
 use super::{
-    Checker, Tally, WALLPAPER, WINDOW, click_with, commands, has_state, on_stage, output_size,
-    panel, sent, surface, text_of, texts,
+    Checker, Tally, WALLPAPER, WINDOW, click, commands, has_state, on_stage, panel, sent, surface,
+    text_of, texts,
 };
 use crate::session;
 use crate::session::{Session, SessionOptions};
@@ -19,11 +21,6 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     const CUP: &str = "#panelRight .caffeine-status";
 
     let mut checker = Checker::with_scene(tally, "caffeine")?;
-    let (width, height) = output_size(&checker.session)?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
-    )?;
     let last_sent = |session: &Session| -> Result<Option<String>> {
         Ok(commands(session)?
             .into_iter()
@@ -57,11 +54,7 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     checker.expect("it starts off, with nothing in the bar", |session| {
         Ok(toggle(session)? == Some((false, None)) && indicator(session)?.is_none())
     });
-    click_with(
-        &checker.session,
-        &mut pointer,
-        &format!("{TOGGLE} .quick-toggle"),
-    )?;
+    click(&checker.session, &format!("{TOGGLE} .quick-toggle"))?;
     checker.expect("a click switches it on with no end", |session| {
         Ok(
             last_sent(session)?.as_deref() == Some("Switch(Some(On { timer: None }))")
@@ -74,11 +67,7 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     checker.expect("and the on-screen display says so", |session| {
         Ok(display(session)?.as_deref() == Some("Caffeine enabled"))
     });
-    click_with(
-        &checker.session,
-        &mut pointer,
-        &format!("{TOGGLE} .quick-toggle"),
-    )?;
+    click(&checker.session, &format!("{TOGGLE} .quick-toggle"))?;
     checker.expect("another click switches it off", |session| {
         Ok(last_sent(session)?.as_deref() == Some("Switch(None)")
             && toggle(session)? == Some((false, None))
@@ -86,14 +75,9 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
             && display(session)?.as_deref() == Some("Caffeine disabled"))
     });
 
-    let open_menu = |session: &Session, pointer: &mut crate::pointer::Pointer| {
-        click_with(
-            session,
-            pointer,
-            &format!("{TOGGLE} .quick-toggle-menu-button"),
-        )
-    };
-    open_menu(&checker.session, &mut pointer)?;
+    let open_menu =
+        |session: &Session| click(session, &format!("{TOGGLE} .quick-toggle-menu-button"));
+    open_menu(&checker.session)?;
     checker.expect("the arrow opens the times there are", |session| {
         Ok(
             on_stage(session, ".quick-toggle-menu")?.is_some_and(|menu| {
@@ -108,11 +92,7 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
             }),
         )
     });
-    click_with(
-        &checker.session,
-        &mut pointer,
-        ".quick-toggle-menu .popup-menu-item:0",
-    )?;
+    click(&checker.session, ".quick-toggle-menu .popup-menu-item:0")?;
     checker.expect("choosing one starts its timer", |session| {
         Ok(last_sent(session)?.is_some_and(|sent| {
             sent.starts_with("Switch(Some(On { timer: Some(Timer { length: 900,")
@@ -136,15 +116,11 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
         }
         Ok(checked)
     };
-    open_menu(&checker.session, &mut pointer)?;
+    open_menu(&checker.session)?;
     checker.expect("the menu has a mark at the one that runs", |session| {
         Ok(checked_entries(session)? == [true, false, false, false])
     });
-    click_with(
-        &checker.session,
-        &mut pointer,
-        ".quick-toggle-menu .popup-menu-item:3",
-    )?;
+    click(&checker.session, ".quick-toggle-menu .popup-menu-item:3")?;
     checker.expect("Infinite takes the timer away", |session| {
         Ok(toggle(session)? == Some((true, None)) && indicator(session)? == Some(None))
     });
@@ -170,7 +146,7 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     checker
         .session
         .action(Action::MaximizeWindowToEdges { id: None })?;
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300));
     checker.expect("a window that leaves the bar its room is none", |session| {
         Ok(indicator(session)?.is_none())
     });
@@ -209,7 +185,7 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
 /// the nested session's own bus, and the screen fades after two seconds
 /// without input unless gniri asked niri to hold the idle time still.
 fn caffeine_for_real(tally: &mut Tally) -> Result<()> {
-    const IDLE: std::time::Duration = std::time::Duration::from_secs(2);
+    const IDLE: Duration = Duration::from_secs(2);
 
     let mut checker = Checker::start(
         tally,

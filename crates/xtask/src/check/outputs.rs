@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::time::Duration;
+
 use anyhow::{Result, anyhow};
 use niri_ipc::Action;
 
@@ -85,7 +87,7 @@ pub(super) fn outputs_coming_and_going(tally: &mut Tally) -> Result<()> {
     });
     unplug(&checker.session)?;
     notify(&checker.session, &["Sent to nobody"])?;
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300));
     plug(&checker.session)?;
     checker.expect("a banner that lost its output is over", |session| {
         Ok(mapped(session)? == desktop)

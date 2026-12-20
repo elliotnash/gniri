@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::time::Duration;
+
 use anyhow::Result;
 use niri_ipc::Action;
 
-use super::{
-    BANNER_TIME, Checker, Tally, WALLPAPER, count_on_stage, on_path, panel, surface, text_of,
-};
-use crate::session::{Session, SessionOptions};
+use super::{BANNER_TIME, Checker, Tally, WALLPAPER, count_on_stage, panel, surface, text_of};
+use crate::session::{Session, SessionOptions, on_path};
 use crate::tree;
 
 /// The notification server itself: a session with no fixture, so gniri
@@ -34,7 +34,7 @@ pub(super) fn notifications_over_the_bus(tally: &mut Tally) -> Result<()> {
 
     // The server takes a moment to claim its name; an application that
     // starts before then would have its notification go nowhere.
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500));
     send(
         &checker.session,
         &[

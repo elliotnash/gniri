@@ -5,7 +5,7 @@ use std::fs;
 use anyhow::Result;
 
 use super::{
-    BAR, Checker, Tally, key, key_until, near, on_path, on_surface, pixel, surface, text_of, texts,
+    BAR, Checker, Tally, key, key_until, near, on_surface, pixel, surface, text_of, texts,
     type_text,
 };
 use crate::session::Session;
@@ -18,11 +18,6 @@ pub(super) fn lock_screen(tally: &mut Tally) -> Result<()> {
     const PROMPT: &str = ".login-dialog-prompt-layout";
     const MESSAGE: &str = ".login-dialog-message";
 
-    if !on_path("wtype") {
-        println!("lock screen");
-        println!("  skip wtype is not installed");
-        return Ok(());
-    }
     let mut checker = Checker::with_fixture(
         tally,
         r#"

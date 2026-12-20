@@ -3,8 +3,7 @@
 use anyhow::{Context, Result};
 
 use super::{
-    Checker, Tally, click_with, commands, has_state, on_stage, output_size, panel, sent, surface,
-    text_of, texts,
+    Checker, Tally, click, commands, has_state, on_stage, panel, sent, surface, text_of, texts,
 };
 use crate::session::Session;
 use crate::tree;
@@ -31,11 +30,6 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
             { uuid = "travel", name = "Travel" },
         ]
         "#,
-    )?;
-    let (width, height) = output_size(&checker.session)?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
     )?;
     // The selector that picks the toggle titled "VPN".
     let toggle = |session: &Session| -> Result<String> {
@@ -118,7 +112,7 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
         |session| Ok(looks(session)? == off("Office") && indicator(session)?.is_none()),
     );
     let button = format!("{} .quick-toggle", toggle(&checker.session)?);
-    click_with(&checker.session, &mut pointer, &button)?;
+    click(&checker.session, &button)?;
     checker.expect("a click connects that VPN", |session| {
         Ok(
             last_sent(session)?.as_deref() == Some("ConnectVpn(\"office\")")
@@ -128,7 +122,7 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
     checker.expect("and the bar shows it coming up", |session| {
         Ok(indicator(session)?.as_deref() == Some("network-vpn-acquiring-symbolic"))
     });
-    click_with(&checker.session, &mut pointer, &button)?;
+    click(&checker.session, &button)?;
     checker.expect("another click disconnects it", |session| {
         Ok(
             last_sent(session)?.as_deref() == Some("DisconnectVpn(\"office\")")
@@ -138,7 +132,7 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
     });
 
     let arrow = format!("{} .quick-toggle-menu-button", toggle(&checker.session)?);
-    click_with(&checker.session, &mut pointer, &arrow)?;
+    click(&checker.session, &arrow)?;
     checker.expect("the arrow opens the list of VPNs", |session| {
         Ok(
             on_stage(session, ".quick-toggle-menu")?.is_some_and(|menu| {
@@ -149,7 +143,7 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
     checker.expect("each with a switch, all off", |session| {
         Ok(switches(session)? == [false, false, false])
     });
-    click_with(&checker.session, &mut pointer, &format!("{ROW}:2"))?;
+    click(&checker.session, &format!("{ROW}:2"))?;
     checker.expect("a row connects its VPN and closes the menu", |session| {
         Ok(
             last_sent(session)?.as_deref() == Some("ConnectVpn(\"travel\")")
@@ -159,18 +153,18 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
     checker.expect("the toggle then stands for that one", |session| {
         Ok(looks(session)? == coming_up("Travel"))
     });
-    click_with(&checker.session, &mut pointer, &arrow)?;
+    click(&checker.session, &arrow)?;
     checker.expect("and its switch is on", |session| {
         Ok(switches(session)? == [false, false, true])
     });
-    click_with(&checker.session, &mut pointer, &format!("{ROW}:0"))?;
+    click(&checker.session, &format!("{ROW}:0"))?;
     checker.expect("with a second one on the toggle counts them", |session| {
         Ok(
             last_sent(session)?.as_deref() == Some("ConnectVpn(\"home\")")
                 && looks(session)?.1.as_deref() == Some("2 connected"),
         )
     });
-    click_with(&checker.session, &mut pointer, &button)?;
+    click(&checker.session, &button)?;
     checker.expect("a click then disconnects both", |session| {
         let sent = network_sent(session)?;
         Ok(sent.ends_with(&[
@@ -178,8 +172,8 @@ pub(super) fn vpn(tally: &mut Tally) -> Result<()> {
             "DisconnectVpn(\"travel\")".to_owned(),
         ]) && !looks(session)?.0)
     });
-    click_with(&checker.session, &mut pointer, &arrow)?;
-    click_with(&checker.session, &mut pointer, &format!("{ROW}:4"))?;
+    click(&checker.session, &arrow)?;
+    click(&checker.session, &format!("{ROW}:4"))?;
     checker.expect("VPN Settings opens the settings' network page", |session| {
         sent(session, "launch: [\"gnome-control-center\", \"network\"]")
     });

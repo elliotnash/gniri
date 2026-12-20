@@ -3,8 +3,7 @@
 use anyhow::Result;
 
 use super::{
-    Checker, Tally, click_on, commands, key_until, on_path, on_stage, on_surface, sent, surface,
-    texts,
+    Checker, Tally, click_on, commands, key_until, on_stage, on_surface, sent, surface, texts,
 };
 use crate::session::Session;
 
@@ -58,38 +57,26 @@ pub(super) fn end_session_and_idle(tally: &mut Tally) -> Result<()> {
     checker.expect("and closes the menu behind it", |session| {
         Ok(surface(session, "gniri-stage")?.is_none())
     });
-    if on_path("wtype") {
-        key_until(&checker.session, "Escape", |session| {
-            Ok(surface(session, "gniri-dialog")?.is_none())
-        })?;
-        checker.expect("Escape cancels", |session| {
-            Ok(surface(session, "gniri-dialog")?.is_none())
-        });
-        checker.expect("and nothing was asked of logind", |session| {
-            Ok(!sent(session, "session:")?)
-        });
-    } else {
-        println!("  skip wtype is not installed");
-        checker.session.gniri_msg(&["debug", "close-dialog"])?;
-    }
-
+    key_until(&checker.session, "Escape", |session| {
+        Ok(surface(session, "gniri-dialog")?.is_none())
+    })?;
+    checker.expect("Escape cancels", |session| {
+        Ok(surface(session, "gniri-dialog")?.is_none())
+    });
+    checker.expect("and nothing was asked of logind", |session| {
+        Ok(!sent(session, "session:")?)
+    });
     checker.session.gniri_msg(&["restart"])?;
     checker.expect("asking to restart opens the dialog", |session| {
         Ok(dialog_text(session, TITLE)?.as_deref() == Some("Restart"))
     });
-    if on_path("wlrctl") {
-        click_on(&checker.session, "gniri-dialog", ".modal-dialog-button:1")?;
-        checker.expect("its second button restarts", |session| {
-            sent(session, "session: Restart")
-        });
-        checker.expect("and closes the dialog", |session| {
-            Ok(surface(session, "gniri-dialog")?.is_none())
-        });
-    } else {
-        println!("  skip wlrctl is not installed");
-        checker.session.gniri_msg(&["debug", "close-dialog"])?;
-    }
-
+    click_on(&checker.session, "gniri-dialog", ".modal-dialog-button:1")?;
+    checker.expect("its second button restarts", |session| {
+        sent(session, "session: Restart")
+    });
+    checker.expect("and closes the dialog", |session| {
+        Ok(surface(session, "gniri-dialog")?.is_none())
+    });
     checker.session.gniri_msg(&["log-out"])?;
     checker.expect("the log-out dialog names the user", |session| {
         Ok(
@@ -98,15 +85,10 @@ pub(super) fn end_session_and_idle(tally: &mut Tally) -> Result<()> {
                     == Some("Example User will be logged out automatically in 60 seconds"),
         )
     });
-    if on_path("wlrctl") {
-        click_on(&checker.session, "gniri-dialog", ".modal-dialog-button:1")?;
-        checker.expect("confirming asks niri to quit", |session| {
-            sent(session, "niri: Quit")
-        });
-    } else {
-        checker.session.gniri_msg(&["debug", "close-dialog"])?;
-    }
-
+    click_on(&checker.session, "gniri-dialog", ".modal-dialog-button:1")?;
+    checker.expect("confirming asks niri to quit", |session| {
+        sent(session, "niri: Quit")
+    });
     println!("idle");
     checker.session.gniri_msg(&["debug", "idle", "dim"])?;
     checker.expect("four fifths of the way the screen dims", |session| {

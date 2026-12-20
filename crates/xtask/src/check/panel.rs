@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fs;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use niri_ipc::{Action, Request, Response};
 
 use super::{
-    BAR, BAR_OVER_WORKSPACE, Checker, Tally, WINDOW, dots, has_state, near, on_path, panel,
-    panel_shows_overview, pixel, pointer, pointer_to, surface,
+    BAR, BAR_OVER_WORKSPACE, Checker, Tally, WINDOW, click_on, dots, has_state, near, panel,
+    panel_shows_overview, pixel, surface,
 };
-use crate::session::Session;
+use crate::session::{Session, on_path};
 use crate::tree;
 
 /// The panel: workspace dots, the overview, fullscreen windows and the
@@ -103,41 +104,36 @@ pub(super) fn panel_and_overview(tally: &mut Tally) -> Result<()> {
     sharing_shows_in_the_panel(&mut checker)?;
 
     println!("pointer");
-    if on_path("wlrctl") {
-        // Reaching the corner trips niri's hot corner; start from a closed
-        // overview with the pointer resting on the activities button.
-        pointer_to(&checker.session, 30, 16)?;
-        checker.session.action(Action::CloseOverview {})?;
-        checker.expect("(the overview is closed)", |session| {
-            Ok(!session.overview_is_open()?)
-        });
-        checker.expect("hovering the activities button highlights it", |session| {
-            let panel = panel(session)?;
-            Ok(has_state(
-                tree::select(&panel, "#panelActivities")?,
-                "hover",
-            ))
-        });
-        pointer(&checker.session, &["click", "left"])?;
-        checker.expect("clicking it opens the overview", Session::overview_is_open);
-        pointer(&checker.session, &["click", "left"])?;
-        checker.expect("clicking again closes it", |session| {
-            Ok(!session.overview_is_open()?)
-        });
-        pointer(&checker.session, &["scroll", "15", "0"])?;
-        checker.expect(
-            "scrolling down on it switches to the workspace below",
-            |session| Ok(dots(session)? == [false, true]),
-        );
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        pointer(&checker.session, &["scroll", "-15", "0"])?;
-        checker.expect("and scrolling up switches back", |session| {
-            Ok(dots(session)? == [true, false])
-        });
-    } else {
-        println!("  skip wlrctl is not installed");
-    }
-
+    // Reaching the corner trips niri's hot corner; start from a closed
+    // overview with the pointer resting on the activities button.
+    checker.session.pointer()?.move_to((30.0, 16.0))?;
+    checker.session.action(Action::CloseOverview {})?;
+    checker.expect("(the overview is closed)", |session| {
+        Ok(!session.overview_is_open()?)
+    });
+    checker.expect("hovering the activities button highlights it", |session| {
+        let panel = panel(session)?;
+        Ok(has_state(
+            tree::select(&panel, "#panelActivities")?,
+            "hover",
+        ))
+    });
+    click_on(&checker.session, "gniri-panel", "#panelActivities")?;
+    checker.expect("clicking it opens the overview", Session::overview_is_open);
+    click_on(&checker.session, "gniri-panel", "#panelActivities")?;
+    checker.expect("clicking again closes it", |session| {
+        Ok(!session.overview_is_open()?)
+    });
+    checker.session.pointer()?.turn_wheel(1)?;
+    checker.expect(
+        "scrolling down on it switches to the workspace below",
+        |session| Ok(dots(session)? == [false, true]),
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    checker.session.pointer()?.turn_wheel(-1)?;
+    checker.expect("and scrolling up switches back", |session| {
+        Ok(dots(session)? == [true, false])
+    });
     checker.session.quit()
 }
 
@@ -171,7 +167,7 @@ fn sharing_shows_in_the_panel(checker: &mut Checker) -> Result<()> {
         .stderr(log)
         .spawn()
         .context("running wl-mirror")?;
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500));
     if mirror.try_wait()?.is_some() {
         println!(
             "  skip this niri has no ext-image-copy-capture (see {})",

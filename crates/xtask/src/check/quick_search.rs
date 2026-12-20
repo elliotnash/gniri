@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use niri_ipc::Action;
@@ -9,8 +10,7 @@ use serde_json::Value;
 
 use super::{
     Checker, TOOLTIP, Tally, WINDOW, click, click_on, commands, count_on, holding_ctrl, hover_on,
-    key, key_until, key_with, on_path, on_stage, on_surface, out_of_fade, output_size, pointer,
-    pointer_to, sent, surface, texts, type_text,
+    key, key_until, key_with, on_stage, on_surface, out_of_fade, sent, surface, texts, type_text,
 };
 use crate::session;
 use crate::session::{Session, wait_until_within};
@@ -23,11 +23,6 @@ use crate::tree;
 pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     const SURFACE: &str = "gniri-quick-search";
     const ENTRY: &str = ".quick-search-entry GtkText";
-    if !on_path("wtype") {
-        println!("quick-search: skipped, wtype is not installed");
-        return Ok(());
-    }
-
     let on = |session: &Session, selector: &str| on_surface(session, SURFACE, selector);
     let is_open = |session: &Session| Ok(surface(session, SURFACE)?.is_some());
     let is_closed = |session: &Session| Ok(surface(session, SURFACE)?.is_none());
@@ -95,11 +90,10 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         for _ in 0..4 {
             session.gniri_msg(&["debug", "sync"])?;
             type_text(session, text)?;
-            let arrived = wait_until_within(
-                "the text to arrive",
-                std::time::Duration::from_millis(700),
-                || Ok(entry_text(session)?.as_deref() == Some(text)),
-            );
+            let arrived =
+                wait_until_within("the text to arrive", Duration::from_millis(700), || {
+                    Ok(entry_text(session)?.as_deref() == Some(text))
+                });
             if arrived.is_ok() {
                 return Ok(());
             }
@@ -244,7 +238,7 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         session.gniri_msg(&["debug", "quick-search", path])?;
         wait_until_within(
             "the quick search to have the keyboard",
-            std::time::Duration::from_secs(5),
+            Duration::from_secs(5),
             || has_keyboard(session, SURFACE),
         )
     };
@@ -370,14 +364,12 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     let session = &checker.session;
     let mut held = false;
     holding_ctrl(session, || {
-        held = wait_until_within(
-            "the numbers",
-            std::time::Duration::from_millis(1500),
-            || Ok(numbers(session)? == ["1", "2", "3"]),
-        )
+        held = wait_until_within("the numbers", Duration::from_millis(1500), || {
+            Ok(numbers(session)? == ["1", "2", "3"])
+        })
         .is_ok();
         // Once they have faded in.
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(400));
         session.screenshot(&shots.join("numbers.png"))
     })?;
     checker.expect("Ctrl shows their numbers", |_| Ok(held));
@@ -470,57 +462,48 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         Ok(entry_text(session)?.as_deref() == Some("setu"))
     });
     key(&checker.session, "BackSpace")?;
-    if on_path("wlrctl") {
-        for (button, does) in [
-            (".quick-search-section-menu", "More options"),
-            (".quick-search-clear", "Clear"),
-            (".quick-search-help", "Search help"),
-        ] {
-            hover_on(&checker.session, SURFACE, button)?;
-            checker.expect(&format!("resting on {button} says {does:?}"), |session| {
-                Ok(tip_under(session, button)?.as_deref() == Some(does))
-            });
-        }
-        checker.session.gniri_msg(&["debug", "sync"])?;
-        checker
-            .session
-            .screenshot(&shots.join("tooltip-help.png"))?;
-        click_on(&checker.session, SURFACE, ".quick-search-help")?;
-        checker.expect("a click takes that away", no_tip);
-        checker.expect(
-            "the help lists the keys and the hidden categories",
-            |session| {
-                Ok(
-                    on_stage(session, ".quick-search-help-menu")?.is_some_and(|menu| {
-                        let texts = texts(&menu);
-                        ["Keyboard Controls", "Hidden Categories", "Settings", "Show"]
-                            .iter()
-                            .all(|wanted| texts.iter().any(|text| text == wanted))
-                    }),
-                )
-            },
-        );
-        checker.session.screenshot(&shots.join("help.png"))?;
-        click(&checker.session, ".quick-search-show-category")?;
-        checker.expect("Show puts the category back", |session| {
-            Ok(titles(session)? == ["Windows", "Settings", "Files"])
+    for (button, does) in [
+        (".quick-search-section-menu", "More options"),
+        (".quick-search-clear", "Clear"),
+        (".quick-search-help", "Search help"),
+    ] {
+        hover_on(&checker.session, SURFACE, button)?;
+        checker.expect(&format!("resting on {button} says {does:?}"), |session| {
+            Ok(tip_under(session, button)?.as_deref() == Some(does))
         });
-        key(&checker.session, "Escape")?;
-        checker.expect("Escape closes the help, and not the search", |session| {
-            Ok(on_stage(session, ".quick-search-help-menu")?.is_none()
-                && entry_text(session)?.as_deref() == Some("set"))
-        });
-        // Beside the card, on the left of the output.
-        let (_, height) = output_size(&checker.session)?;
-        pointer_to(&checker.session, 20, height / 2)?;
-        pointer(&checker.session, &["click", "left"])?;
-        checker.expect("a click beside the card closes it", is_closed);
-    } else {
-        println!("  (the pointer's checks are skipped: wlrctl is not installed)");
-        key(&checker.session, "Escape")?;
-        key(&checker.session, "Escape")?;
     }
-
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker
+        .session
+        .screenshot(&shots.join("tooltip-help.png"))?;
+    click_on(&checker.session, SURFACE, ".quick-search-help")?;
+    checker.expect("a click takes that away", no_tip);
+    checker.expect(
+        "the help lists the keys and the hidden categories",
+        |session| {
+            Ok(
+                on_stage(session, ".quick-search-help-menu")?.is_some_and(|menu| {
+                    let texts = texts(&menu);
+                    ["Keyboard Controls", "Hidden Categories", "Settings", "Show"]
+                        .iter()
+                        .all(|wanted| texts.iter().any(|text| text == wanted))
+                }),
+            )
+        },
+    );
+    checker.session.screenshot(&shots.join("help.png"))?;
+    click(&checker.session, ".quick-search-show-category")?;
+    checker.expect("Show puts the category back", |session| {
+        Ok(titles(session)? == ["Windows", "Settings", "Files"])
+    });
+    key(&checker.session, "Escape")?;
+    checker.expect("Escape closes the help, and not the search", |session| {
+        Ok(on_stage(session, ".quick-search-help-menu")?.is_none()
+            && entry_text(session)?.as_deref() == Some("set"))
+    });
+    // Beside the card, on the left of the output.
+    checker.session.pointer()?.click((20.0, 400.0))?;
+    checker.expect("a click beside the card closes it", is_closed);
     // A dialog over it takes the keyboard from it (docs/DECISIONS.md, "A
     // dialog over a menu"), as one over a menu does.
     println!("quick-search: a dialog");
@@ -605,33 +588,30 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
 
     println!("quick-search: a calculation");
     let mut checker = Checker::with_scene(tally, "quick-search-calculation")?;
-    if on_path("wlrctl") {
-        type_path(&checker.session, "(708-32)/4")?;
-        hover_on(&checker.session, SURFACE, ".quick-search-card-button")?;
-        checker.expect("resting on its button says what it does", |session| {
-            Ok(tip_under(session, ".quick-search-card-button")?.as_deref()
-                == Some("Open in Calculator"))
-        });
-        checker.session.gniri_msg(&["debug", "sync"])?;
-        checker.session.screenshot(&shots.join("tooltip.png"))?;
-        checker
-            .session
-            .gniri_msg(&["debug", "quick-search", "(708-32)/8"])?;
-        hover_on(&checker.session, SURFACE, ".quick-search-expression")?;
-        checker.expect("and leaving it takes that away", no_tip);
-        type_path(&checker.session, "(708-32)/4")?;
-        click_on(&checker.session, SURFACE, ".quick-search-card-button")?;
-        checker.expect("its button opens Calculator on it", |session| {
-            Ok(sent(session, "search: LaunchSearch")? && !sent(session, "search: Activate")?)
-        });
-        checker.expect("(closed)", is_closed);
-        type_path(&checker.session, "(708-32)/4")?;
-        click_on(&checker.session, SURFACE, ".quick-search-expression")?;
-        checker.expect("and the rest of the card copies the answer", |session| {
-            sent(session, "search: Activate")
-        });
-    }
-
+    type_path(&checker.session, "(708-32)/4")?;
+    hover_on(&checker.session, SURFACE, ".quick-search-card-button")?;
+    checker.expect("resting on its button says what it does", |session| {
+        Ok(tip_under(session, ".quick-search-card-button")?.as_deref()
+            == Some("Open in Calculator"))
+    });
+    checker.session.gniri_msg(&["debug", "sync"])?;
+    checker.session.screenshot(&shots.join("tooltip.png"))?;
+    checker
+        .session
+        .gniri_msg(&["debug", "quick-search", "(708-32)/8"])?;
+    hover_on(&checker.session, SURFACE, ".quick-search-expression")?;
+    checker.expect("and leaving it takes that away", no_tip);
+    type_path(&checker.session, "(708-32)/4")?;
+    click_on(&checker.session, SURFACE, ".quick-search-card-button")?;
+    checker.expect("its button opens Calculator on it", |session| {
+        Ok(sent(session, "search: LaunchSearch")? && !sent(session, "search: Activate")?)
+    });
+    checker.expect("(closed)", is_closed);
+    type_path(&checker.session, "(708-32)/4")?;
+    click_on(&checker.session, SURFACE, ".quick-search-expression")?;
+    checker.expect("and the rest of the card copies the answer", |session| {
+        sent(session, "search: Activate")
+    });
     checker.session.quit()
 }
 

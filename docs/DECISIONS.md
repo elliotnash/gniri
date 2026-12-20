@@ -1485,8 +1485,6 @@ are neither on the web nor files still go to GIO.
   Spikes that only ask how niri or GTK behave are gjs scripts under
   `spikes/gjs/`, since the answer does not depend on the language; anything
   about our own build (S1) is tested with the real binary.
-- Scripted input in nested niri: `wtype` for keys, `wlrctl pointer` for
-  clicks. `wlrctl pointer move` is relative with no acceleration, so move by
-  -3000,-3000 to reach 0,0 first (this trips the hot corner; close the
-  overview afterwards). Both need the nested `XDG_RUNTIME_DIR` and
-  `WAYLAND_DISPLAY`.
+- Scripted input in nested niri: `wtype` for keys, and the harness's own
+  virtual pointer (`crates/xtask/src/pointer.rs`) for the rest. Both need the
+  nested `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY`.

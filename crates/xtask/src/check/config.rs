@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fs;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use niri_ipc::Action;
 
 use super::{
-    BAR, Checker, Tally, checker_overview_open, click_with, commands, count_on, key, key_until,
-    near, on_path, on_stage, on_surface, output_size, panel, pixel, sent, surface, text_of, texts,
+    BAR, Checker, Tally, checker_overview_open, click, commands, count_on, key, key_until, near,
+    on_stage, on_surface, panel, pixel, sent, surface, text_of, texts,
 };
 use crate::session::{Session, SessionOptions};
 use crate::tree;
@@ -130,7 +131,7 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
         |session| Ok(surface(session, "gniri-panel")?.is_none()),
     );
     checker.session.action(Action::OpenOverview {})?;
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300));
     checker.expect("and with it the dash", |session| {
         Ok(checker_overview_open(session)? && surface(session, SURFACE)?.is_none())
     });
@@ -202,65 +203,62 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
         sent(session, "search: Configure(Options { enabled: false")
     });
 
-    if on_path("wtype") {
-        println!("config file: what a search remembers");
-        let finds = |session: &Session, names: &[&str]| -> Result<bool> {
-            Ok(
-                on_surface(session, "gniri-quick-search", ".quick-search-apps")?
-                    .is_some_and(|row| texts(&row) == names),
-            )
-        };
-        // "e" starts a word of the one, and is only inside the other's: no
-        // use of that puts it first by itself.
-        checker.session.gniri_msg(&["search"])?;
-        checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
-        checker.expect("(a search finds two applications)", |session| {
-            finds(session, &["Text Editor", "Files"])
-        });
-        key_until(&checker.session, "Right", |session| {
-            Ok(
-                on_surface(session, "gniri-quick-search", ".quick-search-app.selected")?
-                    .is_some_and(|tile| texts(&tile) == ["Files"]),
-            )
-        })?;
-        key(&checker.session, "Return")?;
-        checker.expect("(the second is opened)", |session| {
-            sent(session, "launch-app: \"org.gnome.Nautilus\"")
-        });
-        checker.session.gniri_msg(&["search"])?;
-        checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
-        checker.expect("it is first the next time", |session| {
-            finds(session, &["Files", "Text Editor"])
-        });
-        checker.session.gniri_msg(&["search"])?;
-        write(
-            &checker.session,
-            &format!("{START}\n[search]\nlearn = false"),
-        )?;
-        std::thread::sleep(std::time::Duration::from_millis(700));
-        checker.session.gniri_msg(&["search"])?;
-        checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
-        checker.expect("without search.learn it is not", |session| {
-            finds(session, &["Text Editor", "Files"])
-        });
-        checker.session.gniri_msg(&["search"])?;
-        write(&checker.session, START)?;
-        std::thread::sleep(std::time::Duration::from_millis(700));
-        checker.session.gniri_msg(&["search"])?;
-        checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
-        checker.expect("nor once it is back: it was forgotten", |session| {
-            finds(session, &["Text Editor", "Files"])
-        });
-        checker.session.gniri_msg(&["search"])?;
-    }
-
+    println!("config file: what a search remembers");
+    let finds = |session: &Session, names: &[&str]| -> Result<bool> {
+        Ok(
+            on_surface(session, "gniri-quick-search", ".quick-search-apps")?
+                .is_some_and(|row| texts(&row) == names),
+        )
+    };
+    // "e" starts a word of the one, and is only inside the other's: no
+    // use of that puts it first by itself.
+    checker.session.gniri_msg(&["search"])?;
+    checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
+    checker.expect("(a search finds two applications)", |session| {
+        finds(session, &["Text Editor", "Files"])
+    });
+    key_until(&checker.session, "Right", |session| {
+        Ok(
+            on_surface(session, "gniri-quick-search", ".quick-search-app.selected")?
+                .is_some_and(|tile| texts(&tile) == ["Files"]),
+        )
+    })?;
+    key(&checker.session, "Return")?;
+    checker.expect("(the second is opened)", |session| {
+        sent(session, "launch-app: \"org.gnome.Nautilus\"")
+    });
+    checker.session.gniri_msg(&["search"])?;
+    checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
+    checker.expect("it is first the next time", |session| {
+        finds(session, &["Files", "Text Editor"])
+    });
+    checker.session.gniri_msg(&["search"])?;
+    write(
+        &checker.session,
+        &format!("{START}\n[search]\nlearn = false"),
+    )?;
+    std::thread::sleep(Duration::from_millis(700));
+    checker.session.gniri_msg(&["search"])?;
+    checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
+    checker.expect("without search.learn it is not", |session| {
+        finds(session, &["Text Editor", "Files"])
+    });
+    checker.session.gniri_msg(&["search"])?;
+    write(&checker.session, START)?;
+    std::thread::sleep(Duration::from_millis(700));
+    checker.session.gniri_msg(&["search"])?;
+    checker.session.gniri_msg(&["debug", "quick-search", "e"])?;
+    checker.expect("nor once it is back: it was forgotten", |session| {
+        finds(session, &["Text Editor", "Files"])
+    });
+    checker.session.gniri_msg(&["search"])?;
     println!("config file: mistakes");
     let before = commands(&checker.session)?.len();
     write(
         &checker.session,
         "[clock]\nformat = \"13h\"\n[dash]\nfavorites = []",
     )?;
-    std::thread::sleep(std::time::Duration::from_millis(700));
+    std::thread::sleep(Duration::from_millis(700));
     checker.expect("a file with a mistake changes nothing", |session| {
         Ok(
             clock(session)?.is_some_and(|text| text.ends_with("8:28 AM"))
@@ -299,7 +297,7 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
         },
     )?;
     // The server takes a moment to claim its name.
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(500));
     write(&checker.session, "[clock]\nformat24 = true")?;
     checker.expect("a mistake is told of in a notification", |session| {
         let Some(banner) = surface(session, "gniri-banner")? else {
@@ -320,11 +318,6 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
     checker.expect("the shell is light while Dark Style is off", |session| {
         Ok(near(pixel(session, BAR.0, BAR.1)?, LIGHT_BAR))
     });
-    let (width, height) = output_size(&checker.session)?;
-    let mut pointer = crate::pointer::Pointer::connect(
-        &checker.session.wayland_socket(),
-        (width as u32, height as u32),
-    )?;
     checker
         .session
         .gniri_msg(&["debug", "open-menu", "quick-settings"])?;
@@ -339,11 +332,11 @@ pub(super) fn config_reload(tally: &mut Tally) -> Result<()> {
             })
             .context("the menu has no Dark Style toggle")?
     };
-    click_with(&checker.session, &mut pointer, &dark_style)?;
+    click(&checker.session, &dark_style)?;
     checker.expect("turning it on makes the shell dark", |session| {
         Ok(near(pixel(session, BAR.0, BAR.1)?, DARK_BAR))
     });
-    click_with(&checker.session, &mut pointer, &dark_style)?;
+    click(&checker.session, &dark_style)?;
     checker.expect("and turning it off, light again", |session| {
         Ok(near(pixel(session, BAR.0, BAR.1)?, LIGHT_BAR))
     });

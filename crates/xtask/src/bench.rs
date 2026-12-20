@@ -14,15 +14,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use niri_ipc::Action;
 use serde::{Deserialize, Serialize};
 
 use crate::check;
-use crate::pointer::Pointer;
 use crate::scene::Scene;
 use crate::session::{self, Session, SessionOptions};
-use crate::tree;
 
 const ROUNDS: usize = 3;
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -69,7 +67,6 @@ type Results = BTreeMap<String, Cost>;
 
 struct Stage {
     session: Session,
-    pointer: Pointer,
 }
 
 impl Stage {
@@ -94,36 +91,28 @@ impl Stage {
         Ok(())
     }
 
-    /// A widget's box on the output.
-    fn area(&self, namespace: &str, selector: &str) -> Result<[f64; 4]> {
-        let surface = check::surface(&self.session, namespace)?
-            .ok_or_else(|| anyhow!("{namespace} is not mapped"))?;
-        let (left, top) = check::surface_origin(&self.session, &surface)?;
-        let [x, y, width, height] = tree::rect(tree::select(&surface["tree"], selector)?, "box")?;
-        Ok([left + x, top + y, width, height])
-    }
-
     /// Takes the pointer along the middle of a widget and back.
-    fn sweep(&mut self, [x, y, width, height]: [f64; 4]) -> Result<()> {
+    fn sweep(&self, [x, y, width, height]: [f64; 4]) -> Result<()> {
         let middle = y + height / 2.0;
-        self.pointer.move_to((x + 2.0, middle))?;
-        self.pointer.glide_to((x + width - 2.0, middle))?;
-        self.pointer.glide_to((x + 2.0, middle))
+        let mut pointer = self.session.pointer()?;
+        pointer.move_to((x + 2.0, middle))?;
+        pointer.glide_to((x + width - 2.0, middle))?;
+        pointer.glide_to((x + 2.0, middle))
     }
 }
 
 struct Scenario {
     name: &'static str,
     scene: &'static str,
-    prepare: fn(&mut Stage) -> Result<()>,
-    round: fn(&mut Stage) -> Result<()>,
+    prepare: fn(&Stage) -> Result<()>,
+    round: fn(&Stage) -> Result<()>,
 }
 
-fn ready(_: &mut Stage) -> Result<()> {
+fn ready(_: &Stage) -> Result<()> {
     Ok(())
 }
 
-fn no_menu(stage: &mut Stage) -> Result<()> {
+fn no_menu(stage: &Stage) -> Result<()> {
     stage.step(&["debug", "close-menu"], 400)
 }
 
@@ -284,13 +273,13 @@ const SCENARIOS: &[Scenario] = &[
         scene: "date-menu-long",
         prepare: |stage| {
             stage.step(&["debug", "open-group", "system"], 450)?;
-            let [x, y, width, height] = stage.area("gniri-stage", ".message-list")?;
-            stage.pointer.move_to((x + width / 2.0, y + height / 2.0))
+            let list = check::spot(&stage.session, "gniri-stage", ".message-list")?;
+            stage.session.pointer()?.move_to(list)
         },
         round: |stage| {
             for direction in [1.0, -1.0, 1.0, -1.0] {
                 for _ in 0..30 {
-                    stage.pointer.scroll(direction * 12.0)?;
+                    stage.session.pointer()?.scroll(direction * 12.0)?;
                     stage.rest(12);
                 }
             }
@@ -357,7 +346,7 @@ const SCENARIOS: &[Scenario] = &[
         scene: "overview",
         prepare: ready,
         round: |stage| {
-            let dash = stage.area(OVERVIEW, "#dash")?;
+            let dash = check::area(&stage.session, OVERVIEW, "#dash")?;
             stage.sweep(dash)?;
             stage.sweep(dash)
         },
@@ -401,9 +390,8 @@ const SCENARIOS: &[Scenario] = &[
         scene: "app-grid",
         prepare: ready,
         round: |stage| {
-            let first = stage.area(OVERVIEW, ".icon-grid .overview-tile:0")?;
-            let middle = (first[0] + first[2] / 2.0, first[1] + first[3] / 2.0);
-            let pointer = &mut stage.pointer;
+            let middle = check::spot(&stage.session, OVERVIEW, ".icon-grid .overview-tile:0")?;
+            let mut pointer = stage.session.pointer()?;
             pointer.move_to(middle)?;
             pointer.press()?;
             pointer.glide_to((middle.0 + 500.0, middle.1 + 60.0))?;
@@ -635,7 +623,7 @@ fn frames(session: &Session) -> Result<BTreeMap<String, Surface>> {
     serde_json::from_str(&text).context("reading the shell's frames")
 }
 
-fn measure(stage: &mut Stage, scenario: &Scenario, directory: &Path) -> Result<Cost> {
+fn measure(stage: &Stage, scenario: &Scenario, directory: &Path) -> Result<Cost> {
     let niri = stage.session.niri_pid()?;
     let processes = [stage.session.gniri_pid(), niri];
     frames(&stage.session)?;
@@ -665,17 +653,15 @@ fn start(scenario: &Scenario) -> Result<Stage> {
     })?;
     scene.play(&session)?;
     session.settle()?;
-    let (width, height) = check::output_size(&session)?;
-    let pointer = Pointer::connect(&session.wayland_socket(), (width as u32, height as u32))?;
-    let mut stage = Stage { session, pointer };
-    (scenario.prepare)(&mut stage)?;
+    let stage = Stage { session };
+    (scenario.prepare)(&stage)?;
     Ok(stage)
 }
 
 /// Where the shell's main thread spends one round.
 fn record(scenario: &Scenario, directory: &Path) -> Result<PathBuf> {
-    let mut stage = start(scenario)?;
-    (scenario.round)(&mut stage)?;
+    let stage = start(scenario)?;
+    (scenario.round)(&stage)?;
     let thread = stage.session.gniri_pid().to_string();
     // User space alone, which needs no privileges.
     let arguments = [
@@ -694,18 +680,18 @@ fn record(scenario: &Scenario, directory: &Path) -> Result<PathBuf> {
         &arguments,
         directory.join(format!("{}.perf", scenario.name)),
     )?;
-    (scenario.round)(&mut stage)?;
+    (scenario.round)(&stage)?;
     let output = perf.stop()?;
     stage.session.quit()?;
     Ok(output)
 }
 
 fn run_scenario(scenario: &Scenario, directory: &Path) -> Result<Cost> {
-    let mut stage = start(scenario)?;
+    let stage = start(scenario)?;
     // What is only made once is made here.
-    (scenario.round)(&mut stage)?;
+    (scenario.round)(&stage)?;
     let mut rounds = (0..ROUNDS)
-        .map(|_| measure(&mut stage, scenario, directory))
+        .map(|_| measure(&stage, scenario, directory))
         .collect::<Result<Vec<_>>>()?;
     stage.session.quit()?;
     rounds.sort_by_key(|cost| cost.gniri);
