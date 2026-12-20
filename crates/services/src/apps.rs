@@ -35,8 +35,9 @@ pub struct App {
     pub english_name: Option<String>,
     /// An icon name, or the path of an image file.
     pub icon: Option<String>,
-    /// The entry's `Exec` key as written.
     pub exec: Option<String>,
+    /// The folder its commands run in.
+    pub path: Option<String>,
     pub generic_name: Option<String>,
     pub comment: Option<String>,
     pub keywords: Vec<String>,
@@ -63,6 +64,7 @@ impl From<DesktopEntry> for App {
             english_name: entry.english_name,
             icon: entry.icon,
             exec: entry.exec,
+            path: entry.path,
             generic_name: entry.generic_name,
             comment: entry.comment,
             keywords: entry.keywords,
@@ -79,13 +81,14 @@ impl From<DesktopEntry> for App {
 impl App {
     /// The command that starts the application.
     pub fn command(&self) -> Option<Vec<String>> {
-        desktop_entry::split_exec(self.exec.as_deref()?, &self.name)
+        let command = desktop_entry::split_exec(self.exec.as_deref()?, &self.name)?;
+        Some(desktop_entry::in_folder(self.path.as_deref(), command))
     }
 
     /// The program the command runs, without its directory: what a search
     /// for "nautilus" finds Files by.
     fn program(&self) -> Option<String> {
-        let command = self.command()?;
+        let command = desktop_entry::split_exec(self.exec.as_deref()?, &self.name)?;
         // `env VAR=value program` and the like start with something that
         // is not the program.
         let mut words = command.iter().map(String::as_str);

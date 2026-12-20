@@ -166,7 +166,7 @@ impl Services {
         let Some(found) = app.actions.iter().find(|other| other.id == action) else {
             return false;
         };
-        match found.command(&app.name) {
+        match found.command(&app) {
             Some(command) => self.launch_command(id, command, app.terminal),
             None if app.dbus_activatable => {
                 self.app_actions

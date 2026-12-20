@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use gniri_core::files::{self, on_path};
 use serde::Deserialize;
 
+use crate::apps::App;
 use crate::key_file;
 
 /// One of an entry's `Actions`: something else the application can be
@@ -34,10 +35,10 @@ pub struct Action {
 }
 
 impl Action {
-    /// The command that runs the action, if it has one. `app` is the
-    /// application's name, which `%c` stands for.
-    pub fn command(&self, app: &str) -> Option<Vec<String>> {
-        split_exec(self.exec.as_deref()?, app)
+    /// The command that runs the action of `app`, if it has one.
+    pub fn command(&self, app: &App) -> Option<Vec<String>> {
+        let command = split_exec(self.exec.as_deref()?, &app.name)?;
+        Some(in_folder(app.path.as_deref(), command))
     }
 }
 
@@ -52,6 +53,8 @@ pub struct DesktopEntry {
     pub icon: Option<String>,
     /// The `Exec` key, for [`split_exec`].
     pub exec: Option<String>,
+    /// The folder its commands run in.
+    pub path: Option<String>,
     pub generic_name: Option<String>,
     pub comment: Option<String>,
     pub keywords: Vec<String>,
@@ -321,6 +324,7 @@ impl DesktopEntry {
                 "Name" => entry.name = unescape(value),
                 "Icon" => entry.icon = text(),
                 "Exec" => entry.exec = text(),
+                "Path" => entry.path = text(),
                 "GenericName" => entry.generic_name = text(),
                 "Comment" => entry.comment = text(),
                 "Keywords" => entry.keywords = list(value),
@@ -473,7 +477,21 @@ impl DesktopEntry {
 
     /// The command that starts the application with no files.
     pub fn command(&self) -> Option<Vec<String>> {
-        split_exec(self.exec.as_deref()?, &self.name)
+        let command = split_exec(self.exec.as_deref()?, &self.name)?;
+        Some(in_folder(self.path.as_deref(), command))
+    }
+}
+
+/// `command`, run in `folder` if there is such a folder: niri starts
+/// programs in its own.
+pub fn in_folder(folder: Option<&str>, command: Vec<String>) -> Vec<String> {
+    match folder.filter(|folder| Path::new(folder).is_dir()) {
+        Some(folder) => ["env", "-C", folder]
+            .map(str::to_owned)
+            .into_iter()
+            .chain(command)
+            .collect(),
+        None => command,
     }
 }
 
@@ -617,9 +635,10 @@ Name=Not the application's
                 },
             ]
         );
-        assert_eq!(entry.actions[0].command("Files"), None);
+        let app = App::from(entry);
+        assert_eq!(app.actions[0].command(&app), None);
         assert_eq!(
-            entry.actions[1].command("Files").unwrap(),
+            app.actions[1].command(&app).unwrap(),
             ["nautilus", "--search", "Files"]
         );
         let english = DesktopEntry::parse_in("org.gnome.Nautilus", text, &[]).unwrap();
@@ -818,6 +837,26 @@ Categories=GNOME;GTK;Utility;Core;FileManager;
         );
         let entry = DesktopEntry::parse("x", "[Desktop Entry]\nName=A\\sB\\\\C\\z").unwrap();
         assert_eq!(entry.name, r"A B\C\z");
+    }
+
+    #[test]
+    fn a_command_runs_in_the_folder_the_entry_names() {
+        let app = |path: &str| {
+            let text = format!(
+                "[Desktop Entry]\nName=X\nExec=x %f\nPath={path}\nActions=new;\n\
+                 [Desktop Action new]\nName=New\nExec=x --new\n"
+            );
+            App::from(DesktopEntry::parse("x", &text).unwrap())
+        };
+        let there = app("/usr/");
+        assert_eq!(there.command().unwrap(), ["env", "-C", "/usr/", "x"]);
+        assert_eq!(
+            there.actions[0].command(&there).unwrap(),
+            ["env", "-C", "/usr/", "x", "--new"]
+        );
+        for path in ["", "/nonexistent/folder"] {
+            assert_eq!(app(path).command().unwrap(), ["x"]);
+        }
     }
 
     #[test]
