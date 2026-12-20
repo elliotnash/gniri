@@ -8,6 +8,8 @@
 //! finds its desktop entry, as mutter's `meta_window_get_sandboxed_app_id`
 //! does for a window.
 
+use crate::key_file;
+
 fn cgroup(pid: u32) -> String {
     std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default()
 }
@@ -40,15 +42,10 @@ fn flatpak_unit_app_id(cgroup: &str) -> Option<String> {
 
 /// The `name` of a `.flatpak-info` file's `[Application]` group.
 fn info_app_id(info: &str) -> Option<String> {
-    let mut application = false;
-    for line in info.lines().map(str::trim) {
-        if line.starts_with('[') {
-            application = line == "[Application]";
-        } else if application && let Some(name) = line.strip_prefix("name=") {
-            return Some(name.trim().to_owned()).filter(|name| !name.is_empty());
-        }
-    }
-    None
+    key_file::entries(info)
+        .find(|(group, key, _)| *group == "Application" && *key == "name")
+        .map(|(_, _, name)| name.to_owned())
+        .filter(|name| !name.is_empty())
 }
 
 /// The application id a systemd unit's name gives, as the XDG desktop

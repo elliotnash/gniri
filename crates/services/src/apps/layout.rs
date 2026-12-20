@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use gniri_core::tr;
 use serde::{Deserialize, Serialize};
 
-use super::{App, State, bare_id};
-use crate::desktop_entry;
+use super::{App, State};
+use crate::desktop_entry::{self, bare_id};
 
 /// One thing in the grid's order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -11,10 +11,13 @@
 //! which takes a few more keys: whether an entry is meant to be shown, and
 //! what a search looks at.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gniri_core::files::{self, on_path};
 use serde::Deserialize;
+
+use crate::key_file;
 
 /// One of an entry's `Actions`: something else the application can be
 /// started to do, such as opening a new window (a `[Desktop Action]`
@@ -175,6 +178,17 @@ impl Localized {
     }
 }
 
+/// `Name[de]`: a key in one language, and that language.
+fn language_of(key: &str) -> Option<(&str, &str)> {
+    key.strip_suffix(']')?.split_once('[')
+}
+
+/// An entry's id, which lists of favourites, key files and settings write
+/// with or without ".desktop".
+pub fn bare_id(id: &str) -> &str {
+    id.strip_suffix(".desktop").unwrap_or(id)
+}
+
 /// The desktop names an entry's `OnlyShowIn` and `NotShowIn` are held
 /// against: `$XDG_CURRENT_DESKTOP`.
 pub fn current_desktops() -> Vec<String> {
@@ -208,23 +222,13 @@ pub fn directory_name_in(file: &str, dirs: &[PathBuf], languages: &[String]) -> 
         .find_map(|dir| std::fs::read_to_string(dir.join("desktop-directories").join(file)).ok())?;
     let mut plain = None;
     let mut name = Localized::default();
-    let mut in_group = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            in_group = line == "[Desktop Entry]";
+    for (group, key, value) in key_file::entries(&text) {
+        if group != "Desktop Entry" {
             continue;
         }
-        let Some((key, value)) = line.split_once('=').filter(|_| in_group) else {
-            continue;
-        };
-        let (key, value) = (key.trim(), value.trim());
         if key == "Name" {
             plain = Some(value.to_owned());
-        } else if let Some(language) = key
-            .strip_prefix("Name[")
-            .and_then(|rest| rest.strip_suffix(']'))
-        {
+        } else if let Some(("Name", language)) = language_of(key) {
             name.offer(language, value, languages);
         }
     }
@@ -269,17 +273,9 @@ impl DesktopEntry {
             id: id.to_owned(),
             ..Self::default()
         };
-        /// The group a line is in.
-        enum Group {
-            Entry,
-            /// A `[Desktop Action]`: its place in `groups`.
-            Action(usize),
-            Other,
-        }
         /// What a `[Desktop Action]` group says.
         #[derive(Default)]
         struct ActionGroup {
-            id: String,
             name: String,
             localized: Localized,
             exec: Option<String>,
@@ -290,42 +286,18 @@ impl DesktopEntry {
         let mut comment = Localized::default();
         let mut keywords = Localized::default();
         let mut listed: Vec<String> = Vec::new();
-        let mut groups: Vec<ActionGroup> = Vec::new();
+        let mut actions: HashMap<&str, ActionGroup> = HashMap::new();
         let mut single_window = None;
         let mut gnome_single_window = None;
-        let mut group = Group::Other;
-        for line in text.lines() {
-            let line = line.trim();
-            if line.starts_with('[') {
-                group = if line == "[Desktop Entry]" {
-                    Group::Entry
-                } else if let Some(id) = line
-                    .strip_prefix("[Desktop Action ")
-                    .and_then(|rest| rest.strip_suffix(']'))
-                {
-                    groups.push(ActionGroup {
-                        id: id.trim().to_owned(),
-                        ..ActionGroup::default()
-                    });
-                    Group::Action(groups.len() - 1)
-                } else {
-                    Group::Other
-                };
+        for (group, key, value) in key_file::entries(text) {
+            let action = group.strip_prefix("Desktop Action ").map(str::trim);
+            if action.is_none() && group != "Desktop Entry" {
                 continue;
             }
-            if matches!(group, Group::Other) || line.starts_with('#') {
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let value = value.trim();
             let text = || Some(value.to_owned()).filter(|value| !value.is_empty());
-            let key = key.trim();
-            // `Name[de]`: a text in one language.
-            let localized = key.strip_suffix(']').and_then(|key| key.split_once('['));
-            if let Group::Action(index) = group {
-                let action = &mut groups[index];
+            let localized = language_of(key);
+            if let Some(id) = action {
+                let action = actions.entry(id).or_default();
                 match (key, localized) {
                     (_, Some(("Name", language))) => {
                         action.localized.offer(language, value, languages);
@@ -392,10 +364,9 @@ impl DesktopEntry {
         // The specification's key wins over GNOME's own.
         entry.single_main_window = single_window.or(gnome_single_window);
         for id in listed {
-            let Some(at) = groups.iter().position(|group| group.id == id) else {
+            let Some(group) = actions.remove(id.as_str()) else {
                 continue;
             };
-            let group = groups.swap_remove(at);
             let name = group.localized.take().unwrap_or(group.name);
             if !name.is_empty() {
                 entry.actions.push(Action {
@@ -414,7 +385,7 @@ impl DesktopEntry {
         if id.is_empty() || id.contains('/') {
             return None;
         }
-        let id = id.strip_suffix(".desktop").unwrap_or(id);
+        let id = bare_id(id);
         dirs.iter().find_map(|dir| {
             let path: &Path = dir;
             let text = std::fs::read_to_string(path.join(format!("{id}.desktop"))).ok()?;

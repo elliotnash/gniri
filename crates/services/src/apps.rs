@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 pub use self::choices::Choices;
 use self::choices::Chosen;
 pub use self::layout::{Entry, Folder, GridItem, Layout, ShownFolder};
-use crate::desktop_entry::{self, DesktopEntry};
+use crate::desktop_entry::{self, DesktopEntry, bare_id};
 use crate::model::Model;
 use crate::niri::Window;
 
@@ -266,12 +266,6 @@ impl Model for State {
 /// icon: by name, whatever the case.
 fn sort_by_name(apps: &mut [App]) {
     apps.sort_by(|a, b| (a.name.to_lowercase(), &a.id).cmp(&(b.name.to_lowercase(), &b.id)));
-}
-
-/// A desktop entry id as written in a list of favourites: with or without
-/// ".desktop".
-pub(crate) fn bare_id(id: &str) -> &str {
-    id.strip_suffix(".desktop").unwrap_or(id)
 }
 
 impl State {

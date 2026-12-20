@@ -29,7 +29,8 @@ use super::{
     ALL_RESULTS, Command, Event, Image, MAX_RESULTS, ProviderInfo, ResultItem, filter_results,
 };
 use crate::bus::until;
-use crate::desktop_entry::{self, DesktopEntry};
+use crate::desktop_entry::{self, DesktopEntry, bare_id};
+use crate::key_file;
 use crate::values::{Properties, non_empty};
 
 const INTERFACE: &str = "org.gnome.Shell.SearchProvider2";
@@ -70,39 +71,6 @@ pub fn provider_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-/// The keys of a key file's `[Shell Search Provider]` group, or `None` if
-/// it has no such group.
-fn provider_keys(text: &str) -> Option<HashMap<&str, &str>> {
-    let mut keys = None;
-    let mut in_group = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(group) = line
-            .strip_prefix('[')
-            .and_then(|rest| rest.strip_suffix(']'))
-        {
-            in_group = group == KEY_FILE_GROUP;
-            if in_group {
-                keys.get_or_insert_with(HashMap::new);
-            }
-            continue;
-        }
-        if !in_group || line.starts_with('#') {
-            continue;
-        }
-        if let (Some((key, value)), Some(keys)) = (line.split_once('='), keys.as_mut()) {
-            keys.insert(key.trim(), value.trim());
-        }
-    }
-    keys
-}
-
-/// A desktop entry id as a key file or a setting writes it: with or
-/// without ".desktop".
-fn bare_id(id: &str) -> &str {
-    id.strip_suffix(".desktop").unwrap_or(id)
-}
-
 /// One key file's provider (`loadRemoteSearchProvider`). `None` for a file
 /// that is not a provider's, for a provider of the first version of the
 /// interface, for one that is off unless the user turns it on (there is no
@@ -113,7 +81,10 @@ fn provider(
     find: &impl Fn(&str) -> Option<DesktopEntry>,
     desktops: &[String],
 ) -> Option<ProviderSpec> {
-    let keys = provider_keys(text)?;
+    let keys: HashMap<&str, &str> = key_file::entries(text)
+        .filter(|(group, _, _)| *group == KEY_FILE_GROUP)
+        .map(|(_, key, value)| (key, value))
+        .collect();
     let flag = |key: &str, default: bool| match keys.get(key) {
         Some(&"true") => true,
         Some(&"false") => false,

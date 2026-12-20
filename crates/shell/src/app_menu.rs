@@ -31,6 +31,7 @@ use adw::prelude::*;
 use gniri_core::tr;
 use gniri_services::app_actions::{self, NEW_WINDOW, QUIT, Remote};
 use gniri_services::apps::App;
+use gniri_services::desktop_entry::bare_id;
 
 use crate::services::Services;
 use crate::style::pixels;
@@ -99,11 +100,6 @@ pub struct Subject {
     pub remote: Option<(String, Remote)>,
     /// Whether GNOME Software is installed.
     pub software: bool,
-}
-
-/// A desktop entry id as a list of favourites may write it.
-fn bare_id(id: &str) -> &str {
-    id.strip_suffix(".desktop").unwrap_or(id)
 }
 
 impl Subject {

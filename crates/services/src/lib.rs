@@ -22,6 +22,7 @@ pub mod desktop_entry;
 pub mod events;
 pub mod fixture;
 pub mod idle;
+mod key_file;
 pub mod keyboard;
 pub mod logind;
 pub mod lyrics;
