@@ -5,13 +5,12 @@
 //! the dots, arrows point at the screens where Claude Code sessions want
 //! the user.
 
-use gniri_core::tr;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
-use gniri_core::Subscription;
+use gniri_core::{Subscription, tr};
 use gniri_services::claude::Attention;
 
 use super::arrow::Arrow;

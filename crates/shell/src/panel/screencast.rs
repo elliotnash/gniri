@@ -4,10 +4,9 @@
 //! `js/ui/status/remoteAccess.js`: an orange button, shown while something
 //! is capturing the screen, that stops the capture when clicked.
 
-use gniri_core::tr;
 use std::rc::Rc;
 
-use gniri_core::Subscription;
+use gniri_core::{Subscription, tr};
 use gtk::prelude::*;
 
 use super::button;

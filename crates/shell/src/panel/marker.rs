@@ -14,6 +14,8 @@ use adw::subclass::prelude::*;
 use gniri_services::claude::Attention;
 use gtk::{gdk, glib, graphene, gsk};
 
+use crate::widgets::motion::animated;
+
 /// How long a bounce takes, in seconds: the flight, then the squash.
 const HOP: f64 = 1.0;
 const FLIGHT: f64 = 0.9;
@@ -49,7 +51,6 @@ pub const ICON: Vigour = Vigour {
     squash: 0.07,
     swell: None,
 };
-use crate::widgets::motion::animated;
 
 /// How a pill is filled.
 #[derive(Clone, Copy, Debug, PartialEq)]
