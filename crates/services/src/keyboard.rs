@@ -2,9 +2,8 @@
 
 //! Short names for keyboard layouts, as shown in the panel ("en", "de").
 //!
-//! niri reports layouts by their XKB description ("English (US)"). The short
-//! form comes from the XKB registry file, which is where GNOME's input-source
-//! indicator gets it too.
+//! niri reports layouts by their XKB description ("English (US)"); the short
+//! form comes from the XKB registry file.
 
 use std::collections::HashMap;
 
@@ -81,8 +80,7 @@ impl LayoutNames {
 
     /// The panel text for each of `layouts`.
     ///
-    /// Layouts that share a short name get a subscript number, as in GNOME:
-    /// "en₁", "en₂".
+    /// Layouts that share a short name get a subscript number: "en₁", "en₂".
     pub fn short_names(&self, layouts: &[String]) -> Vec<String> {
         let plain: Vec<String> = layouts
             .iter()
