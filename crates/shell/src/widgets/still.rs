@@ -75,8 +75,18 @@ impl<L: Copy + PartialEq, P: Clone> Still<L, P> {
             self.pictures.take();
             return None;
         }
+        self.at_once(look, take)
+    }
+
+    /// The pictures, taken as soon as something has a new `look`: for what is
+    /// even slower to draw where it would be drawn itself.
+    pub fn at_once(&self, look: Option<L>, take: impl FnOnce() -> Option<P>) -> Option<P> {
         let mut pictures = self.pictures.borrow_mut();
-        if pictures.is_none() {
+        if self.look.replace(look) != look {
+            *pictures = None;
+        }
+        self.look.set(look);
+        if look.is_some() && pictures.is_none() {
             *pictures = take();
         }
         pictures.clone()
@@ -97,5 +107,14 @@ mod tests {
         assert_eq!(still.pictures(Some(2), || Some("two")), Some("two"));
         assert_eq!(still.pictures(None, || unreachable!()), None);
         assert_eq!(still.pictures(Some(2), || unreachable!()), None);
+    }
+
+    #[test]
+    fn a_picture_can_be_taken_at_once() {
+        let still = Still::default();
+        assert_eq!(still.at_once(Some(1), || Some("one")), Some("one"));
+        assert_eq!(still.at_once(Some(1), || unreachable!()), Some("one"));
+        assert_eq!(still.at_once(Some(2), || Some("two")), Some("two"));
+        assert_eq!(still.at_once(None, || unreachable!()), None);
     }
 }

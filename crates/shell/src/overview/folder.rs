@@ -28,7 +28,7 @@
 //!
 //! The blur is of a picture of the overview while nothing there changes, and
 //! the dialog is a picture of itself while it zooms: GTK would draw each
-//! letter anew for every size on the way.
+//! letter and icon anew for every size on the way.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -194,7 +194,7 @@ mod imp {
             let look = zooms
                 .then(|| Some((self.own_changes.get(), still::scale(&*obj)?)))
                 .flatten();
-            let own = self.own.pictures(look, || {
+            let own = self.own.at_once(look, || {
                 Picture::take(&*obj, &bounds, look?.1, |picture| {
                     self.parent_snapshot(picture);
                 })
