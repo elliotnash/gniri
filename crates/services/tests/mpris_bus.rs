@@ -273,6 +273,29 @@ fn a_player_that_jumps() {
 }
 
 #[test]
+fn two_players_on_one_connection_both_follow_it() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let jumpy = Jumpy::playing();
+    let connection = jumpy.start(&bus);
+    block_on(connection.request_name("org.mpris.MediaPlayer2.other")).unwrap();
+    let mut players: Follower<mpris::State> = Follower::new(bus.run(mpris::backend::run));
+    let all_at = |seconds: u64| {
+        move |state: &mpris::State| {
+            state.players.len() == 2
+                && state
+                    .players
+                    .iter()
+                    .all(|player| player.position.at(Instant::now()).as_secs() == seconds)
+        }
+    };
+    players.wait("both players", all_at(60));
+    jumpy.jump(&connection, 90_000_000);
+    players.wait("the jump of both", all_at(90));
+}
+
+#[test]
 fn a_player_that_never_answers_does_not_stop_the_others() {
     let Some(bus) = MockBus::start_empty() else {
         return;

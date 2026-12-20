@@ -168,7 +168,8 @@ pub fn player(
 struct Worker {
     connection: zbus::Connection,
     events: Sender<Event>,
-    /// Bus name of each known player, by the unique name that owns it.
+    /// The unique name that owns each known player, by bus name. One
+    /// connection may own several.
     owners: HashMap<String, String>,
     /// The Flatpak each sandboxed player runs in, by bus name.
     sandboxes: HashMap<String, String>,
@@ -282,21 +283,26 @@ impl Worker {
                     Some(app) => self.sandboxes.insert(bus_name.clone(), app),
                     None => self.sandboxes.remove(&bus_name),
                 };
-                self.owners.retain(|_, name| *name != bus_name);
-                self.owners.insert(owner, bus_name.clone());
+                self.owners.insert(bus_name.clone(), owner);
                 self.read(&bus_name).await
             }
             Work::Vanished(bus_name) => {
-                self.owners.retain(|_, name| *name != bus_name);
+                self.owners.remove(&bus_name);
                 self.sandboxes.remove(&bus_name);
                 self.playing.remove(&bus_name);
                 self.late.remove(&bus_name);
                 self.events.send(Event::Gone(bus_name)).await.is_ok()
             }
-            Work::Changed(owner) => match self.owners.get(&owner).cloned() {
-                Some(bus_name) => self.read(&bus_name).await,
-                None => true,
-            },
+            Work::Changed(owner) => {
+                let owned = self.owners.iter().filter(|(_, other)| **other == owner);
+                let players: Vec<String> = owned.map(|(name, _)| name.clone()).collect();
+                for bus_name in players {
+                    if !self.read(&bus_name).await {
+                        return false;
+                    }
+                }
+                true
+            }
             Work::Check => self.check().await,
             Work::Command(command) => {
                 let (bus_name, interface, method) = match &command {
