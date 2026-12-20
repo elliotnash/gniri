@@ -246,6 +246,8 @@ struct View {
     pending: Cell<bool>,
     /// A line of text stands where results would be.
     without_results: Cell<bool>,
+    /// What was typed and the filter the results were last built for.
+    built_for: RefCell<Option<(String, Option<Section>)>>,
     closed: Cell<bool>,
     subscriptions: RefCell<Vec<Subscription>>,
 }
@@ -359,6 +361,7 @@ impl View {
             setting: Cell::new(false),
             pending: Cell::new(false),
             without_results: Cell::new(false),
+            built_for: RefCell::default(),
             closed: Cell::new(false),
             subscriptions: RefCell::default(),
         });
@@ -481,14 +484,16 @@ impl View {
                     }
                 }
             }),
-            services.quick_search.select(|state| state.selected, {
-                let view = Rc::downgrade(self);
-                move |_| {
-                    if let Some(view) = view.upgrade() {
-                        view.select();
+            services
+                .quick_search
+                .select(|state| state.selected.clone(), {
+                    let view = Rc::downgrade(self);
+                    move |_| {
+                        if let Some(view) = view.upgrade() {
+                            view.select();
+                        }
                     }
-                }
-            }),
+                }),
             services.search.state.select(
                 |search| {
                     let asked: Vec<String> = search
@@ -661,9 +666,17 @@ impl View {
             self.results.append(&widget);
         }
         self.scroll.set_visible(!blocks.is_empty());
-        self.scroll.vadjustment().set_value(0.0);
         self.targets.replace(targets);
-        self.select();
+        // Results that come for the same search leave the scroll alone, but
+        // for what the keys are on.
+        let built_for = Some((query, filter));
+        let fresh = *self.built_for.borrow() != built_for;
+        self.built_for.replace(built_for);
+        match self.mark() {
+            _ if fresh => self.scroll.vadjustment().set_value(0.0),
+            Some((index, true)) => self.reveal(index),
+            _ => {}
+        }
     }
 
     /// The filters: one a section that found something, while there is
@@ -1065,23 +1078,34 @@ impl View {
         }
     }
 
-    /// Marks what Enter would take: what the keys are on, or the first.
+    /// Marks what the keys moved to, and keeps it in sight. The first is
+    /// shown with what is above it.
     fn select(&self) {
-        let selected = self.services.quick_search.with(|state| state.selected);
+        match self.mark() {
+            Some((index, true)) => self.reveal(index),
+            _ => self.scroll.vadjustment().set_value(0.0),
+        }
+    }
+
+    /// Marks what Enter would take, and says where it is and whether it is
+    /// other than the first.
+    fn mark(&self) -> Option<(usize, bool)> {
+        let selected = self
+            .services
+            .quick_search
+            .with(|state| state.selected.clone());
         let targets = self.targets.borrow();
         let only: Vec<Target> = targets.iter().map(|(target, _)| target.clone()).collect();
-        let chosen = selected
-            .filter(|index| *index < targets.len())
-            .or_else(|| results::first(&only));
+        let chosen = results::chosen(&only, selected.as_ref());
         for (index, (_, widget)) in targets.iter().enumerate() {
             set_class(widget, "selected", chosen == Some(index));
         }
-        // Keep it in sight. The first is shown with what is above it.
-        match chosen {
-            Some(index) if Some(index) != results::first(&only) => {
-                self.fade.reveal(&targets[index].1, false);
-            }
-            _ => self.scroll.vadjustment().set_value(0.0),
+        chosen.map(|index| (index, chosen != results::first(&only)))
+    }
+
+    fn reveal(&self, index: usize) {
+        if let Some((_, widget)) = self.targets.borrow().get(index) {
+            self.fade.reveal(widget, false);
         }
     }
 
@@ -1107,20 +1131,24 @@ impl View {
             .iter()
             .map(|(target, _)| target.clone())
             .collect();
-        let selected = self.services.quick_search.with(|state| state.selected);
+        let selected = self
+            .services
+            .quick_search
+            .with(|state| state.selected.clone());
+        let chosen = results::chosen(&targets, selected.as_ref());
         let go = |step: Step| {
-            let next = results::step(&targets, self.columns, selected, step);
+            let at = selected
+                .as_ref()
+                .and_then(|selected| targets.iter().position(|target| target == selected));
+            let next = results::step(&targets, self.columns, at, step);
             self.services
                 .quick_search
-                .update(|state| state.selected = next);
+                .update(|state| state.selected = next.map(|index| targets[index].clone()));
             glib::Propagation::Stop
         };
         // Left and Right are the text's and the applications', which go on
         // where it ends. Under the applications they are the text's.
-        let app = selected
-            .filter(|index| *index < targets.len())
-            .or_else(|| results::first(&targets))
-            .filter(|index| matches!(targets[*index], Target::App(_)));
+        let app = chosen.filter(|index| matches!(targets[*index], Target::App(_)));
         let rtl = self.results.direction() == gtk::TextDirection::Rtl;
         let at_end = search_keys::at_end(&self.text);
         match search_keys::taker(key, modifiers, app, at_end, rtl) {
@@ -1154,9 +1182,6 @@ impl View {
                 go(if ctrl { Step::NextSection } else { Step::Down })
             }
             gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
-                let chosen = selected
-                    .filter(|index| *index < targets.len())
-                    .or_else(|| results::first(&targets));
                 let Some(target) = chosen.map(|index| &targets[index]) else {
                     return glib::Propagation::Stop;
                 };
@@ -1179,9 +1204,6 @@ impl View {
             gdk::Key::Menu | gdk::Key::F10
                 if key == gdk::Key::Menu || modifiers.contains(gdk::ModifierType::SHIFT_MASK) =>
             {
-                let chosen = selected
-                    .filter(|index| *index < targets.len())
-                    .or_else(|| results::first(&targets));
                 let section = chosen.and_then(|index| results::section_of(&targets, index));
                 if let Some(section) = section
                     && let Some((_, Some(menu))) = self.header(&section)

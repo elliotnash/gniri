@@ -553,6 +553,14 @@ pub fn first(targets: &[Target]) -> Option<usize> {
         .position(|target| !matches!(target, Target::Header(_)))
 }
 
+/// What Enter takes: `selected`, while it is among `targets`, or else the
+/// first.
+pub fn chosen(targets: &[Target], selected: Option<&Target>) -> Option<usize> {
+    selected
+        .and_then(|selected| targets.iter().position(|target| target == selected))
+        .or_else(|| first(targets))
+}
+
 /// Where `step` takes the selection among `targets`, whose applications
 /// come first, in rows of `columns`. Nothing chosen is the first target,
 /// and a step goes on from there.
@@ -1169,5 +1177,17 @@ mod tests {
             first(&[Target::Header(Section::Windows), Target::Window(1)]),
             Some(1)
         );
+    }
+
+    #[test]
+    fn what_the_keys_chose_stays_chosen_wherever_it_moves() {
+        let mut targets = sample();
+        let chose = Target::Window(7);
+        assert_eq!(chosen(&targets, Some(&chose)), Some(5));
+        targets.insert(3, Target::Action(Action::Suspend));
+        assert_eq!(chosen(&targets, Some(&chose)), Some(6));
+        targets.retain(|target| *target != chose);
+        assert_eq!(chosen(&targets, Some(&chose)), Some(0), "then the first");
+        assert_eq!(chosen(&targets, None), Some(0));
     }
 }

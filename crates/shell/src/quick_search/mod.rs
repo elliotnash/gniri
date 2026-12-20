@@ -43,8 +43,8 @@ pub struct QuickSearch {
     pub output: Option<String>,
     /// What is typed.
     pub query: String,
-    /// The target the keys have moved to (`results::targets`).
-    pub selected: Option<usize>,
+    /// What the keys have moved to. It stays chosen as results come and go.
+    pub selected: Option<Target>,
     /// The kind of result it shows alone, with all there is of it.
     pub filter: Option<Section>,
     /// What the path that is typed leads to, if it is one.
@@ -273,10 +273,10 @@ mod tests {
         let mut state = QuickSearch::default();
         state.open("eDP-1", "calc");
         state.set_filter(Some(Section::Windows));
-        state.selected = Some(2);
+        state.selected = Some(Target::Web);
         assert!(state.back());
         assert_eq!(state.filter, None);
-        assert_eq!((state.query.as_str(), state.selected), ("calc", None));
+        assert_eq!((state.query.as_str(), &state.selected), ("calc", &None));
         assert!(state.back());
         assert!(state.query.is_empty() && state.is_open());
         assert!(!state.back());
@@ -291,11 +291,11 @@ mod tests {
         let files = Section::Provider("org.gnome.Nautilus".to_owned());
         state.set_filter(Some(files.clone()));
         assert_eq!(state.expanded().as_deref(), Some("org.gnome.Nautilus"));
-        state.selected = Some(1);
+        state.selected = Some(Target::Web);
         state.set_query("notes");
         assert_eq!(
-            (state.filter.as_ref(), state.selected),
-            (Some(&files), None)
+            (state.filter.as_ref(), &state.selected),
+            (Some(&files), &None)
         );
         assert_eq!(state.terms(), ["notes"]);
         state.set_filter(Some(Section::Apps));
