@@ -193,11 +193,6 @@ impl MenuItem {
         !self.separator && (self.submenu || !self.children.is_empty())
     }
 
-    /// The entries of its submenu that show ([`shown`]).
-    pub fn shown_children(&self) -> Vec<&MenuItem> {
-        shown(&self.children)
-    }
-
     /// The entry with this number, here or below.
     pub fn find(&self, id: i32) -> Option<&MenuItem> {
         if self.id == id {
@@ -261,8 +256,6 @@ pub struct Item {
     pub status: Status,
     pub icon: Icon,
     pub attention_icon: Icon,
-    /// Drawn over a corner of the icon.
-    pub overlay_icon: Icon,
     /// A directory where its icon names are looked for before the icon
     /// theme (`IconThemePath`).
     pub icon_theme_path: Option<String>,

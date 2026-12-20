@@ -143,10 +143,6 @@ struct Properties {
     #[serde(with = "as_variant::optional")]
     icon_pixmap: Option<Vec<RawPixmap>>,
     #[serde(with = "as_variant::optional")]
-    overlay_icon_name: Option<String>,
-    #[serde(with = "as_variant::optional")]
-    overlay_icon_pixmap: Option<Vec<RawPixmap>>,
-    #[serde(with = "as_variant::optional")]
     attention_icon_name: Option<String>,
     #[serde(with = "as_variant::optional")]
     attention_icon_pixmap: Option<Vec<RawPixmap>>,
@@ -205,8 +201,6 @@ fn loose_properties(all: &HashMap<String, OwnedVariant>) -> Properties {
         icon_theme_path: string("IconThemePath"),
         icon_name: string("IconName"),
         icon_pixmap: pixmaps("IconPixmap"),
-        overlay_icon_name: string("OverlayIconName"),
-        overlay_icon_pixmap: pixmaps("OverlayIconPixmap"),
         attention_icon_name: string("AttentionIconName"),
         attention_icon_pixmap: pixmaps("AttentionIconPixmap"),
         tool_tip,
@@ -255,7 +249,6 @@ fn item_of(key: &str, properties: Properties) -> Item {
             properties.attention_icon_name,
             properties.attention_icon_pixmap,
         ),
-        overlay_icon: icon(properties.overlay_icon_name, properties.overlay_icon_pixmap),
         icon_theme_path: non_empty(properties.icon_theme_path),
         tooltip,
         label: non_empty(properties.label),
