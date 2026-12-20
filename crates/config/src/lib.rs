@@ -604,6 +604,8 @@ pub fn default_path() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     fn parse(text: &str) -> Result<Config, Error> {
@@ -640,161 +642,203 @@ mod tests {
         assert!(!config.caffeine.restore);
     }
 
+    /// Every setting, with a value that is not its default.
+    const EVERY_KEY: &str = r##"
+        [appearance]
+        style = "prefer-dark"
+
+        [wallpaper]
+        image = "~/Pictures/wall.jxl"
+        color = "#241F31"
+
+        [clock]
+        format = "12h"
+        show_date = false
+        show_weekday = true
+        show_seconds = true
+
+        [panel]
+        show_battery_percentage = true
+        media = false
+        outputs = ["eDP-1"]
+
+        [lyrics]
+        enabled = false
+        providers = ["better-lyrics", "lrclib"]
+
+        [date_menu]
+        week_start = "monday"
+        world_clocks = false
+        weather = false
+
+        [night_light]
+        temperature = 3500
+
+        [caffeine]
+        durations = [10, 120]
+        fullscreen = false
+        popup = false
+        restore = true
+
+        [idle]
+        blank_after = 600
+        dim = false
+
+        [lock]
+        automatic = false
+        delay = 30
+        on_suspend = false
+
+        [dash]
+        favorites = ["org.gnome.Nautilus.desktop", "firefox"]
+        icon_size = 48
+
+        [search]
+        providers = false
+        disabled = ["org.gnome.Software"]
+        learn = false
+
+        [quick_search]
+        web_search = "https://duckduckgo.com/?q={}"
+
+        [tray]
+        max_icons = 6
+
+        [claude]
+        enabled = false
+        cards = false
+        finished = false
+        terminal = ["ghostty", "-e"]
+
+        [commands]
+        settings = "my-settings"
+    "##;
+
+    fn strings(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|text| (*text).to_owned()).collect()
+    }
+
+    // No `..Default::default()` here: a setting this leaves out must not compile.
     #[test]
     fn reads_every_key() {
-        let config = parse(
-            r##"
-            [appearance]
-            style = "prefer-dark"
-
-            [wallpaper]
-            image = "~/Pictures/wall.jxl"
-            color = "#241F31"
-
-            [clock]
-            format = "12h"
-            show_date = false
-            show_weekday = true
-            show_seconds = true
-
-            [panel]
-            show_battery_percentage = true
-            media = false
-            outputs = ["eDP-1"]
-
-            [lyrics]
-            enabled = false
-            providers = ["better-lyrics", "lyricsplus", "lrclib"]
-
-            [date_menu]
-            week_start = "monday"
-            world_clocks = false
-            weather = false
-
-            [night_light]
-            temperature = 3500
-
-            [caffeine]
-            durations = [10, 120]
-            fullscreen = false
-            popup = false
-            restore = true
-
-            [idle]
-            blank_after = 600
-            dim = false
-
-            [lock]
-            automatic = false
-            delay = 30
-            on_suspend = false
-
-            [dash]
-            favorites = ["org.gnome.Nautilus.desktop", "firefox"]
-            icon_size = 48
-
-            [search]
-            providers = false
-            disabled = ["org.gnome.Software"]
-            learn = false
-
-            [commands]
-            settings = "my-settings"
-            "##,
-        )
-        .unwrap();
-        assert_eq!(config.appearance.style, Style::PreferDark);
-        assert_eq!(
-            config.dash,
-            Dash {
-                favorites: vec![
-                    "org.gnome.Nautilus.desktop".to_owned(),
-                    "firefox".to_owned()
-                ],
-                icon_size: Some(48),
-            }
-        );
-        assert_eq!(
-            config.search,
-            Search {
-                providers: false,
-                disabled: vec!["org.gnome.Software".to_owned()],
-                learn: false,
-            }
-        );
-        assert_eq!(
-            config.wallpaper.image.as_deref(),
-            Some(Path::new("/home/someone/Pictures/wall.jxl"))
-        );
-        assert_eq!(config.wallpaper.color.as_deref(), Some("#241F31"));
-        assert_eq!(
-            config.clock.format(),
-            ClockFormat {
-                hour12: true,
+        let expected = Config {
+            appearance: Appearance {
+                style: Style::PreferDark,
+            },
+            wallpaper: Wallpaper {
+                image: Some("/home/someone/Pictures/wall.jxl".into()),
+                color: Some("#241F31".to_owned()),
+            },
+            clock: Clock {
+                format: HourFormat::H12,
                 show_date: false,
                 show_weekday: true,
-                show_seconds: true
-            }
-        );
-        assert!(config.panel.show_battery_percentage);
-        assert!(config.panel.shows_on("eDP-1"));
-        assert!(!config.panel.shows_on("HDMI-A-1"));
-        assert_eq!(config.commands.settings, "my-settings");
-        assert_eq!(config.night_light.temperature, 3500);
-        assert_eq!(
-            config.caffeine,
-            Caffeine {
+                show_seconds: true,
+            },
+            panel: Panel {
+                show_battery_percentage: true,
+                media: false,
+                outputs: Some(strings(&["eDP-1"])),
+            },
+            lyrics: Lyrics {
+                enabled: false,
+                providers: vec![LyricsProvider::BetterLyrics, LyricsProvider::Lrclib],
+            },
+            date_menu: DateMenu {
+                world_clocks: false,
+                weather: false,
+                week_start: Some(WeekStart::Monday),
+            },
+            night_light: NightLight { temperature: 3500 },
+            caffeine: Caffeine {
                 durations: vec![10, 120],
                 fullscreen: false,
                 popup: false,
                 restore: true,
-            }
-        );
-        assert_eq!(
-            config.idle,
-            Idle {
+            },
+            idle: Idle {
                 blank_after: 600,
-                dim: false
-            }
-        );
-        assert_eq!(
-            config.lock,
-            Lock {
+                dim: false,
+            },
+            lock: Lock {
                 automatic: false,
                 delay: 30,
-                on_suspend: false
-            }
-        );
-        assert_eq!(
-            config.date_menu,
-            DateMenu {
-                world_clocks: false,
-                weather: false,
-                week_start: Some(WeekStart::Monday),
-            }
-        );
-        assert_eq!(
-            config.date_menu.week_start.map(WeekStart::weekday),
-            Some(gniri_core::Weekday::Monday)
-        );
+                on_suspend: false,
+            },
+            dash: Dash {
+                favorites: strings(&["org.gnome.Nautilus.desktop", "firefox"]),
+                icon_size: Some(48),
+            },
+            search: Search {
+                providers: false,
+                disabled: strings(&["org.gnome.Software"]),
+                learn: false,
+            },
+            quick_search: QuickSearch {
+                web_search: "https://duckduckgo.com/?q={}".to_owned(),
+            },
+            tray: Tray { max_icons: 6 },
+            claude: Claude {
+                enabled: false,
+                cards: false,
+                finished: false,
+                terminal: strings(&["ghostty", "-e"]),
+            },
+            commands: Commands {
+                settings: "my-settings".to_owned(),
+            },
+        };
+        assert_eq!(parse(EVERY_KEY).unwrap(), expected);
     }
 
     #[test]
-    fn the_example_file_is_valid() {
-        let text = include_str!("../../../data/config.example.toml");
-        parse(text).unwrap();
-        // Uncommenting every setting must still parse, so the documented
-        // keys cannot drift from the schema.
-        let uncommented: String = text
+    fn a_panel_shows_on_the_outputs_named() {
+        let panel = parse("[panel]\noutputs = [\"eDP-1\"]").unwrap().panel;
+        assert!(panel.shows_on("eDP-1"));
+        assert!(!panel.shows_on("HDMI-A-1"));
+    }
+
+    /// The settings of a TOML text, as `section.key`.
+    fn keys(text: &str) -> BTreeSet<String> {
+        let sections: toml::Table = toml::from_str(text).unwrap();
+        sections
+            .iter()
+            .flat_map(|(section, keys)| {
+                let keys = keys.as_table().unwrap().keys();
+                keys.map(move |key| format!("{section}.{key}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_example_file_has_every_setting() {
+        let example = include_str!("../../../data/config.example.toml");
+        assert_eq!(parse(example).unwrap(), Config::default());
+        let uncommented: Vec<&str> = example
             .lines()
             .map(|line| match line.strip_prefix("# ") {
                 Some(setting) if setting.contains(" = ") => setting,
                 _ => line,
             })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let config = parse(&uncommented).unwrap();
-        assert_ne!(config, Config::default());
+            .collect();
+        let uncommented = uncommented.join("\n");
+        parse(&uncommented).unwrap();
+        assert_eq!(keys(&uncommented), keys(EVERY_KEY));
+    }
+
+    #[test]
+    fn the_documentation_has_every_setting() {
+        let mut section = "";
+        let mut documented = BTreeSet::new();
+        for line in include_str!("../../../docs/CONFIG.md").lines() {
+            if let Some(name) = line.strip_prefix("### `[") {
+                section = name.trim_end_matches("]`");
+            } else if let Some(row) = line.strip_prefix("| `") {
+                let key = row.split('`').next().unwrap();
+                documented.insert(format!("{section}.{key}"));
+            }
+        }
+        assert_eq!(documented, keys(EVERY_KEY));
     }
 
     #[test]
