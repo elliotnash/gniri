@@ -196,7 +196,7 @@ impl Worker {
             && !was_late
         {
             self.late.insert(bus_name.to_owned());
-            self.check_after(CHECK_WHILE_PLAYING);
+            self.check_while_playing();
             return true;
         }
         self.playing.remove(bus_name);
@@ -212,7 +212,7 @@ impl Worker {
                 // One that never says where it is has only its start to go by.
                 if player.status == Status::Playing && time(&playback, "Position").is_some() {
                     self.playing.insert(bus_name.to_owned(), player.position);
-                    self.check_after(CHECK_AFTER_CHANGE);
+                    self.check_after_change();
                 }
                 Event::Player(Box::new(player))
             }
@@ -228,8 +228,14 @@ impl Worker {
         Ok((root, playback))
     }
 
-    fn check_after(&mut self, wait: Duration) {
-        self.check_at = Some(Instant::now() + wait);
+    fn check_after_change(&mut self) {
+        self.check_at = Some(Instant::now() + CHECK_AFTER_CHANGE);
+    }
+
+    /// Unless a check is due sooner.
+    fn check_while_playing(&mut self) {
+        let at = Instant::now() + CHECK_WHILE_PLAYING;
+        self.check_at = Some(self.check_at.map_or(at, |due| due.min(at)));
     }
 
     /// Reads the late and the commanded players once more, and reports those
@@ -270,7 +276,7 @@ impl Worker {
         // none until it says something again.
         self.playing.retain(|bus_name, _| !hung.contains(bus_name));
         if !self.playing.is_empty() {
-            self.check_after(CHECK_WHILE_PLAYING);
+            self.check_while_playing();
         }
         true
     }
@@ -326,7 +332,7 @@ impl Worker {
                 }
                 if matches!(command, Command::PlayPause(_)) {
                     self.commanded.insert(bus_name.clone());
-                    self.check_after(CHECK_AFTER_CHANGE);
+                    self.check_after_change();
                 }
                 true
             }
