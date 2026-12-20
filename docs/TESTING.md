@@ -1,120 +1,58 @@
 # Testing
 
 ```
-cargo test --workspace          # logic, theme values, backends; no display needed
-cargo xtask diff quick-settings # looks: gniri against the GNOME reference
-cargo xtask check               # behaviour: gniri driven in a live session
-cargo xtask check overview      # one part of it (see "What the checks cover")
-cargo xtask report              # diff every component, write an HTML page
-cargo xtask --headless check    # any of these, with nothing on the screen
+cargo test --workspace                  # logic, theme values, backends; no display needed
+cargo xtask diff quick-settings         # looks: gniri against the GNOME reference
+cargo xtask report                      # diff every component, write an HTML page
+cargo xtask --headless check            # behaviour: gniri driven in a live session
+cargo xtask --headless check overview   # one part of it (see "What the checks cover")
 ```
 
-`diff`, `check` and `report` run gniri inside a nested niri window, so they
-need a running Wayland session with the screen unlocked (a locked screen
-stalls nested niri completely). You can keep working in other windows. They
-also need ImageMagick (`magick`), and `check` needs `wtype` for keys. Its
-pointer is its own (`crates/xtask/src/pointer.rs`). The checks that share the
-screen use `wl-mirror` and are skipped without it.
+`diff`, `report` and `check` run gniri inside a nested niri. With `--headless`
+that niri is in a headless mutter, with a virtual monitor like the reference's
+screen (2240x1400 at scale 1.25), and nothing appears on yours. Without it, it
+is a window: you can go on working in others, but not lock the screen. Behind
+GNOME's lock screen the harness refuses to start; behind gniri's it goes on
+slowly, and comparisons with the reference are not to be trusted.
 
-With `--headless`, before or after the command, the nested window goes
-into a headless mutter that xtask starts and stops around the run, and
-nothing appears on the screen. mutter's virtual monitor is the reference
-screen (2240x1400 at scale 1.25), so the nested output has the size and
-scale it has in a window and the comparisons come out the same. A headless
-host never locks or blanks, so the run does not wait on the screen either.
-It needs `mutter` and `dbus-daemon`.
+They need ImageMagick (`magick`), `check` also `wtype`, and `--headless`
+`mutter` and `dbus-daemon`. Checks that need something else (`notify-send`,
+`wl-mirror`, GNOME Shell's translations) say so and are skipped without it.
 
-Every run uses `tests/visual/scenes/config.toml`, never your own config, a
-private D-Bus session bus, and a fixture in place of the system: no click in
-a test turns your Wi-Fi off. It also runs in American English whatever your
-own language is, since that is what the reference was captured in.
+`check --headless` runs four parts at a time, each with its own output printed
+when it ends. Pictures and logs are in `target/visual/`.
 
-Every session also has an `XDG_RUNTIME_DIR` of its own,
-`gniri-test-<pid>-<n>` inside yours, so that the portals started on its bus
-leave yours, and with them your Flatpak applications, alone. It is removed
-when the session ends; one left by a run that was killed goes with the next
-run. Its state file (`XDG_STATE_HOME`) is in there too: a shell without a
-fixture writes one. So is the first of its `XDG_DATA_DIRS`, an empty
-directory for a check to install applications in; yours come after it. So
-is the Claude Code directory gniri reads (`GNIRI_CLAUDE_DIR`), empty, so the
-sessions you have running don't show; set `GNIRI_CLAUDE_DIR` yourself to
-show some. Your sound server stays within the session's reach. To run something
-in a session by hand, give it both the `XDG_RUNTIME_DIR` and the
-`WAYLAND_DISPLAY` that `cargo xtask nest` prints.
-
-Without `--headless` a run needs the screen unlocked. Behind GNOME's lock
-screen a nested session stalls, and the harness refuses to start; behind
-gniri's own it goes on slowly, the harness says so and waits five times
-as long for everything, and what depends on the nested output's size (the
-comparisons with the reference) is not to be trusted.
-
-The session around it can be GNOME's or niri's own (with gniri as its
-shell or without). Under niri the harness takes the nested session's
-window out of the columns and sizes it itself, since niri would make it
-as wide as a column and as high as the screen.
+Nothing of yours is read or changed. Each session has a D-Bus session bus and an
+`XDG_RUNTIME_DIR` of its own (`gniri-test-<pid>-<n>` in yours, which goes when
+the session ends), and in that its config, state and data directories. It uses
+`tests/visual/scenes/config.toml`, a fixture in place of the system, and
+American English, as the reference does. Set `GNIRI_CLAUDE_DIR` to show Claude
+Code sessions. The sessions without a fixture (in `panel`, `notifications-bus`,
+`caffeine` and `config`) read the real system's state.
 
 ## Backends
 
-`cargo test` also runs the backends against stand-ins for the system, and
-skips each of these with a note when its tools are not installed:
+`cargo test` also runs the backends against stand-ins for the system
+(`crates/services/tests/`), on a private bus, and skips with a note each whose
+tools are not installed:
 
-- **UPower, NetworkManager, BlueZ**: python-dbusmock (`python3-dbusmock`) on
-  a private bus (`crates/services/tests/*_bus.rs`).
-- **The two agents** (for Wi-Fi passwords and for Bluetooth pairing): the
-  test itself owns NetworkManager's or BlueZ's name on a private bus and
-  asks the agent what the service would
-  (`crates/services/tests/network_agent_bus.rs`, `bluetooth_agent_bus.rs`).
-  Needs only `dbus-daemon`.
-- **Sound**: a private PipeWire with null devices
-  (`crates/services/tests/audio_server.rs`); your own sound server is not
-  touched.
-- **Notifications**: gniri's own server on a private bus, talked to with
-  `notify-send` and with plain bus calls
-  (`crates/services/tests/notifications_bus.rs`). Needs only `dbus-daemon`.
-- **Media players**: a bare python-dbusmock object standing in for a player,
-  and one the test serves itself, which needs only `dbus-daemon`
-  (`crates/services/tests/mpris_bus.rs`).
-- **Lyrics**: a web server in the test stands in for the providers
-  (`crates/services/tests/lyrics_web.rs`). A scene has its own lyrics and asks
-  nobody. `cargo run -p gniri-services --example watch -- lyrics ARTIST TITLE
-  SECONDS` asks the real ones.
-- **The session**: python-dbusmock's logind and a stand-in for the screen
-  locker (`crates/services/tests/session_bus.rs`): locking on request,
-  sleep waiting for the lock, a locker that dies.
-- **The polkit agent**: a bare python-dbusmock object standing in for
-  polkit and a shell script for its helper
-  (`crates/services/tests/polkit_bus.rs`).
+| Backend | Stand-in | Needs |
+|---|---|---|
+| Power, network, Bluetooth, the session, polkit's agent, search providers | python-dbusmock | `python3-dbusmock` |
+| Application actions, media players | python-dbusmock, and some the test serves | `python3-dbusmock` |
+| Wi-Fi and Bluetooth agents, calendar events, Caffeine, app indicators | the test owns the service's name | `dbus-daemon` |
+| Notifications | gniri's server, with `notify-send` and plain calls | `dbus-daemon` |
+| Sound | a private PipeWire with null devices | `pipewire`, `wireplumber`, `pipewire-pulse` |
+| Lyrics | a web server in the test | |
 
-- **Calendar events**: the test itself owns GNOME Shell's calendar
-  server's name on a private bus and answers as it does
-  (`crates/services/tests/events_bus.rs`). Needs only `dbus-daemon`.
+The network agent's test keeps its secrets in a gnome-keyring of its own.
 
-- **Search providers**: a bare python-dbusmock object standing in for an
-  application that answers searches, with its key file and desktop entry
-  in a directory of the test's own
-  (`crates/services/tests/search_bus.rs`).
+One test asks the system's real PAM, with a wrong password, and so only runs on
+request: `cargo test -p gniri-services -- --ignored real_pam`.
 
-- **Caffeine**: the test itself owns `org.freedesktop.ScreenSaver`, as niri
-  does, and reads what it is asked to hold off
-  (`crates/services/tests/caffeine_bus.rs`). Needs only `dbus-daemon`.
-
-- **App indicators**: gniri's own StatusNotifierWatcher on a private bus,
-  with items the test itself serves as Electron and libappindicator would,
-  a DBusMenu, and another program's watcher that gniri follows and then
-  takes over from (`crates/services/tests/tray_bus.rs`). Needs only
-  `dbus-daemon`.
-
-One test asks the system's real PAM, with a wrong password, and so only
-runs on request: `cargo test -p gniri-services -- --ignored real_pam`.
-
-To see what a backend reports from the real system, without changing
-anything: `cargo run -p gniri-services --example watch -- power` (or
-`network`, `bluetooth`, `brightness`, `audio`, `rfkill`, `mpris`,
-`session`, `idle`, `apps`, `events`, `tray`, `caffeine`). `tray` is the watcher while it
-runs, where nothing else is: the indicators of running applications register
-with it. `events` asks the calendar server
-for the next thirty days, which starts it and Evolution Data Server. `-- search calc` asks the installed search
-providers for "calc", which starts them, as GNOME Shell's search does.
+`cargo run -p gniri-services --example watch -- power` prints what a backend
+reports from the real system and changes nothing. The others are in
+`crates/services/examples/watch.rs`.
 
 ## What is compared
 
@@ -151,11 +89,6 @@ A wrong colour, a missing line or an edge two pixels out still counts.
 
 Screenshot runs start gniri with `--no-pointer`: your pointer passing over
 the nested window must not show up as a hovered button.
-
-`cargo xtask check` ends with a session that has no fixture, in which gniri
-serves notifications on the nested session's own bus and `notify-send` is
-run as any application would run it. That session reads the state of the
-real system (battery, network) but changes nothing.
 
 ### Going another way than GNOME
 
@@ -209,30 +142,11 @@ The test session uses a smaller overview zoom than `data/niri/gniri.kdl`
 sets (`tests/visual/niri/test.kdl` says why).
 
 Any scene can be looked at in the light style, which GNOME was never
-captured in: `cargo xtask shot look --scene quick-settings --light
---wallpaper '#808080'`.
+captured in, with `shot`'s and `nest`'s `--light`.
 
-Some scenes have no GNOME capture to compare with and exist to be looked
-at: `cargo xtask shot look --scene date-menu-media --wallpaper '#808080'`
-(a media player's card), `media` (what is playing, beside the clock),
-`date-menu-group` (an opened group), `date-menu-long` (more notifications
-than fit),
-`date-menu-empty`, `quick-settings-busy`, `quick-settings-vpn` (the same
-with the VPN menu open), `end-session` (the dialog that
-asks before powering off), `wifi-password` (the one that asks for a
-network's password), `bluetooth-pairing` (a number to compare),
-`app-grid-folders` and `app-folder` (a folder's dialog open),
-`date-menu-events` (a calendar with events, and world clocks),
-`search-long` (the overview's search with more than fits), `tray`
-(applications' indicators, some in the overflow), `claude` (Claude Code's
-sessions in every state, and the card for a question), `claude-menu` (the
-same with the menu open), `claude-search` (the quick search finding
-sessions), `claude-screens` (sessions on screens to the left and right),
-`claude-desktop` and `claude-desktop-menu` (a session driving
-the desktop, and the menu opened from its pill), and the
-quick search, which GNOME does not have: `quick-search` (a search with
-every kind of section), `quick-search-calculation` (a calculation's
-card) and `quick-search-recent` (nothing typed).
+Scenes with no GNOME capture to compare with are there for the checks and to be
+looked at: `cargo xtask --headless shot look --scene tray --wallpaper
+'#808080'`. They are the files in `tests/visual/scenes/` that no map names.
 
 A scene that `extends` another adds to its fixture service by service:
 `[fixture.apps.layout]` keeps the base scene's installed applications. A
@@ -245,13 +159,9 @@ A scene's shell shows the end of every animation at once, so that a
 screenshot never catches one half way. A fixture with `animations = true`
 lets them run: the `motion` scene is the date menu's with that, for
 `cargo xtask nest --scene motion` and screenshots taken in a quick
-succession (`niri msg action screenshot-screen`).
-
-A nested niri draws only when its host shows its window: behind the host's
-lock screen, or with its screens off, every animation stands still until
-something asks for a frame. A headless host always draws:
-`cargo xtask --headless nest --scene motion`, then screenshots with the
-`NIRI_SOCKET` it prints.
+succession (`niri msg action screenshot-screen` with the `NIRI_SOCKET` it
+prints). Behind the host's lock screen every animation stands still; a headless
+host always draws.
 
 ### Lock screen and dialogs
 
@@ -277,134 +187,44 @@ name and picture are blacked out of the committed references.
 
 ### What the checks cover
 
-`cargo xtask check` runs these parts, each in a session of its own; a
-part's name after `check` runs that one alone.
-
 | Part | What it drives |
 |---|---|
-| `panel` | Workspace dots, the overview's look, fullscreen, with real services |
-| `overview` | The dash, the app grid, the search and its keys; leaves `numbers.png` and `scrolled.png` (a long search scrolled to the selection) |
+| `panel` | Workspace dots, the overview's look, fullscreen, with real services; screen sharing |
+| `overview` | The dash, the app grid, the search and its keys |
+| `quick-search` | What it finds, its keys, what Enter does, the paths it opens, its filters and menus, the overview's text carried over |
+| `installing` | Applications installed, changed and removed while gniri runs, and an icon that arrives after its application |
+| `folders` | App folders, and dragging icons in the grid, a folder and the dash |
+| `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does |
+| `tray` | The applications' indicators: what shows where, what each click asks, their menus and the overflow's, tooltips, dragging |
+| `media` | What is playing, beside the clock: its buttons, its lyrics, coming and going, its settings |
+| `claude` | The indicator, the workspace dots and arrows, urgent windows, the card and the menu, sessions in the quick search, the computer-use pill |
 | `quick-settings` | The menu, its toggles and sliders, the on-screen display |
 | `vpn` | The VPN toggle, its menu of switches, its indicator in the bar |
-| `caffeine` | The Caffeine toggle, its menu and timer, its command, fullscreen windows; then niri's own idle time held off, and a timer going on after a restart |
+| `caffeine` | Its toggle, menu, timer and command, fullscreen windows; niri's own idle time held off |
 | `notifications` | Banners, the list, do not disturb, sounds |
 | `calendar` | The date menu's events and world clocks |
-| `notifications-bus` | The same over D-Bus, with `notify-send` |
+| `notifications-bus` | Notifications over D-Bus, with `notify-send` |
 | `session` | The end-session dialog, what idleness does, a notification waking the screens |
 | `lock` | The lock screen, locking the nested session for real, and the notifications it lists |
 | `polkit` | The authentication dialog, over an open menu |
 | `agents` | The Wi-Fi password and Bluetooth pairing dialogs, a dialog over a menu and over another |
-| `config` | The config file changing under a running shell |
+| `config` | The config file changing under a running shell, and a mistake in it |
 | `outputs` | Outputs going and coming back, and one changing its scale |
-| `folders` | App folders, and dragging icons in the grid, a folder and the dash |
-| `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does, that their lines do not light up under the pointer |
-| `tray` | The applications' indicators in the bar: what shows where, what each click asks of an application, their menus and the overflow's, tooltips |
-| `media` | What is playing, beside the clock: what shows, its buttons, the words changing as the song goes on, the lyrics asked for, coming and going, its settings |
-| `claude` | The Claude indicator, the workspace dots and arrows that say where a session wants you and what a click on each does, the windows marked urgent, its card and its menu: answering questions and permission prompts with keys and clicks, the card's keyboard, the sessions by what they need, the plan's limits, replying, going to a session; finding, resuming and starting sessions from the quick search; the computer-use pill and taking the desktop back |
-| `quick-search` | The quick search: what it finds, its keys, what Enter does, the paths it opens, its filters and menus, the overview's text carried over |
-| `installing` | Applications installed, changed and removed while gniri runs, without the overview having been opened; an icon that arrives after its application |
 | `language` | gniri in German: GNOME's translations, dates, sentences with numbers |
 
-`language` asks gettext what each text should read and compares, so it
-checks that GNOME's translations are found and not what they say; it is
-skipped where GNOME Shell's German catalog or the German locale is not
-installed. A unit test beside it (`cargo test -p xtask`) reads every text
-gniri asks a translation for out of the source and looks for it in GNOME's
-installed catalogs: a text that is a character off would never be
-translated, and nobody reading English would see why.
+What a click asked for is read back from gniri's command log: under a fixture
+no application or service is behind it. Some parts leave pictures to look at in
+`target/visual/<part>/`.
 
-`folders` leaves two pictures of drags under way, `drag-room.png` and
-`drag-folder-preview.png` under `target/visual/folders/`, to look at.
+None of them sees an animation: a scene's shell shows the end of each at once.
 
-`app-menus` clicks with the second button, with the
-`app-menu` scene's applications: one with actions of its own, one that
-says it has a single window, and one the scene has on the session bus
-with a quit action and no new window. It leaves `dash.png`, `grid.png`
-and `search.png` under `target/visual/app-menus/`, each with a menu
-open, and `dash-separator.png`, the dash's menu with the pointer on its
-last line. What a running application offers on the bus is asked by a backend
-of its own, whose test (`crates/services/tests/app_actions_bus.rs`) has
-python-dbusmock objects stand in for applications and GNOME Software.
+The nested output can't be unplugged (`niri msg output winit off` does nothing
+there). For `outputs`, `gniri msg debug unplug` has the shell behave as if every
+output had gone, and `--back` as if they had returned.
 
-`tray` uses the same pointer, with its middle button too, on the `tray`
-scene's indicators, which the fixture invents: no application is behind
-them, and what a click asked for is read back from the command log. It
-leaves `bar.png`, `menu.png` (a submenu unfolded), `overflow.png` and
-`tooltip.png` under `target/visual/tray/`. The backend is checked on a
-private bus by `crates/services/tests/tray_bus.rs`, with stand-ins for
-an Electron application, a libappindicator one and another watcher.
-
-`media` uses the same pointer on the `media` scene's player, whose song stands
-still until `gniri msg debug media playing`; `--at 30` goes to a second of it.
-It leaves `hover.png` under `target/visual/media/`. The `media-motion` scene is
-the same with animations, for watching.
-
-`claude` uses the same pointer and types with `wtype`, and is skipped
-without it. Its sessions are the `claude` scene's; what the menu asked of
-Claude Code is read back from the command log. Windows with the sessions'
-titles stand in for their terminals; the test niri config opens them
-without the focus, as looking at one marks its session seen. It leaves
-`dots.png` (the dots marked), `card.png` (a question), `card-several.png`
-(a question with several answers marked) and `reply.png` (a session's
-answer unfolded with a reply typed) under `target/visual/claude/`. A second
-session, from the `claude-screens` scene, checks the arrows to other
-screens, the room they get, the highlight under the pointer and clicks on
-the dots, and leaves `arrows.png` and three `hover-*.png`; a third, from
-the `claude-desktop` scene, checks the computer-use pill.
-The service is checked against stand-ins for the hook and the plugin by
-the tests of `crates/services/src/claude/backend.rs`.
-
-`quick-search` leaves `scrolled.png` (the results faded where they
-scroll on), `section-menu.png`, `help.png`, `path.png`,
-`path-missing.png`, `tooltip-help.png` and `tooltip.png` under
-`target/visual/quick-search/`. A search's menu opens on the stage over
-the quick search, and niri gives the keyboard to the older of two
-exclusive surfaces, so the quick search lets go of the keyboard while the
-menu is open; the part checks, by the dump's `keyboard`, that the menu
-has it and that the quick search has it back once it closes. A dialog
-over the quick search, or over a menu, takes the keyboard the same way
-(docs/DECISIONS.md, "A dialog over a menu"): `quick-search`, `agents` and
-`polkit` check that it has it, from the shell or from the polkit agent,
-and that what was under it has it back once it closes.
-
-A click on a surface that was only just mapped goes to whatever is
-behind it until the compositor has the surface under the pointer. The
-checks wait for the widget to show the pointer on it before they click
-(`click_on`, and `choose` in `app-menus`).
-
-The network agent's bus test (`crates/services/tests/network_agent_bus.rs`)
-runs a gnome-keyring of its own on its private bus, with a login keyring
-made for it and unlocked from its standard input, to check what is kept
-there; the agent's other tests run without a keyring, and none of them
-touches the user's. It is skipped where gnome-keyring is not installed.
-
-None of the checks sees an animation: a scene's shell shows the end of
-each at once. "Watching things move" above says how to look at them.
-
-Three of the others need saying more about.
-
-**`caffeine`** ends in a session without a fixture, whose niri is told to
-take its names on the session's bus
-(`dbus-interfaces-in-non-session-instances`). The screen there fades after
-two seconds without input; with Caffeine on it must not, unless the
-session is locked.
-
-**`config`** writes a config file of its own and rewrites it step by
-step, moving each version into place as an editor does. With a fixture
-for services, what a backend was told is read from the command log. Its
-last steps run without a fixture, on the nested session's own bus, where
-gniri is the notification server: a file with a mistake in it has to
-produce a banner.
-
-**`outputs`**: the nested compositor has one output, and it cannot be
-unplugged (`niri msg output winit off` does nothing there). So `gniri msg
-debug unplug` has the shell behave as if every output had gone, and
-`--back` as if they had returned. From the moment GTK reports the change
-that is the same code a real unplugging runs: every surface of the output
-is torn down, and built again. What it cannot show is what the
-compositor and GTK do before that moment, and anything that needs two
-outputs at once; those are on the list for the real session below. The
-change of scale in the same part is the compositor's own.
+A test beside them (`cargo test -p xtask`) looks for every text gniri asks a
+translation for in GNOME's installed catalogs: one that is a character off would
+never be translated.
 
 ## What it costs
 
@@ -488,9 +308,10 @@ gniri msg debug unplug --back
 Under a fixture that is the only way to get one: no notification server
 runs there.
 
-`nest` prints the sockets of the nested session. With the `GNIRI_SOCKET` it
-names, `gniri msg` reaches that shell. Without `--scene` the nested shell uses the real
-services: what you click there happens. It is then also an agent of the
+`nest` prints the sockets of the nested session: with its `GNIRI_SOCKET`,
+`gniri msg` reaches that shell. To run something in the session, give it the
+`XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` too. Without `--scene` the nested shell
+uses the real services: what you click there happens. It is then also an agent of the
 real NetworkManager and BlueZ for as long as it runs: joining a Wi-Fi
 network from its menu asks for the password in its window, and a
 Bluetooth pairing question may come up there.
