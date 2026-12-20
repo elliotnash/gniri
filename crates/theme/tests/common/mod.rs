@@ -107,3 +107,56 @@ pub fn pixels(name: &str, em: f64) -> f64 {
 pub fn minimum_pixels(name: &str, em: f64) -> f64 {
     length(name, em).ceil()
 }
+
+/// A token of several lengths, such as a padding, each in whole pixels.
+pub fn lengths(name: &str, em: f64) -> Vec<f64> {
+    let value = token(name).unwrap_or_else(|| panic!("no token {name}"));
+    value
+        .split_whitespace()
+        .map(|part| {
+            let (number, unit) = match part.strip_suffix("em") {
+                Some(ems) => (ems, em),
+                None => (part.strip_suffix("px").unwrap_or(part), 1.0),
+            };
+            let number: f64 = number
+                .parse()
+                .unwrap_or_else(|_| panic!("token {name} is not lengths: {value}"));
+            (number * unit).floor()
+        })
+        .collect()
+}
+
+/// A token that is a time, in milliseconds.
+pub fn milliseconds(name: &str) -> f64 {
+    let value = token(name).unwrap_or_else(|| panic!("no token {name}"));
+    value
+        .strip_suffix("ms")
+        .and_then(|number| number.parse().ok())
+        .unwrap_or_else(|| panic!("token {name} is not a time: {value}"))
+}
+
+/// St rounds an alpha down where the token rounds it to nearest, so the two may
+/// be one apart.
+pub fn assert_colour(theirs: &Value, token: &str) {
+    let (theirs, ours) = (numbers(theirs), colour(token));
+    assert!(
+        theirs
+            .iter()
+            .zip(&ours)
+            .all(|(theirs, ours)| (theirs - ours).abs() <= 1.0),
+        "{token}: GNOME has {theirs:?}, the theme {ours:?}"
+    );
+}
+
+/// The top and right of a four-sided value, as the theme's two-length tokens
+/// have them.
+pub fn top_right(value: &Value) -> Vec<f64> {
+    let sides = numbers(value);
+    vec![sides[0], sides[1]]
+}
+
+pub fn number(value: &Value) -> f64 {
+    value
+        .as_f64()
+        .unwrap_or_else(|| panic!("expected a number, got {value}"))
+}
