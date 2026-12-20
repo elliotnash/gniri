@@ -522,8 +522,8 @@ still go to GIO.
   names it.
 - **A session that wants the user marks its window urgent.** niri clears that as
   the window takes the focus, which is also when gniri counts a turn as seen. An
-  urgent window is no longer named by the token above, which matters only for a
-  session in a tab that is not in front.
+  urgent window is no longer named by the token above, but its title changes to
+  the session's name as the tab comes to front.
 - **The arrows to another screen follow niri's `focus-monitor-left` and its
   like**: sideways between screens that share a height, up or down between those
   that share a width.

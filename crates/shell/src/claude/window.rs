@@ -139,7 +139,7 @@ pub fn jump(services: &Rc<Services>, session: &Session) {
                 }
             }
         }
-        (None, Some(surface)) => seek(services, surface),
+        (None, Some(surface)) => seek(services, session, surface),
         (None, None) => {}
     }
 }
@@ -165,14 +165,14 @@ pub fn learn(services: &Services, surface: u64, window: u64) {
     }
 }
 
-/// Has Ghostty present `surface` so that niri says which window it is in,
-/// then focuses that window.
-fn seek(services: &Rc<Services>, surface: u64) {
+/// Has Ghostty present the `surface` of `session` so that niri says which
+/// window it is in, then focuses that window.
+fn seek(services: &Rc<Services>, session: &Session, surface: u64) {
     if services.sandboxed {
         present(services, surface, None);
         return;
     }
-    let services = Rc::clone(services);
+    let (services, session) = (Rc::clone(services), session.clone());
     glib::spawn_future_local(async move {
         let token = gio::spawn_blocking(gniri_services::activation::urgent_token)
             .await
@@ -187,10 +187,7 @@ fn seek(services: &Rc<Services>, surface: u64) {
         let subscription = services.niri.subscribe({
             let (services, found) = (Rc::downgrade(&services), Rc::clone(&found));
             move |niri| {
-                let Some(window) = urgent_terminals(niri)
-                    .into_iter()
-                    .find(|window| !urgent_before.contains(window))
-                else {
+                let Some(window) = presented(&session, niri, &urgent_before) else {
                     return;
                 };
                 if let Some(services) = services.upgrade() {
@@ -204,6 +201,15 @@ fn seek(services: &Rc<Services>, surface: u64) {
         present(&services, surface, Some(token));
         glib::timeout_add_local_once(PATIENCE, move || drop(found.borrow_mut().take()));
     });
+}
+
+/// The window that has presented `session`: urgent since, or if it was so
+/// before, titled after the session now that its tab is in front.
+fn presented(session: &Session, niri: &niri::State, urgent_before: &[u64]) -> Option<u64> {
+    urgent_terminals(niri)
+        .into_iter()
+        .find(|window| !urgent_before.contains(window))
+        .or_else(|| find(session, niri, &Learned::new()))
 }
 
 fn urgent_terminals(niri: &niri::State) -> Vec<u64> {
@@ -294,6 +300,24 @@ mod tests {
         assert_eq!(titled("◑ Fix the tray"), "Fix the tray");
         assert_eq!(titled("Fix the tray"), "Fix the tray");
         assert_eq!(titled("~/Code: fish"), "~/Code: fish");
+    }
+
+    #[test]
+    fn a_window_that_presents_a_session_is_told_by_its_urgency_or_its_title() {
+        let mut niri = niri::State {
+            windows: vec![
+                window(1, 50, "✳ Fix the tray"),
+                window(2, 50, "✳ Write docs"),
+            ],
+            ..niri::State::default()
+        };
+        let hidden = session("Behind", 50, 9);
+        niri.windows[0].urgent = true;
+        assert_eq!(presented(&hidden, &niri, &[1]), None);
+        niri.windows[1].urgent = true;
+        assert_eq!(presented(&hidden, &niri, &[1]), Some(2));
+        niri.windows[0].title = Some("✳ Behind".to_owned());
+        assert_eq!(presented(&hidden, &niri, &[1, 2]), Some(1));
     }
 
     #[test]
