@@ -118,7 +118,6 @@ fn help(services: &Rc<Services>, items: &gtk::Box) {
     items.add_css_class("quick-search-help-menu");
     items.append(&heading("Keyboard Controls"));
     let keys = gtk::Grid::builder()
-        .css_classes(["quick-search-keys"])
         .row_spacing(8)
         .column_spacing(16)
         .build();
