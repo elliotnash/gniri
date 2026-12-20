@@ -107,10 +107,10 @@ pub fn build(lock: &Rc<Lock>) -> Prompt {
     root.append(&input_well);
 
     let submit = {
-        let (lock, entry) = (Rc::downgrade(lock), entry.clone());
+        let (lock, text) = (Rc::downgrade(lock), entry.text.downgrade());
         move || {
-            if let Some(lock) = lock.upgrade() {
-                lock.submit(entry.password());
+            if let (Some(lock), Some(text)) = (lock.upgrade(), text.upgrade()) {
+                lock.submit(text.text().to_string());
             }
         }
     };

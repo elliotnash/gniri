@@ -114,10 +114,10 @@ pub fn open(
 
     // `_onEntryActivate`
     let respond = {
-        let (agent, entry) = (Rc::clone(agent), entry.clone());
+        let (agent, text) = (Rc::clone(agent), entry.text.downgrade());
         move || {
-            let answer = entry.password();
-            if !answer.is_empty() {
+            let answer = text.upgrade().map(|text| text.text().to_string());
+            if let Some(answer) = answer.filter(|answer| !answer.is_empty()) {
                 agent.send(Command::Respond(answer));
             }
         }
@@ -127,9 +127,11 @@ pub fn open(
 
     // Only something to send can be sent.
     let update_button = {
-        let (authenticate, entry) = (authenticate.clone(), entry.clone());
+        let (authenticate, text) = (authenticate.clone(), entry.text.downgrade());
         move || {
-            authenticate.set_sensitive(entry.widget.is_sensitive() && !entry.password().is_empty());
+            if let Some(text) = text.upgrade() {
+                authenticate.set_sensitive(text.is_sensitive() && text.text_length() > 0);
+            }
         }
     };
     entry.text.connect_changed({

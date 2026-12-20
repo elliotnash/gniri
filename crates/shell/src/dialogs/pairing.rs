@@ -75,12 +75,13 @@ pub fn open(
     if let Some(label) = request.accept_label() {
         // The answer: what was typed, or just yes.
         let accept = {
-            let (services, entry, request) = (Rc::clone(services), entry.clone(), request.clone());
-            move || match &entry {
-                Some(entry) => {
-                    let text = entry.password();
-                    if request.accepts(&text) {
-                        services.bluetooth_agent.send(Command::Respond(text));
+            let (services, request) = (Rc::clone(services), request.clone());
+            let text = entry.as_ref().map(|entry| entry.text.downgrade());
+            move || match &text {
+                Some(text) => {
+                    let pin = text.upgrade().map(|text| text.text().to_string());
+                    if let Some(pin) = pin.filter(|pin| request.accepts(pin)) {
+                        services.bluetooth_agent.send(Command::Respond(pin));
                     }
                 }
                 None => services.bluetooth_agent.send(Command::Accept),
@@ -88,12 +89,11 @@ pub fn open(
         };
         let accept_button = modal.add_button(&label, accept.clone());
         if let Some(entry) = &entry {
-            let update_button = {
-                let (entry, request) = (entry.clone(), request.clone());
-                move || accept_button.set_sensitive(request.accepts(&entry.password()))
-            };
-            update_button();
-            entry.text.connect_changed(move |_| update_button());
+            let request = request.clone();
+            let update_button =
+                move |text: &gtk::Text| accept_button.set_sensitive(request.accepts(&text.text()));
+            update_button(&entry.text);
+            entry.text.connect_changed(update_button);
             entry.text.connect_activate(move |_| accept());
         }
     }

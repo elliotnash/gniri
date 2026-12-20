@@ -90,8 +90,11 @@ pub fn open(
     modal.on_escape(cancel);
 
     let values = {
-        let entries = entries.clone();
-        move || -> Vec<String> { entries.iter().map(PasswordEntry::password).collect() }
+        let texts: Vec<_> = entries.iter().map(|entry| entry.text.downgrade()).collect();
+        move || -> Vec<String> {
+            let texts = texts.iter().filter_map(|text| text.upgrade());
+            texts.map(|text| text.text().to_string()).collect()
+        }
     };
     // `_onOk`: "do nothing if not valid".
     let connect = {

@@ -5,7 +5,6 @@
 
 use gniri_core::tr;
 use std::cell::Cell;
-use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -17,10 +16,10 @@ const PASSWORD_CHAR: char = '\u{25cf}';
 pub struct PasswordEntry {
     /// `.st-entry`: the frame, with the text and the eye in it.
     pub widget: gtk::Box,
+    /// GTK wipes what was typed as this is freed, so whatever the entry's
+    /// window owns must hold it weakly.
     pub text: gtk::Text,
     peek: gtk::Image,
-    /// The text is shown as typed.
-    shown: Rc<Cell<bool>>,
 }
 
 impl PasswordEntry {
@@ -53,31 +52,39 @@ impl PasswordEntry {
         widget.append(&text);
         widget.append(&peek);
 
-        let entry = Self {
-            widget,
-            text,
-            peek,
-            shown: Rc::default(),
-        };
-
-        // A click on the eye shows or hides the text.
+        text.connect_visibility_notify({
+            let peek = peek.clone();
+            move |text| {
+                peek.set_icon_name(Some(if text.is_visible() {
+                    "view-conceal-symbolic"
+                } else {
+                    "view-reveal-symbolic"
+                }));
+            }
+        });
         let click = gtk::GestureClick::new();
         click.connect_released({
-            let entry = entry.clone();
-            move |_, _, _, _| entry.set_shown(!entry.shown.get())
+            let text = text.downgrade();
+            move |_, _, _, _| {
+                if let Some(text) = text.upgrade() {
+                    text.set_visibility(!text.is_visible());
+                }
+            }
         });
-        entry.peek.add_controller(click);
+        peek.add_controller(click);
 
         // A click anywhere in the frame puts the cursor in the text.
         let focus = gtk::GestureClick::new();
         focus.connect_pressed({
-            let text = entry.text.clone();
+            let text = text.downgrade();
             move |_, _, _, _| {
-                text.grab_focus_without_selecting();
+                if let Some(text) = text.upgrade() {
+                    text.grab_focus_without_selecting();
+                }
             }
         });
-        entry.widget.add_controller(focus);
-        entry
+        widget.add_controller(focus);
+        Self { widget, text, peek }
     }
 
     /// The same frame for a text that is no secret: shown as typed, and
@@ -103,21 +110,11 @@ impl PasswordEntry {
     /// Shows the text as typed, or as dots. `StPasswordEntry`'s
     /// `password-visible`.
     pub fn set_shown(&self, shown: bool) {
-        self.shown.set(shown);
         self.text.set_visibility(shown);
-        self.peek.set_icon_name(Some(if shown {
-            "view-conceal-symbolic"
-        } else {
-            "view-reveal-symbolic"
-        }));
     }
 
     pub fn set_hint(&self, hint: &str) {
         self.text.set_placeholder_text(Some(hint));
-    }
-
-    pub fn password(&self) -> String {
-        self.text.text().to_string()
     }
 
     pub fn clear(&self) {
