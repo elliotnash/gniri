@@ -543,13 +543,20 @@ impl Inner {
         Some(surface)
     }
 
-    fn present(&self, surface: &Rc<Surface>) {
+    fn present(self: &Rc<Self>, surface: &Rc<Surface>) {
         self.surface.replace(Some(Rc::clone(surface)));
         surface.window.present();
         // The surface must be on screen in the card's closed look before
         // the class that starts the transition is added.
-        let frosted = surface.frosted.clone();
-        glib::idle_add_local_once(move || frosted.open());
+        let (inner, surface) = (Rc::downgrade(self), Rc::downgrade(surface));
+        glib::idle_add_local_once(move || {
+            if let (Some(inner), Some(surface)) = (inner.upgrade(), surface.upgrade())
+                && let Some(shown) = &*inner.surface.borrow()
+                && Rc::ptr_eq(shown, &surface)
+            {
+                surface.frosted.open();
+            }
+        });
     }
 
     fn asks_shown(&self, surface: &Surface) -> bool {
@@ -559,7 +566,7 @@ impl Inner {
 
     /// Shows the card that was covered again, if it is still about what is to
     /// show and goes where it was.
-    fn uncover(&self) -> Option<Rc<Surface>> {
+    fn uncover(self: &Rc<Self>) -> Option<Rc<Surface>> {
         let surface = self.covered.take()?;
         let spot = self.outputs.upgrade().and_then(|it| it.claude_indicator());
         let in_place = spot.is_some_and(|spot| {

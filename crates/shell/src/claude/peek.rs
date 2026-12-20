@@ -462,9 +462,16 @@ impl Inner {
 
         // Each must be on screen in its closed look before the class that
         // starts its transition is added.
+        let (surface, opened) = (Rc::downgrade(surface), Rc::clone(&peek));
         glib::idle_add_local_once(move || {
-            revealer.set_reveal_child(true);
-            frosted.open();
+            let stays = surface.upgrade().is_some_and(|surface| {
+                let peeks = surface.peeks.borrow();
+                peeks.iter().any(|peek| Rc::ptr_eq(peek, &opened))
+            });
+            if stays {
+                revealer.set_reveal_child(true);
+                frosted.open();
+            }
         });
         peek
     }
