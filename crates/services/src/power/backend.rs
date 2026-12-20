@@ -9,7 +9,7 @@ use futures_lite::StreamExt;
 use zbus::OwnedVariant;
 
 use super::{Battery, Charge, Command, Event, Profile};
-use crate::bus::{merge, wake};
+use crate::bus::{PATIENCE, merge, wake, within};
 
 /// The display device is UPower's summary of every battery in the machine.
 #[zbus::proxy(
@@ -130,25 +130,33 @@ pub async fn run(
 
     // The property streams also yield each property's first value, so the
     // initial state arrives through the loop like any later change.
+    // A daemon that does not answer leaves things as they were.
     while let Some(wake) = wakes.next().await {
-        let sent = match wake {
-            Wake::Battery => {
-                events
-                    .send(Event::Battery(read_battery(&device).await))
-                    .await
-            }
-            Wake::Profiles => events.send(read_profiles(&profiles).await).await,
+        let event = match wake {
+            Wake::Battery => within(PATIENCE, read_battery(&device))
+                .await
+                .map(Event::Battery),
+            Wake::Profiles => within(PATIENCE, read_profiles(&profiles)).await,
             Wake::Command(Command::SetProfile(profile)) => {
-                if let Err(error) = profiles.set_active_profile(profile.id()).await {
-                    eprintln!("gniri: power: cannot set the profile: {error}");
-                    // Undo the shell's prediction.
-                    events.send(read_profiles(&profiles).await).await
-                } else {
-                    Ok(())
+                let set = within(PATIENCE, profiles.set_active_profile(profile.id()));
+                let why = match set.await {
+                    Some(Ok(())) => None,
+                    Some(Err(error)) => Some(error.to_string()),
+                    None => Some("no answer".to_owned()),
+                };
+                match why {
+                    Some(why) => {
+                        eprintln!("gniri: power: cannot set the profile: {why}");
+                        // Undo the shell's prediction.
+                        within(PATIENCE, read_profiles(&profiles)).await
+                    }
+                    None => None,
                 }
             }
         };
-        if sent.is_err() {
+        if let Some(event) = event
+            && events.send(event).await.is_err()
+        {
             break; // The shell went away.
         }
     }
