@@ -28,7 +28,9 @@ impl Timer {
         let running = Rc::clone(&self.0);
         self.0.set(Some(glib::timeout_add_local(period, move || {
             let flow = then();
-            if flow.is_break() {
+            // `then` may have set this timer to something else, or cancelled it.
+            let is_over = glib::main_current_source().is_none_or(|own| own.is_destroyed());
+            if flow.is_break() && !is_over {
                 running.take();
             }
             flow
@@ -52,5 +54,34 @@ impl Timer {
 impl Drop for Timer {
     fn drop(&mut self) {
         self.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeat_that_sets_its_timer_anew_leaves_one_that_can_be_cancelled() {
+        let context = glib::MainContext::default();
+        let _own = context.acquire().unwrap();
+        let timer = Rc::new(Timer::default());
+        let (again, rang) = (Rc::downgrade(&timer), Rc::new(Cell::new(0)));
+        let rings = Rc::clone(&rang);
+        timer.repeat(Duration::ZERO, move || {
+            rings.set(rings.get() + 1);
+            let rings = Rc::clone(&rings);
+            if let Some(timer) = again.upgrade() {
+                timer.set(Duration::ZERO, move || rings.set(rings.get() + 100));
+            }
+            glib::ControlFlow::Break
+        });
+        while rang.get() == 0 {
+            context.iteration(true);
+        }
+        assert!(timer.is_set());
+        timer.cancel();
+        while context.iteration(false) {}
+        assert_eq!(rang.get(), 1);
     }
 }
