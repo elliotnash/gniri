@@ -47,10 +47,13 @@ pub fn build(user: &User) -> gtk::Box {
             // cover`. The file's address is escaped by GIO.
             let class = picture_class(&user.name);
             let address = gio::File::for_path(path).uri();
-            style::add_rule(&format!(
-                ".user-avatar.{class} {{ background-image: url(\"{address}\"); \
-                 background-size: cover; background-position: center; }}"
-            ));
+            style::set_rule(
+                &class,
+                &format!(
+                    ".user-avatar.{class} {{ background-image: url(\"{address}\"); \
+                     background-size: cover; background-position: center; }}"
+                ),
+            );
             avatar.add_css_class(&class);
         }
         None => {

@@ -3,6 +3,7 @@
 //! Loads the compiled theme into GTK.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gniri_config::Style;
@@ -188,31 +189,17 @@ pub fn follow(style: Style, fixture: Option<&Fixture>) -> Follower {
     follower
 }
 
-/// Adds one extra rule for the default display, above the theme.
-pub fn add_rule(css: &str) {
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(css);
-    gtk::style_context_add_provider_for_display(
-        &gdk::Display::default().expect("GTK is initialised, so there is a display"),
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-    );
-}
-
 thread_local! {
-    /// The rules [`set_rule`] has in place, by name.
-    static NAMED_RULES: RefCell<Vec<(&'static str, gtk::CssProvider)>> =
-        const { RefCell::new(Vec::new()) };
+    /// What [`set_rule`] has in place, by name.
+    static RULES: RefCell<HashMap<String, gtk::CssProvider>> = RefCell::default();
 }
 
-/// Like [`add_rule`] for a rule that changes: the rule called `name`
-/// replaces the one of that name from before. Empty `css` only takes that
-/// one away.
-pub fn set_rule(name: &'static str, css: &str) {
+/// Adds the rule `css` above the theme, in place of the one that was called
+/// `name` before. Empty `css` only takes that one away.
+pub fn set_rule(name: &str, css: &str) {
     let display = gdk::Display::default().expect("GTK is initialised, so there is a display");
-    NAMED_RULES.with_borrow_mut(|rules| {
-        if let Some(index) = rules.iter().position(|(other, _)| *other == name) {
-            let (_, old) = rules.swap_remove(index);
+    RULES.with_borrow_mut(|rules| {
+        if let Some(old) = rules.remove(name) {
             gtk::style_context_remove_provider_for_display(&display, &old);
         }
         if css.is_empty() {
@@ -225,7 +212,7 @@ pub fn set_rule(name: &'static str, css: &str) {
             &provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
         );
-        rules.push((name, provider));
+        rules.insert(name.to_owned(), provider);
     });
 }
 

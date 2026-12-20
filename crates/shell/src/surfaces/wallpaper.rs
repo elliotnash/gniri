@@ -188,7 +188,10 @@ pub fn backdrop(
                 colour.blue() * BACKDROP_BRIGHTNESS,
                 1.0,
             );
-            style::add_rule(&format!(".{class} {{ background-color: {dimmed}; }}"));
+            style::set_rule(
+                class,
+                &format!(".{class} {{ background-color: {dimmed}; }}"),
+            );
             gtk::Box::builder().css_classes([class]).build().upcast()
         }
         WallpaperSource::Image(path) => {
