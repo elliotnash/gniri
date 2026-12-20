@@ -45,8 +45,7 @@ fn icon_from_string(text: &str) -> Option<Image> {
     }
 }
 
-/// `RemoteSearchProvider.createIcon`: the first of `icon`, `gicon` and
-/// `icon-data` that is there decides.
+/// The first of `icon`, `gicon` and `icon-data` that is there decides.
 fn meta_icon(meta: &Properties) -> Option<Image> {
     if let Some(icon) = meta.get("icon") {
         return serialized_icon(icon);
@@ -58,8 +57,7 @@ fn meta_icon(meta: &Properties) -> Option<Image> {
         .and_then(|data| Image::from_pixels(data))
 }
 
-/// The results `metas` describe, one for each of `ids` in order
-/// (`SearchResultsBase._ensureResultActors`). As in GNOME Shell an answer
+/// The results `metas` describe, one for each of `ids` in order. An answer
 /// with the wrong number of entries, or with an entry that has no name or
 /// no id, is no answer at all.
 pub fn results(ids: &[String], metas: &[Properties]) -> Result<Vec<ResultItem>, String> {

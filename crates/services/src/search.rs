@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Search providers: applications that answer the overview's search over
-//! D-Bus (`org.gnome.Shell.SearchProvider2`), such as Files, Calculator,
-//! Characters and Software. Port of gnome-shell's `js/ui/remoteSearch.js`
-//! and of the parts of `js/ui/search.js` that are not about widgets.
-//!
-//! Installed applications are not found through here: the shell searches
-//! those itself ([`crate::apps::State::search`]).
+//! D-Bus (`org.gnome.Shell.SearchProvider2`), such as Files, Calculator and
+//! Characters. Applications themselves are found by
+//! [`crate::apps::State::search`].
 
 pub mod backend;
 pub mod providers;
@@ -17,8 +14,7 @@ use serde::Deserialize;
 use crate::model::Model;
 pub use crate::picture::Image;
 
-/// search.js `MAX_LIST_SEARCH_RESULTS_ROWS`: how many results of one
-/// provider are shown.
+/// How many results of one provider are shown.
 pub const MAX_RESULTS: usize = 5;
 
 /// How many results of the one provider whose results are all wanted
@@ -166,8 +162,7 @@ impl State {
             .collect()
     }
 
-    /// Whether an answer is still awaited (`SearchResultsView`'s
-    /// `searchInProgress`).
+    /// Whether an answer is still awaited.
     pub fn searching(&self) -> bool {
         self.providers.iter().any(|provider| provider.searching)
     }
@@ -227,8 +222,8 @@ impl Model for State {
     fn predict(&mut self, command: &Command) {
         match command {
             // What was found for the terms before stays until the answers
-            // for the new ones arrive, as in GNOME: the list does not
-            // empty and fill again at every letter.
+            // for the new ones arrive, so that the list does not empty and
+            // fill again at every letter.
             Command::Search(terms) => {
                 self.terms.clone_from(terms);
                 if terms.is_empty() {

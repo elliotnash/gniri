@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Asks the installed search providers over the session bus. Port of
-//! gnome-shell's `js/ui/remoteSearch.js`.
-//!
-//! Most providers are started by the bus when first asked, and some take
-//! their time.
-//!
-//! So nothing here waits for one provider before it looks at the next, or
-//! at the shell's commands: every question is a task of its own, and the
-//! loop sleeps on the commands and all the tasks at once. A new search
-//! drops the tasks of the one before it, whose answers nobody wants any
-//! more (docs/DECISIONS.md, M2: the loop never sits in one reply).
+//! Asks the installed search providers over the session bus. Most are
+//! started by the bus when first asked and some take their time, so every
+//! question is a task of its own, which a new search drops
+//! (docs/DECISIONS.md, M2).
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -29,9 +22,7 @@ use crate::desktop_entry::{self, DesktopEntry};
 use crate::values::Properties;
 
 const INTERFACE: &str = "org.gnome.Shell.SearchProvider2";
-/// How long a provider has to answer a search. GNOME Shell waits as long as
-/// GDBus does, 25 seconds; a search nobody has waited ten seconds for is
-/// hard to imagine.
+/// How long a provider has to answer a search.
 pub const PROVIDER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Tasks that run side by side, in whatever order they finish.

@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The search providers that are installed.
-//!
-//! A provider is an application that installs a key file under
-//! `gnome-shell/search-providers/` naming a bus name and an object, on which
-//! it answers `org.gnome.Shell.SearchProvider2`.
+//! The installed search providers: applications that install a key file
+//! under `gnome-shell/search-providers/` naming a bus name and an object,
+//! on which they answer `org.gnome.Shell.SearchProvider2`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -13,10 +11,8 @@ use super::{Options, ProviderInfo};
 use crate::desktop_entry::{self, DesktopEntry, bare_id};
 use crate::key_file;
 
-/// remoteSearch.js `KEY_FILE_GROUP`.
 const KEY_FILE_GROUP: &str = "Shell Search Provider";
-/// The default of GNOME's `org.gnome.desktop.search-providers sort-order`
-/// setting: these come first, in this order.
+/// GNOME's default order: these come first, in this order.
 const SORT_ORDER: [&str; 3] = [
     "org.gnome.Settings",
     "org.gnome.Contacts",
@@ -33,9 +29,8 @@ pub struct ProviderSpec {
     pub auto_start: bool,
 }
 
-/// The directories providers install their key files in: GNOME Shell's
-/// `collectFromDatadirs('search-providers', false)`, which looks in the
-/// system's data directories and not in the user's own.
+/// The directories providers install their key files in: the system's data
+/// directories, not the user's own.
 pub fn provider_dirs() -> Vec<PathBuf> {
     desktop_entry::system_data_dirs()
         .into_iter()
@@ -43,11 +38,10 @@ pub fn provider_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-/// One key file's provider (`loadRemoteSearchProvider`). `None` for a file
-/// that is not a provider's, for a provider of the first version of the
-/// interface, for one that is off unless the user turns it on (there is no
-/// setting to turn one on here), and for one whose application is not
-/// installed or not shown.
+/// One key file's provider. `None` for a file that is not a provider's, for
+/// a provider of the first version of the interface, for one that is off
+/// unless the user turns it on (there is no setting to turn one on here),
+/// and for one whose application is not installed or not shown.
 fn provider(
     text: &str,
     find: &impl Fn(&str) -> Option<DesktopEntry>,
@@ -84,8 +78,8 @@ fn provider(
 }
 
 /// The providers installed in `dirs`, in the order their results are
-/// listed (`loadRemoteSearchProviders`): the ones GNOME puts first, then
-/// the rest by name. `find` looks an application's desktop entry up.
+/// listed: the ones GNOME puts first, then the rest by name. `find` looks
+/// an application's desktop entry up.
 ///
 /// Where two files name the same object on the same bus name, the first
 /// counts.
