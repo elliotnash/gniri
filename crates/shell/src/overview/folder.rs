@@ -43,6 +43,7 @@ use gtk::{glib, graphene, gsk};
 use super::app_grid::{self, AppView, View};
 use super::controls::Controls;
 use crate::services::Services;
+use crate::widgets::set_class;
 use crate::widgets::snap;
 use crate::widgets::still::{Picture, Still};
 
@@ -542,10 +543,6 @@ impl Inner {
             self.zoom.queue_draw();
         }
     }
-}
-
-fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
-    super::icon::set_class(widget, class, on);
 }
 
 impl FolderDialog {

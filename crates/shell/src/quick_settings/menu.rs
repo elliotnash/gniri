@@ -11,6 +11,7 @@ use adw::prelude::*;
 
 use crate::widgets::motion::Eased;
 use crate::widgets::popup_menu::{self, item, switch};
+use crate::widgets::set_class;
 
 /// One row of a menu's list.
 #[derive(Clone)]
@@ -300,11 +301,7 @@ impl ToggleMenu {
     /// The header icon is drawn on the accent colour while the menu's item
     /// is switched on (`_syncChecked`).
     pub fn set_active(&self, active: bool) {
-        if active {
-            self.header_icon.add_css_class("active");
-        } else {
-            self.header_icon.remove_css_class("active");
-        }
+        set_class(&self.header_icon, "active", active);
     }
 
     /// Shows `entries` as the list.

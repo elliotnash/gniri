@@ -41,7 +41,7 @@ use crate::menus::AppMenu;
 use crate::overview::app_grid::{self, Shown, View};
 use crate::overview::controls::{Controls, Parts};
 use crate::overview::{
-    self, Direction, Found, behind, dash, drag, folder, icon, search_entry, search_results,
+    self, Direction, Found, behind, dash, drag, folder, search_entry, search_results,
 };
 use crate::search_keys::{self, Along, Taker};
 use crate::services::Services;
@@ -49,6 +49,7 @@ use crate::style;
 use crate::widgets::boxpointer::{Rect, Side};
 use crate::widgets::frosted;
 use crate::widgets::motion::{Eased, animated};
+use crate::widgets::set_class;
 
 /// The class of the icon whose menu is open: it is drawn as if the pointer
 /// were on it (`AppIcon.setForcedHighlight`), which it cannot be while
@@ -216,7 +217,7 @@ impl Inner {
                     if let (Some(brightness), Some(inner)) = (brightness, current()) {
                         let entry = &inner.entry.widget;
                         let was = entry.has_css_class("light-behind");
-                        icon::set_class(entry, "light-behind", behind::is_light(brightness, was));
+                        set_class(entry, "light-behind", behind::is_light(brightness, was));
                     }
                 }
                 glib::timeout_future(BEHIND_INTERVAL).await;
@@ -276,7 +277,7 @@ impl Inner {
         // The entry and the dash change their tint as the cover fades in
         // behind them or out.
         for part in [self.entry.widget.upcast_ref(), &self.dash.background()] {
-            icon::set_class(part, "covered", apps || searching);
+            set_class(part, "covered", apps || searching);
         }
         self.covering.ease(
             if apps || searching { 1.0 } else { 0.0 },
@@ -970,7 +971,7 @@ pub fn build(
             },
             {
                 let plate = inner.dash.background();
-                move |below| icon::set_class(&plate, "workspace-below", *below)
+                move |below| set_class(&plate, "workspace-below", *below)
             },
         ),
         services.niri.select(|niri| niri.windows.len(), {

@@ -23,6 +23,7 @@ use crate::services::Services;
 use crate::widgets::motion::Eased;
 use crate::widgets::scale_bin::ScaleBin;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
+use crate::widgets::set_class;
 
 struct Group {
     widget: MessageGroup,
@@ -280,19 +281,11 @@ impl Inner {
                 }
             }
             group.widget.set_expanded(open);
-            if expanded.is_some() && !open {
-                group.widget.add_css_class("shaded");
-            } else {
-                group.widget.remove_css_class("shaded");
-            }
+            set_class(&group.widget, "shaded", expanded.is_some() && !open);
         }
         // The cards of the players fade back with the other groups.
         for card in self.players.borrow().values() {
-            if expanded.is_some() {
-                card.message.root().add_css_class("shaded");
-            } else {
-                card.message.root().remove_css_class("shaded");
-            }
+            set_class(card.message.root(), "shaded", expanded.is_some());
         }
     }
 

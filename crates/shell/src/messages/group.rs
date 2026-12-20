@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
+use crate::widgets::set_class;
 
 /// messageList.js `MAX_VISIBLE_STACKED_MESSAGES`.
 const MAX_VISIBLE_STACKED_MESSAGES: usize = 3;
@@ -390,11 +391,7 @@ impl MessageGroup {
                 ("second-in-stack", under && index == 1),
                 ("lower-in-stack", under && index > 1),
             ] {
-                if wanted {
-                    message.add_css_class(class);
-                } else {
-                    message.remove_css_class(class);
-                }
+                set_class(message, class, wanted);
             }
         }
         self.queue_draw();

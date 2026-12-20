@@ -27,9 +27,9 @@ use std::rc::Rc;
 use gniri_core::Subscription;
 use gtk::prelude::*;
 
-use super::icon::set_class;
 use crate::search_keys;
 use crate::services::Services;
+use crate::widgets::set_class;
 
 pub struct SearchEntry {
     pub widget: gtk::Box,

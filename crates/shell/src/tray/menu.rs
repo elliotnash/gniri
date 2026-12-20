@@ -50,6 +50,7 @@ use crate::style::pixels;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
+use crate::widgets::set_class;
 
 /// popupMenu.js: a submenu unfolds and folds in this long.
 const SUBMENU_ANIMATION: u32 = 250;
@@ -665,11 +666,7 @@ fn set_unfolded(fold: &Fold, unfolded: bool, animate: bool) {
     if !animate {
         fold.revealer.set_transition_duration(duration);
     }
-    if unfolded {
-        fold.row.add_css_class("open");
-    } else {
-        fold.row.remove_css_class("open");
-    }
+    set_class(&fold.row, "open", unfolded);
 }
 
 /// An entry's own icon: a name of the icon theme or a picture.

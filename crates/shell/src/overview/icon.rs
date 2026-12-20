@@ -38,6 +38,7 @@ use std::time::SystemTime;
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 
+use crate::widgets::set_class;
 use crate::widgets::square::SquareBin;
 
 /// What GNOME shows for an application without an icon of its own.
@@ -362,14 +363,5 @@ impl DashButton {
 
     pub fn set_running(&self, running: bool) {
         self.dot.set_visible(running);
-    }
-}
-
-/// Adds or removes a style class.
-pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
-    if on {
-        widget.add_css_class(class);
-    } else {
-        widget.remove_css_class(class);
     }
 }

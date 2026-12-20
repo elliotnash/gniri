@@ -34,6 +34,7 @@ use gtk::prelude::*;
 
 use crate::services::Services;
 use crate::widgets::motion::animated;
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 use cover::{Cover, RING_STEPS};
 use words::{Motion, Pace, Words};
@@ -99,11 +100,7 @@ impl Inner {
         if new_song || other_cover || self.cover.is_bare() {
             self.cover.set_cover(player.cover.as_ref());
         }
-        if player.status == Status::Playing {
-            self.pill.remove_css_class("paused");
-        } else {
-            self.pill.add_css_class("paused");
-        }
+        set_class(&self.pill, "paused", player.status != Status::Playing);
         self.play_pause.set_icon_name(player.play_pause_icon());
         self.previous.set_sensitive(player.can_go_previous);
         self.next.set_sensitive(player.can_go_next);

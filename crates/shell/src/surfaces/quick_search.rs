@@ -60,7 +60,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 
 use crate::dialogs::Modals;
 use crate::menus::{SearchMenu, SearchMenuKind};
-use crate::overview::icon::{self as app_icon, set_class};
+use crate::overview::icon as app_icon;
 use crate::overview::search_results::highlight;
 use crate::quick_search::results::{self, Block, ShowAll, Sources, Status, Step, Target};
 use crate::quick_search::{self, Section, section_name};
@@ -74,6 +74,7 @@ use crate::widgets::frosted::{self, Frosted};
 use crate::widgets::motion::animated;
 use crate::widgets::picture;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
+use crate::widgets::set_class;
 
 /// How long the card takes to fade in and out: a popup's
 /// (`$popup_animation_time`).

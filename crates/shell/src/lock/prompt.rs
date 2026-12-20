@@ -13,6 +13,7 @@ use gtk::prelude::*;
 use super::{Lock, Notice};
 use crate::widgets::avatar;
 use crate::widgets::password_entry::{PasswordEntry, caps_lock_warning, wiggle};
+use crate::widgets::set_class;
 
 pub struct Prompt {
     /// `.login-dialog-prompt-layout`
@@ -141,11 +142,7 @@ pub fn build(lock: &Rc<Lock>) -> Prompt {
                 None => ("", false),
             };
             message.set_label(text);
-            if warning {
-                message.add_css_class("login-dialog-message-warning");
-            } else {
-                message.remove_css_class("login-dialog-message-warning");
-            }
+            set_class(&message, "login-dialog-message-warning", warning);
         },
     ));
     // A wrong password: the entry empties and shakes.

@@ -43,6 +43,7 @@ use crate::menus::{Menu, TrayMenu};
 use crate::services::Services;
 use crate::surfaces::tooltip::Tooltip;
 use crate::tray::{self, activation_token, point_under, show_icon};
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 
 /// dash.js `DASH_ITEM_HOVER_TIMEOUT`: how long the pointer rests on an
@@ -612,11 +613,7 @@ impl Inner {
                 sliding::put_after(&self.row, &dragged.button, after.as_ref());
             }
         }
-        if to.is_none() {
-            self.overflow.add_css_class("tray-drop-target");
-        } else {
-            self.overflow.remove_css_class("tray-drop-target");
-        }
+        set_class(&self.overflow, "tray-drop-target", to.is_none());
         if let Some(drag) = self.drag.borrow_mut().as_mut() {
             drag.started = true;
             drag.to = to;
@@ -676,11 +673,7 @@ impl Inner {
             })
             .clone();
         if let Some(image) = stand_in.child().and_downcast::<gtk::Image>() {
-            if show_icon(&image, item) {
-                image.add_css_class("symbolic");
-            } else {
-                image.remove_css_class("symbolic");
-            }
+            set_class(&image, "symbolic", show_icon(&image, item));
         }
         // A full bar gives up its last indicator to make room.
         let room = tray::room(&self.services);
@@ -769,11 +762,7 @@ fn show(indicator: &Indicator, item: &Item) {
     if indicator.shown.borrow().as_ref() == Some(&bare) {
         return;
     }
-    if show_icon(&indicator.image, item) {
-        indicator.image.add_css_class("symbolic");
-    } else {
-        indicator.image.remove_css_class("symbolic");
-    }
+    set_class(&indicator.image, "symbolic", show_icon(&indicator.image, item));
     match item.label.as_deref() {
         Some(text) => {
             indicator.label.set_label(text);

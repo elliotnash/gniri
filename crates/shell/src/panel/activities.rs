@@ -19,10 +19,10 @@ use super::marker::{CALM, LIVELY, Marker, Pill};
 use super::{button, set_checked};
 use crate::claude::place::{self, Direction, Place, Wants};
 use crate::claude::window;
-use crate::overview::icon::set_class;
 use crate::services::Services;
 use crate::style::pixels;
 use crate::widgets::motion::Eased;
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 
 /// `.workspace-dot` min-width and min-height (`$scalable_icon_size * 0.5`).

@@ -50,6 +50,7 @@ use crate::style::pixels;
 use crate::surfaces::layer;
 use crate::widgets::frosted::{self, Frosted, Place};
 use crate::widgets::motion::animated;
+use crate::widgets::set_class;
 
 /// As long as a notification banner's.
 pub(super) const ANIMATION_TIME: Duration = Duration::from_millis(200);
@@ -1204,11 +1205,7 @@ impl View {
                     chosen.insert(index);
                 }
                 if let Some(button) = self.options.borrow().get(index) {
-                    if on {
-                        button.add_css_class("checked");
-                    } else {
-                        button.remove_css_class("checked");
-                    }
+                    set_class(button, "checked", on);
                 }
                 self.send.set_sensitive(!chosen.is_empty());
             }

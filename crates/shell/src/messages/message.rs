@@ -12,6 +12,7 @@ use gtk::{gdk, glib, pango};
 
 use crate::widgets::frosted::Frosted;
 use crate::widgets::picture;
+use crate::widgets::set_class;
 
 /// messageList.js `DEFAULT_EXPAND_LINES`.
 const EXPAND_LINES: i32 = 6;
@@ -136,14 +137,10 @@ impl Message {
             .build();
         // A picture read in the background can give way to its fallback.
         icon.connect_icon_name_notify(|icon| {
-            if icon
+            let themed = icon
                 .icon_name()
-                .is_some_and(|name| name.ends_with("-symbolic"))
-            {
-                icon.add_css_class("message-themed-icon");
-            } else {
-                icon.remove_css_class("message-themed-icon");
-            }
+                .is_some_and(|name| name.ends_with("-symbolic"));
+            set_class(icon, "message-themed-icon", themed);
         });
 
         let title = text_label("message-title");

@@ -14,6 +14,7 @@ use gtk::prelude::*;
 use super::{button, source};
 use crate::menus::ClaudeMenu;
 use crate::services::Services;
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 
 /// A tool's name as people read it: `type_text` is "type text".
@@ -71,11 +72,7 @@ pub fn build(
             let Some(lease) = lease else {
                 return;
             };
-            if lease.pending {
-                button.add_css_class("pending");
-            } else {
-                button.remove_css_class("pending");
-            }
+            set_class(&button, "pending", lease.pending);
             let name = lease.tool.as_deref().map(tool_name);
             sliding::show(&tool, name.is_some());
             if let Some(name) = name {

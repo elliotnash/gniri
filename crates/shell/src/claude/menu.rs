@@ -43,6 +43,7 @@ use crate::style::pixels;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
+use crate::widgets::set_class;
 
 /// `.popup-menu { max-width }`, as the tray's menus have it, less the frame.
 const MAX_WIDTH: i32 = 400;
@@ -706,11 +707,7 @@ impl Row {
 
 fn unfolded(line: &gtk::Box, revealer: &gtk::Revealer, open: bool) {
     revealer.set_reveal_child(open);
-    if open {
-        line.add_css_class("open");
-    } else {
-        line.remove_css_class("open");
-    }
+    set_class(line, "open", open);
 }
 
 #[cfg(test)]

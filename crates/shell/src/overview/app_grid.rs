@@ -35,10 +35,11 @@ use gniri_services::niri;
 use gtk::glib;
 use gtk::subclass::prelude::*;
 
-use super::icon::{Tile, set_class};
+use super::icon::Tile;
 use super::layout::{self, DropTarget, Grid, GridKind, GridStyle};
 use crate::services::Services;
 use crate::widgets::motion;
+use crate::widgets::set_class;
 use crate::widgets::snap;
 
 /// `.icon-grid` in the theme (crates/theme/scss/widgets/_app-grid.scss).
@@ -731,7 +732,7 @@ impl Inner {
                 // Faded out as the dialog opens, and back in as it
                 // closes (the theme's transitions).
                 let hidden = open.as_deref() == Some(id.as_str());
-                super::icon::set_class(&tile.button, "folder-open", hidden);
+                set_class(&tile.button, "folder-open", hidden);
             }
         }
     }

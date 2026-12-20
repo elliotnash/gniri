@@ -48,12 +48,13 @@ use gniri_services::search::{self, Provider, ResultItem};
 use gtk::prelude::*;
 use gtk::{glib, pango};
 
-use super::icon::{self, Tile, set_class};
+use super::icon::{self, Tile};
 use super::{Found, layout};
 use crate::search_keys::Numbers;
 use crate::services::Services;
 use crate::widgets::picture;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
+use crate::widgets::set_class;
 
 /// `#searchResultsContent { max-width }`
 const MAX_WIDTH: i32 = 1044;

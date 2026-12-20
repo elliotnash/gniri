@@ -30,6 +30,7 @@ use gtk::prelude::*;
 
 use crate::services::Services;
 use crate::widgets::boxpointer::Rect;
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 
 pub use tray::open_menu as open_tray_menu;
@@ -81,11 +82,7 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     subscriptions.push(services.niri.select(|niri| niri.overview_open, {
         let bar = bar.clone();
         move |open| {
-            if *open {
-                bar.add_css_class("overview");
-            } else {
-                bar.remove_css_class("overview");
-            }
+            set_class(&bar, "overview", *open);
         }
     }));
 
@@ -126,7 +123,7 @@ fn mark(widget: &impl IsA<gtk::Widget>, attention: Attention) {
         ("claude-waiting", Attention::Waiting),
         ("claude-finished", Attention::Finished),
     ] {
-        crate::overview::icon::set_class(widget, class, attention == wanted);
+        set_class(widget, class, attention == wanted);
     }
 }
 

@@ -15,8 +15,8 @@ use super::marker::{ICON, Marker};
 use super::{button, mark, set_checked, source};
 use crate::claude::place::{self, Place};
 use crate::menus::{ClaudeMenu, Menu};
-use crate::overview::icon::set_class;
 use crate::services::Services;
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 
 pub fn build(

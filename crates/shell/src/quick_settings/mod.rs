@@ -24,6 +24,7 @@ use crate::menus::Submenu;
 use crate::services::{Service, Services};
 use crate::style::pixels;
 use crate::widgets::frosted::Frosted;
+use crate::widgets::set_class;
 
 /// `.quick-settings-grid`: `spacing-rows` and `spacing-columns`,
 /// `$base_padding * 2`.
@@ -175,11 +176,7 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
     subscriptions.push(services.menus.select(|menus| menus.submenu().is_some(), {
         let (widget, grid) = (widget.clone(), grid.clone());
         move |dimmed| {
-            if *dimmed {
-                widget.add_css_class("shaded");
-            } else {
-                widget.remove_css_class("shaded");
-            }
+            set_class(&widget, "shaded", *dimmed);
             grid.set_dimmed(*dimmed);
         }
     }));

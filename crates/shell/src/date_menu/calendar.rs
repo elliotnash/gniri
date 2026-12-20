@@ -12,6 +12,7 @@ use gniri_services::events;
 use gtk::prelude::*;
 
 use crate::services::{Services, SystemClock};
+use crate::widgets::set_class;
 
 /// Seconds since the epoch at the start of `date`, in the local time zone.
 pub fn day_start(date: Date) -> i64 {
@@ -139,11 +140,7 @@ impl Inner {
         self.services.events.state.with(|state| {
             for (button, date) in self.days.borrow().iter() {
                 let has = state.any_between(day_start(*date), day_start(date.plus_days(1)));
-                if has {
-                    button.add_css_class("calendar-day-with-events");
-                } else {
-                    button.remove_css_class("calendar-day-with-events");
-                }
+                set_class(button, "calendar-day-with-events", has);
             }
         });
     }
