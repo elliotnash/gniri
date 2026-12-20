@@ -86,6 +86,27 @@ pub fn load() {
     // Clutter's text cursor stands still. GTK fades its own in and out, which
     // draws the whole surface at every frame.
     gtk::Settings::for_display(&display).set_gtk_cursor_blink(false);
+    draw_cursors_on_focus();
+}
+
+/// GTK draws the cursor of a field that takes the keyboard only as it blinks.
+fn draw_cursors_on_focus() {
+    fn draw(window: &gtk::Window) {
+        if let Some(field) = gtk::prelude::GtkWindowExt::focus(window) {
+            field.queue_draw();
+        }
+    }
+    let follow = |windows: &gio::ListModel, first: u32, count: u32| {
+        for window in (first..first + count).filter_map(|index| windows.item(index)) {
+            if let Ok(window) = window.downcast::<gtk::Window>() {
+                window.connect_is_active_notify(draw);
+                window.connect_focus_widget_notify(draw);
+            }
+        }
+    };
+    let windows = gtk::Window::toplevels();
+    follow(&windows, 0, windows.n_items());
+    windows.connect_items_changed(move |windows, first, _, added| follow(windows, first, added));
 }
 
 /// Changes to the dark or the light stylesheet. Everything on screen is
