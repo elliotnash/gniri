@@ -71,10 +71,10 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
     let mut checker = Checker::with_scene(tally, "quick-search")?;
     checker
         .session
-        .spawn_app_window(WINDOW, Some("org.gnome.TextEditor"))?;
+        .spawn_app_window(WINDOW, "org.gnome.TextEditor")?;
     checker
         .session
-        .spawn_app_window(WINDOW, Some("org.gnome.Settings"))?;
+        .spawn_app_window(WINDOW, "org.gnome.Settings")?;
 
     println!("quick-search: finding");
     checker.session.gniri_msg(&["search"])?;

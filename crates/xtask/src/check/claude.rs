@@ -73,7 +73,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         checker.session.spawn_window(WINDOW)?;
         checker
             .session
-            .spawn_debug_window("#3d3846", None, Some(title))?;
+            .spawn_debug_window(&["--color", "#3d3846", "--title", title])?;
     }
     checker.session.action(Action::FocusWorkspaceUp {})?;
     let marks = |session: &Session| -> Result<Vec<&'static str>> {

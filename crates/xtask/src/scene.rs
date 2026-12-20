@@ -187,11 +187,14 @@ impl Scene {
             match step {
                 Step::Window(Window::Colour(colour)) => session.spawn_window(colour)?,
                 Step::Window(Window::OfApp(window)) => {
-                    session.spawn_debug_window(
-                        &window.color,
-                        window.app_id.as_deref(),
-                        window.title.as_deref(),
-                    )?;
+                    let mut arguments = vec!["--color", &window.color];
+                    if let Some(app_id) = &window.app_id {
+                        arguments.extend(["--app-id", app_id]);
+                    }
+                    if let Some(title) = &window.title {
+                        arguments.extend(["--title", title]);
+                    }
+                    session.spawn_debug_window(&arguments)?;
                 }
                 Step::Action(action) => session.action(action.clone())?,
                 Step::Gniri(arguments) => {

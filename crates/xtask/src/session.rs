@@ -94,10 +94,7 @@ pub struct Session {
     /// may well have the same name, in the user's runtime directory.
     wayland_display: String,
     pointer: RefCell<Option<Pointer>>,
-    /// The language the session's processes run in.
-    language: Language,
-    /// The session's `XDG_RUNTIME_DIR`, removed after the session has ended.
-    runtime: RuntimeDir,
+    environment: Environment,
 }
 
 /// The language of a session: its locale, and the list gettext goes by
@@ -139,6 +136,61 @@ fn config_home(runtime: &Path) -> Result<PathBuf> {
     fs::create_dir_all(directory.join("gtk-4.0"))?;
     fs::write(directory.join("gtk-4.0/gtk.css"), USER_CSS)?;
     Ok(directory)
+}
+
+/// What every gniri process of a session runs in, none of it the user's.
+struct Environment {
+    /// The session's `XDG_RUNTIME_DIR`, removed after the session has ended.
+    runtime: RuntimeDir,
+    renderer: String,
+    language: Language,
+}
+
+impl Environment {
+    fn apply(&self, command: &mut Command) -> Result<()> {
+        let runtime = self.runtime.path();
+        command
+            .env("GNIRI_INSTANCE", "test")
+            .env("GNIRI_STRICT_CSS", "1")
+            .env("GSK_RENDERER", &self.renderer)
+            // No accessibility bus on the private session bus.
+            .env("GTK_A11Y", "none")
+            .env("GSETTINGS_BACKEND", "memory")
+            .env("XDG_CONFIG_HOME", config_home(runtime)?)
+            .env("XDG_STATE_HOME", runtime.join("state"))
+            .env("XDG_DATA_DIRS", data_dirs(runtime)?);
+        // The user's Claude Code sessions don't show, unless the caller
+        // points to some.
+        if std::env::var_os("GNIRI_CLAUDE_DIR").is_none() {
+            command.env("GNIRI_CLAUDE_DIR", runtime.join("claude"));
+        }
+        self.language.apply(command);
+        self.runtime.apply(command);
+        Ok(())
+    }
+}
+
+/// The command that runs `program` with its output in `log`: niri starts
+/// programs with no way to redirect it.
+fn logged(log: &Path, program: &Path, arguments: &[String]) -> Result<Vec<String>> {
+    let text = |path: &Path| -> Result<String> {
+        Ok(path
+            .to_str()
+            .with_context(|| format!("non-UTF-8 path {}", path.display()))?
+            .to_owned())
+    };
+    let mut command = [
+        "sh",
+        "-c",
+        r#"log="$1"; shift; exec "$@" >"$log" 2>&1"#,
+        "sh",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    command.push(text(log)?);
+    command.push(text(program)?);
+    command.extend_from_slice(arguments);
+    Ok(command)
 }
 
 fn log_file(session: &str, process: &str) -> Result<PathBuf> {
@@ -353,7 +405,9 @@ pub fn build_for_release() {
     RELEASE.store(true, Ordering::Relaxed);
 }
 
-fn build_gniri(root: &Path) -> Result<PathBuf> {
+/// Builds gniri and returns its binary.
+pub fn build_gniri() -> Result<PathBuf> {
+    let root = workspace_root();
     let release = RELEASE.load(Ordering::Relaxed);
     let mut command = Command::new(env!("CARGO"));
     command.args(["build", "--quiet", "--package", "gniri"]);
@@ -363,7 +417,7 @@ fn build_gniri(root: &Path) -> Result<PathBuf> {
             .env("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only");
     }
     let status = command
-        .current_dir(root)
+        .current_dir(&root)
         .status()
         .context("running cargo build")?;
     if !status.success() {
@@ -392,23 +446,28 @@ impl Session {
         };
 
         let root = workspace_root();
-        let gniri = build_gniri(&root)?;
+        let gniri = build_gniri()?;
         let niri_log = log_file(&options.name, "niri")?;
         let gniri_log = log_file(&options.name, "gniri")?;
 
-        let runtime = RuntimeDir::create()?;
-        let ready_file = runtime.path().join("ready");
+        let environment = Environment {
+            runtime: RuntimeDir::create()?,
+            renderer: options.renderer,
+            language: options.language,
+        };
+        let runtime = environment.runtime.path();
+        let ready_file = runtime.join("ready");
         let mut gniri_args = vec!["--config".to_owned()];
         gniri_args.push(match &options.config {
             Some(config) => {
-                let file = runtime.path().join(CONFIG);
+                let file = runtime.join(CONFIG);
                 replace_file(&file, config)?;
                 file.display().to_string()
             }
             None => shared_config().display().to_string(),
         });
         if let Some(fixture) = &options.fixture {
-            let file = runtime.path().join("fixture.toml");
+            let file = runtime.join("fixture.toml");
             fs::write(&file, fixture)?;
             gniri_args.extend(["--fixture".to_owned(), file.display().to_string()]);
         }
@@ -419,9 +478,6 @@ impl Session {
             gniri_args.push("--no-pointer".to_owned());
         }
 
-        // niri gives the command after `--` no way to redirect its output,
-        // so a small shell wrapper sends gniri's output to its own log.
-        //
         // While the session runs, hold off the host's idle blanking: a long
         // test run with nobody at the keyboard would otherwise lock the
         // screen and stall niri halfway through.
@@ -440,42 +496,14 @@ impl Session {
             .arg("-c")
             .arg(&options.niri_config)
             .arg("--")
-            .args([
-                "sh",
-                "-c",
-                r#"log="$1"; shift; exec "$@" >"$log" 2>&1"#,
-                "sh",
-            ])
-            .arg(&gniri_log)
-            .arg(&gniri)
-            .args(&gniri_args)
+            .args(logged(&gniri_log, &gniri, &gniri_args)?)
             .current_dir(&root)
             .env("WAYLAND_DISPLAY", &host_display)
-            .env("GNIRI_INSTANCE", "test")
             .env("GNIRI_READY_FILE", &ready_file)
-            .env("GNIRI_STRICT_CSS", "1")
-            .env("GSK_RENDERER", &options.renderer)
-            // No accessibility bus on the private session bus.
-            .env("GTK_A11Y", "none")
-            // Keep the user's real settings out of test runs.
-            .env("GSETTINGS_BACKEND", "memory")
-            .env("XDG_CONFIG_HOME", config_home(runtime.path())?)
-            // A shell without a fixture writes its state file: not the
-            // user's. It goes with the session.
-            .env("XDG_STATE_HOME", runtime.path().join("state"))
-            .env("XDG_DATA_DIRS", data_dirs(runtime.path())?)
-            // Nor do the Claude Code sessions running on this computer show,
-            // unless the caller points to some.
-            .env(
-                "GNIRI_CLAUDE_DIR",
-                std::env::var_os("GNIRI_CLAUDE_DIR")
-                    .unwrap_or_else(|| runtime.path().join("claude").into()),
-            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(File::create(&niri_log)?);
-        options.language.apply(&mut command);
-        runtime.apply(&mut command);
+        environment.apply(&mut command)?;
 
         let mut process = Group::spawn(&mut command).context("starting dbus-run-session niri")?;
 
@@ -528,8 +556,7 @@ impl Session {
             niri_socket: PathBuf::from(field("niri_socket")?),
             wayland_display: field("wayland_display")?,
             pointer: RefCell::new(None),
-            language: options.language,
-            runtime,
+            environment,
         };
         if host_window.is_some() || headless.is_some() {
             // The window was resized after it was mapped; nothing is to be
@@ -602,21 +629,10 @@ impl Session {
         wait_until("gniri to stop", || {
             Ok(Self::ask(&self.gniri_socket, "Sync").is_err())
         })?;
-        let gniri = self
-            .gniri
-            .to_str()
-            .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
         let log = self.log("gniri-again")?;
-        let mut command = vec![
-            "sh".to_owned(),
-            "-c".to_owned(),
-            r#"log="$1"; shift; exec "$@" >"$log" 2>&1"#.to_owned(),
-            "sh".to_owned(),
-            log.display().to_string(),
-            gniri.to_owned(),
-        ];
-        command.extend(self.gniri_args.iter().cloned());
-        self.action(Action::Spawn { command })?;
+        self.action(Action::Spawn {
+            command: logged(&log, &self.gniri, &self.gniri_args)?,
+        })?;
         wait_until_within("gniri to start again", READY_TIMEOUT, || {
             Ok(Self::ask(&self.gniri_socket, "Sync").is_ok())
         })
@@ -625,12 +641,12 @@ impl Session {
 
     /// The first of the session's `XDG_DATA_DIRS`, empty to begin with.
     pub fn data_dir(&self) -> PathBuf {
-        data_dir(self.runtime.path())
+        data_dir(self.runtime_dir())
     }
 
     /// Where a session that was given its configuration has it.
     pub fn config_file(&self) -> PathBuf {
-        self.runtime.path().join(CONFIG)
+        self.runtime_dir().join(CONFIG)
     }
 
     /// Changes the configuration under the running shell.
@@ -649,12 +665,12 @@ impl Session {
 
     /// The session's `XDG_RUNTIME_DIR`.
     pub fn runtime_dir(&self) -> &Path {
-        self.runtime.path()
+        self.environment.runtime.path()
     }
 
     /// The nested compositor's Wayland socket.
     pub fn wayland_socket(&self) -> PathBuf {
-        self.runtime.path().join(&self.wayland_display)
+        self.runtime_dir().join(&self.wayland_display)
     }
 
     fn connect(&self) -> Result<Socket> {
@@ -725,42 +741,20 @@ impl Session {
         }
     }
 
-    /// Opens a flat-coloured application window (`gniri debug-window`) in the
-    /// session and waits until niri has mapped it.
+    /// Opens a window of this colour and waits until niri has mapped it.
     pub fn spawn_window(&self, colour: &str) -> Result<()> {
-        self.spawn_app_window(colour, None)
+        self.spawn_debug_window(&["--color", colour])
     }
 
-    /// The same, as a window of the application called `app_id`.
-    pub fn spawn_app_window(&self, colour: &str, app_id: Option<&str>) -> Result<()> {
-        self.spawn_debug_window(colour, app_id, None)
+    /// Opens a window of the application called `app_id`.
+    pub fn spawn_app_window(&self, colour: &str, app_id: &str) -> Result<()> {
+        self.spawn_debug_window(&["--color", colour, "--app-id", app_id])
     }
 
-    /// The same, with `title` if given.
-    pub fn spawn_debug_window(
-        &self,
-        colour: &str,
-        app_id: Option<&str>,
-        title: Option<&str>,
-    ) -> Result<()> {
-        let mut arguments = vec!["--color", colour];
-        if let Some(app_id) = app_id {
-            arguments.extend(["--app-id", app_id]);
-        }
-        if let Some(title) = title {
-            arguments.extend(["--title", title]);
-        }
-        self.spawn_debug_window_with(&arguments)
-    }
-
-    /// The same, with the `arguments` as they are.
-    pub fn spawn_debug_window_with(&self, arguments: &[&str]) -> Result<()> {
+    /// Runs `gniri debug-window` and waits until niri has mapped the window.
+    pub fn spawn_debug_window(&self, arguments: &[&str]) -> Result<()> {
         let before = self.window_count()?;
-        let gniri = self
-            .gniri
-            .to_str()
-            .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
-        let mut command = vec![gniri.to_owned(), "debug-window".to_owned()];
+        let mut command = vec![self.gniri.display().to_string(), "debug-window".to_owned()];
         command.extend(arguments.iter().map(|&argument| argument.to_owned()));
         self.action(Action::Spawn { command })?;
         wait_until("the debug window to open", || {
@@ -771,8 +765,7 @@ impl Session {
     /// The socket one of gniri's helper processes answers on in this
     /// session (crates/shell/src/ipc.rs).
     fn helper_socket(&self, helper: &str) -> PathBuf {
-        self.runtime
-            .path()
+        self.runtime_dir()
             .join(format!("gniri-{helper}.{}.sock", self.wayland_display))
     }
 
@@ -791,67 +784,44 @@ impl Session {
         Ok(reply["Ok"].take())
     }
 
-    /// Starts `gniri <subcommand>` in the session, with the options the
-    /// shell has (the same config, fixture and wallpaper), and waits until
-    /// it answers. For the lock screen and the polkit agent, which are
-    /// processes of their own.
+    /// Has niri start `gniri <subcommand>` with the options the shell has,
+    /// and waits until it answers. For the lock screen and the polkit agent,
+    /// which are processes of their own.
     pub fn spawn_helper(&self, subcommand: &str) -> Result<()> {
-        let gniri = self
-            .gniri
-            .to_str()
-            .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
-        let log = self.log(subcommand)?;
-        let socket = self.helper_socket(subcommand);
-        // One left behind by a run that was killed would look like an
-        // answer.
-        let _ = fs::remove_file(&socket);
-        let mut command = vec![
-            "sh".to_owned(),
-            "-c".to_owned(),
-            r#"log="$1"; shift; exec "$@" >"$log" 2>&1"#.to_owned(),
-            "sh".to_owned(),
-            log.display().to_string(),
-            gniri.to_owned(),
-        ];
-        command.extend(self.gniri_args.iter().cloned());
-        command.push(subcommand.to_owned());
-        self.action(Action::Spawn { command })?;
-        wait_until(&format!("gniri {subcommand} to start"), || {
-            Ok(Self::ask(&socket, "Sync").is_ok())
-        })
-        .with_context(|| format!("see {}", log.display()))?;
-        self.helpers.borrow_mut().push(subcommand.to_owned());
-        Ok(())
+        let mut arguments = self.gniri_args.clone();
+        arguments.push(subcommand.to_owned());
+        let command = logged(&self.log(subcommand)?, &self.gniri, &arguments)?;
+        self.helper(subcommand, || self.action(Action::Spawn { command }))
     }
 
-    /// Starts `gniri <subcommand>` as a child of this process, a client of
-    /// the nested compositor with the options the shell has, and waits
-    /// until it answers. Unlike [`Session::spawn_helper`] this also works
-    /// while the session is locked, when niri starts nothing, and the
-    /// caller can kill what it started.
+    /// The same as a child of this process, for a caller that is to kill it,
+    /// and for a locked session, where niri starts nothing.
     pub fn start_helper(&self, subcommand: &str) -> Result<Child> {
-        let log = self.log(subcommand)?;
-        let socket = self.helper_socket(subcommand);
-        let _ = fs::remove_file(&socket);
-        let output = File::create(&log)?;
+        let output = File::create(self.log(subcommand)?)?;
         let mut command = Command::new(&self.gniri);
         command
             .args(&self.gniri_args)
             .arg(subcommand)
             .env("WAYLAND_DISPLAY", &self.wayland_display)
             .env("NIRI_SOCKET", &self.niri_socket)
-            .env("GNIRI_INSTANCE", "test")
-            .env("GSK_RENDERER", "vulkan")
-            .env("GTK_A11Y", "none")
-            .env("GSETTINGS_BACKEND", "memory")
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output);
-        self.language.apply(&mut command);
-        self.runtime.apply(&mut command);
-        let child = command
-            .spawn()
-            .with_context(|| format!("starting gniri {subcommand}"))?;
+        self.environment.apply(&mut command)?;
+        self.helper(subcommand, || {
+            command
+                .spawn()
+                .with_context(|| format!("starting gniri {subcommand}"))
+        })
+    }
+
+    /// Starts a helper and waits until it answers.
+    fn helper<T>(&self, subcommand: &str, start: impl FnOnce() -> Result<T>) -> Result<T> {
+        let log = self.log(subcommand)?;
+        let socket = self.helper_socket(subcommand);
+        // One that was killed left its socket behind.
+        let _ = fs::remove_file(&socket);
+        let started = start()?;
         wait_until(&format!("gniri {subcommand} to start"), || {
             Ok(Self::ask(&socket, "Sync").is_ok())
         })
@@ -860,7 +830,7 @@ impl Session {
         if !helpers.iter().any(|helper| helper == subcommand) {
             helpers.push(subcommand.to_owned());
         }
-        Ok(child)
+        Ok(started)
     }
 
     /// Whether a helper process started with [`Session::spawn_helper`]
@@ -932,7 +902,7 @@ impl Session {
     pub fn client_command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
         command.env("WAYLAND_DISPLAY", &self.wayland_display);
-        self.runtime.apply(&mut command);
+        self.environment.runtime.apply(&mut command);
         command
     }
 

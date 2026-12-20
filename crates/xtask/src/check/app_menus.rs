@@ -65,7 +65,7 @@ pub(super) fn app_menus(tally: &mut Tally) -> Result<()> {
         "com.mitchellh.ghostty",
         "org.gnome.Settings",
     ] {
-        checker.session.spawn_app_window(WINDOW, Some(app))?;
+        checker.session.spawn_app_window(WINDOW, app)?;
     }
     checker.session.action(Action::OpenOverview {})?;
     checker.expect(

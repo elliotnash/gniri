@@ -197,7 +197,7 @@ const SCENARIOS: &[Scenario] = &[
             }
             stage
                 .session
-                .spawn_debug_window_with(&["--title", "gniri", "--busy", "50"])?;
+                .spawn_debug_window(&["--title", "gniri", "--busy", "50"])?;
             stage.act(Action::CloseOverview {}, 600)
         },
         round: |stage| {

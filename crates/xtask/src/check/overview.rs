@@ -60,7 +60,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     });
     checker
         .session
-        .spawn_app_window(WINDOW, Some("org.gnome.Settings"))?;
+        .spawn_app_window(WINDOW, "org.gnome.Settings")?;
     checker.expect(
         "an application that starts joins it after a separator, with a dot",
         |session| {
@@ -71,7 +71,7 @@ pub(super) fn overview(tally: &mut Tally) -> Result<()> {
     );
     checker
         .session
-        .spawn_app_window(WINDOW, Some("org.gnome.Nautilus"))?;
+        .spawn_app_window(WINDOW, "org.gnome.Nautilus")?;
     checker.expect("a favourite that starts only gets its dot", |session| {
         Ok(count_on(session, SURFACE, "#dash", "overview-tile")? == 7
             && count_on(session, SURFACE, "#dash", "app-grid-running-dot")? == 2)
