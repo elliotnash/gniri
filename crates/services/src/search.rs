@@ -153,6 +153,17 @@ impl State {
             .filter(|provider| !provider.results.is_empty())
     }
 
+    /// The [`shown`](Self::shown) providers without whether they are being
+    /// asked again, for telling whether what they found has changed.
+    pub fn results(&self) -> Vec<Provider> {
+        self.shown()
+            .map(|provider| Provider {
+                searching: false,
+                ..provider.clone()
+            })
+            .collect()
+    }
+
     /// Whether an answer is still awaited (`SearchResultsView`'s
     /// `searchInProgress`).
     pub fn searching(&self) -> bool {

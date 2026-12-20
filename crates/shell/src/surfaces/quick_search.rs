@@ -53,6 +53,7 @@ use std::time::Duration;
 
 use gniri_core::{Subscription, tr};
 use gniri_services::claude::{self, Attention};
+use gniri_services::{apps, search};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, pango};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
@@ -243,6 +244,8 @@ struct View {
     setting: Cell<bool>,
     /// A rebuild is waiting for the main loop.
     pending: Cell<bool>,
+    /// A line of text stands where results would be.
+    without_results: Cell<bool>,
     closed: Cell<bool>,
     subscriptions: RefCell<Vec<Subscription>>,
 }
@@ -355,6 +358,7 @@ impl View {
             output: monitor.connector().map(Into::into),
             setting: Cell::new(false),
             pending: Cell::new(false),
+            without_results: Cell::new(false),
             closed: Cell::new(false),
             subscriptions: RefCell::default(),
         });
@@ -498,20 +502,54 @@ impl View {
                 }
             }),
             services.search.state.select(
-                |search| (search.providers.clone(), search.terms.clone()),
+                |search| {
+                    let asked: Vec<String> = search
+                        .providers
+                        .iter()
+                        .map(|provider| provider.id.clone())
+                        .collect();
+                    (asked, search.results())
+                },
                 {
                     let rebuild = rebuild.clone();
                     move |_| rebuild()
                 },
             ),
+            services.search.state.select(search::State::searching, {
+                let view = Rc::downgrade(self);
+                move |_| {
+                    if let Some(view) = view.upgrade()
+                        && view.without_results.get()
+                    {
+                        view.queue_rebuild();
+                    }
+                }
+            }),
             services.apps.state.select(|apps| apps.installed.clone(), {
                 let rebuild = rebuild.clone();
                 move |_| rebuild()
             }),
-            services.niri.select(|niri| niri.windows.clone(), {
-                let rebuild = rebuild.clone();
-                move |_| rebuild()
-            }),
+            services.niri.select(
+                {
+                    let services = Rc::clone(services);
+                    move |niri| {
+                        let query = services.quick_search.with(|state| state.query.clone());
+                        let found = |apps: &apps::State| -> Vec<_> {
+                            results::windows(apps, &niri.windows, &apps::terms(&query))
+                                .into_iter()
+                                .map(|window| {
+                                    (window.id, window.title.clone(), window.app_id.clone())
+                                })
+                                .collect()
+                        };
+                        services.apps.state.with(found)
+                    }
+                },
+                {
+                    let rebuild = rebuild.clone();
+                    move |_| rebuild()
+                },
+            ),
             services.session.state.select(
                 |session| {
                     (
@@ -617,11 +655,10 @@ impl View {
             .quick_search
             .with(|state| (state.query.clone(), state.filter.clone()));
         let (blocks, sections) = with_sources(&self.services, |sources| {
-            (
-                results::blocks(sources, &query, filter.as_ref(), self.columns),
-                results::sections(sources, &query),
-            )
+            results::blocks(sources, &query, filter.as_ref(), self.columns)
         });
+        let without_results = |block: &Block| matches!(block, Block::Status(_));
+        self.without_results.set(blocks.iter().any(without_results));
         self.build_filters(sections, filter.as_ref());
 
         while let Some(child) = self.results.first_child() {

@@ -249,6 +249,20 @@ fn show_all(provider: &search::Provider) -> ShowAll {
     }
 }
 
+/// The windows every one of `words` is in the title or the application's
+/// name of, the one used last first.
+pub fn windows<'a>(apps: &apps::State, windows: &'a [Window], words: &[String]) -> Vec<&'a Window> {
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut found: Vec<&Window> = windows
+        .iter()
+        .filter(|window| window_matches(apps, window, words))
+        .collect();
+    found.sort_by_key(|window| std::cmp::Reverse(window.focus_time));
+    found
+}
+
 fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
     let words = apps::terms(query);
     let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
@@ -263,17 +277,6 @@ fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
             .map(|app| app.id.clone())
             .collect()
     };
-    // The window used last first.
-    let mut windows: Vec<&Window> = if words.is_empty() {
-        Vec::new()
-    } else {
-        sources
-            .windows
-            .iter()
-            .filter(|window| window_matches(sources.apps, window, &words))
-            .collect()
-    };
-    windows.sort_by_key(|window| std::cmp::Reverse(window.focus_time));
     let calculations = sources
         .search
         .shown()
@@ -317,7 +320,10 @@ fn find<'a>(sources: &Sources<'a>, query: &str) -> Found<'a> {
     Found {
         files,
         apps,
-        windows: windows.into_iter().map(|window| window.id).collect(),
+        windows: windows(sources.apps, sources.windows, &words)
+            .into_iter()
+            .map(|window| window.id)
+            .collect(),
         claude,
         new_sessions,
         calculations,
@@ -332,7 +338,10 @@ pub fn sections(sources: &Sources<'_>, query: &str) -> Vec<Section> {
     if query.trim().is_empty() {
         return Vec::new();
     }
-    let found = find(sources, query);
+    sections_of(&find(sources, query))
+}
+
+fn sections_of(found: &Found<'_>) -> Vec<Section> {
     let mut sections = Vec::new();
     if found.files.is_some() {
         sections.push(Section::Provider(FILES.to_owned()));
@@ -380,13 +389,13 @@ pub fn next_filter(
 }
 
 /// What the quick search shows for `query` under `filter`, with rows of
-/// `columns` applications.
+/// `columns` applications, and the [`sections`] there are.
 pub fn blocks(
     sources: &Sources<'_>,
     query: &str,
     filter: Option<&Section>,
     columns: usize,
-) -> Vec<Block> {
+) -> (Vec<Block>, Vec<Section>) {
     let columns = columns.max(1);
     // Nothing typed: the applications used last, if any.
     if query.trim().is_empty() {
@@ -396,7 +405,7 @@ pub fn blocks(
             .into_iter()
             .map(|app| app.id.clone())
             .collect();
-        return if recent.is_empty() {
+        let blocks = if recent.is_empty() {
             Vec::new()
         } else {
             vec![Block::Apps {
@@ -404,11 +413,24 @@ pub fn blocks(
                 recent: true,
             }]
         };
-    }
-    if *sources.lookup == Lookup::Pending {
-        return vec![Block::Status(Status::Searching)];
+        return (blocks, Vec::new());
     }
     let found = find(sources, query);
+    let sections = sections_of(&found);
+    let blocks = if *sources.lookup == Lookup::Pending {
+        vec![Block::Status(Status::Searching)]
+    } else {
+        blocks_of(sources, found, filter, columns)
+    };
+    (blocks, sections)
+}
+
+fn blocks_of(
+    sources: &Sources<'_>,
+    found: Found<'_>,
+    filter: Option<&Section>,
+    columns: usize,
+) -> Vec<Block> {
     let status = || {
         Block::Status(if sources.search.searching() {
             Status::Searching
@@ -622,6 +644,15 @@ mod tests {
             exec: Some(id.to_owned()),
             ..App::default()
         }
+    }
+
+    fn blocks(
+        sources: &Sources<'_>,
+        query: &str,
+        filter: Option<&Section>,
+        columns: usize,
+    ) -> Vec<Block> {
+        super::blocks(sources, query, filter, columns).0
     }
 
     fn installed() -> apps::State {

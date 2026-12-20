@@ -341,9 +341,10 @@ impl Inner {
             self.content.append(&section(&row));
         }
 
-        // Then each provider that found something.
+        // Then each provider that found something for the overview, not for
+        // the quick search.
         self.services.search.state.with(|search| {
-            for provider in search.shown() {
+            for provider in search.shown().filter(|_| !terms.is_empty()) {
                 let results = gtk::Box::builder()
                     .css_classes(["list-search-results"])
                     .orientation(gtk::Orientation::Vertical)
@@ -373,16 +374,18 @@ impl Inner {
         let have_results = !shown.is_empty();
         self.scroll.set_visible(have_results);
         self.status.set_visible(!have_results);
-        if !have_results {
-            let searching = self.services.search.state.with(search::State::searching);
-            self.status_text.set_label(&if searching {
-                tr("Searching")
-            } else {
-                tr("No results")
-            });
-        }
         self.shown.replace(shown);
+        self.show_status();
         self.select();
+    }
+
+    fn show_status(&self) {
+        let searching = self.services.search.state.with(search::State::searching);
+        self.status_text.set_label(&if searching {
+            tr("Searching")
+        } else {
+            tr("No results")
+        });
     }
 
     /// Shows which result Enter would take: the one the arrow keys are on,
@@ -504,22 +507,35 @@ pub fn build(services: &Rc<Services>) -> SearchResults {
             }
         }
     };
+    // The quick search asks the same providers.
+    let rebuild_if_searching = {
+        let (services, rebuild) = (Rc::clone(services), rebuild.clone());
+        move || {
+            if services.overview.with(super::Overview::searching) {
+                rebuild();
+            }
+        }
+    };
     let subscriptions = vec![
-        services.overview.select(|overview| overview.terms(), {
-            let rebuild = rebuild.clone();
-            move |_| rebuild()
-        }),
+        services
+            .overview
+            .select(|overview| overview.terms(), move |_| rebuild()),
         services.apps.state.select(|apps| apps.installed.clone(), {
-            let rebuild = rebuild.clone();
+            let rebuild = rebuild_if_searching.clone();
             move |_| rebuild()
         }),
         services
             .search
             .state
-            .select(|search| (search.providers.clone(), search.terms.clone()), {
-                let rebuild = rebuild.clone();
-                move |_| rebuild()
-            }),
+            .select(search::State::results, move |_| rebuild_if_searching()),
+        services.search.state.select(search::State::searching, {
+            let inner = Rc::downgrade(&inner);
+            move |_| {
+                if let Some(inner) = inner.upgrade() {
+                    inner.show_status();
+                }
+            }
+        }),
         services
             .overview
             .select(|overview| (overview.selected, overview.quiet), {
