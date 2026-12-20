@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Which window shows a session, and going there.
-//!
-//! Ghostty runs all its windows in one process, so the process tree names
-//! no window. Claude Code titles its terminal "<status> <session name>",
-//! which names the window whose front tab the session is in. Where titles
-//! do not tell, Ghostty is asked to present the session's surface with an
-//! activation token that carries no input event: niri marks the window
-//! that presents itself as urgent instead of focusing it, which names it.
-//! Each surface found is kept until its window closes.
+//! Which window shows a session, and going there. How a Ghostty window is told
+//! apart is in docs/DECISIONS.md, "Claude Code".
 
 use std::collections::BTreeMap;
 use std::rc::Rc;

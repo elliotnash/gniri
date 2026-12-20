@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the system can be asked to do from a search: power off, restart,
-//! lock the screen and so on. Port of `js/misc/systemActions.js`, as far
-//! as its search goes (`getMatchingActions`).
-//!
-//! The names and the keywords are GNOME Shell's, in its translations.
+//! What the system can be asked to do from a search: power off, restart, lock
+//! the screen and so on. The names and the keywords are GNOME Shell's, in its
+//! translations.
 
 use gniri_core::{tr, tr_in};
 use gniri_services::apps;
@@ -57,8 +55,8 @@ impl Action {
         }
     }
 
-    /// The words it is found by (`tokenizeKeywords`): a translated list
-    /// separated by semicolons, each part folded into its words.
+    /// The words it is found by: a translated list separated by semicolons,
+    /// each part folded into its words.
     fn keywords(self) -> Vec<String> {
         let list = tr(match self {
             Self::PowerOff => "power off;poweroff;shutdown;halt;stop",
@@ -73,7 +71,7 @@ impl Action {
 }
 
 /// The actions every one of `terms` starts a keyword of, among those
-/// `available` lets through (`SystemActions.getMatchingActions`).
+/// `available` lets through.
 pub fn matching(terms: &[String], available: impl Fn(Action) -> bool) -> Vec<Action> {
     let terms: Vec<String> = terms.iter().flat_map(|term| apps::terms(term)).collect();
     if terms.is_empty() {

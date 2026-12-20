@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The quick search's menus, which the stage shows under their buttons:
-//! a provider's section's (⋮), with its application and a way to hide it
-//! from the searches, and the help (ⓘ), with the keys and the categories
-//! that were hidden. Both are in GNOME's design for its search.
+//! The quick search's menus, which the stage shows under their buttons: a
+//! provider's section's (⋮), with its application and a way to hide it, and the
+//! help (ⓘ), with the keys and the categories that were hidden.
 
 use std::rc::Rc;
 

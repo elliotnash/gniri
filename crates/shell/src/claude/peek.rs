@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Turns that finish while their terminal is not in front pop up under the
-//! Claude indicator, newest on top, each for a few seconds unless the
-//! pointer is on them: the session, its folder and the start of its
-//! answer. They never take the keyboard. An answer opens the Claude menu
-//! with its session unfolded, ready for a reply.
+//! Claude indicator for a few seconds, newest on top. They never take the
+//! keyboard; an answer opens the Claude menu with its session unfolded.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;

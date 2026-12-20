@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Claude Code's sessions in the shell. The service
-//! (`gniri_services::claude`) reads what they are doing when told that
-//! something changed; this tells it, and says when the user has seen a
-//! session.
+//! Claude Code's sessions in the shell. The service reads them when told that
+//! something changed; this tells it, says when the user has seen a session, and
+//! marks the windows of those that want the user urgent.
 
 mod ask;
 pub mod card;
@@ -231,7 +230,6 @@ fn mark_wanting(services: &Rc<Services>) -> Vec<Subscription> {
     vec![on_niri, on_sessions, on_config]
 }
 
-/// What was learned of a window goes with it.
 fn forget_closed(services: &Rc<Services>) -> Subscription {
     let learned = services.claude_windows.clone();
     services.niri.select(
@@ -262,7 +260,6 @@ pub fn age(since_ms: i64, now: i64) -> String {
     }
 }
 
-/// A name over what there is to say of it, each cut short where it is too long.
 fn two_lines(name_class: &str, detail_class: &str) -> (gtk::Box, gtk::Label, gtk::Label) {
     let line = |class: &str| {
         gtk::Label::builder()

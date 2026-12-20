@@ -54,7 +54,6 @@ pub fn window(
     (window, corner)
 }
 
-/// No wider than the card gets.
 pub fn clamp(child: &impl IsA<gtk::Widget>) -> adw::Clamp {
     adw::Clamp::builder()
         .maximum_size(MAX_WIDTH)

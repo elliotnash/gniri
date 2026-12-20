@@ -1,51 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The quick search's surface: a frosted card in the upper part of one
-//! output, over whatever is there, with the keyboard while it is open.
-//! What it shows is decided in `crate::quick_search`.
-//!
-//! The surface covers its output, so that a click beside the card closes
-//! it, and draws nothing but the card: the desktop around it stays as it
-//! is. The card starts as the entry alone and grows down as results come,
-//! up to a height past which they scroll.
-//!
-//! Widget tree:
-//!
-//! ```text
-//! window.gniri-quick-search-window
-//!   box.quick-search-stage                  the output; a click closes
-//!     box.quick-search (Frosted)              the card
-//!       box.quick-search-content
-//!         box.quick-search-bar
-//!           box.quick-search-entry
-//!             image                             edit-find-symbolic
-//!             text
-//!             image.quick-search-clear          edit-clear-symbolic
-//!           button.quick-search-help          ⓘ: the keys, the hidden
-//!         box.quick-search-filters
-//!           button.quick-search-filter        one a section (.selected)
-//!         scrolledwindow.quick-search-scroll
-//!           box.quick-search-results
-//!             grid.quick-search-apps
-//!               button.quick-search-app
-//!                 label.search-number          while Ctrl is held
-//!             overlay
-//!               button.quick-search-card.quick-search-calculation
-//!                 label.quick-search-expression
-//!                 label.quick-search-answer
-//!               button.quick-search-card-button   opens Calculator
-//!             button.quick-search-card.quick-search-action
-//!             box.quick-search-section
-//!               box.quick-search-section-header
-//!                 label.quick-search-section-title
-//!                 button.quick-search-show-all
-//!                 button.quick-search-section-menu     ⋮
-//!               button.quick-search-row
-//!             label.quick-search-status          "Searching", "No results"
-//!             button.quick-search-card.quick-search-web
-//! ```
-//!
-//! What the keys are on has the `selected` class.
+//! The quick search's surface: a frosted card in the upper part of one output,
+//! with the keyboard while it is open. The surface covers its output, so that a
+//! click beside the card closes it.
 
 mod keys;
 mod rows;
@@ -104,7 +61,6 @@ fn geometry(width: i32, height: i32) -> (i32, i32, i32) {
     (card, top, results)
 }
 
-/// How many application tiles fit a row of a card `width` wide.
 fn app_columns(width: i32) -> usize {
     let room = width - 2 * CARD_PADDING + APP_SPACING;
     usize::try_from(room / (APP_TILE_WIDTH + APP_SPACING))
@@ -112,7 +68,6 @@ fn app_columns(width: i32) -> usize {
         .max(1)
 }
 
-/// Reads everything the quick search draws from.
 fn with_sources<R>(services: &Services, read: impl FnOnce(&Sources<'_>) -> R) -> R {
     let (web, claude) = services.config.with(|config| {
         (
@@ -166,7 +121,6 @@ struct View {
     /// Each section's header: whether it shows all or goes back, and its
     /// menu's button if it has a menu.
     headers: RefCell<Vec<(Section, ShowAll, Option<gtk::Button>)>>,
-    /// The applications' numbers.
     numbers: Numbers,
     /// The output the card is on, where its menus open.
     output: Option<String>,
@@ -309,7 +263,6 @@ impl View {
             }
         });
 
-        // What is typed is searched for.
         text.connect_changed({
             let view = Rc::downgrade(&view);
             move |text| {
@@ -330,7 +283,6 @@ impl View {
         });
         clear.add_controller(click);
 
-        // A click beside the card closes it.
         let click = gtk::GestureClick::builder().button(0).build();
         click.connect_pressed({
             let services = Rc::clone(services);
@@ -542,7 +494,6 @@ impl View {
         self.subscriptions.replace(subscriptions);
     }
 
-    /// Puts `query` in the entry, unless it is there already.
     fn show_query(&self, query: &str) {
         if self.text.text().as_str() != query {
             self.setting.set(true);

@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The card Claude Code's questions, plans and permission prompts pop up
-//! on, under the Claude indicator of the output the user is looking at:
-//! one ask at a time, oldest first. It takes the keyboard only when asked
-//! to, by Super+G or a click on what needs typing, so it never takes keys
-//! meant for a window.
+//! The card Claude Code's questions, plans and permission prompts pop up on, one
+//! at a time under the Claude indicator. It takes the keyboard only by Super+G or
+//! a click on what needs typing, so it never takes keys meant for a window.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashSet};
@@ -270,7 +268,6 @@ impl Inner {
             && !services.quick_search.with(QuickSearch::is_open)
     }
 
-    /// Brings the surface in line with the card.
     fn render(self: &Rc<Self>) {
         let shown = self.shown().filter(|_| self.enabled());
         let found = self.services.claude.state.with(|state| {

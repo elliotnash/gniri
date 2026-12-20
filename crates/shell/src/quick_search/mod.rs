@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The quick search: a card over the desktop that searches what the
-//! overview's search does, and some more, without opening the overview
-//! (`gniri msg search`, Super+Space).
-//!
-//! GNOME Shell has no such thing; it follows GNOME's design for its search
-//! (`os-mockups/search/shell-search.svg`), with filters and the recent
-//! applications from its sketches of a command search. The surface it is
-//! drawn on is `surfaces::quick_search`.
+//! The quick search: a card over the desktop that searches what the overview's
+//! search does, and more, without opening the overview (`gniri msg search`,
+//! Super+Space).
 
 pub mod actions;
 pub mod menu;
@@ -241,7 +236,6 @@ pub fn activate(services: &Rc<Services>, target: &Target, second: bool) {
     close(services);
 }
 
-/// Runs one of the system's actions (`SystemActions.activateAction`).
 fn run(services: &Services, action: Action) {
     use crate::dialogs::end_session::Kind;
     use gniri_services::session::Command;

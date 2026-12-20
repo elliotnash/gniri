@@ -2,11 +2,6 @@
 
 //! What the quick search shows for what is typed: pure functions of the
 //! services' state.
-//!
-//! The order follows GNOME's design for its search (`os-mockups`,
-//! `shell-search.svg`): a row of applications, the answers of a
-//! calculation, the system's actions, then a section for each kind of
-//! result under a header. A row to search the web comes last.
 
 use std::path::PathBuf;
 

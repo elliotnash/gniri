@@ -3,29 +3,6 @@
 //! The Claude menu, under its indicator in the bar: the sessions by what
 //! they need of the user, each a row that goes to its terminal, and the
 //! plan's limits.
-//!
-//! ```text
-//! GniriFrosted.popup-menu-content.claude-menu
-//!   clamp
-//!     box.claude-menu-items
-//!       box.popup-separator-menu-item          a section's heading
-//!       box.claude-session(.waiting|.finished|.working|.idle)
-//!         box.claude-session-row(.open)          lights up as one item
-//!           button.claude-session-go             goes to the terminal
-//!             box.claude-status                    its dot
-//!             box
-//!               label.claude-session-name
-//!               label.claude-session-detail
-//!           button.claude-session-expand         where it can be replied to
-//!         revealer
-//!           box.claude-session-more              as an open submenu's box
-//!             scrolledwindow.claude-answer-scroll > label.claude-answer
-//!             box.claude-reply
-//!               box.st-entry.claude-reply-entry > text
-//!               button.claude-continue
-//!       label.claude-menu-note
-//!       grid.claude-usage
-//! ```
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -146,7 +123,6 @@ fn capitalized(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// What the list is made of.
 #[derive(Clone, PartialEq)]
 enum Key {
     Heading(Section),
