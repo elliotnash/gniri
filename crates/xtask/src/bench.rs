@@ -529,7 +529,18 @@ impl Counter {
     fn start(process: u32, directory: &Path) -> Result<Self> {
         let output = directory.join(format!("{process}.count"));
         let process = process.to_string();
-        let arguments = ["stat", "-x", ";", "-e", "instructions:u", "-p", &process];
+        // On a processor with two kinds of core perf counts on each apart, and
+        // without this makes each count stand for all of the time.
+        let arguments = [
+            "stat",
+            "--no-scale",
+            "-x",
+            ";",
+            "-e",
+            "instructions:u",
+            "-p",
+            &process,
+        ];
         Perf::start(&arguments, output).map(Self)
     }
 
