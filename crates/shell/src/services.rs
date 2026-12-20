@@ -412,7 +412,7 @@ impl Services {
         )];
         links.extend(services.follow_songs());
         if let Some(path) = state_file {
-            links.extend(services.keep_saving(path));
+            links.extend(saving::keep(&services, path));
         }
         services._links.replace(links);
         services
