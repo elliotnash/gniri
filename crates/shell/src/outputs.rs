@@ -13,7 +13,6 @@ use gniri_services::niri::Screen;
 use gtk::gdk;
 
 use crate::monitors;
-use crate::ready::ReadyTracker;
 use crate::services::Services;
 use crate::surfaces::banner::{self, Banner, Tray};
 use crate::surfaces::osd::{self, Osd};
@@ -164,13 +163,11 @@ pub struct Outputs {
 
 impl Outputs {
     /// Builds the surfaces for every output there is now and keeps doing so
-    /// as outputs appear and disappear. `ready` hears about the surfaces of
-    /// the outputs present at the start.
+    /// as outputs appear and disappear.
     pub fn start(
         app: &adw::Application,
         services: &Rc<Services>,
         wallpaper_for: impl Fn(&Config) -> Option<WallpaperSource> + 'static,
-        ready: &ReadyTracker,
     ) -> Rc<Self> {
         let config = services.config.get();
         let outputs = Rc::new(Self {
@@ -186,11 +183,6 @@ impl Outputs {
         });
 
         outputs.sync();
-        for output in outputs.outputs.borrow().iter() {
-            for window in output.windows() {
-                ready.watch(window);
-            }
-        }
 
         outputs.tray.replace(Some(Tray::start(services, {
             let outputs = Rc::downgrade(&outputs);
@@ -214,6 +206,12 @@ impl Outputs {
             }
         })));
         outputs
+    }
+
+    /// The surfaces that are mapped from the start.
+    pub fn windows(&self) -> Vec<gtk::ApplicationWindow> {
+        let outputs = self.outputs.borrow();
+        outputs.iter().flat_map(Output::windows).cloned().collect()
     }
 
     fn sync(&self) {
