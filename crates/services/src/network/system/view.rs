@@ -609,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn the_toggles_are_there_as_gnome_shows_them() {
+    fn a_toggle_shows_while_its_adapter_can_be_used() {
         let shown = |kind, state| {
             let mut system = system();
             add_device(&mut system, "/device", kind, state);
