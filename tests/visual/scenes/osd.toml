@@ -1,6 +1,3 @@
-# The on-screen display, as in GNOME's `osd` reference capture: an empty
-# desktop and a request to show a volume icon at 60%.
-
 [fixture]
 time = "2026-11-14T08:28:00"
 power = { profile = "performance", battery = { percentage = 91 } }

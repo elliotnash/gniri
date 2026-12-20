@@ -1,18 +1,10 @@
-# Claude Code's sessions, for `cargo xtask check claude` and for looking
-# at them: `cargo xtask nest --scene claude`. GNOME has nothing to compare
-# with.
-#
-# Two sessions wait (one for answers to two questions, one for a
-# permission), one has finished a turn nobody has seen, one works and one
-# idles. The plugin runs in three of them, and the plan's limits are
-# known. The card shows the older ask. `claude-menu` opens the menu over
-# it.
-#
-# Two windows stand in for terminals, by their titles: the waiting board
-# notes' on the first workspace, the unseen microscope's on the second.
-# Neither has the focus, which would mark it seen: the test niri config
-# opens them without it, and each workspace has another window that keeps
-# it.
+# Two sessions wait (one for answers to two questions, one for a permission),
+# one has finished a turn nobody has seen, one works and one idles. The plugin
+# runs in three of them, and the plan's limits are known. Two windows stand in
+# for terminals, by their titles: the waiting board notes' on the first
+# workspace, the unseen microscope's on the second. Neither has the focus,
+# which would mark it seen: the test niri config opens them without it, and
+# each workspace has another window that keeps it.
 
 [fixture]
 time = "2026-11-14T08:28:00"

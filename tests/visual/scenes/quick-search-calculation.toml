@@ -1,6 +1,5 @@
-# The quick search answering a calculation, as GNOME Calculator answers
-# one: the calculation with what to copy, and a result that opens
-# Calculator on it, which the card's button stands for.
+# As GNOME Calculator answers: the calculation with what to copy, and a result
+# that opens Calculator on it, which the card's button stands for.
 
 extends = "quick-search"
 

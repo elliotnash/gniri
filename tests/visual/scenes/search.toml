@@ -1,8 +1,5 @@
-# A search, as in GNOME's `search` reference capture: "calculator" finds
-# two applications, one result in Characters and many in Software, which
-# shows five. The applications and what the providers find are the
-# scene's own, with the words GNOME's capture had: under a fixture nothing
-# is asked over D-Bus.
+# "calculator" finds two applications, one result in Characters and many in
+# Software, which shows five. The words are those of GNOME's capture.
 
 [fixture]
 time = "2026-11-14T08:28:00"

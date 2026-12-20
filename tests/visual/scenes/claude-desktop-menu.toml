@@ -1,5 +1,3 @@
-# The Claude menu opened from the computer-use pill of `claude-desktop`.
-
 extends = "claude-desktop"
 
 [[steps]]

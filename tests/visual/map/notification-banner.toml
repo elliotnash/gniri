@@ -1,13 +1,8 @@
-# A notification banner: gniri's widgets against GNOME Shell's actors.
-# Read by `cargo xtask diff notification-banner` (crates/xtask/src/diff.rs).
-
 surface = "gniri-banner"
 root = ".notification-banner"
-# It sits under the middle of the panel, which keeps the top of the screen
-# to itself.
 attach = "center"
 below = "gniri-panel"
-# Its shadow is compared too.
+# With its shadow.
 margin = 12
 wallpaper = "/usr/share/backgrounds/f45/default/f45-01-night.jxl"
 
@@ -19,8 +14,7 @@ reference = "notification-banner"
 name = "banner"
 anchor = "stretch"
 
-# Pairs that depend on the size of a piece of text allow one pixel, as in
-# panel.toml.
+# Text measures up to a pixel differently (panel.toml).
 
 [[pairs]]
 name = "header"

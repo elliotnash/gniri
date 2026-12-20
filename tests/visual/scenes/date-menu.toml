@@ -1,7 +1,3 @@
-# The date menu, as in GNOME's `date-menu` reference capture: the reference
-# notification three times over, two notices of GNOME Software under it, and
-# the calendar on the day of the capture.
-
 # What the real-wallpaper capture showed.
 [fixture]
 time = "2026-11-14T08:28:00"

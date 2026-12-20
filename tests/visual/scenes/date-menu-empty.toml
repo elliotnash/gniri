@@ -1,5 +1,4 @@
-# The date menu with nothing in its list, on a day other than a Saturday.
-# GNOME was not captured in this state; the scene is for looking at.
+# On a day other than a Saturday.
 
 [fixture]
 time = "2026-01-15T09:41:00"

@@ -1,7 +1,3 @@
-# The quick settings menu, as in GNOME's `quick-settings` reference capture:
-# Wi-Fi connected, Bluetooth on with nothing connected, the performance
-# power profile, dark style on.
-
 # What the real-wallpaper capture showed.
 [fixture]
 time = "2026-11-14T08:28:00"
@@ -18,8 +14,7 @@ profile = "performance"
 profiles = ["performance", "balanced", "power-saver"]
 battery = { percentage = 91 }
 
-# Two outputs, so the slider has its device menu button, as on the
-# reference machine.
+# Two outputs, so that the slider has its device menu button.
 [fixture.audio]
 output = { volume = 0.2545 }
 outputs = [

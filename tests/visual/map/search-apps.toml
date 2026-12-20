@@ -1,8 +1,5 @@
-# The applications a search found: gniri's widgets against GNOME Shell's
-# actors. Read by `cargo xtask diff search-apps` (crates/xtask/src/diff.rs).
-#
-# The applications are the scene's own. Their icons and names are blacked
-# out of the reference and never compared; where they are is compared.
+# The icons and names are blacked out of the reference; only where they are is
+# compared.
 
 root = ".grid-search-results"
 surface = "gniri-overview"

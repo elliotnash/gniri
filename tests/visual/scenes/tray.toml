@@ -1,14 +1,8 @@
-# Applications' indicators in the bar, for `cargo xtask check tray` and
-# for looking at them: `cargo xtask nest --scene tray`, then a click on an
-# indicator, or `gniri msg debug open-tray-menu org.example.Chat` (the
-# overflow's menu without an indicator). GNOME has no tray to compare with.
-#
-# Six indicators show and one does not (Updates is passive): four in the
-# bar, which is as many as `[tray] max_icons` lets in, and two in the
-# overflow. Chat activates on a click and has a menu with every kind of
-# entry. Battery cannot be activated, so a click opens its menu. Sync's
-# icon is in colour only. Weather has a label beside its icon. VPN is only
-# a menu. Printer has no menu at all.
+# Updates is passive and does not show. Four of the others are in the bar, as
+# many as `[tray] max_icons` lets in, and two in the overflow. Chat activates
+# on a click and has a menu with every kind of entry. Battery cannot be
+# activated, so a click opens its menu. Sync's icon is in colour only. Weather
+# has a label beside its icon. VPN is only a menu. Printer has no menu at all.
 
 [fixture]
 time = "2026-11-14T08:28:00"

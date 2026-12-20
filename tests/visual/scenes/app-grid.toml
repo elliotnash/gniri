@@ -1,7 +1,5 @@
-# The app grid, as in GNOME's `app-grid` reference capture: the first of
-# two pages. The applications are the scene's own: the dash's eight, of
-# which Settings runs without being a favourite and so is in the grid with
-# a dot under it, and enough others to need a second page.
+# The first of two pages. Settings runs without being a favourite, so it is in
+# the grid with a dot under it.
 
 [fixture]
 time = "2026-11-14T08:28:00"

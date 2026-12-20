@@ -1,7 +1,5 @@
-# The quick settings menu with everything in it at once: a wired
-# connection, a VPN, a Bluetooth device, a microphone in use, night light. GNOME
-# was not captured in this state; the scene is for looking at, and for the
-# submenus the reference machine could not show.
+# Everything in the menu at once: a wired connection, a VPN, a Bluetooth
+# device, a microphone in use, night light.
 
 extends = "quick-settings"
 

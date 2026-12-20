@@ -1,6 +1,3 @@
-# The busy quick settings menu with the VPN submenu open. GNOME was not
-# captured with a VPN; the scene is for looking at.
-
 extends = "quick-settings-busy"
 
 [[steps]]

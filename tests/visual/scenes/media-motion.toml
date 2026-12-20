@@ -1,6 +1,3 @@
-# The `media` scene with animations on, for watching the pill come and go
-# and the words light up. Not compared with anything.
-
 extends = "media"
 
 [fixture]

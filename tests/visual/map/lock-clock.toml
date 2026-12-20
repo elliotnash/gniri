@@ -1,8 +1,5 @@
-# The lock screen's clock: gniri's widgets against GNOME Shell's actors.
-# Read by `cargo xtask diff lock-clock` (crates/xtask/src/diff.rs).
-#
-# GNOME's own lock screen was only captured over the real wallpaper (and by
-# accident: docs/DECISIONS.md, S15), so there is no flat-wallpaper tier.
+# GNOME's lock screen was only captured over the real wallpaper
+# (docs/DECISIONS.md, S15).
 
 surface = "gniri-lock"
 root = ".unlock-dialog-clock"

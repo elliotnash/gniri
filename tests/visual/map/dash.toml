@@ -1,15 +1,9 @@
-# The dash: gniri's widgets against GNOME Shell's actors.
-# Read by `cargo xtask diff dash` (crates/xtask/src/diff.rs).
-#
-# The applications are the scene's own. Their icons are blacked out of the
-# reference and never compared; where the icons are is compared.
+# The icons are blacked out of the reference; only where they are is compared.
 
 surface = "gniri-overview"
 root = ".dash-background"
-# The items are beside the background, not in it, as in GNOME.
+# The items are beside the background, not in it.
 tree = "#dash"
-# It sits at the bottom centre of the screen, on a surface that starts
-# under the panel.
 attach = "center"
 vertical = "bottom"
 below = "gniri-panel"

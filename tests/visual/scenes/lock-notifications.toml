@@ -1,6 +1,5 @@
-# The lock screen with what arrived while nobody looked: a media player's
-# card, an application's notifications as a count, and a notification about
-# the system in full. GNOME was not captured so; the scene is for looking at.
+# A player's card, an application's notifications as a count, and one about
+# the system in full.
 
 extends = "lock"
 

@@ -1,6 +1,4 @@
-# What is playing, beside the clock: for `cargo xtask check media` and for
-# looking at. GNOME has nothing like it to compare with. The song stands
-# still until `gniri msg debug media playing`.
+# The song stands still until `gniri msg debug media playing`.
 
 [fixture]
 # The first verse has a time for each word, the second for each line.

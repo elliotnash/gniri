@@ -1,6 +1,3 @@
-# The quick search with nothing typed: the applications used last, Files
-# the most lately.
-
 extends = "quick-search"
 
 [[steps]]

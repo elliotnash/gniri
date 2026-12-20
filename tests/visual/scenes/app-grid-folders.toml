@@ -1,7 +1,5 @@
-# The app grid with two folders of the scene's applications, arranged as
-# a drag would leave them: GNOME's own two folder names, and one of the
-# user's. Nothing of GNOME was captured in this state: for looking at,
-# and for `cargo xtask check folders`.
+# Arranged as a drag would leave them: GNOME's own two folder names, and one
+# of the user's.
 
 extends = "app-grid"
 

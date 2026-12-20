@@ -1,8 +1,4 @@
-# The top panel: gniri's widgets against GNOME Shell's actors.
-# Read by `cargo xtask diff panel` (crates/xtask/src/diff.rs).
-
 surface = "gniri-panel"
-# The panel spans the top edge of the screen.
 attach = "stretch"
 wallpaper = "/usr/share/backgrounds/f45/default/f45-01-night.jxl"
 
@@ -19,7 +15,7 @@ scene = "panel-overview"
 reference = "panel-overview"
 regions = ["left", "right"]
 
-# Strips compared pixel by pixel, each wide enough to hold its content.
+# Each wide enough to hold its content.
 [[regions]]
 name = "left"
 anchor = "left"
@@ -39,13 +35,10 @@ name = "right"
 anchor = "right"
 width = 200
 
-# Selectors: crates/xtask/src/tree.rs.
-#
-# Pairs that depend on the size of a piece of text allow one pixel. Pango
-# measures the same string in the same font up to a pixel differently under
-# GTK than under Clutter (the clock: 130x18 against 129x19), and the label
-# and everything sized by it inherit that. The extra tenth covers em-sized
-# paddings, which GTK does not round to whole pixels when it allocates.
+# Pango measures the same string in the same font up to a pixel differently
+# under GTK than under Clutter (the clock: 130x18 against 129x19), and
+# everything sized by a text inherits that. The extra tenth covers em-sized
+# paddings, which GTK does not round to whole pixels.
 
 [[pairs]]
 name = "bar"
