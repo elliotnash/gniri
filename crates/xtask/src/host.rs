@@ -1,20 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A host for the nested sessions that shows nothing: a headless mutter with
-//! one virtual monitor (`cargo xtask --headless ...`).
+//! A headless mutter for the nested sessions to run in (`--headless`), with
+//! one virtual monitor that nobody sees and that never locks or blanks.
 //!
-//! A nested niri is a window of the compositor it runs in, so in the user's
-//! own session a window comes and goes on their screen with every run. A
-//! headless mutter has no screen: it draws the window on a virtual monitor
-//! nobody looks at, which never locks or blanks either.
-//!
-//! The virtual monitor is the GNOME reference screen, 2240x1400 pixels at
-//! scale 1.25. The nested window then has the size and the scale it has on
-//! the laptop's screen, so the comparisons with the reference hold as they
-//! do there (at mutter's own scale of 1 the nested output would be smaller,
-//! and the overview's pictures would differ). mutter takes no scale on its
-//! command line: it is set over mutter's D-Bus interface, on a bus of the
-//! host's own.
+//! The monitor has the size and scale of the reference screen: at another
+//! scale the nested output would be smaller and the comparisons would not
+//! hold.
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -29,37 +20,29 @@ use crate::processes::Group;
 use crate::runtime::RuntimeDir;
 use crate::session;
 
-/// The reference screen, in physical pixels, and its scale.
 const MONITOR: (u32, u32) = (2240, 1400);
 const SCALE: &str = "1.25";
 
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The Wayland socket of the headless host, once one runs.
 static DISPLAY: OnceLock<PathBuf> = OnceLock::new();
 
-/// The Wayland socket nested sessions run in when a headless host runs;
-/// `None` for the session around this process.
+/// The Wayland socket of the headless host, if one runs.
 pub fn display() -> Option<&'static Path> {
     DISPLAY.get().map(PathBuf::as_path)
 }
 
-/// The running host. Dropping it stops it.
 pub struct Host {
     mutter: Group,
-    /// The host's private session bus.
     _bus: Group,
     bus_address: String,
-    /// The Wayland socket mutter listens on.
     socket: PathBuf,
-    /// The host's `XDG_RUNTIME_DIR`, removed after the host has stopped.
+    /// Last, as it has to outlive the host's processes.
     _runtime: RuntimeDir,
 }
 
 impl Host {
     pub fn start(refresh: u32) -> Result<Self> {
-        // What the host's bus starts stays apart from the user's, as in a
-        // nested session.
         let runtime = RuntimeDir::create()?;
         let name = "gniri-host";
         let socket = runtime.path().join(name);
@@ -67,8 +50,7 @@ impl Host {
         let config = runtime.path().join("config");
         fs::create_dir(&config)?;
 
-        // A bus of its own, where mutter owns names that the user's session
-        // may already have.
+        // mutter owns names that the user's session may already have.
         let mut bus = Command::new("dbus-daemon");
         runtime.apply(&mut bus);
         bus.args(["--session", "--nofork", "--print-address"])
@@ -137,7 +119,7 @@ impl Host {
         Ok(host)
     }
 
-    /// Gives the virtual monitor the reference's scale.
+    /// mutter takes no scale on its command line.
     fn set_scale(&mut self) -> Result<()> {
         // `(uint32 serial, [((connector, vendor, product, serial),
         // [(mode id, width, height, ...)], ...)], ...)`: one monitor, with
@@ -166,8 +148,6 @@ impl Host {
         Ok(())
     }
 
-    /// Calls a method of mutter's `org.gnome.Mutter.DisplayConfig` and
-    /// returns its reply as `gdbus` prints it.
     fn display_config(&self, method: &str, arguments: &[&str]) -> Result<String> {
         let output = Command::new("gdbus")
             .args(["call", "--address", &self.bus_address])
@@ -202,15 +182,14 @@ impl Drop for Host {
     }
 }
 
-/// The text between the first `start` and the next `end` after it.
 fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
     let from = text.find(start)? + start.len();
     let to = from + text[from..].find(end)?;
     Some(&text[from..to])
 }
 
-/// The single-quoted string that `start` (ending in its opening quote)
-/// begins, and the text after it.
+/// The single-quoted string that `start`, with its opening quote, begins, and
+/// the text after it.
 fn quoted_after<'a>(text: &'a str, start: &str) -> Option<(&'a str, &'a str)> {
     let from = text.find(start)? + start.len();
     let to = from + text[from..].find('\'')?;
@@ -221,8 +200,7 @@ fn quoted_after<'a>(text: &'a str, start: &str) -> Option<(&'a str, &'a str)> {
 mod tests {
     use super::*;
 
-    /// What `gdbus` printed for a headless mutter 51's state, with fewer
-    /// scales and properties.
+    /// What `gdbus` printed for mutter 51, shortened.
     const STATE: &str = "(uint32 2, [(('Meta-0', 'MetaVendor', 'MetaVirtualMonitor', \
         '0x00'), [('2240x1400@60.000', 2240, 1400, 60.0, 1.0, [1.0, 1.25, 1.75, 2.0], \
         {'is-current': <true>, 'is-preferred': <true>})], {'is-builtin': <false>, \

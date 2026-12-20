@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What runs beside this process, and ends with it.
+//! The processes this one starts, which end with it.
 
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -39,7 +39,6 @@ impl Group {
         Self::spawn_ended_by(Signal::Kill, command)
     }
 
-    /// Starts another xtask.
     pub fn spawn_xtask(command: &mut Command) -> io::Result<Self> {
         Self::spawn_ended_by(Signal::Terminate, command)
     }
@@ -53,7 +52,6 @@ impl Group {
         Ok(Self { leader, ended_by })
     }
 
-    /// The leader, to read from or to ask for its status.
     pub fn leader(&mut self) -> &mut Child {
         &mut self.leader
     }
@@ -62,7 +60,6 @@ impl Group {
         self.leader.id()
     }
 
-    /// How the leader ended, if it has.
     pub fn ended(&mut self) -> io::Result<Option<ExitStatus>> {
         self.leader.try_wait()
     }

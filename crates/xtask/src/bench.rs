@@ -506,7 +506,7 @@ impl Perf {
             .spawn()
             .context("starting perf")?;
 
-        // Opened for both, so that neither waits for perf to have them.
+        // For both, so that neither waits for perf to have them open.
         let open = |path: &Path| OpenOptions::new().read(true).write(true).open(path);
         let answer = open(answer)?;
         // Open until perf has answered: a pipe nobody has open forgets what
@@ -532,7 +532,6 @@ impl Perf {
         Ok(perf)
     }
 
-    /// Returns the file it wrote.
     fn stop(mut self) -> Result<PathBuf> {
         Command::new("kill")
             .args(["-INT", &self.process.id().to_string()])
@@ -545,7 +544,6 @@ impl Perf {
     }
 }
 
-/// Counts one process's instructions.
 struct Counter(Perf);
 
 impl Counter {
@@ -588,8 +586,7 @@ impl Counter {
     }
 }
 
-/// The time the GPU has worked for a process, in nanoseconds: what the kernel
-/// says in `/proc/<PID>/fdinfo` (drm-usage-stats).
+/// In nanoseconds, from `/proc/<PID>/fdinfo` (drm-usage-stats).
 fn gpu_time(process: u32) -> Option<u64> {
     // Files of the same client say the same.
     let mut clients = BTreeMap::new();

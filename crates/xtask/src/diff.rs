@@ -55,60 +55,51 @@ enum BoxKind {
     Text,
 }
 
-/// Which screen edge a component hangs from, vertically.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "kebab-case")]
 enum Vertical {
     #[default]
     Top,
     Bottom,
-    /// In the middle of the screen (a dialog, the lock screen's clock).
     Center,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Map {
-    /// Layer-shell namespace of our surface.
+    /// Layer-shell namespace.
     surface: String,
-    /// Selector of the widget that corresponds to the reference's root
-    /// actor. The surface's own root if unset.
+    /// The widget that corresponds to the reference's root actor; the
+    /// surface's own root if unset.
     root: Option<String>,
-    /// Selector of a widget above the root that the pairs' selectors start
-    /// from, for a component whose parts are not all inside its root: the
-    /// dash's items are beside its background, not in it. The root if
-    /// unset.
+    /// The widget that the pairs' selectors start from, for a component whose
+    /// parts are not all inside its root: the dash's items are beside its
+    /// background. The root if unset.
     tree: Option<String>,
-    /// Whether the root's place on the screen is compared. False for a
-    /// component that GNOME places by the size of the screen, which the
-    /// nested output does not share with the reference: where such a
-    /// component goes is arithmetic, tested where it is done.
+    /// False for a component that GNOME places by the size of the screen,
+    /// which the nested output does not share: that is arithmetic, tested
+    /// where it is done.
     #[serde(default = "yes")]
     placement: bool,
-    /// Where on the screen the component is attached: the edge its
-    /// placement is measured from, and the part of the reference wallpaper
-    /// the nested output is given.
+    /// The edge its placement is measured from, and the part of the reference
+    /// wallpaper the nested output is given.
     #[serde(default = "attach_left")]
     attach: Anchor,
     #[serde(default)]
     vertical: Vertical,
-    /// Namespace of a surface that reserves the top of the screen, which
-    /// the compositor therefore places ours below (the panel, for a
-    /// surface that is anchored to the top and respects its exclusive
-    /// zone). A widget dump cannot tell where its surface was put.
+    /// Namespace of a surface that reserves the top of the screen, which ours
+    /// is then placed below. A widget dump cannot tell where its surface was
+    /// put.
     below: Option<String>,
     /// Logical pixels around the root that are compared too (its shadow).
     #[serde(default)]
     margin: f64,
-    /// The wallpaper image the real-wallpaper reference was taken over.
+    /// The image the real-wallpaper reference was taken over.
     wallpaper: PathBuf,
-    /// Whether the reference has captures over flat wallpapers. GNOME's
-    /// own lock screen was only captured over the real one.
+    /// Whether the reference has captures over flat wallpapers.
     #[serde(default = "yes")]
     flat: bool,
-    /// Tier 2: the share of differing pixels this component may have,
-    /// where `flat_differing_percent` in thresholds.toml cannot hold. The
-    /// map says why.
+    /// In place of the one in thresholds.toml. The map says why.
     flat_differing_percent: Option<f64>,
     states: Vec<State>,
     regions: Vec<Region>,
@@ -127,11 +118,11 @@ fn yes() -> bool {
 #[serde(deny_unknown_fields)]
 struct State {
     scene: String,
-    /// Name of the reference extract (tools/gnome-ref/extract.py).
+    /// See tools/gnome-ref/extract.py.
     reference: String,
-    /// Regions to compare in this state; all of them if unset.
+    /// All of them if unset.
     regions: Option<Vec<String>>,
-    /// Pairs to compare in this state; all of them if unset.
+    /// All of them if unset.
     pairs: Option<Vec<String>>,
 }
 
@@ -141,11 +132,9 @@ struct State {
 struct Region {
     name: String,
     anchor: Anchor,
-    /// Logical pixels. Unset (with `anchor = "stretch"`) for the whole root.
+    /// Logical pixels. Unset for the whole root, with `anchor = "stretch"`.
     width: Option<f64>,
-    /// Tier 3: the RMS error this strip may have, where
-    /// `real_rmse_percent` in thresholds.toml cannot hold. The map says
-    /// why.
+    /// In place of the one in thresholds.toml. The map says why.
     real_rmse_percent: Option<f64>,
 }
 
@@ -153,15 +142,12 @@ struct Region {
 #[serde(deny_unknown_fields)]
 struct Pair {
     name: String,
-    /// Selector in gniri's widget dump.
     ours: String,
-    /// Selector in the GNOME actor dump.
     theirs: String,
     anchor: Anchor,
     #[serde(default)]
     ours_box: BoxKind,
-    /// Allowed difference in logical pixels, where the default
-    /// (`layout_px` in thresholds.toml) cannot hold.
+    /// In place of `layout_px` in thresholds.toml.
     tolerance_px: Option<f64>,
 }
 
@@ -182,13 +168,11 @@ struct Thresholds {
     real_brightness_percent: f64,
 }
 
-/// One comparison's outcome.
 pub struct Check {
     pub tier: &'static str,
     pub subject: String,
     pub detail: String,
     pub pass: bool,
-    /// A picture of the two sides, for the report.
     pub montage: Option<PathBuf>,
 }
 
@@ -241,7 +225,7 @@ impl PixelRect {
 /// One side of a comparison: the root of a component, where it is on its
 /// screen, and where it is in the picture it is cropped from.
 struct Side<'a> {
-    /// The root node. Boxes in it are in `tree` coordinates.
+    /// Boxes in it are in `tree` coordinates.
     tree: &'a Value,
     /// The root's box, in tree coordinates. Logical pixels, as all below.
     root: [f64; 4],
@@ -249,7 +233,6 @@ struct Side<'a> {
     on_screen: (f64, f64),
     /// What to add to a tree coordinate to get its place in the picture.
     in_picture: (f64, f64),
-    /// The picture's size.
     picture: (f64, f64),
     screen: (f64, f64),
     /// Physical pixels per logical pixel.
@@ -282,13 +265,13 @@ impl Area {
 }
 
 impl Side<'_> {
-    /// The screen's size in physical pixels.
+    /// In physical pixels.
     fn screen_pixels(&self) -> (i64, i64) {
         let pixels = |length: f64| (length * self.scale).round() as i64;
         (pixels(self.screen.0), pixels(self.screen.1))
     }
 
-    /// The x coordinate, in tree coordinates, that `anchor` measures from.
+    /// In tree coordinates.
     fn anchor_x(&self, anchor: Anchor) -> f64 {
         let [x, _, width, _] = self.root;
         match anchor {
@@ -298,7 +281,7 @@ impl Side<'_> {
         }
     }
 
-    /// The part of the picture there is, relative to `anchor`.
+    /// The part of the picture there is.
     fn available(&self, anchor: Anchor) -> Area {
         let left = -self.in_picture.0 - self.anchor_x(anchor);
         let top = -self.in_picture.1 - self.root[1];
@@ -310,7 +293,7 @@ impl Side<'_> {
         }
     }
 
-    /// `area` in the picture's physical pixels.
+    /// In the picture's physical pixels.
     fn pixels(&self, anchor: Anchor, area: &Area) -> PixelRect {
         let x = (area.left + self.anchor_x(anchor) + self.in_picture.0) * self.scale;
         let y = (area.top + self.root[1] + self.in_picture.1) * self.scale;
@@ -342,7 +325,6 @@ impl Side<'_> {
         }
     }
 
-    /// Where text is drawn, relative to `crop`.
     fn text_masks(&self, crop: &PixelRect) -> Vec<PixelRect> {
         let mut masks = Vec::new();
         tree::walk(self.tree, &mut |node| {
@@ -357,8 +339,7 @@ impl Side<'_> {
         masks
     }
 
-    /// Boxes the reference extract blacked out (private text), relative to
-    /// `crop`. They are never compared.
+    /// Private text, which the extract blacked out.
     fn redacted_masks(&self, crop: &PixelRect) -> Vec<PixelRect> {
         let mut masks = Vec::new();
         tree::walk(self.tree, &mut |node| {
@@ -372,8 +353,7 @@ impl Side<'_> {
     }
 }
 
-/// The area a region covers, relative to its anchor: the strip, grown by
-/// the margin, and cut down to what both pictures hold.
+/// The strip, grown by the margin and cut down to what both pictures hold.
 fn region_area(map: &Map, region: &Region, ours: &Side, theirs: &Side) -> Area {
     let margin = map.margin;
     let width = region.width.unwrap_or(theirs.root[2]);
@@ -418,8 +398,6 @@ fn crop(source: &Path, rect: &PixelRect, masks: &[PixelRect], target: &Path) -> 
     magick_ok(&args.iter().map(String::as_str).collect::<Vec<_>>()).map(drop)
 }
 
-/// The normalised RMS error between two images, from ImageMagick's
-/// `compare`.
 fn rmse(a: &Path, b: &Path) -> Result<f64> {
     let output = magick(&[
         "compare",
@@ -561,8 +539,8 @@ fn montage(ours: &Path, theirs: &Path, mask: &Path, target: &Path) -> Result<()>
     Ok(())
 }
 
-/// The wallpaper as GNOME shows it on the reference screen ("zoom": scaled
-/// to cover, centred), converted from its colour profile to sRGB.
+/// The wallpaper as GNOME shows it on the reference screen (scaled to cover,
+/// centred), converted from its colour profile to sRGB.
 fn reference_wallpaper(map: &Map, size: (i64, i64), work: &Path) -> Result<Option<PathBuf>> {
     if !map.wallpaper.is_file() || !Path::new(SRGB_PROFILE).is_file() {
         return Ok(None);
@@ -655,8 +633,6 @@ fn regions_of<'a>(map: &'a Map, state: &State) -> Vec<&'a Region> {
         .collect()
 }
 
-/// The reference side of a state: GNOME's actor tree and where its root
-/// is in the committed screenshot crops.
 struct Reference {
     document: Value,
     name: String,
@@ -702,7 +678,6 @@ impl Reference {
     }
 }
 
-/// Our side of a comparison, from one captured run.
 fn our_side<'a>(map: &Map, dump: &'a Value) -> Result<Side<'a>> {
     // The wallpaper surface covers the output: its size is the output's.
     let wallpaper = our_surface(dump, "gniri-wallpaper")?;
@@ -771,9 +746,7 @@ struct Job<'a> {
     scene: Scene,
     reference: &'a Reference,
     theirs: Side<'a>,
-    /// Where the pictures that are compared go.
     work: &'a Path,
-    /// Where those for the report go.
     report: &'a Path,
 }
 
@@ -1112,7 +1085,6 @@ impl Job<'_> {
     }
 }
 
-/// Names of every component that has a map file.
 pub fn components() -> Result<Vec<String>> {
     let dir = session::workspace_root().join("tests/visual/map");
     let mut names: Vec<String> = fs::read_dir(&dir)
@@ -1127,7 +1099,6 @@ pub fn components() -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Runs every check for `component` and returns their outcomes.
 pub fn run(component: &str) -> Result<Vec<Check>> {
     let root = session::workspace_root();
     let read = |path: PathBuf| {
@@ -1168,7 +1139,6 @@ pub fn run(component: &str) -> Result<Vec<Check>> {
     Ok(checks)
 }
 
-/// Prints the outcomes as a table and returns whether all passed.
 pub fn print(component: &str, checks: &[Check]) -> bool {
     println!("{component}");
     for check in checks {

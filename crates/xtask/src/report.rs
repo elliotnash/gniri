@@ -17,7 +17,6 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Writes `target/visual/report/index.html` and returns its path.
 pub fn write(results: &[(String, Vec<Check>)]) -> Result<PathBuf> {
     let directory = session::visual_dir()?.join("report");
     fs::create_dir_all(&directory)?;
@@ -71,8 +70,6 @@ pub fn write(results: &[(String, Vec<Check>)]) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Diffs every component, prints the tables, writes the page. Returns
-/// whether everything passed.
 pub fn run() -> Result<bool> {
     let mut results = Vec::new();
     let mut all_passed = true;

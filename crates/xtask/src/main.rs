@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask`: development and visual-test driver for gniri.
-
 mod bench;
 mod check;
 mod diff;
@@ -121,7 +119,6 @@ struct SessionArgs {
 }
 
 impl SessionArgs {
-    /// Starts the session, with the scene (if any) played.
     fn start(&self, name: &str) -> Result<Session> {
         let scene = self.scene.as_deref().map(Scene::load).transpose()?;
         let scene = match scene {
@@ -236,9 +233,7 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
-    /// Every source file says what licence it is under, in its first
-    /// lines. The files copied unchanged from gnome-shell are left as they
-    /// came; the README beside them says where from and under what.
+    /// The files copied unchanged from gnome-shell have a README beside them.
     #[test]
     fn every_source_file_names_its_licence() {
         const LICENCE: &str = "SPDX-License-Identifier: GPL-3.0-or-later";
@@ -282,9 +277,8 @@ mod tests {
         );
     }
 
-    /// The originals of a compiled gettext catalog (a `.mo` file), each
-    /// with its context, if it has one, before a `\u{4}`; of a text with a
-    /// plural, the singular.
+    /// The originals in a compiled catalog (`.mo`), singulars only. One with
+    /// a context has that before a `\u{4}`.
     fn originals(catalog: &[u8]) -> Vec<String> {
         let word = |at: usize| -> usize {
             let bytes: [u8; 4] = catalog[at..at + 4].try_into().expect("four bytes");
@@ -307,10 +301,7 @@ mod tests {
     }
 
     /// gniri has no catalogs of its own: a text that is a little off GNOME's
-    /// is simply never translated, which nobody reading English would notice.
-    ///
-    /// Several languages are read, since each only has the texts its
-    /// translators got to.
+    /// is never translated, which nobody reading English would notice.
     #[test]
     fn every_translated_text_is_one_of_gnomes() {
         // Where gniri looks (crates/shell/src/i18n.rs).
@@ -352,8 +343,8 @@ mod tests {
         known.extend(bluetooth);
         let clock = catalog(CLOCK);
 
-        /// The string literals `call(` is given at the start of its
-        /// arguments, wherever it is called in `source`.
+        /// The string literals at the start of the arguments of every call of
+        /// `call` in `source`.
         fn literals(source: &str, call: &str, wanted: usize) -> Vec<Vec<String>> {
             let mut found = Vec::new();
             let mut rest = source;
@@ -460,9 +451,8 @@ mod tests {
         );
     }
 
-    /// gniri's own code runs on the GLib main loop and a few plain
-    /// threads; zbus is used with its default runtime. A crate that pulls
-    /// tokio in would start a second runtime beside them.
+    /// A crate that pulls tokio in would start a second runtime beside zbus's
+    /// own.
     #[test]
     fn nothing_depends_on_tokio() {
         let output = Command::new(env!("CARGO"))

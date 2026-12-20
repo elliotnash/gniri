@@ -47,19 +47,13 @@ use crate::session::{self, Session, SessionOptions};
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Step {
-    /// Open a `gniri debug-window` and wait for it.
     Window(Window),
-    /// Run a niri action, written as niri's IPC writes it.
+    /// Written as niri's IPC writes it.
     Action(niri_ipc::Action),
-    /// Run `gniri msg` with these arguments.
     Gniri(Vec<String>),
-    /// Start one of gniri's helper processes, `lock` or `polkit`, with the
-    /// scene's fixture, and wait until it answers.
     Spawn(String),
 }
 
-/// A debug window: its colour alone, or with the application it claims
-/// to be a window of, or its title.
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Window {
@@ -78,18 +72,15 @@ pub struct AppWindow {
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Scene {
-    /// Name of the scene this one continues from.
     extends: Option<String>,
     fixture: toml::Table,
     variants: BTreeMap<String, toml::Table>,
     steps: Vec<Step>,
 }
 
-/// What one run of a scene produced.
 pub struct Capture {
-    /// gniri's widget dump.
     pub dump: serde_json::Value,
-    /// The screenshot, in physical pixels.
+    /// In physical pixels.
     pub shot: PathBuf,
 }
 
@@ -111,9 +102,8 @@ impl Scene {
             anyhow::bail!("scene {name} extends itself");
         }
         let mut merged = Self::load(base)?;
-        // A service's table is merged with the base scene's, so that a
-        // scene can add one setting of a service (the applications'
-        // arrangement) and keep the rest; what is in a setting is replaced
+        // A service's table is merged with the base's, so that a scene can
+        // change one setting of a service; what is in a setting is replaced
         // whole.
         for (key, value) in scene.fixture {
             match (merged.fixture.get_mut(&key), value) {
@@ -128,8 +118,7 @@ impl Scene {
         Ok(merged)
     }
 
-    /// The fixture for `variant`: the scene's, with the variant's keys
-    /// replacing those of the same name.
+    /// With the variant's keys in place of those of the same name.
     pub fn fixture(&self, variant: Option<&str>) -> Result<String> {
         let mut fixture = self.fixture.clone();
         if let Some(overrides) = variant.and_then(|variant| self.variants.get(variant)) {
@@ -140,9 +129,7 @@ impl Scene {
         Ok(toml::to_string(&fixture)?)
     }
 
-    /// Has the scene's desktop ask for the light style, which the shell
-    /// then has too. GNOME was only ever captured in its dark style: this
-    /// is for looking at.
+    /// For looking at: GNOME was only captured in its dark style.
     pub fn in_light_style(mut self) -> Self {
         self.fixture.insert(
             "color_scheme".to_owned(),
@@ -151,17 +138,14 @@ impl Scene {
         self
     }
 
-    /// Lets things move, which a scene's shell otherwise does not.
     pub fn moving(mut self) -> Self {
         self.fixture
             .insert("animations".to_owned(), toml::Value::Boolean(true));
         self
     }
 
-    /// Runs the scene in a fresh nested session and captures the result.
-    ///
-    /// `run` names the log files and the screenshot; `wallpaper` is an image
-    /// path or a colour.
+    /// Runs the scene in a session of its own, whose logs and screenshot
+    /// `run` names.
     pub fn capture(&self, run: &str, variant: Option<&str>, wallpaper: &str) -> Result<Capture> {
         let session = Session::start(SessionOptions {
             name: run.to_owned(),

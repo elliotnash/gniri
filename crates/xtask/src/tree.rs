@@ -29,7 +29,7 @@ struct Step<'a> {
     index: usize,
 }
 
-/// Splits `text` in front of the next of `marks` that is not in quotes.
+/// Splits in front of the next of `marks` that is not in quotes.
 fn split_at_mark<'a>(text: &'a str, marks: &[char]) -> (&'a str, &'a str) {
     let mut quoted = false;
     let end = text.find(|character| {
@@ -67,7 +67,7 @@ fn parse_step(step: &str) -> Result<Step<'_>> {
     Ok(parsed)
 }
 
-/// A node's classes. gniri dumps a list, the GNOME dump one string.
+/// gniri dumps a list, the GNOME dump one string.
 pub fn classes(node: &Value) -> Vec<&str> {
     match &node["classes"] {
         Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
@@ -102,7 +102,7 @@ fn collect<'a>(node: &'a Value, step: &Step, include_self: bool, found: &mut Vec
     }
 }
 
-/// The node `selector` picks below (or at) `root`.
+/// `root` itself can be picked too.
 pub fn select<'a>(root: &'a Value, selector: &str) -> Result<&'a Value> {
     let mut current = root;
     let mut rest = selector.trim_start();
@@ -135,7 +135,7 @@ pub fn rect(node: &Value, key: &str) -> Result<[f64; 4]> {
     }
 }
 
-/// Every node in the tree, depth first.
+/// Depth first.
 pub fn walk<'a>(node: &'a Value, visit: &mut dyn FnMut(&'a Value)) {
     visit(node);
     for child in children(node) {
@@ -143,7 +143,6 @@ pub fn walk<'a>(node: &'a Value, visit: &mut dyn FnMut(&'a Value)) {
     }
 }
 
-/// The nodes of the tree that have `class`, depth first.
 pub fn with_class<'a>(root: &'a Value, class: &str) -> Vec<&'a Value> {
     let mut found = Vec::new();
     walk(root, &mut |node| {
@@ -154,7 +153,6 @@ pub fn with_class<'a>(root: &'a Value, class: &str) -> Vec<&'a Value> {
     found
 }
 
-/// The text of every label in the tree, in order.
 pub fn texts(root: &Value) -> Vec<String> {
     let mut texts = Vec::new();
     walk(root, &mut |node| {
