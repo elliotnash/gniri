@@ -72,6 +72,7 @@ struct Surface {
     /// Newest first.
     peeks: RefCell<Vec<Rc<Peek>>>,
     hovered: Cell<bool>,
+    left: Timer,
     ages: Timer,
 }
 
@@ -296,6 +297,7 @@ impl Inner {
             output: spot.output,
             peeks: RefCell::default(),
             hovered: Cell::new(false),
+            left: Timer::default(),
             ages: Timer::default(),
         });
         surface.ages.repeat(AGES, {
@@ -313,29 +315,22 @@ impl Inner {
             move |_, _, _| {
                 if let Some(surface) = surface.upgrade() {
                     surface.hovered.set(true);
+                    surface.left.cancel();
                 }
             }
         });
         motion.connect_leave({
             let (inner, surface) = (Rc::downgrade(self), Rc::downgrade(&surface));
             move |_| {
-                if let Some(surface) = surface.upgrade() {
-                    surface.hovered.set(false);
-                }
-                let (inner, surface) = (inner.clone(), surface.clone());
-                glib::timeout_add_local_once(HIDE_TIMEOUT, move || {
-                    if let (Some(inner), Some(surface)) = (inner.upgrade(), surface.upgrade())
-                        && !surface.hovered.get()
-                    {
-                        let due: Vec<Rc<Peek>> = surface
-                            .peeks
-                            .borrow()
-                            .iter()
-                            .filter(|peek| peek.due.get())
-                            .cloned()
-                            .collect();
-                        for peek in due {
-                            inner.leave(&peek);
+                let Some(surface) = surface.upgrade() else {
+                    return;
+                };
+                surface.hovered.set(false);
+                let inner = inner.clone();
+                surface.left.set(HIDE_TIMEOUT, move || {
+                    if let Some(inner) = inner.upgrade() {
+                        for peek in inner.peeks().iter().filter(|peek| peek.due.get()) {
+                            inner.leave(peek);
                         }
                     }
                 });
