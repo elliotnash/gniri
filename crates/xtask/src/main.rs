@@ -218,6 +218,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::Path;
     use std::process::Command;
 
@@ -291,39 +292,51 @@ mod tests {
             .collect()
     }
 
-    /// Every text gniri asks a translation for is one GNOME has, or is in
-    /// `OWN`: gniri has no catalogs of its own. GNOME's are written
-    /// as GNOME writes them, to the ellipsis and the kind of dash, and asked
-    /// for with GNOME's context. A text that is a little off is simply
-    /// never translated, which nobody reading English would notice.
+    /// gniri has no catalogs of its own: a text that is a little off GNOME's
+    /// is simply never translated, which nobody reading English would notice.
     ///
-    /// The catalogs of a few languages are read, since each only has the
-    /// texts its translators got to. Skipped where GNOME Shell's are not
-    /// installed.
+    /// Several languages are read, since each only has the texts its
+    /// translators got to.
     #[test]
     fn every_translated_text_is_one_of_gnomes() {
-        const DOMAINS: [&str; 4] = [
-            "gnome-shell",
-            "gnome-desktop-3.0",
-            "gnome-bluetooth-3.0",
-            "NetworkManager",
+        // Where gniri looks (crates/shell/src/i18n.rs).
+        const CLOCK: &str = "gnome-desktop-3.0";
+        const BLUETOOTH: &str = "gnome-bluetooth-3.0";
+        const OTHERS: [&str; 2] = ["gnome-shell", "NetworkManager"];
+        /// Those only gnome-bluetooth has, which is often not installed.
+        const FROM_BLUETOOTH: [&str; 5] = [
+            "Bluetooth Pairing Request",
+            "Confirm Bluetooth Connection",
+            "Confirm Bluetooth PIN",
+            "Connecting…",
+            "Pairing “%s”",
         ];
         /// gniri's own, which stay English.
-        const OWN: [&str; 1] = ["Disconnecting…"];
+        const OWN: [&str; 2] = ["Confirm", "Disconnecting…"];
 
-        let mut known = std::collections::HashSet::new();
-        for language in ["de", "fr", "es", "sv", "it"] {
-            for domain in DOMAINS {
-                let path = format!("/usr/share/locale/{language}/LC_MESSAGES/{domain}.mo");
-                if let Ok(catalog) = std::fs::read(path) {
-                    known.extend(originals(&catalog));
-                }
-            }
-        }
+        let catalog = |domain: &str| -> HashSet<String> {
+            ["de", "fr", "es", "sv", "it"]
+                .iter()
+                .filter_map(|language| {
+                    let path = format!("/usr/share/locale/{language}/LC_MESSAGES/{domain}.mo");
+                    std::fs::read(path).ok()
+                })
+                .flat_map(|catalog| originals(&catalog))
+                .collect()
+        };
+        let mut known: HashSet<String> = OTHERS.into_iter().flat_map(catalog).collect();
         if !known.contains("Type to search") {
             eprintln!("skipped: GNOME Shell's translations are not installed");
             return;
         }
+        known.extend(OWN.map(str::to_owned));
+        let bluetooth = catalog(BLUETOOTH);
+        if bluetooth.is_empty() {
+            eprintln!("not checked, as gnome-bluetooth is not installed: {FROM_BLUETOOTH:?}");
+            known.extend(FROM_BLUETOOTH.map(str::to_owned));
+        }
+        known.extend(bluetooth);
+        let clock = catalog(CLOCK);
 
         /// The string literals `call(` is given at the start of its
         /// arguments, wherever it is called in `source`.
@@ -402,33 +415,28 @@ mod tests {
         let mut checked = 0;
         for path in sources {
             let source = std::fs::read_to_string(&path).expect("a source file is text");
-            let mut asked: Vec<String> = Vec::new();
-            asked.extend(
-                literals(&source, "tr(", 1)
+            let first = |call: &str| {
+                literals(&source, call, 1)
                     .into_iter()
-                    .map(|a| a[0].clone()),
-            );
-            asked.extend(
-                literals(&source, "tr_clock(", 1)
-                    .into_iter()
-                    .map(|a| a[0].clone()),
-            );
-            asked.extend(
-                literals(&source, "tr_in(", 2)
-                    .into_iter()
-                    .map(|a| format!("{}\u{4}{}", a[0], a[1])),
-            );
-            asked.extend(
-                literals(&source, "tr_n(", 1)
-                    .into_iter()
-                    .map(|a| a[0].clone()),
-            );
-            for text in asked {
-                checked += 1;
-                if !known.contains(&text) && !OWN.contains(&text.as_str()) {
-                    unknown.push(format!("{}: {text:?}", path.display()));
-                }
-            }
+                    .map(|arguments| arguments[0].clone())
+                    .collect::<Vec<_>>()
+            };
+            let in_context = literals(&source, "tr_in(", 2)
+                .into_iter()
+                .map(|arguments| arguments.join("\u{4}"));
+            let texts = [first("tr("), first("tr_n("), in_context.collect()].concat();
+            // What `tr_clock` is given: the arms of `wall_clock_format`.
+            let formats = if path.ends_with("core/src/clock.rs") {
+                first("=>")
+            } else {
+                Vec::new()
+            };
+            checked += texts.len() + formats.len();
+            let wrong = texts
+                .iter()
+                .filter(|text| !known.contains(*text))
+                .chain(formats.iter().filter(|format| !clock.contains(*format)));
+            unknown.extend(wrong.map(|text| format!("{}: {text:?}", path.display())));
         }
         assert!(checked > 100, "only {checked} texts were found to check");
         assert!(
