@@ -135,8 +135,7 @@ fn open_on_click(
     menu: PanelMenu,
     services: &Rc<Services>,
     output: Option<&str>,
-    subscriptions: &mut Vec<Subscription>,
-) {
+) -> Subscription {
     let output: Option<String> = output.map(str::to_owned);
     button.connect_clicked({
         let (services, output) = (Rc::clone(services), output.clone());
@@ -146,13 +145,12 @@ fn open_on_click(
                 .update(|menus| menus.toggle(menu, output.as_deref()));
         }
     });
-    subscriptions.push(services.menus.select(
-        move |menus| menus.is_open(menu, output.as_deref()),
-        {
+    services
+        .menus
+        .select(move |menus| menus.is_open(menu, output.as_deref()), {
             let button = button.clone();
             move |open| set_checked(&button, *open)
-        },
-    ));
+        })
 }
 
 /// Sets or clears the `:checked` look GNOME gives a panel button whose menu

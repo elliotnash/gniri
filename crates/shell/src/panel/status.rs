@@ -156,12 +156,11 @@ pub fn build(
     indicators.append(&power(services, subscriptions));
 
     let button = button(&indicators);
-    open_on_click(
+    subscriptions.push(open_on_click(
         &button,
         PanelMenu::QuickSettings,
         services,
         output,
-        subscriptions,
-    );
+    ));
     button
 }

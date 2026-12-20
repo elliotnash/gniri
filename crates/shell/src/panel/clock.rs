@@ -72,12 +72,11 @@ pub fn build(
         },
     ));
 
-    open_on_click(
+    subscriptions.push(open_on_click(
         &button,
         PanelMenu::DateMenu,
         services,
         output,
-        subscriptions,
-    );
+    ));
     button
 }
