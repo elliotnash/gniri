@@ -21,12 +21,13 @@ use std::time::Duration;
 use gniri_services::mpris::{self, Player};
 use gniri_services::notifications::{self, Image, Urgency, markup};
 use gniri_services::thread;
+use gtk::glib;
 use gtk::prelude::*;
-use gtk::{gdk, glib};
 use serde::{Deserialize, Serialize};
 
 use crate::ipc::{self, Request, Role};
 use crate::messages::media::MediaCard;
+use crate::overview::icon::set_app_icon;
 use crate::services::Services;
 
 /// One application's line on the lock screen.
@@ -267,14 +268,7 @@ fn icon(name: Option<&str>) -> gtk::Image {
     let image = gtk::Image::builder()
         .css_classes(["unlock-dialog-notification-icon"])
         .build();
-    match name {
-        Some(path) if path.starts_with('/') => match gdk::Texture::from_filename(path) {
-            Ok(texture) => image.set_paintable(Some(&texture)),
-            Err(_) => image.set_icon_name(Some("application-x-executable")),
-        },
-        Some(name) => image.set_icon_name(Some(name)),
-        None => image.set_icon_name(Some("application-x-executable")),
-    }
+    set_app_icon(&image, name);
     image
 }
 
