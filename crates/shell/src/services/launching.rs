@@ -2,13 +2,12 @@
 
 //! Starting programs.
 
-use std::ffi::OsStr;
 use std::path::Path;
 
 use gniri_core::files::on_path;
 use gniri_services::desktop_entry::DesktopEntry;
 use gniri_services::{app_actions, apps, mpris};
-use gtk::gio;
+use gtk::glib;
 
 use super::Services;
 
@@ -47,7 +46,7 @@ impl Services {
     /// gniri's unit.
     pub fn launch(&self, command: &[&str]) {
         self.commands.push("launch", &command);
-        let Some(program) = command.first() else {
+        let Some((program, arguments)) = command.split_first() else {
             return;
         };
         if self.sandboxed {
@@ -60,10 +59,14 @@ impl Services {
                 Err(error) => eprintln!("gniri: niri cannot start {program}: {error}"),
             }
         }
-        // GIO waits for it, so it does not stay behind as a zombie.
-        let command: Vec<&OsStr> = command.iter().map(OsStr::new).collect();
-        if let Err(error) = gio::Subprocess::newv(&command, gio::SubprocessFlags::NONE) {
-            eprintln!("gniri: cannot start {program}: {error}");
+        // Not by GIO, whose children would keep the SIGPIPE that Rust ignores.
+        match std::process::Command::new(program).args(arguments).spawn() {
+            Ok(child) => {
+                // So that it does not stay behind as a zombie.
+                let pid = glib::Pid(child.id().cast_signed());
+                glib::child_watch_add(pid, |_, _| ());
+            }
+            Err(error) => eprintln!("gniri: cannot start {program}: {error}"),
         }
     }
 
