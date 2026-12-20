@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use common::{Follower, MockBus, TIMEOUT};
 use gniri_services::desktop_entry::DesktopEntry;
-use gniri_services::search::backend::{self, Options, PROVIDER_TIMEOUT, ProviderSpec};
-use gniri_services::search::{self, Command, Event, Image};
+use gniri_services::search::backend::{self, PROVIDER_TIMEOUT};
+use gniri_services::search::providers::{ProviderSpec, load_providers};
+use gniri_services::search::{self, Command, Event, Image, Options};
 use gniri_services::{Link, Model};
 
 const INTERFACE: &str = "org.gnome.Shell.SearchProvider2";
@@ -82,7 +83,7 @@ impl Installed {
     /// What the backend finds installed.
     fn load(&self, options: &Options) -> Vec<ProviderSpec> {
         let applications = [self.root.join("applications")];
-        backend::load_providers(
+        load_providers(
             &[self.root.join("providers")],
             |id| DesktopEntry::find_in(id, &applications),
             &["niri".to_owned()],
@@ -518,7 +519,7 @@ fn the_choice_of_providers_can_change_while_running() {
     let link: Link<search::State> = bus.run(move |connection, events, commands| {
         let load = move |options: &Options| {
             let applications = [root.join("applications")];
-            backend::load_providers(
+            load_providers(
                 &[root.join("providers")],
                 |id| DesktopEntry::find_in(id, &applications),
                 &["niri".to_owned()],
@@ -694,7 +695,7 @@ fn a_provider_left_out_mid_search_takes_only_its_own_results_away() {
     let link: Link<search::State> = bus.run(move |connection, events, commands| {
         let load = move |options: &Options| {
             let applications = [root.join("applications")];
-            backend::load_providers(
+            load_providers(
                 &[root.join("providers")],
                 |id| DesktopEntry::find_in(id, &applications),
                 &["niri".to_owned()],

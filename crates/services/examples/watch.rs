@@ -171,12 +171,7 @@ fn main() {
             let terms: Vec<String> = std::env::args().skip(2).collect();
             let mut bus = Bus::session();
             let link = bus.add::<search::State, _, _>("search", |connection, events, commands| {
-                search::backend::run(
-                    connection,
-                    events,
-                    commands,
-                    search::backend::Options::default(),
-                )
+                search::backend::run(connection, events, commands, search::Options::default())
             });
             bus.start();
             let mut state = search::State::default();
