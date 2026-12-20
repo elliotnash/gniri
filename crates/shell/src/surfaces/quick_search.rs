@@ -499,11 +499,14 @@ impl View {
         // A click beside the card closes it.
         let click = gtk::GestureClick::builder().button(0).build();
         click.connect_pressed({
-            let (stage, services) = (stage.clone(), Rc::clone(services));
-            move |_, _, x, y| {
+            let services = Rc::clone(services);
+            move |click, _, x, y| {
+                let Some(stage) = click.widget() else {
+                    return;
+                };
                 let on_card = stage
                     .pick(x, y, gtk::PickFlags::DEFAULT)
-                    .is_some_and(|picked| picked != *stage.upcast_ref::<gtk::Widget>());
+                    .is_some_and(|picked| picked != stage);
                 if !on_card {
                     quick_search::close(&services);
                 }
