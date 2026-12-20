@@ -20,6 +20,7 @@ use crate::ipc;
 use crate::keys;
 use crate::menus::Menus;
 use crate::outputs::Outputs;
+use crate::polkit;
 use crate::ready::ReadyTracker;
 use crate::services::Services;
 use crate::style;
@@ -45,39 +46,6 @@ fn application_id(role: ipc::Role) -> String {
     }
 }
 
-/// The polkit agent, a process the shell starts and stops with itself.
-///
-/// An agent left behind keeps polkit's registration, and polkit then
-/// refuses the next shell's. So the shell stops it as it quits, and the
-/// agent also ends once its standard input closes: that is a pipe whose
-/// other end the shell holds, which the kernel closes however the shell
-/// ends, a crash included.
-struct PolkitAgent(std::process::Child);
-
-impl PolkitAgent {
-    fn start() -> Option<Self> {
-        let program = std::env::current_exe().ok()?;
-        match std::process::Command::new(program)
-            .args(["polkit", "--with-shell"])
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-        {
-            Ok(child) => Some(Self(child)),
-            Err(error) => {
-                eprintln!("gniri: cannot start the polkit agent: {error}");
-                None
-            }
-        }
-    }
-}
-
-impl Drop for PolkitAgent {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 /// Everything that must live as long as the application.
 struct Running {
     _outputs: Rc<Outputs>,
@@ -85,7 +53,7 @@ struct Running {
     _quick_search: crate::surfaces::quick_search::Host,
     _ipc: Option<ipc::Server>,
     _subscriptions: Vec<gniri_core::Subscription>,
-    _polkit: Option<PolkitAgent>,
+    _polkit: Option<polkit::Process>,
     _config_watch: Option<Rc<ConfigWatch>>,
     _apps_watch: Option<gio::AppInfoMonitor>,
     _claude: crate::claude::Watch,
@@ -472,7 +440,9 @@ fn activate(
         crate::surfaces::layer::ignore_pointer();
     }
     // Not under a fixture: a scene starts the agent it wants to look at.
-    let polkit = fixture.is_none().then(PolkitAgent::start).flatten();
+    let polkit = fixture
+        .is_none()
+        .then(|| polkit::Process::start(cli.helper_arguments()));
     // Before anything is built: nothing is to show in the wrong style
     // first.
     let appearance = style::follow(config.appearance.style, fixture.as_ref());
@@ -480,7 +450,7 @@ fn activate(
     // that has restarted listens on a new socket, and only a new process
     // is given its path: so quit with a failure, which under systemd
     // starts one.
-    let services = Services::start(config, fixture, cli.locker_arguments(), {
+    let services = Services::start(config, fixture, cli.helper_arguments(), {
         let app = app.clone();
         move || quit_with(&app, 1)
     });

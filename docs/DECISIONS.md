@@ -367,7 +367,7 @@ texts like any other.
 - **The polkit agent must go with the shell.** One that is left behind keeps
   polkit's registration, and polkit refuses the next. So the shell quits on
   SIGTERM instead of dying of it, and the agent ends when the pipe that is its
-  standard input closes.
+  standard input closes. An agent that crashes is started again.
 - **The only ways out of the lock** are PAM's yes and logind's `Unlock`. The
   locker waits until the compositor has heard `unlock` (`gdk_display_sync`)
   before it exits. One that goes first leaves the session locked.

@@ -9,20 +9,84 @@
 //! (crates/services/src/polkit.rs).
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::ffi::OsStr;
+use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use gniri_core::Subscription;
 use gniri_services::polkit::{self, Command, Event, Prompt, State};
 use gniri_services::user::User;
 use gniri_services::{Bus, Fixture, Link, niri, thread};
-use gtk::glib;
 use gtk::prelude::*;
+use gtk::{gio, glib};
 
 use crate::Cli;
 use crate::app;
 use crate::dialogs::{self, auth};
 use crate::ipc::Role;
 use crate::services::{self, CommandLog, Service};
+
+/// How often the shell starts an agent again that crashed.
+const RESTARTS: u32 = 5;
+const RESTART_DELAY: Duration = Duration::from_secs(1);
+
+/// The agent's process, which the shell starts and stops with itself.
+///
+/// An agent left behind keeps polkit's registration, and polkit then
+/// refuses the next shell's. So the shell stops it as it quits, and the
+/// agent also ends once its standard input closes: that is a pipe whose
+/// other end the shell holds, which the kernel closes however the shell
+/// ends, a crash included.
+pub struct Process(Rc<RefCell<Option<gio::Subprocess>>>);
+
+impl Process {
+    /// `arguments` go before the subcommand.
+    pub fn start(arguments: Vec<String>) -> Self {
+        let running = Rc::default();
+        glib::spawn_future_local(supervise(arguments, Rc::downgrade(&running)));
+        Self(running)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Some(agent) = self.0.take() {
+            agent.force_exit();
+            let _ = agent.wait(gio::Cancellable::NONE);
+        }
+    }
+}
+
+async fn supervise(arguments: Vec<String>, running: Weak<RefCell<Option<gio::Subprocess>>>) {
+    let Ok(program) = std::env::current_exe() else {
+        return;
+    };
+    let mut command = vec![program.as_os_str()];
+    command.extend(arguments.iter().map(OsStr::new));
+    command.extend(["polkit", "--with-shell"].map(OsStr::new));
+    for _ in 0..=RESTARTS {
+        let agent = match gio::Subprocess::newv(&command, gio::SubprocessFlags::STDIN_PIPE) {
+            Ok(agent) => agent,
+            Err(error) => {
+                eprintln!("gniri: cannot start the polkit agent: {error}");
+                return;
+            }
+        };
+        match running.upgrade() {
+            Some(running) => running.replace(Some(agent.clone())),
+            None => return,
+        };
+        let _ = agent.wait_future().await;
+        // Stopped by the shell, or ended by itself where polkit will not have
+        // it.
+        if running.strong_count() == 0 || agent.is_successful() {
+            return;
+        }
+        eprintln!("gniri: the polkit agent failed");
+        glib::timeout_future(RESTART_DELAY).await;
+    }
+    eprintln!("gniri: the polkit agent keeps failing; giving up");
+}
 
 /// Everything that must live as long as the agent.
 struct Agent {
@@ -66,7 +130,7 @@ fn focused_output() -> Option<String> {
 }
 
 /// Quits once standard input closes. The shell gives its agent a pipe
-/// there and never writes to it (`PolkitAgent` in app.rs).
+/// there and never writes to it ([`Process`]).
 fn end_with_shell(app: &adw::Application) {
     let (closed, on_close) = async_channel::bounded::<()>(1);
     let watching = thread::spawn("shell", move || {

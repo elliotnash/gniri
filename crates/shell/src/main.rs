@@ -69,8 +69,9 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// The options that make `gniri lock` read what this process reads.
-    fn locker_arguments(&self) -> Vec<String> {
+    /// The options that make `gniri lock` and `gniri polkit` read what this
+    /// process reads.
+    fn helper_arguments(&self) -> Vec<String> {
         let mut arguments = Vec::new();
         if let Some(config) = &self.config {
             arguments.extend(["--config".to_owned(), config.display().to_string()]);
