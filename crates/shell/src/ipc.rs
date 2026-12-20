@@ -14,7 +14,7 @@
 
 mod request;
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
@@ -68,8 +68,12 @@ pub fn socket_path(role: Role) -> Option<PathBuf> {
 /// reply.
 pub fn send(role: Role, request: &Request) -> Result<serde_json::Value, String> {
     let path = socket_path(role).ok_or("XDG_RUNTIME_DIR is not set")?;
-    let mut stream = UnixStream::connect(&path)
-        .map_err(|error| format!("cannot reach gniri at {}: {error}", path.display()))?;
+    let mut stream = UnixStream::connect(&path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
+            format!("no gniri answers at {}; is it running?", path.display())
+        }
+        _ => format!("cannot reach gniri at {}: {error}", path.display()),
+    })?;
     let mut line = serde_json::to_string(request).map_err(|error| error.to_string())?;
     line.push('\n');
     stream
@@ -121,7 +125,10 @@ impl Drop for Server {
 /// Returns `None` (after saying why on stderr) if the socket cannot be set
 /// up: the shell works without.
 pub fn serve(role: Role, handle: impl Fn(Request) -> Pending + 'static) -> Option<Server> {
-    let path = socket_path(role)?;
+    let Some(path) = socket_path(role) else {
+        eprintln!("gniri: XDG_RUNTIME_DIR is not set, so `gniri msg` cannot reach this gniri");
+        return None;
+    };
     // A socket file left by a shell that crashed would block the bind. If
     // nothing answers on it, it is stale.
     if path.exists() {
