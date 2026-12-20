@@ -26,8 +26,7 @@ use futures_lite::future::or;
 use zbus::Variant;
 
 use super::{
-    ALL_RESULTS, Command, Event, Image, MAX_RESULTS, ProviderInfo, ResultItem, filter_results,
-    first_results,
+    ALL_RESULTS, Command, Event, Image, MAX_RESULTS, ProviderInfo, ResultItem, first_results,
 };
 use crate::bus;
 use crate::desktop_entry::{self, DesktopEntry, bare_id};
@@ -342,14 +341,14 @@ async fn call_with_list(
         .await
 }
 
-/// What the first `limit` of `found` are (`filter_results`).
+/// What the first `limit` of `found` are.
 async fn describe(
     connection: &zbus::Connection,
     provider: &ProviderSpec,
     found: &[String],
     limit: usize,
 ) -> zbus::Result<Vec<ResultItem>> {
-    let shown = filter_results(found, limit);
+    let shown = first_results(found, limit, |id| id);
     if shown.is_empty() {
         return Ok(Vec::new());
     }
@@ -426,7 +425,7 @@ async fn in_full(
     timeout: Duration,
 ) -> Answer {
     answer.all = true;
-    if answer.results.len() < filter_results(&answer.found, ALL_RESULTS).len() {
+    if answer.results.len() < first_results(&answer.found, ALL_RESULTS, |id| id).len() {
         let described = describe(&connection, &provider, &answer.found, ALL_RESULTS);
         if let Some(results) = in_time(&provider, timeout, described).await {
             answer.results = results;
@@ -600,7 +599,7 @@ pub async fn serve(
                 let event = Event::Results {
                     terms: terms.clone(),
                     provider: answer.provider.clone(),
-                    results: first_results(&answer.results, limit),
+                    results: first_results(&answer.results, limit, |result| &result.id),
                     total: answer.found.len(),
                 };
                 answers.insert(answer.provider.clone(), answer);
