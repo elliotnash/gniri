@@ -348,6 +348,12 @@ impl Marker {
     }
 
     pub fn set_pill(&self, pill: Pill) {
+        // The end of an ease moves by less than a screen shows.
+        let visible = |part: f64| (part * 255.0).round() / 255.0;
+        let pill = Pill {
+            opacity: visible(pill.opacity),
+            white: visible(pill.white),
+        };
         if self.imp().pill.replace(pill) != pill {
             self.queue_draw();
         }
