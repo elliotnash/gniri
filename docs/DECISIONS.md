@@ -460,8 +460,10 @@ These hold for every widget port that follows.
   `NotificationClosed`. The logic exists once.
 - **The loop that drains signals never waits for a reply** (see M2). The
   notification server asks for a caller's process id in the method call
-  itself; the media player backend is two halves, one that only moves
-  signals and commands into a queue and one that works the queue off.
+  itself; a backend that waits for answers is two halves (`bus::queued`),
+  one that only moves signals and commands into a queue and one that works
+  the queue off. Calls have time limits (`bus::call`): a program that hangs
+  must not keep the others waiting.
 - **Desktop entries are read by hand.** gio 0.22 no longer has
   `DesktopAppInfo` (it moved to a crate of its own), and the services crate
   has no GLib. Name, icon and command are three keys of a text file.
