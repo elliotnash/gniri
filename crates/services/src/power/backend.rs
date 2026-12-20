@@ -47,7 +47,6 @@ const CHARGING: u32 = 1;
 const FULLY_CHARGED: u32 = 4;
 const PENDING_CHARGE: u32 = 5;
 
-/// Port of the state handling in `PowerToggle._sync` (`status/system.js`).
 pub fn charge(state: u32, threshold_enabled: bool) -> Charge {
     match state {
         CHARGING => Charge::Charging,

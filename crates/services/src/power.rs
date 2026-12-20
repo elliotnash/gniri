@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Battery and power profile.
-//!
-//! The battery is UPower's display device; the profile comes from the
-//! power-profiles daemon (tuned-ppd on Fedora). [`backend`] talks to both.
+//! Battery and power profile: UPower's display device and the power-profiles
+//! daemon.
 
 pub mod backend;
 
@@ -23,7 +21,7 @@ pub struct State {
     /// The profiles the daemon offers, in menu order (fastest first).
     pub profiles: Vec<Profile>,
     /// The profile the quick toggle switches to from balanced: the last
-    /// non-default one chosen (`last-selected-power-profile` in GNOME).
+    /// non-default one chosen.
     pub last_profile: Profile,
 }
 
@@ -54,8 +52,7 @@ pub enum Command {
 }
 
 impl State {
-    /// What clicking the Power Mode toggle asks for. Port of the `clicked`
-    /// handler in `status/powerProfiles.js`.
+    /// What clicking the Power Mode toggle asks for.
     pub fn toggled_profile(&self) -> Profile {
         match self.profile {
             Some(Profile::Balanced) | None => self.last_profile,
@@ -120,8 +117,7 @@ pub enum Charge {
 }
 
 impl Battery {
-    /// The panel icon. Port of `status/system.js` (`_sync` in the power
-    /// toggle): levels step down in tens.
+    /// The panel icon: levels step down in tens.
     pub fn icon_name(&self) -> String {
         let level = 10 * (self.percentage.clamp(0.0, 100.0) / 10.0).floor() as u32;
         let charged =
@@ -176,7 +172,6 @@ impl Profile {
         }
     }
 
-    /// Port of `PROFILE_PARAMS` in `status/powerProfiles.js`.
     pub fn icon_name(self) -> &'static str {
         match self {
             Self::PowerSaver => "power-profile-power-saver-symbolic",
@@ -185,7 +180,7 @@ impl Profile {
         }
     }
 
-    /// GNOME shows the panel icon only for a profile other than the default.
+    /// The panel icon shows only for a profile other than the default.
     pub fn shows_indicator(self) -> bool {
         self != Self::Balanced
     }

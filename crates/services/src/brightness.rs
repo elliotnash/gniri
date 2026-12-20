@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Screen brightness.
-//!
-//! [`backend`] reads the kernel's backlight device and sets it through
-//! logind, which needs no special permissions.
 
 pub mod backend;
 
@@ -19,7 +16,7 @@ const STEPS: u32 = 20;
 #[serde(default, deny_unknown_fields)]
 pub struct State {
     /// 0.0 to 1.0, or `None` when the screen's backlight cannot be set
-    /// (a desktop monitor): GNOME hides the slider then.
+    /// (a desktop monitor).
     pub level: Option<f64>,
     /// The backlight's highest raw value. 0 when not known, as in a scene.
     #[serde(skip)]
