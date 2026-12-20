@@ -155,8 +155,6 @@ fn application(role: ipc::Role) -> adw::Application {
     app.connect_startup(|_| {
         // GTK has set the locale by now; nothing has been written yet.
         crate::i18n::init();
-        // Dark, as GNOME Shell's own chrome is whatever the applications'
-        // colour scheme: `style::follow` changes it where it is not.
         style::load();
     });
     app

@@ -73,8 +73,8 @@ fn provider(variant: Variant) -> gtk::CssProvider {
     provider
 }
 
-/// Installs the gniri stylesheet for the default display, dark until
-/// [`set_variant`] says otherwise.
+/// Prepares the default display for the gniri stylesheet, which [`follow`]
+/// chooses and installs.
 pub fn load() {
     let display = gdk::Display::default().expect("GTK is initialised, so there is a display");
 
@@ -86,8 +86,6 @@ pub fn load() {
     // Clutter's text cursor stands still. GTK fades its own in and out, which
     // draws the whole surface at every frame.
     gtk::Settings::for_display(&display).set_gtk_cursor_blink(false);
-
-    set_variant(Variant::Dark);
 }
 
 /// Changes to the dark or the light stylesheet. Everything on screen is
