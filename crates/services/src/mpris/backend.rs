@@ -104,8 +104,7 @@ fn position(playback: &Properties, status: Status) -> Position {
 }
 
 /// A player from the properties of its two interfaces, and the Flatpak it
-/// runs in, if any. Port of `MprisPlayer._updateState`, including what it
-/// shows for metadata that is missing or of the wrong type.
+/// runs in, if any.
 pub fn player(
     bus_name: &str,
     root: &Properties,
@@ -173,8 +172,8 @@ struct Worker {
     owners: HashMap<String, String>,
     /// The Flatpak each sandboxed player runs in, by bus name.
     sandboxes: HashMap<String, String>,
-    /// Where each player that plays and says where it is is thought to be, by
-    /// bus name.
+    /// Where each player that plays, and says where it is, is thought to be,
+    /// by bus name.
     playing: HashMap<String, Position>,
     /// The players that did not answer in time, by bus name.
     late: HashSet<String>,

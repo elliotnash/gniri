@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Media players: what is playing, and the buttons to control it. Port of
-//! gnome-shell's `js/ui/mpris.js`.
+//! Media players: what is playing, and the buttons to control it.
 
 pub mod backend;
 
@@ -148,7 +147,7 @@ pub struct Player {
 }
 
 impl Player {
-    /// The card's second line (`MediaMessage._update`).
+    /// The card's second line.
     pub fn artists_text(&self) -> String {
         self.artists.join(", ")
     }
@@ -181,7 +180,7 @@ pub struct State {
 }
 
 impl State {
-    /// The players that get a card (`MprisSource.players`).
+    /// The players that get a card.
     pub fn shown(&self) -> impl Iterator<Item = &Player> {
         self.players.iter().filter(|player| player.can_play)
     }
