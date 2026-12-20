@@ -1,17 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Texts and dates in the user's language.
-//!
-//! gniri's texts are GNOME Shell's, so its translations are too: a text is
-//! looked up by GNOME's English original in whatever catalogs the process
-//! [`install`]s (the shell hands over gettext, which reads GNOME Shell's
-//! own). Nothing here reads a file. Until something is installed, and in
-//! every test, a text is its English original, and dates are written with
-//! English names.
-//!
-//! The originals are C format strings, as in GNOME: [`fill`] puts values in
-//! where they have `%s` and `%d`, and [`format_time`] writes a time the way
-//! `strftime` would.
+//! Texts and dates in the user's language. The translations are GNOME
+//! Shell's own, so a text is looked up by GNOME's English original, a C
+//! format string. Until something is [`install`]ed, texts stay English.
 
 use std::fmt::Display;
 use std::sync::OnceLock;
@@ -30,9 +21,8 @@ pub trait Catalog: Send + Sync {
     /// The form of a text for `count` things.
     fn plural(&self, singular: &str, plural: &str, count: u64) -> Option<String>;
 
-    /// One of the wall clock's formats, which are gnome-desktop's and not
-    /// GNOME Shell's: the two have some of the same originals, translated
-    /// apart.
+    /// One of the wall clock's formats. They are in gnome-desktop's catalog:
+    /// GNOME Shell's has some of the same originals, translated otherwise.
     fn clock_format(&self, original: &str) -> Option<String>;
 }
 
@@ -57,7 +47,6 @@ pub struct Names {
 }
 
 impl Default for Names {
-    /// English.
     fn default() -> Self {
         let months = [
             "January",
@@ -110,7 +99,6 @@ pub fn install(catalog: Box<dyn Catalog>, names: Names) {
     let _ = LANGUAGE.set(Language { catalog, names });
 }
 
-/// `original` in the user's language.
 pub fn tr(original: &str) -> String {
     LANGUAGE
         .get()
@@ -118,7 +106,6 @@ pub fn tr(original: &str) -> String {
         .unwrap_or_else(|| original.to_owned())
 }
 
-/// A format of the wall clock (gnome-desktop's) in the user's language.
 pub fn tr_clock(original: &str) -> String {
     LANGUAGE
         .get()
@@ -126,7 +113,6 @@ pub fn tr_clock(original: &str) -> String {
         .unwrap_or_else(|| original.to_owned())
 }
 
-/// `original` in the user's language, as it is meant in `context`.
 pub fn tr_in(context: &str, original: &str) -> String {
     LANGUAGE
         .get()
@@ -134,8 +120,7 @@ pub fn tr_in(context: &str, original: &str) -> String {
         .unwrap_or_else(|| original.to_owned())
 }
 
-/// The text for `count` things. Without a translation it is English's
-/// rule: `singular` for one.
+/// The text for `count` things.
 pub fn tr_n(singular: &str, plural: &str, count: u64) -> String {
     LANGUAGE
         .get()
@@ -143,7 +128,6 @@ pub fn tr_n(singular: &str, plural: &str, count: u64) -> String {
         .unwrap_or_else(|| if count == 1 { singular } else { plural }.to_owned())
 }
 
-/// The names dates are written with.
 pub fn names() -> &'static Names {
     match LANGUAGE.get() {
         Some(language) => &language.names,
@@ -152,8 +136,7 @@ pub fn names() -> &'static Names {
 }
 
 /// Puts `values` into a C format string: the first where the first `%s` or
-/// `%d` is, and so on; `%2$s` takes the second wherever it stands, which is
-/// how a translation changes the order. `%%` is a percent sign. A
+/// `%d` is, and so on. `%2$s` takes the second wherever it stands. A
 /// conversion there is no value for stays as it is written.
 pub fn fill(template: &str, values: &[&dyn Display]) -> String {
     let mut filled = String::with_capacity(template.len());
@@ -167,7 +150,6 @@ pub fn fill(template: &str, values: &[&dyn Display]) -> String {
             rest = after;
             continue;
         }
-        // `%2$s`: a number, a dollar sign, the conversion.
         let digits = after.bytes().take_while(u8::is_ascii_digit).count();
         let (position, conversion) = match after[digits..].strip_prefix('$') {
             Some(conversion) if digits > 0 => (after[..digits].parse::<usize>().ok(), conversion),
@@ -198,21 +180,12 @@ pub fn fill(template: &str, values: &[&dyn Display]) -> String {
     filled
 }
 
-/// A digit's width of nothing: what pads a one-digit hour, so that a clock
-/// does not change its width at ten.
+/// As wide as a digit, so that a clock does not change its width at ten.
 const FIGURE_SPACE: char = '\u{2007}';
 
-/// Writes `time` as `strftime` would for `pattern`, with the conversions
-/// GNOME's date formats and their translations use:
-///
-/// - `%a %A %b %h %B %OB`: the names of the weekday and the month;
-/// - `%d %e %m %y %Y`: the date in numbers;
-/// - `%H %k %I %l %M %S %p %P %R %T`: the time;
-/// - `%x`: the date as the locale writes it in numbers;
-/// - `%-d` and the like: without padding.
-///
-/// `%e`, `%k` and `%l` pad with a figure space where C pads with a plain
-/// one, as GNOME's clock ends up doing. Anything else is copied.
+/// Writes `time` as `strftime` would, with the conversions that GNOME's date
+/// formats and their translations use; any other is copied. `%e`, `%k` and
+/// `%l` pad with a figure space where C pads with a plain one.
 pub fn format_time(pattern: &str, time: &LocalTime) -> String {
     let names = names();
     let month = usize::from(time.month) - 1;
@@ -282,7 +255,7 @@ pub fn format_time(pattern: &str, time: &LocalTime) -> String {
                 written.push_str(&half.to_lowercase());
             }
             'R' => written.push_str(&format!("{:02}:{:02}", time.hour, time.minute)),
-            // The locale's date, which is no `%x` of its own.
+            // A locale whose date is `%x` again would never end.
             'x' if !names.date_format.contains("%x") => {
                 written.push_str(&format_time(&names.date_format, time));
             }
@@ -319,7 +292,6 @@ mod tests {
             fill("%s is now known as %s", &[&"a", &"b"]),
             "a is now known as b"
         );
-        // A translation that turns the order round.
         assert_eq!(fill("%2$s, früher %1$s", &[&"a", &"b"]), "b, früher a");
         assert_eq!(fill("%d\u{2009}%%", &[&91]), "91\u{2009}%");
         assert_eq!(fill("100%", &[]), "100%");

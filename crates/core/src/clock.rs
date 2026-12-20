@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Wall-clock time, behind a trait so tests and screenshots can freeze it.
-//!
-//! The shell supplies a clock backed by the system's local time; tests and
-//! fixture scenes use [`FixedClock`].
-
 use std::fmt;
 
 use crate::calendar::{Weekday, days_in_month};
@@ -105,8 +100,7 @@ impl Clock for FixedClock {
     }
 }
 
-/// What the panel clock shows. Mirrors GNOME's `clock-format`,
-/// `clock-show-date`, `clock-show-weekday` and `clock-show-seconds` settings.
+/// What the panel clock shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockFormat {
     pub hour12: bool,
@@ -115,9 +109,8 @@ pub struct ClockFormat {
     pub show_seconds: bool,
 }
 
-/// The format GNOME's wall clock (gnome-desktop's `gnome-wall-clock.c`)
-/// writes the time in: one of sixteen, each of which has translations. The
-/// underscore divides the date from the time.
+/// gnome-desktop's formats, letter for letter: that is what its translations
+/// are found by. The underscore divides the date from the time.
 fn wall_clock_format(format: &ClockFormat) -> &'static str {
     match (
         format.hour12,
@@ -144,20 +137,13 @@ fn wall_clock_format(format: &ClockFormat) -> &'static str {
     }
 }
 
-/// The panel clock text, as GNOME's wall clock writes it.
-///
-/// Two details matter for the width staying put: the date and the time are
-/// separated by an en space (U+2002), and a one-digit 12-hour hour is
-/// padded with a figure space (U+2007), which is as wide as a digit.
 pub fn panel_clock_text(time: &LocalTime, format: &ClockFormat) -> String {
     const EN_SPACE: &str = "\u{2002}";
     format_time(&tr_clock(wall_clock_format(format)), time).replace('_', EN_SPACE)
 }
 
-/// The time on the lock screen: the wall clock without the date, as
-/// `UnlockDialogClock._updateClock` shows it. The hours and minutes are
-/// divided by a ratio sign (U+2236), which sits at the height of the digits
-/// where a colon would hang low.
+/// The time on the lock screen. A ratio sign divides the hours and minutes:
+/// it sits at the height of the digits, where a colon would hang low.
 pub fn lock_clock_time(time: &LocalTime, hour12: bool) -> String {
     const RATIO: &str = "\u{2236}";
     let format = ClockFormat {
@@ -168,12 +154,12 @@ pub fn lock_clock_time(time: &LocalTime, hour12: bool) -> String {
     };
     format_time(&tr_clock(wall_clock_format(&format)), time)
         .replace(':', RATIO)
-        // The padding of a one-digit hour: nothing stands in a column here.
+        // The padding of a one-digit hour.
         .trim()
         .to_owned()
 }
 
-/// The date under it: "Friday November 13".
+/// "Friday November 13".
 pub fn lock_clock_date(time: &LocalTime) -> String {
     format_time(&tr("%A %B %-d"), time)
 }
@@ -222,8 +208,7 @@ mod tests {
         assert!(LocalTime::parse("2028-02-29T00:00:00").is_ok());
     }
 
-    /// The exact strings GNOME Shell 51.1 showed in the reference captures
-    /// (tests/visual/reference/gnome-51.1/metrics/panel.json).
+    /// The texts in tests/visual/reference/gnome-51.1/metrics/panel.json.
     #[test]
     fn matches_gnome_reference_text() {
         assert_eq!(

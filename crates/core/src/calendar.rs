@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Dates for the date menu: the month grid, stepping between months and the
-//! texts GNOME Shell writes dates and ages with.
-//!
-//! Ports of the date arithmetic in gnome-shell's `js/ui/calendar.js`,
-//! `js/ui/dateMenu.js` and `js/misc/dateUtils.js`.
-
 use crate::clock::LocalTime;
 use crate::i18n::{fill, format_time, names, tr, tr_in, tr_n};
 
@@ -46,18 +40,15 @@ impl Weekday {
         self as u8
     }
 
-    /// The weekday `days` after this one.
     pub fn plus(self, days: i64) -> Self {
         Self::ALL[(self as i64 + days).rem_euclid(7) as usize]
     }
 
-    /// "Saturday".
     pub fn name(self) -> String {
         names().weekdays[usize::from(self.index())].clone()
     }
 
-    /// The one-letter heading of a calendar column
-    /// (`_getCalendarDayAbbreviation`).
+    /// The one-letter heading of a calendar column.
     pub fn grid_abbreviation(self) -> String {
         match self {
             Self::Sunday => tr_in("grid sunday", "S"),
@@ -70,7 +61,6 @@ impl Weekday {
         }
     }
 
-    /// GNOME's `calendar-no-work` days in English: Saturday and Sunday.
     pub fn is_work_day(self) -> bool {
         !matches!(self, Self::Saturday | Self::Sunday)
     }
@@ -135,7 +125,7 @@ impl Date {
     }
 
     /// The same day one month earlier or later, or that month's last day if
-    /// it is shorter (`Calendar._onPrevMonthButtonClicked` and its twin).
+    /// it is shorter.
     pub fn plus_months(self, months: i32) -> Self {
         let index = self.year * 12 + i32::from(self.month) - 1 + months;
         let (year, month) = (index.div_euclid(12), index.rem_euclid(12) as u8 + 1);
@@ -146,7 +136,6 @@ impl Date {
         }
     }
 
-    /// The first moment of the day, for writing the date with a format.
     pub fn midnight(self) -> LocalTime {
         LocalTime {
             year: self.year,
@@ -158,20 +147,17 @@ impl Date {
         }
     }
 
-    /// The date as `format` says, a `strftime` format in English: its
-    /// translation is used where there is one.
+    /// The date in the translation of `format`, a `strftime` format.
     fn written(self, format: &str) -> String {
         format_time(&tr(format), &self.midnight())
     }
 
-    /// "November 14 2026": the date under the weekday at the top of the
-    /// date menu (`TodayButton.setDate`).
+    /// "November 14 2026".
     pub fn long_text(self) -> String {
         self.written("%B %-d %Y")
     }
 
-    /// The calendar's heading: the month, with the year unless it is this
-    /// year (`Calendar._update`).
+    /// The calendar's heading: the month, with the year unless it is this one.
     pub fn month_heading(self, today: Date) -> String {
         self.written(if self.year == today.year {
             "%OB"
@@ -180,8 +166,7 @@ impl Date {
         })
     }
 
-    /// The title of the events card for this day
-    /// (`EventsSection._updateTitle`).
+    /// The title of the events card for this day.
     pub fn events_title(self, today: Date) -> String {
         let format =
             |format: &str| format_time(&tr_in("calendar heading", format), &self.midnight());
@@ -226,11 +211,8 @@ pub struct GridDay {
     pub other_month: bool,
 }
 
-/// The six weeks the calendar shows for the month of `shown`, starting each
-/// week on `week_start`. Port of `Calendar._rebuildCalendar`.
-///
-/// A month that begins on the first day of the week is preceded by a whole
-/// week of the month before, so the grid never starts flush with the 1st.
+/// The six weeks the calendar shows for the month of `shown`. There is always
+/// some of the month before, a whole week if the 1st begins a week.
 pub fn month_grid(shown: Date, week_start: Weekday) -> Vec<GridDay> {
     let first = Date::new(shown.year, shown.month, 1);
     let days_before = match (first.weekday() as i64 - week_start as i64).rem_euclid(7) {
@@ -249,8 +231,6 @@ pub fn month_grid(shown: Date, week_start: Weekday) -> Vec<GridDay> {
         .collect()
 }
 
-/// How long ago something happened, as GNOME writes it under a
-/// notification. Port of `formatTimeSpan` in `js/misc/dateUtils.js`.
 pub fn time_span_text(seconds_ago: i64) -> String {
     let seconds = seconds_ago.max(0) as f64;
     let minutes = seconds / 60.0;
@@ -260,7 +240,6 @@ pub fn time_span_text(seconds_ago: i64) -> String {
     let months = days / 30.0;
     let years = weeks / 52.0;
 
-    // `%d` of a fraction: the whole part.
     let count = |value: f64, singular: &str, plural: &str| {
         let value = value as u64;
         fill(&tr_n(singular, plural, value), &[&value])
@@ -284,17 +263,13 @@ pub fn time_span_text(seconds_ago: i64) -> String {
     }
 }
 
-/// What separates the two ends of a span (`EN_CHAR` in dateMenu.js).
 const EN_DASH: char = '\u{2013}';
 
-/// A time of day as the date menu writes it beside an event:
-/// `formatTime` with `timeOnly`.
 pub fn time_of_day_text(time: &LocalTime, hour12: bool) -> String {
     format_time(&tr(if hour12 { "%l:%M %p" } else { "%H:%M" }), time)
 }
 
-/// How far ahead of the local time a place is, as a world clock writes it
-/// (`_getTimezoneOffsetAtLocation`): "+9", "-5", "+5:30", "+0".
+/// How far ahead of the local time a place is: "+9", "-5", "+5:30", "+0".
 pub fn offset_text(seconds: i64) -> String {
     let sign = if seconds >= 0 { '+' } else { '-' };
     let (hours, minutes) = (seconds.abs() / 3600, seconds.abs() % 3600 / 60);
@@ -305,10 +280,8 @@ pub fn offset_text(seconds: i64) -> String {
     }
 }
 
-/// When an event is, as the date menu writes it under its summary on
-/// `day` (`EventsSection._formatEventTime`): "All Day", a span of days for
-/// one that reaches beyond the day, else its time or span of times.
-/// `this_year` is the year it is now.
+/// When an event is, as the date menu writes it for `day`: "All Day", a span
+/// of days for one that reaches beyond the day, else its time or times.
 pub fn event_time_text(
     start: &LocalTime,
     end: &LocalTime,
@@ -383,9 +356,8 @@ mod tests {
         assert_eq!(Weekday::Sunday.plus(-1), Weekday::Saturday);
     }
 
-    /// The grid GNOME Shell 51.1 showed on 2026-11-14 with the week starting
-    /// on Sunday (tests/visual/reference/gnome-51.1): November begins on a
-    /// Sunday, so the first row is the last week of October.
+    /// The grid in tests/visual/reference/gnome-51.1. November 2026 begins on
+    /// a Sunday, so the first row is the last week of October.
     #[test]
     fn grid_matches_the_reference_capture() {
         let grid = month_grid(date(2026, 11, 14), Weekday::Sunday);
@@ -402,15 +374,12 @@ mod tests {
 
     #[test]
     fn grid_with_other_week_starts_and_months() {
-        // Monday start: November 2026 begins six days into the week.
         let grid = month_grid(date(2026, 11, 1), Weekday::Monday);
         assert_eq!(grid[0].date, date(2026, 10, 26));
         assert_eq!(grid[6].date, date(2026, 11, 1));
-        // February 2026 begins on a Sunday too.
         let grid = month_grid(date(2026, 2, 10), Weekday::Sunday);
         assert_eq!(grid[0].date, date(2026, 1, 25));
         assert_eq!(grid[41].date, date(2026, 3, 7));
-        // Every row starts on the week's first day.
         for start in [Weekday::Sunday, Weekday::Monday, Weekday::Saturday] {
             let grid = month_grid(date(2027, 5, 31), start);
             assert!(grid.chunks(7).all(|week| week[0].date.weekday() == start));
@@ -446,8 +415,7 @@ mod tests {
         assert_eq!(headings, ["S", "M", "T", "W", "T", "F", "S"]);
     }
 
-    /// The labels GNOME showed in the reference capture, taken at 22:10 and
-    /// at 08:28 the next morning, for a notification from 22:09.
+    /// The first two are from the reference captures.
     #[test]
     fn time_spans() {
         let time = |text: &str| LocalTime::parse(text).unwrap();
@@ -498,7 +466,6 @@ mod tests {
             text("2026-11-14T09:00:00", "2026-11-14T09:00:00", false),
             "09:00"
         );
-        // Days on end: the days, the last that it takes part of.
         assert_eq!(
             text("2026-11-13T00:00:00", "2026-11-16T00:00:00", false),
             "11/13 \u{2013} 11/15"
@@ -507,7 +474,6 @@ mod tests {
             text("2026-11-13T20:00:00", "2026-11-14T02:00:00", false),
             "11/13 20:00 \u{2013} 11/14 02:00"
         );
-        // Into another year: the locale's whole date.
         assert_eq!(
             text("2026-12-31T00:00:00", "2027-01-02T00:00:00", false).replace("2026-12-31", ""),
             "12/31/2026 \u{2013} 01/01/2027"
