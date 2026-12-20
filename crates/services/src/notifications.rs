@@ -10,6 +10,7 @@
 //! shell decide is in this file, as plain functions of the state.
 
 pub mod backend;
+pub mod hints;
 pub mod markup;
 
 use gniri_core::tr;

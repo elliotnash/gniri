@@ -14,12 +14,12 @@ use std::collections::HashMap;
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
 use gniri_core::LocalTime;
-use zbus::OwnedVariant;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Header;
 use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
 
+use super::hints::{Hints, PICTURES};
 use super::{
     Action, ClosedReason, Command, Event, Image, Incoming, Notification, Sound, State, Urgency,
 };
@@ -45,7 +45,7 @@ pub struct NotifyCall {
     pub summary: String,
     pub body: String,
     pub actions: Vec<String>,
-    pub hints: HashMap<String, OwnedVariant>,
+    pub hints: Hints,
 }
 
 enum Request {
@@ -71,7 +71,7 @@ impl Server {
         summary: String,
         body: String,
         actions: Vec<String>,
-        hints: HashMap<String, OwnedVariant>,
+        hints: Hints,
         _expire_timeout: i32,
     ) -> zbus::fdo::Result<u32> {
         let sender = header.sender().map(|sender| sender.to_string());
@@ -154,13 +154,13 @@ fn hint_urgency(hints: &Properties) -> Urgency {
 
 /// `FdoNotificationDaemon._imageForNotificationData`, with the older names
 /// the hints had in versions 1.1 and 1.0 of the specification.
-fn hint_image(hints: &Properties) -> Option<Image> {
-    let path = non_empty(hints, "image-path").or_else(|| non_empty(hints, "image_path"));
-    let data = hints
-        .get("image-data")
-        .or_else(|| hints.get("image_data"))
-        .or_else(|| hints.get("icon_data").filter(|_| path.is_none()));
-    data.and_then(|data| Image::from_pixels(data))
+fn hint_image(hints: &Hints) -> Option<Image> {
+    let values = &hints.values;
+    let path = non_empty(values, "image-path").or_else(|| non_empty(values, "image_path"));
+    let [data, older, oldest] = PICTURES.map(|name| hints.pictures.get(name));
+    let pixels = data.or(older).or_else(|| oldest.filter(|_| path.is_none()));
+    pixels
+        .map(|pixels| Image::Pixels(pixels.clone()))
         .or_else(|| Image::from_hint(&path?))
 }
 
@@ -172,12 +172,13 @@ pub fn incoming(
     time: LocalTime,
     find_app: impl Fn(&str) -> Option<DesktopEntry>,
 ) -> Incoming {
+    let hints = &call.hints.values;
     // `_getApp`, with the caller's sandbox for its lookup by process.
     let app = call
         .sandbox
         .as_deref()
         .and_then(&find_app)
-        .or_else(|| non_empty(&call.hints, "desktop-entry").and_then(|id| find_app(&id)))
+        .or_else(|| non_empty(hints, "desktop-entry").and_then(|id| find_app(&id)))
         .or_else(|| find_app(&call.app_name));
 
     // Pairs of key and label; "default" is the notification itself.
@@ -223,20 +224,18 @@ pub fn incoming(
             title: call.summary.clone(),
             body: call.body.clone(),
             image: hint_image(&call.hints),
-            urgency: hint_urgency(&call.hints),
+            urgency: hint_urgency(hints),
             actions,
             default_action,
-            resident: flag(&call.hints, "resident"),
-            transient: flag(&call.hints, "transient"),
+            resident: flag(hints, "resident"),
+            transient: flag(hints, "transient"),
             acknowledged: false,
-            system: non_empty(&call.hints, "x-gnome-privacy-scope").as_deref() == Some("system"),
+            system: non_empty(hints, "x-gnome-privacy-scope").as_deref() == Some("system"),
             // A sound of the theme wins over a file, as in
             // `MessageTray.Sound.play`.
-            sound: non_empty(&call.hints, "sound-name")
+            sound: non_empty(hints, "sound-name")
                 .map(Sound::Name)
-                .or_else(|| {
-                    non_empty(&call.hints, "sound-file").map(|path| Sound::File(path.into()))
-                }),
+                .or_else(|| non_empty(hints, "sound-file").map(|path| Sound::File(path.into()))),
             time,
         },
         source_key,
@@ -442,9 +441,12 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use zbus::Variant as Value;
 
     use super::*;
+    use crate::picture::Pixels;
 
     fn call(app_name: &str, actions: &[&str], hints: Vec<(&str, Value<'static>)>) -> NotifyCall {
         NotifyCall {
@@ -457,10 +459,13 @@ mod tests {
             summary: "Summary".to_owned(),
             body: "Body".to_owned(),
             actions: actions.iter().map(|text| (*text).to_owned()).collect(),
-            hints: hints
-                .into_iter()
-                .map(|(name, value)| (name.to_owned(), value.try_into().unwrap()))
-                .collect(),
+            hints: Hints {
+                values: hints
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), value.try_into().unwrap()))
+                    .collect(),
+                ..Hints::default()
+            },
         }
     }
 
@@ -540,6 +545,23 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_wins_over_a_path_but_the_oldest_name_does_not() {
+        let pixels = Pixels::new((1, 1, 3, false, 8, 3, vec![0; 3])).map(Arc::new);
+        let image = |picture: &str| {
+            let mut call = call("", &[], vec![("image-path", Value::from("/tmp/face.png"))]);
+            call.hints
+                .pictures
+                .insert(picture.to_owned(), pixels.clone().unwrap());
+            incoming(&call, 1, time(), no_apps).notification.image
+        };
+        assert_eq!(image("image_data"), pixels.clone().map(Image::Pixels));
+        assert_eq!(
+            image("icon_data"),
+            Some(Image::File("/tmp/face.png".into()))
+        );
+    }
+
+    #[test]
     fn an_installed_application_names_the_source() {
         let find = |id: &str| {
             (id == "org.example.Chat").then(|| DesktopEntry {
@@ -584,8 +606,9 @@ mod tests {
 
     #[test]
     fn an_urgency_is_any_kind_of_number() {
-        let urgency =
-            |value: Value<'static>| hint_urgency(&call("", &[], vec![("urgency", value)]).hints);
+        let urgency = |value: Value<'static>| {
+            hint_urgency(&call("", &[], vec![("urgency", value)]).hints.values)
+        };
         assert_eq!(urgency(Value::U8(2)), Urgency::Critical);
         assert_eq!(urgency(Value::I32(0)), Urgency::Low);
         assert_eq!(urgency(Value::I32(258)), Urgency::Normal, "no such level");

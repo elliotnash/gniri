@@ -177,6 +177,22 @@ fn replacing_closing_and_the_signals_back() {
 }
 
 #[test]
+fn a_picture_comes_with_its_pixels() {
+    let Some((bus, mut notifications)) = start() else {
+        return;
+    };
+    let picture = Variant::from((1i32, 1i32, 4i32, true, 8i32, 4i32, vec![1u8, 2, 3, 4]));
+    let hints = HashMap::from([("image-data", picture)]);
+    let id = notify(&bus, 0, "Face", &[], hints);
+    notifications.wait("the picture", |state| state.find(id).is_some());
+    let image = &notifications.state.find(id).unwrap().1.image;
+    let Some(Image::Pixels(pixels)) = image else {
+        panic!("{image:?}");
+    };
+    assert_eq!(pixels.data, [1, 2, 3, 4]);
+}
+
+#[test]
 fn actions_reach_the_application() {
     let Some((bus, mut notifications)) = start() else {
         return;

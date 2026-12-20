@@ -21,31 +21,26 @@ pub struct Pixels {
     pub data: Vec<u8>,
 }
 
+/// A picture as GdkPixbuf sends it over the bus: width, height, rowstride,
+/// has-alpha, bits per sample, channels and the pixels.
+pub type Sent = (i64, i64, i64, bool, i64, i64, Vec<u8>);
+
 impl Pixels {
-    /// Reads the form GdkPixbuf's pictures have on the bus: width, height,
-    /// rowstride, has-alpha, bits per sample, channels and the pixels.
     /// `None` if the sizes and the data do not agree.
-    pub fn from_value(value: &Variant<'_>) -> Option<Self> {
-        let Variant::Structure(fields) = plain(value) else {
-            return None;
-        };
-        let [width, height, rowstride, has_alpha, bits, channels, data] = fields.fields() else {
-            return None;
-        };
-        let size = |value| i32::try_from(integer(value)?).ok().filter(|size| *size > 0);
+    pub fn new(sent: Sent) -> Option<Self> {
+        let (width, height, rowstride, has_alpha, bits, channels, data) = sent;
+        let size = |value: i64| i32::try_from(value).ok().filter(|size| *size > 0);
         let (width, height, rowstride) = (size(width)?, size(height)?, size(rowstride)?);
-        let has_alpha = boolean(has_alpha)?;
         let channels_expected = if has_alpha { 4 } else { 3 };
-        if integer(bits)? != 8 || integer(channels)? != channels_expected {
+        if bits != 8 || channels != channels_expected {
             return None;
         }
         let row = i64::from(width) * channels_expected;
         // The last row may stop at its last pixel, short of the rowstride.
         let needed = i64::from(height - 1) * i64::from(rowstride) + row;
-        if i64::from(rowstride) < row {
+        if i64::from(rowstride) < row || (data.len() as i64) < needed {
             return None;
         }
-        let data = bytes(data).filter(|data| data.len() as i64 >= needed)?;
         Some(Self {
             width,
             height,
@@ -53,6 +48,25 @@ impl Pixels {
             has_alpha,
             data,
         })
+    }
+
+    /// Reads [`Sent`] from a variant.
+    pub fn from_value(value: &Variant<'_>) -> Option<Self> {
+        let Variant::Structure(fields) = plain(value) else {
+            return None;
+        };
+        let [width, height, rowstride, has_alpha, bits, channels, data] = fields.fields() else {
+            return None;
+        };
+        Self::new((
+            integer(width)?,
+            integer(height)?,
+            integer(rowstride)?,
+            boolean(has_alpha)?,
+            integer(bits)?,
+            integer(channels)?,
+            bytes(data)?,
+        ))
     }
 }
 
