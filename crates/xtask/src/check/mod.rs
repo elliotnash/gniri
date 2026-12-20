@@ -30,12 +30,15 @@ mod tray;
 mod vpn;
 
 use std::fs;
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
 
+use crate::processes::Group;
 use crate::scene::Scene;
 use crate::session::{self, Session, SessionOptions, wait_until_within};
 use crate::tree::{self, texts};
@@ -551,20 +554,18 @@ const PARTS: [(&str, Part); 22] = [
     ("language", language::another_language),
 ];
 
-/// Runs every part, or only the one called `only`.
-pub fn run(only: Option<&str>) -> Result<bool> {
-    if let Some(name) = only
-        && !PARTS.iter().any(|(part, _)| *part == name)
-    {
-        let names: Vec<&str> = PARTS.iter().map(|(part, _)| *part).collect();
-        bail!("no part called {name:?}; there are: {}", names.join(", "));
-    }
+pub fn part_names() -> impl Iterator<Item = &'static str> {
+    PARTS.iter().map(|(name, _)| *name)
+}
+
+/// Runs the parts named in `only`, or all of them, one after the other.
+pub fn run(only: &[String]) -> Result<bool> {
     if !session::on_path("wtype") {
         bail!("wtype, which types in the nested session, is not installed");
     }
     let (mut passed, mut failed) = (0, 0);
     for (name, part) in PARTS {
-        if only.is_some_and(|only| only != name) {
+        if !only.is_empty() && !only.iter().any(|only| only == name) {
             continue;
         }
         let mut tally = Tally {
@@ -583,4 +584,53 @@ pub fn run(only: Option<&str>) -> Result<bool> {
     }
     println!("{passed} of {} checks passed", passed + failed);
     Ok(failed == 0)
+}
+
+/// The same, a few at once: each part in an xtask with a headless host of
+/// its own, whose output is printed when it ends.
+pub fn run_side_by_side(only: &[String]) -> Result<bool> {
+    const AT_ONCE: usize = 4;
+
+    session::build_gniri()?;
+    let xtask = std::env::current_exe()?;
+    let run = |part: &str| -> Result<(bool, String)> {
+        let (mut reader, writer) = std::io::pipe()?;
+        let mut process = Group::spawn_xtask(
+            Command::new(&xtask)
+                .args(["--headless", "check", part])
+                .stdin(Stdio::null())
+                .stdout(writer.try_clone()?)
+                .stderr(writer),
+        )?;
+        let mut output = String::new();
+        reader.read_to_string(&mut output)?;
+        Ok((process.leader().wait()?.success(), output))
+    };
+    let waiting =
+        Mutex::new(part_names().filter(|name| only.is_empty() || only.iter().any(|o| o == name)));
+    let failed = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..AT_ONCE {
+            scope.spawn(|| {
+                loop {
+                    let Some(part) = waiting.lock().expect("no thread panics").next() else {
+                        break;
+                    };
+                    let (passed, output) =
+                        run(part).unwrap_or_else(|error| (false, format!("error: {error:#}\n")));
+                    println!("== {part}\n{output}");
+                    if !passed {
+                        failed.lock().expect("no thread panics").push(part);
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner()?;
+    if failed.is_empty() {
+        println!("all parts passed");
+    } else {
+        println!("failed: {}", failed.join(", "));
+    }
+    Ok(failed.is_empty())
 }

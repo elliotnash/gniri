@@ -11,26 +11,46 @@ use anyhow::{Context, Result};
 
 use crate::runtime;
 
-/// The leaders of the groups that run.
-static RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// The signal that ends a group, and its leader.
+type Running = (Signal, u32);
 
-fn running() -> MutexGuard<'static, Vec<u32>> {
+#[derive(Clone, Copy, PartialEq)]
+enum Signal {
+    /// To all of it: a niri stalled behind a lock screen ignores SIGTERM.
+    Kill,
+    /// To an xtask, which ends the groups it has started itself.
+    Terminate,
+}
+
+static RUNNING: Mutex<Vec<Running>> = Mutex::new(Vec::new());
+
+fn running() -> MutexGuard<'static, Vec<Running>> {
     RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A process and everything it starts. Dropping it kills what still runs.
 pub struct Group {
     leader: Child,
+    ended_by: Signal,
 }
 
 impl Group {
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
+        Self::spawn_ended_by(Signal::Kill, command)
+    }
+
+    /// Starts another xtask.
+    pub fn spawn_xtask(command: &mut Command) -> io::Result<Self> {
+        Self::spawn_ended_by(Signal::Terminate, command)
+    }
+
+    fn spawn_ended_by(ended_by: Signal, command: &mut Command) -> io::Result<Self> {
         // Locked until it is in the list, or a signal in between would miss
         // it.
         let mut running = running();
         let leader = command.process_group(0).spawn()?;
-        running.push(leader.id());
-        Ok(Self { leader })
+        running.push((ended_by, leader.id()));
+        Ok(Self { leader, ended_by })
     }
 
     /// The leader, to read from or to ask for its status.
@@ -52,18 +72,19 @@ impl Drop for Group {
     fn drop(&mut self) {
         let mut running = running();
         if matches!(self.ended(), Ok(None)) {
-            kill(self.id());
+            end((self.ended_by, self.id()));
             let _ = self.leader.wait();
         }
-        running.retain(|leader| *leader != self.id());
+        running.retain(|(_, leader)| *leader != self.id());
     }
 }
 
-/// SIGKILL, as a niri stalled behind a lock screen ignores SIGTERM.
-fn kill(leader: u32) {
-    let _ = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{leader}")])
-        .status();
+fn end((signal, leader): Running) {
+    let (signal, process) = match signal {
+        Signal::Kill => ("-KILL", format!("-{leader}")),
+        Signal::Terminate => ("-TERM", leader.to_string()),
+    };
+    let _ = Command::new("kill").args([signal, "--", &process]).status();
 }
 
 /// Has a signal that ends this process end the groups too. They would not
@@ -71,8 +92,8 @@ fn kill(leader: u32) {
 pub fn end_on_signals() -> Result<()> {
     ctrlc::set_handler(|| {
         // Locked for good, so nothing more is started.
-        for leader in running().iter() {
-            kill(*leader);
+        for group in running().iter() {
+            end(*group);
         }
         runtime::remove_own();
         std::process::exit(130);

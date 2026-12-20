@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
+use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};
 
 use scene::Scene;
@@ -90,12 +91,12 @@ enum Command {
     },
     /// Measure what the shell costs while it moves, in a release build.
     Bench(bench::Options),
-    /// Check how the shell behaves in a live nested session.
+    /// Check how the shell behaves in a live nested session. With
+    /// --headless the parts run side by side.
     Check {
-        /// Only this part: panel, overview, quick-settings, caffeine, notifications,
-        /// notifications-bus, session, lock, polkit, agents, config or
-        /// outputs.
-        part: Option<String>,
+        /// Only these parts.
+        #[arg(value_parser = PossibleValuesParser::new(check::part_names()))]
+        parts: Vec<String>,
     },
 }
 
@@ -151,6 +152,12 @@ impl SessionArgs {
 fn run() -> Result<bool> {
     let cli = Cli::parse();
     processes::end_on_signals()?;
+    if let Command::Check { parts } = &cli.command
+        && cli.headless
+        && parts.len() != 1
+    {
+        return check::run_side_by_side(parts);
+    }
     // Stopped when it goes out of scope, after the sessions in it.
     let _host = match cli.command {
         Command::Install { .. } | Command::Uninstall { .. } => None,
@@ -208,7 +215,7 @@ fn run() -> Result<bool> {
             uninstall: true,
         }),
         Command::Bench(options) => bench::run(&options),
-        Command::Check { part } => check::run(part.as_deref()),
+        Command::Check { parts } => check::run(&parts),
     }
 }
 
