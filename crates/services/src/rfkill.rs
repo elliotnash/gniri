@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Airplane mode: every radio switched off at once.
-//!
-//! [`backend`] reads and writes the kernel's `/dev/rfkill`. GNOME has
-//! gnome-settings-daemon's rfkill plugin in between; each field here means
-//! what the plugin's D-Bus property of the same purpose means, as far as
-//! `status/rfkill.js` and `status/bluetooth.js` read them.
 
 pub mod backend;
 
@@ -17,18 +12,15 @@ use crate::model::Model;
 #[serde(default, deny_unknown_fields)]
 pub struct State {
     /// The Airplane Mode toggle has something to do: the machine has kill
-    /// switches and is not a desktop or a server, where GNOME hides it
-    /// (`HasAirplaneMode && ShouldShowAirplaneMode`).
+    /// switches and is not a desktop or a server.
     pub available: bool,
-    /// No radio is left unblocked (`AirplaneMode`).
+    /// No radio is left unblocked.
     pub airplane_mode: bool,
-    /// A hardware switch blocks every radio; software cannot turn them on
-    /// (`HardwareAirplaneMode`).
+    /// A hardware switch blocks every radio; software cannot turn them on.
     pub hardware_blocked: bool,
-    /// Bluetooth has a kill switch (`BluetoothHasAirplaneMode`).
+    /// Bluetooth has a kill switch.
     pub has_bluetooth: bool,
-    /// A hardware switch blocks every Bluetooth radio
-    /// (`BluetoothHardwareAirplaneMode`).
+    /// A hardware switch blocks every Bluetooth radio.
     pub bluetooth_hardware_blocked: bool,
 }
 
@@ -45,21 +37,18 @@ pub enum Command {
 }
 
 impl State {
-    /// What clicking the toggle asks for. Port of the `clicked` handler of
-    /// `RfkillToggle` in `status/rfkill.js`.
+    /// What clicking the toggle asks for.
     pub fn toggled(&self) -> Command {
         Command::SetAirplaneMode(!self.airplane_mode)
     }
 
-    /// GNOME shows the panel icon only while airplane mode is on. Port of
-    /// `Indicator._sync` in `status/rfkill.js`.
+    /// The panel icon shows only while airplane mode is on.
     pub fn shows_indicator(&self) -> bool {
         self.available && self.airplane_mode
     }
 
-    /// Whether GNOME shows the Bluetooth toggle: only with a kill switch
-    /// that software can get out of. Port of `BtClient.available` in
-    /// `status/bluetooth.js`.
+    /// Whether the Bluetooth toggle shows: only with a kill switch that
+    /// software can get out of.
     pub fn bluetooth_available(&self) -> bool {
         self.has_bluetooth && !self.bluetooth_hardware_blocked
     }
@@ -130,7 +119,7 @@ mod tests {
         assert!(!state.shows_indicator());
         state.airplane_mode = true;
         assert!(state.shows_indicator());
-        // A desktop with its radios blocked: GNOME shows neither.
+        // A desktop with its radios blocked: neither shows.
         state.available = false;
         assert!(!state.shows_indicator());
     }

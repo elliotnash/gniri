@@ -1,20 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The `/dev/rfkill` backend.
-//!
-//! The kernel lists every kill switch to whoever opens the device (one
-//! "add" record each), then reports changes as they happen; writing a record
-//! changes switches. gnome-settings-daemon's rfkill plugin does the same and
-//! `status/rfkill.js` only sees its D-Bus properties, so the bookkeeping
-//! here is a port of the plugin (`gsd-rfkill-manager.c`).
-//!
-//! Two threads: reads block until the next record, so one thread does
-//! nothing else, and the other keeps the table and writes the commands.
-//!
-//! Left out: the plugin also counts NetworkManager's WWAN switch (a USB
-//! modem has no kill switch), keeps the kernel from handling the airplane
-//! mode key itself, and waits for the device to appear when the rfkill
-//! module is loaded late.
+//! `/dev/rfkill`: the kernel lists every kill switch to whoever opens it, an
+//! "add" record each, then reports changes; writing a record changes
+//! switches. Reads block until the next record, so one thread only reads and
+//! the other keeps the table and writes the commands.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -78,8 +67,7 @@ impl Record {
         })
     }
 
-    /// The request that blocks or unblocks every switch of `kind`, as
-    /// `cc_rfkill_glib_send_change_all_event` builds it.
+    /// The request that blocks or unblocks every switch of `kind`.
     pub fn change_all(kind: u8, blocked: bool) -> Self {
         Self {
             index: 0,
@@ -105,7 +93,7 @@ impl Record {
     }
 }
 
-/// `RFKILL_STATE_*` in the plugin: a hardware block hides a software one.
+/// A hardware block hides a software one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Block {
     None,
@@ -120,7 +108,6 @@ pub struct Switches {
 }
 
 impl Switches {
-    /// Port of `rfkill_changed`.
     pub fn apply(&mut self, record: &Record) {
         match record.operation {
             OP_ADD | OP_CHANGE => {
@@ -150,19 +137,16 @@ impl Switches {
                 .map(|(_, block)| *block)
         };
         State {
-            // `engine_get_has_airplane_mode`.
             available: shown && all().next().is_some(),
             airplane_mode: none_unblocked(all()),
             hardware_blocked: all_hard(all()),
-            // `engine_get_has_bluetooth_airplane_mode`.
             has_bluetooth: bluetooth().next().is_some(),
             bluetooth_hardware_blocked: all_hard(bluetooth()),
         }
     }
 }
 
-/// Port of `engine_get_airplane_mode_helper`: "A single rfkill switch that's
-/// unblocked? Airplane mode is off". No switches at all is off too.
+/// False without switches.
 fn none_unblocked(mut blocks: impl Iterator<Item = Block>) -> bool {
     let mut any = false;
     blocks.all(|block| {
@@ -171,7 +155,7 @@ fn none_unblocked(mut blocks: impl Iterator<Item = Block>) -> bool {
     }) && any
 }
 
-/// Port of `engine_get_hardware_airplane_mode`.
+/// False without switches.
 fn all_hard(mut blocks: impl Iterator<Item = Block>) -> bool {
     let mut any = false;
     blocks.all(|block| {
@@ -180,8 +164,7 @@ fn all_hard(mut blocks: impl Iterator<Item = Block>) -> bool {
     }) && any
 }
 
-/// Port of `engine_get_should_show_airplane_mode`: GNOME hides the toggle on
-/// machines that stay where they are. `root` is `/`.
+/// The toggle is hidden on machines that stay where they are. `root` is `/`.
 pub fn shows_airplane_mode(root: &Path) -> bool {
     !matches!(
         chassis(root).as_deref(),
@@ -189,11 +172,10 @@ pub fn shows_airplane_mode(root: &Path) -> bool {
     )
 }
 
-/// The chassis type systemd-hostnamed would report, which is where the
-/// plugin gets it. Port of `fallback_chassis` in hostnamed, after the
-/// administrator's own word in `/etc/machine-info`. hostnamed first checks
-/// for a virtual machine or a container, which is left out: one with a
-/// radio passed through to it is rare.
+/// The chassis type systemd-hostnamed would report: the administrator's own
+/// word in `/etc/machine-info`, then what the firmware says. hostnamed's
+/// check for a virtual machine or a container is left out: one with a radio
+/// passed through to it is rare.
 fn chassis(root: &Path) -> Option<String> {
     let read = |path: &str| std::fs::read_to_string(root.join(path)).ok();
 
@@ -206,8 +188,7 @@ fn chassis(root: &Path) -> Option<String> {
         return Some(chassis);
     }
 
-    // SMBIOS 3.5.0, section 7.4.1; hostnamed lists "only the really obvious
-    // cases".
+    // SMBIOS 3.5.0, section 7.4.1: only the obvious cases.
     let dmi = read("sys/class/dmi/id/chassis_type")
         .and_then(|text| text.trim().parse::<u32>().ok())
         .and_then(|kind| match kind {
@@ -243,10 +224,6 @@ fn chassis(root: &Path) -> Option<String> {
 }
 
 /// Blocks or unblocks every switch of `kind` with one change-all request.
-/// Port of `cc_rfkill_glib_send_change_all_event`, without its second
-/// request for Bluetooth: the plugin sends the unblock again when a switch
-/// changes within half a second, for machines whose platform switch brings
-/// back an adapter that is itself still blocked.
 pub fn set_blocked(device: &Path, kind: u8, blocked: bool) -> io::Result<()> {
     let mut file = OpenOptions::new().write(true).open(device)?;
     file.write_all(&Record::change_all(kind, blocked).bytes())
@@ -333,7 +310,6 @@ async fn keep(
                 switches.apply(&record);
                 false
             }
-            // Port of `engine_set_airplane_mode`.
             Wake::Command(Command::SetAirplaneMode(on)) => {
                 if let Err(error) = set_blocked(device, TYPE_ALL, on) {
                     eprintln!("gniri: rfkill: cannot set airplane mode: {error}");
@@ -553,7 +529,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
-        // Nothing known: GNOME shows the toggle.
+        // Nothing known: the toggle shows.
         assert_eq!(chassis(&root), None);
         assert!(shows_airplane_mode(&root));
 
