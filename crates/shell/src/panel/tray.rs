@@ -41,16 +41,11 @@ use gtk4_layer_shell::Layer;
 use super::{button, set_checked};
 use crate::menus::{Menu, TrayMenu};
 use crate::services::Services;
-use crate::surfaces::tooltip::Tooltip;
-use crate::timer::Timer;
+use crate::surfaces::tips::Tips;
 use crate::tray::{self, Icon, activation_token, point_under};
 use crate::widgets::set_class;
 use crate::widgets::sliding;
 
-/// dash.js `DASH_ITEM_HOVER_TIMEOUT`: how long the pointer rests on an
-/// indicator before what it says shows, and how long after leaving one the
-/// next one's shows at once.
-const HOVER_TIMEOUT: Duration = Duration::from_millis(300);
 /// How long an indicator that turned out not to be activated after all
 /// may take to say so, for its menu to open instead.
 const ACTIVATION_ANSWER: Duration = Duration::from_secs(3);
@@ -183,14 +178,7 @@ struct Inner {
     row: gtk::Box,
     indicators: RefCell<Vec<Indicator>>,
     overflow: gtk::Button,
-    tooltip: RefCell<Option<Rc<Tooltip>>>,
-    /// The indicator the pointer is on, once what it says shows.
-    labelled: RefCell<Option<String>>,
-    /// Runs out when what the indicator under the pointer says is to show.
-    label_timer: Timer,
-    /// A label showed a moment ago: the next shows without waiting.
-    label_showing: Cell<bool>,
-    label_rest: Timer,
+    tips: Rc<Tips>,
     /// An indicator that was asked to activate, and when: if it says it
     /// cannot be, its menu opens instead.
     activating: RefCell<Option<(String, Instant)>>,
@@ -276,110 +264,17 @@ impl Inner {
         });
     }
 
-    /// The tooltip surface of this bar's output, made when first needed.
-    fn tooltip(&self) -> Option<Rc<Tooltip>> {
-        if let Some(tooltip) = self.tooltip.borrow().as_ref() {
-            return Some(Rc::clone(tooltip));
-        }
-        let window = self.row.root()?.downcast::<gtk::ApplicationWindow>().ok()?;
-        let app = window.application()?.downcast::<adw::Application>().ok()?;
-        let surface = window.surface()?;
-        let monitor = surface.display().monitor_at_surface(&surface)?;
-        let tooltip = Tooltip::new(&app, &monitor, Layer::Top);
-        self.tooltip.replace(Some(Rc::clone(&tooltip)));
-        Some(tooltip)
-    }
-
-    /// What an indicator says about itself, as markup: its tooltip, else
-    /// its name.
-    fn tooltip_markup(item: &Item) -> String {
-        match item.tooltip.as_ref().filter(|tooltip| !tooltip.is_empty()) {
-            Some(tooltip) => {
-                let title = markup::fix(tooltip.title.trim(), false);
-                // A little HTML is allowed in its text; a line break is
-                // one more line.
-                let text = tooltip
-                    .text
-                    .replace("<br>", "\n")
-                    .replace("<br/>", "\n")
-                    .replace("<br />", "\n");
-                let text = markup::fix(text.trim(), true);
-                match (title.is_empty(), text.is_empty()) {
-                    (false, false) => format!("<b>{title}</b>\n{text}"),
-                    (false, true) => title,
-                    _ => text,
-                }
-            }
-            None => markup::escape(item.name()),
-        }
-    }
-
-    fn show_label(&self, key: &str) {
-        let Some(item) = self.item(key) else {
-            return;
-        };
-        let button = self
-            .indicators
-            .borrow()
-            .iter()
-            .find(|indicator| indicator.key == key)
-            .map(|indicator| indicator.button.clone());
-        let (Some(button), Some(tooltip)) = (button, self.tooltip()) else {
-            return;
-        };
-        let Some(source) = super::source(&button) else {
-            return;
-        };
-        self.label_rest.cancel();
-        self.label_showing.set(true);
-        self.labelled.replace(Some(key.to_owned()));
-        tooltip.show(
-            &Self::tooltip_markup(&item),
-            source.x + source.width / 2,
-            source.y + source.height,
-        );
-    }
-
-    fn hide_label(self: &Rc<Self>) {
-        self.label_timer.cancel();
-        if self.labelled.take().is_none() {
-            return;
-        }
-        if let Some(tooltip) = self.tooltip.borrow().as_ref() {
-            tooltip.hide();
-        }
-        let inner = Rc::downgrade(self);
-        self.label_rest.set(HOVER_TIMEOUT, move || {
-            if let Some(inner) = inner.upgrade() {
-                inner.label_showing.set(false);
-            }
-        });
-    }
-
-    /// Shows what the indicator says after the pointer has rested on it,
-    /// or at once if another's showed a moment ago (`Dash._onHover`).
-    fn hovered(self: &Rc<Self>, key: &str) {
-        self.label_timer.cancel();
-        // Not over its own menu.
+    /// What the indicator `key` says about itself: nothing over its own menu.
+    fn says(&self, key: &str) -> Option<String> {
         let menu_open = self.services.menus.with(|menus| {
             menus
                 .tray()
                 .is_some_and(|menu| menu.item.as_deref() == Some(key))
         });
-        if menu_open {
-            return;
-        }
-        if self.label_showing.get() {
-            self.show_label(key);
-            return;
-        }
-        let inner = Rc::downgrade(self);
-        let key = key.to_owned();
-        self.label_timer.set(HOVER_TIMEOUT, move || {
-            if let Some(inner) = inner.upgrade() {
-                inner.show_label(&key);
-            }
-        });
+        (!menu_open)
+            .then(|| self.item(key))
+            .flatten()
+            .map(|item| tooltip_markup(&item))
     }
 
     fn indicator(self: &Rc<Self>, key: &str) -> Indicator {
@@ -398,7 +293,6 @@ impl Inner {
             let (inner, key) = (Rc::downgrade(self), key.to_owned());
             move |button| {
                 if let Some(inner) = inner.upgrade() {
-                    inner.hide_label();
                     inner.primary(&key, button);
                 }
             }
@@ -414,11 +308,11 @@ impl Inner {
                 };
                 match gesture.current_button() {
                     gdk::BUTTON_SECONDARY => {
-                        inner.hide_label();
+                        inner.tips.hide();
                         inner.secondary(&key, &button);
                     }
                     gdk::BUTTON_MIDDLE => {
-                        inner.hide_label();
+                        inner.tips.hide();
                         inner.middle(&key, &button);
                     }
                     _ => {}
@@ -454,24 +348,10 @@ impl Inner {
         });
         button.add_controller(scroll);
 
-        let motion = gtk::EventControllerMotion::new();
-        motion.connect_enter({
+        self.tips.explain(&button, {
             let (inner, key) = (Rc::downgrade(self), key.to_owned());
-            move |_, _, _| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.hovered(&key);
-                }
-            }
+            move || inner.upgrade()?.says(&key)
         });
-        motion.connect_leave({
-            let inner = Rc::downgrade(self);
-            move |_| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.hide_label();
-                }
-            }
-        });
-        button.add_controller(motion);
 
         Indicator {
             key: key.to_owned(),
@@ -581,7 +461,7 @@ impl Inner {
             None => return,
         };
         if !start {
-            self.hide_label();
+            self.tips.hide();
             self.close_menus();
             // "⋯" takes it even when nothing else is in the overflow.
             sliding::show(&self.overflow, true);
@@ -707,9 +587,7 @@ impl Inner {
             new.push(indicator);
         }
         for gone in old {
-            if self.labelled.borrow().as_deref() == Some(gone.key.as_str()) {
-                self.hide_label();
-            }
+            self.tips.left(gone.button.upcast_ref());
             sliding::remove(&self.row, &gone.button);
         }
         // In order, the overflow's button last.
@@ -742,6 +620,25 @@ impl Inner {
             );
         }
         set_checked(&self.overflow, open == Some(None));
+    }
+}
+
+/// What an indicator says about itself, as markup: its tooltip, else its name.
+fn tooltip_markup(item: &Item) -> String {
+    let Some(tooltip) = item.tooltip.as_ref().filter(|tooltip| !tooltip.is_empty()) else {
+        return markup::escape(item.name());
+    };
+    let title = markup::fix(tooltip.title.trim(), false);
+    let text = ["<br>", "<br/>", "<br />"]
+        .iter()
+        .fold(tooltip.text.clone(), |text, line_break| {
+            text.replace(line_break, "\n")
+        });
+    let text = markup::fix(text.trim(), true);
+    match (title.is_empty(), text.is_empty()) {
+        (false, false) => format!("<b>{title}</b>\n{text}"),
+        (false, true) => title,
+        _ => text,
     }
 }
 
@@ -790,11 +687,7 @@ pub fn build(
         row: row.clone(),
         indicators: RefCell::default(),
         overflow: overflow.clone(),
-        tooltip: RefCell::default(),
-        labelled: RefCell::default(),
-        label_timer: Timer::default(),
-        label_showing: Cell::new(false),
-        label_rest: Timer::default(),
+        tips: Tips::new(Layer::Top),
         activating: RefCell::default(),
         drag: RefCell::default(),
         stand_in: RefCell::default(),
@@ -807,7 +700,6 @@ pub fn build(
         let inner = Rc::downgrade(&inner);
         move |button| {
             if let Some(inner) = inner.upgrade() {
-                inner.hide_label();
                 inner.toggle_menu(None, button);
             }
         }
@@ -992,19 +884,19 @@ mod tests {
             title: "Chat & more".to_owned(),
             ..Item::default()
         };
-        assert_eq!(Inner::tooltip_markup(&item), "Chat &amp; more");
+        assert_eq!(tooltip_markup(&item), "Chat &amp; more");
         item.tooltip = Some(Said {
             title: "Chat".to_owned(),
             text: "3 <b>unread</b><br>from Ana".to_owned(),
         });
         assert_eq!(
-            Inner::tooltip_markup(&item),
+            tooltip_markup(&item),
             "<b>Chat</b>\n3 <b>unread</b>\nfrom Ana"
         );
         item.tooltip = Some(Said {
             title: String::new(),
             text: "<script>".to_owned(),
         });
-        assert_eq!(Inner::tooltip_markup(&item), "&lt;script>");
+        assert_eq!(tooltip_markup(&item), "&lt;script>");
     }
 }

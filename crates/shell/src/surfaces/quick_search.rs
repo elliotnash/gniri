@@ -221,7 +221,7 @@ impl View {
             .build();
         card.set_margin_top(top);
         stage.append(&card);
-        let tips = Tips::new(&window, monitor);
+        let tips = Tips::new(Layer::Overlay);
         tips.name(&clear, "Clear");
         tips.name(&help, "Search help");
         let layers = gtk::Overlay::builder().child(&stage).build();
