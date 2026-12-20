@@ -4,8 +4,7 @@
 //!
 //! Under the bar there is room for a cover: the overview's surface starts
 //! below the panel, so while the app grid or a search shows, the part of
-//! the blurred wallpaper that belongs behind the bar is drawn here, where
-//! GNOME has its overview's background behind the panel.
+//! the blurred wallpaper that belongs behind the bar is drawn here.
 //!
 //! While the overview is open the bar is clear, and not blurred behind.
 

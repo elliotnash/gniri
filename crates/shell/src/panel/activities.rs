@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The activities button with its workspace dots. Port of `WorkspaceDot`,
-//! `WorkspaceIndicators` and `ActivitiesButton` in `js/ui/panel.js`. Beside
-//! the dots, arrows point at the screens where Claude Code sessions want
-//! the user.
+//! The activities button with its workspace dots. Beside the dots, arrows
+//! point at the screens where Claude Code sessions want the user.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -24,23 +22,18 @@ use crate::widgets::motion::Eased;
 use crate::widgets::set_class;
 use crate::widgets::sliding;
 
-/// `.workspace-dot` min-width and min-height (`$scalable_icon_size * 0.5`).
+/// `.workspace-dot` min-width and min-height.
 const DOT_SIZE: f64 = 8.0;
-/// panel.js `INACTIVE_WORKSPACE_DOT_SCALE`.
 const INACTIVE_SCALE: f64 = 0.75;
-/// `_updateVisuals`: an inactive dot is half transparent.
 const INACTIVE_OPACITY: f64 = 0.5;
-/// GNOME moves the dots with the workspace switch animation
-/// (`WINDOW_ANIMATION_TIME` in workspaceAnimation.js).
+/// The dots move with a workspace switch, which takes this long.
 const SWITCH_DURATION_MS: u32 = 250;
-/// windowManager.js `SCROLL_TIMEOUT_TIME`: at most one switch per this long.
+/// Scrolling switches workspace at most once per this long.
 const SCROLL_INTERVAL: Duration = Duration::from_millis(150);
-/// `WorkspaceDot.scaleIn` and `scaleOutAndDestroy`: a dot grows in and
-/// shrinks away this fast.
+/// A dot grows in and shrinks away in this long.
 const SCALE_DURATION: Duration = Duration::from_millis(500);
 /// How much larger the dot under the pointer is, and the active
-/// workspace's pill. GNOME's dots cannot be clicked one by one, and have no
-/// look for it.
+/// workspace's pill.
 const HOVERED_DOT_ZOOM: f64 = 1.4;
 const HOVERED_PILL_ZOOM: f64 = 1.12;
 /// How much white there is in a marked one under the pointer, as
@@ -57,8 +50,7 @@ const ARROW_REACH: f32 = 4.5;
 /// nobody has seen.
 const FINISHED_OPACITY: f64 = 0.85;
 
-/// How much wider than a dot the active workspace's pill is
-/// (`WorkspaceIndicators._updateExpansion`).
+/// How much wider than a dot the active workspace's pill is.
 fn width_multiplier(dots: usize) -> f64 {
     match dots {
         0..=2 => 3.625,
@@ -71,9 +63,8 @@ fn lerp(from: f64, to: f64, amount: f64) -> f64 {
     from + (to - from) * amount
 }
 
-/// One workspace's dot. GNOME gives each dot a slot whose width grows as the
-/// workspace becomes active and draws the dot scaled inside it; here the slot
-/// is the widget's margins.
+/// One workspace's dot, drawn scaled inside a slot that widens as the
+/// workspace becomes active. The slot is the widget's margins.
 struct Dot {
     workspace: u64,
     widget: Marker,
@@ -117,8 +108,7 @@ impl Dot {
         dot
     }
 
-    /// Sizes the dot and its slot for the current expansion
-    /// (`WorkspaceDot.vfunc_get_preferred_width` and `_updateVisuals`).
+    /// Sizes and colours the dot and its slot for where their animations are.
     fn apply(&self) {
         let expansion = self.expansion.value();
         let slot = (DOT_SIZE * lerp(1.0, self.multiplier.value(), expansion)).round() as i32;
@@ -373,8 +363,6 @@ pub fn build(
     });
     button.add_controller(motion);
 
-    // Scrolling switches workspace on this panel's output
-    // (`ActivitiesButton.vfunc_scroll_event`).
     let scroll = gtk::EventControllerScroll::new(
         gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE,
     );
@@ -409,13 +397,11 @@ pub fn build(
     });
     button.add_controller(scroll);
 
-    // Checked while the overview is open.
     subscriptions.push(services.niri.select(|niri| niri.overview_open, {
         let button = button.clone();
         move |open| set_checked(&button, *open)
     }));
 
-    // One dot per workspace on this output.
     subscriptions.push(services.niri.select(
         {
             let output = output.map(str::to_owned);
@@ -456,8 +442,7 @@ fn workspaces_on(niri: &gniri_services::niri::State, output: Option<&str>) -> Ve
 
 /// Makes the row of dots match `workspaces`, reusing the dot of a workspace
 /// that is still there so its animation carries on. A new workspace's dot
-/// grows in and a gone one's shrinks away where it was
-/// (`_recalculateDots`).
+/// grows in and a gone one's shrinks away where it was.
 fn sync_dots(indicators: &gtk::Box, dots: &mut Vec<Rc<Dot>>, workspaces: &[(u64, bool)]) {
     let multiplier = width_multiplier(workspaces.len());
     let mut old = std::mem::take(dots);

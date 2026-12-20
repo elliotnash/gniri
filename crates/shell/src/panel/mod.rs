@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The top bar's contents. Port of `js/ui/panel.js`.
-//!
-//! Layout as in GNOME's user session: activities on the left, the clock in
-//! the centre, and on the right the screen-sharing indicator, the keyboard
-//! layout and the system status button. Before those, the applications'
-//! indicators, which GNOME shows only with its AppIndicator extension, and
-//! before the clock what is playing, which GNOME does not show.
-
 mod activities;
 mod arrow;
 mod claude;
@@ -79,7 +71,6 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
         .end_widget(&right)
         .build();
 
-    // Transparent while the overview is open, like `#panel:overview`.
     subscriptions.push(services.niri.select(|niri| niri.overview_open, {
         let bar = bar.clone();
         move |open| {
@@ -99,7 +90,7 @@ fn button(child: &impl IsA<gtk::Widget>) -> gtk::Button {
     gtk::Button::builder()
         .css_classes(["panel-button"])
         .child(child)
-        // The panel takes no keyboard focus yet.
+        // The bar's surface never has the keyboard.
         .focusable(false)
         .build()
 }
@@ -153,8 +144,8 @@ fn open_on_click(
         })
 }
 
-/// Sets or clears the `:checked` look GNOME gives a panel button whose menu
-/// (or the overview) is open.
+/// Sets or clears the `:checked` look of a panel button whose menu (or the
+/// overview) is open.
 fn set_checked(button: &gtk::Button, checked: bool) {
     if checked {
         button.set_state_flags(gtk::StateFlags::CHECKED, false);

@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The clock in the centre of the panel. Port of `DateMenuButton` and
-//! `MessagesIndicator` in `js/ui/dateMenu.js`. Clicking it opens the date
-//! menu (crates/shell/src/date_menu).
-
 use std::rc::Rc;
 
 use gniri_core::{Subscription, panel_clock_text};
@@ -42,8 +38,6 @@ pub fn build(
     let button = button(&container);
     button.add_css_class("clock-display");
 
-    // What it says changes with the time and with the format, which is a
-    // setting.
     let show = {
         let services = Rc::downgrade(services);
         move || {
