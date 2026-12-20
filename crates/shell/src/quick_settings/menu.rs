@@ -4,6 +4,7 @@
 //! `QuickToggleMenu` in `js/ui/quickSettings.js`, with the few kinds of item
 //! from `js/ui/popupMenu.js` those menus use.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -55,6 +56,29 @@ impl Entry {
         self.switch = Some(on);
         self
     }
+
+    fn looks_like(&self, other: &Self) -> bool {
+        let look = |entry: &Self| {
+            let Self {
+                icon,
+                label,
+                detail,
+                badge,
+                checked,
+                switch,
+                activate: _,
+            } = entry.clone();
+            (icon, label, detail, badge, checked, switch)
+        };
+        look(self) == look(other)
+    }
+}
+
+/// An entry on screen. It stays while there is one that looks the same, with
+/// what a click does as it is now.
+struct Row {
+    entry: Rc<RefCell<Entry>>,
+    button: gtk::Button,
 }
 
 /// quickSettings.js `POPUP_ANIMATION_TIME / 2`: a submenu unfolds for this
@@ -70,15 +94,16 @@ pub struct ToggleMenu {
     /// `.quick-toggle-menu`, whose opacity follows the unfolding.
     opacity: Rc<Eased>,
     header_icon: gtk::Image,
-    /// The list of entries, rebuilt by [`ToggleMenu::set_entries`].
+    /// The list of entries.
     section: gtk::Box,
+    rows: Rc<RefCell<Vec<Row>>>,
     /// Shown instead of the list when it is empty.
     placeholder: gtk::Label,
     /// Separator and fixed entries below the list.
     footer: gtk::Box,
 }
 
-fn entry_item(entry: &Entry) -> gtk::Button {
+fn row(entry: &Entry) -> Row {
     let mut children: Vec<gtk::Widget> = Vec::new();
     if let Some(icon) = &entry.icon {
         children.push(
@@ -138,9 +163,15 @@ fn entry_item(entry: &Entry) -> gtk::Button {
     }
 
     let button = item(&children);
-    let activate = Rc::clone(&entry.activate);
-    button.connect_clicked(move |_| activate());
-    button
+    let entry = Rc::new(RefCell::new(entry.clone()));
+    button.connect_clicked({
+        let entry = Rc::clone(&entry);
+        move |_| {
+            let activate = Rc::clone(&entry.borrow().activate);
+            activate();
+        }
+    });
+    Row { entry, button }
 }
 
 impl ToggleMenu {
@@ -229,6 +260,7 @@ impl ToggleMenu {
             opacity,
             header_icon,
             section,
+            rows: Rc::default(),
             placeholder,
             footer,
         }
@@ -275,14 +307,40 @@ impl ToggleMenu {
         }
     }
 
-    /// Replaces the list of entries.
+    /// Shows `entries` as the list.
     pub fn set_entries(&self, entries: &[Entry]) {
-        while let Some(child) = self.section.first_child() {
-            self.section.remove(&child);
+        let mut old = self.rows.take();
+        let rows: Vec<Row> = entries
+            .iter()
+            .map(|entry| {
+                let same = old
+                    .iter()
+                    .position(|row| row.entry.borrow().looks_like(entry));
+                same.map_or_else(
+                    || row(entry),
+                    |index| {
+                        let row = old.remove(index);
+                        row.entry.replace(entry.clone());
+                        row
+                    },
+                )
+            })
+            .collect();
+        for row in old {
+            self.section.remove(&row.button);
         }
-        for entry in entries {
-            self.section.append(&entry_item(entry));
+        let mut previous: Option<gtk::Button> = None;
+        for row in &rows {
+            if row.button.parent().is_none() {
+                self.section
+                    .insert_child_after(&row.button, previous.as_ref());
+            } else if row.button.prev_sibling() != previous.clone().map(Cast::upcast) {
+                self.section
+                    .reorder_child_after(&row.button, previous.as_ref());
+            }
+            previous = Some(row.button.clone());
         }
+        self.rows.replace(rows);
         self.section.set_visible(!entries.is_empty());
         self.placeholder
             .set_visible(entries.is_empty() && !self.placeholder.label().is_empty());
