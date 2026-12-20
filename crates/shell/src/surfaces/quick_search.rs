@@ -438,7 +438,9 @@ impl View {
         let tips = Tips::new(&window, monitor);
         tips.name(&clear, "Clear");
         tips.name(&help, "Search help");
-        window.set_child(Some(&stage));
+        let layers = gtk::Overlay::builder().child(&stage).build();
+        layers.add_overlay(&layer::ink());
+        window.set_child(Some(&layers));
         frosted::prepare();
 
         let view = Rc::new(Self {
