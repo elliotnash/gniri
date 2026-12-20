@@ -42,6 +42,7 @@ use super::{button, set_checked};
 use crate::menus::{Menu, TrayMenu};
 use crate::services::Services;
 use crate::surfaces::tooltip::Tooltip;
+use crate::timer::Timer;
 use crate::tray::{self, activation_token, point_under, show_icon};
 use crate::widgets::set_class;
 use crate::widgets::sliding;
@@ -181,10 +182,10 @@ struct Inner {
     /// The indicator the pointer is on, once what it says shows.
     labelled: RefCell<Option<String>>,
     /// Runs out when what the indicator under the pointer says is to show.
-    label_timer: RefCell<Option<glib::SourceId>>,
+    label_timer: Timer,
     /// A label showed a moment ago: the next shows without waiting.
     label_showing: Cell<bool>,
-    label_generation: Cell<u64>,
+    label_rest: Timer,
     /// An indicator that was asked to activate, and when: if it says it
     /// cannot be, its menu opens instead.
     activating: RefCell<Option<(String, Instant)>>,
@@ -324,7 +325,7 @@ impl Inner {
         let Some(source) = super::source(&button) else {
             return;
         };
-        self.label_generation.set(self.label_generation.get() + 1);
+        self.label_rest.cancel();
         self.label_showing.set(true);
         self.labelled.replace(Some(key.to_owned()));
         tooltip.show(
@@ -335,22 +336,16 @@ impl Inner {
     }
 
     fn hide_label(self: &Rc<Self>) {
-        if let Some(timer) = self.label_timer.take() {
-            timer.remove();
-        }
+        self.label_timer.cancel();
         if self.labelled.take().is_none() {
             return;
         }
-        let generation = self.label_generation.get() + 1;
-        self.label_generation.set(generation);
         if let Some(tooltip) = self.tooltip.borrow().as_ref() {
             tooltip.hide();
         }
         let inner = Rc::downgrade(self);
-        glib::timeout_add_local_once(HOVER_TIMEOUT, move || {
-            if let Some(inner) = inner.upgrade()
-                && inner.label_generation.get() == generation
-            {
+        self.label_rest.set(HOVER_TIMEOUT, move || {
+            if let Some(inner) = inner.upgrade() {
                 inner.label_showing.set(false);
             }
         });
@@ -359,9 +354,7 @@ impl Inner {
     /// Shows what the indicator says after the pointer has rested on it,
     /// or at once if another's showed a moment ago (`Dash._onHover`).
     fn hovered(self: &Rc<Self>, key: &str) {
-        if let Some(timer) = self.label_timer.take() {
-            timer.remove();
-        }
+        self.label_timer.cancel();
         // Not over its own menu.
         let menu_open = self.services.menus.with(|menus| {
             menus
@@ -377,13 +370,11 @@ impl Inner {
         }
         let inner = Rc::downgrade(self);
         let key = key.to_owned();
-        let timer = glib::timeout_add_local_once(HOVER_TIMEOUT, move || {
+        self.label_timer.set(HOVER_TIMEOUT, move || {
             if let Some(inner) = inner.upgrade() {
-                inner.label_timer.take();
                 inner.show_label(&key);
             }
         });
-        self.label_timer.replace(Some(timer));
     }
 
     fn indicator(self: &Rc<Self>, key: &str) -> Indicator {
@@ -762,7 +753,11 @@ fn show(indicator: &Indicator, item: &Item) {
     if indicator.shown.borrow().as_ref() == Some(&bare) {
         return;
     }
-    set_class(&indicator.image, "symbolic", show_icon(&indicator.image, item));
+    set_class(
+        &indicator.image,
+        "symbolic",
+        show_icon(&indicator.image, item),
+    );
     match item.label.as_deref() {
         Some(text) => {
             indicator.label.set_label(text);
@@ -802,9 +797,9 @@ pub fn build(
         overflow: overflow.clone(),
         tooltip: RefCell::default(),
         labelled: RefCell::default(),
-        label_timer: RefCell::default(),
+        label_timer: Timer::default(),
         label_showing: Cell::new(false),
-        label_generation: Cell::new(0),
+        label_rest: Timer::default(),
         activating: RefCell::default(),
         drag: RefCell::default(),
         stand_in: RefCell::default(),
@@ -987,14 +982,6 @@ pub fn build(
         },
     ));
     row
-}
-
-impl Drop for Inner {
-    fn drop(&mut self) {
-        if let Some(timer) = self.label_timer.take() {
-            timer.remove();
-        }
-    }
 }
 
 #[cfg(test)]

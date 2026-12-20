@@ -9,7 +9,6 @@
 //! to log out, niri) itself.
 
 use gniri_core::{fill, tr, tr_in, tr_n};
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -20,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Modal, Stack, message_content};
 use crate::services::Services;
+use crate::timer::Timer;
 
 /// gnome-session opens the dialog with this many seconds to decide.
 pub const SECONDS: u32 = 60;
@@ -114,14 +114,12 @@ pub fn display_seconds(total: u32, left: f64, interval: u32) -> u32 {
 /// An open end-session dialog.
 pub struct Dialog {
     modal: Modal,
-    timer: Rc<Cell<Option<glib::SourceId>>>,
+    /// Counts down to what the dialog asks about.
+    _countdown: Timer,
 }
 
 impl Dialog {
     pub fn close(self) {
-        if let Some(timer) = self.timer.take() {
-            timer.remove();
-        }
         self.modal.close();
     }
 }
@@ -171,11 +169,11 @@ pub fn open(
     modal.on_escape(cancel);
 
     // `_startTimer`. A fixture's clock stands still, and so does this.
-    let timer: Rc<Cell<Option<glib::SourceId>>> = Rc::default();
+    let countdown = Timer::default();
     if !services.sandboxed {
         let started = Instant::now();
-        let source = glib::timeout_add_local(Duration::from_secs(1), {
-            let (services, timer) = (Rc::clone(services), Rc::clone(&timer));
+        countdown.repeat(Duration::from_secs(1), {
+            let services = Rc::clone(services);
             let description = message.description.clone();
             move || {
                 let left = f64::from(SECONDS) - started.elapsed().as_secs_f64();
@@ -184,19 +182,19 @@ pub fn open(
                     description.set_label(&kind.description(&user, shown));
                     glib::ControlFlow::Continue
                 } else {
-                    // Returning `Break` removes the source; nobody else may.
-                    timer.take();
                     confirm(&services, kind);
                     glib::ControlFlow::Break
                 }
             }
         });
-        timer.set(Some(source));
     }
 
     modal.open();
     cancel_button.grab_focus();
-    Dialog { modal, timer }
+    Dialog {
+        modal,
+        _countdown: countdown,
+    }
 }
 
 #[cfg(test)]

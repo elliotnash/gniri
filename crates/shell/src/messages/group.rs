@@ -7,10 +7,10 @@
 
 use std::cell::{Cell, RefCell};
 
+use crate::widgets::set_class;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
-use crate::widgets::set_class;
 
 /// messageList.js `MAX_VISIBLE_STACKED_MESSAGES`.
 const MAX_VISIBLE_STACKED_MESSAGES: usize = 3;

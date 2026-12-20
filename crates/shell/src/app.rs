@@ -23,6 +23,7 @@ use crate::ready::ReadyTracker;
 use crate::services::Services;
 use crate::style;
 use crate::surfaces::wallpaper::WallpaperSource;
+use crate::timer::Timer;
 
 /// Reverse-DNS application ID. Not final; change here before publishing.
 const APP_ID: &str = "dev.gniri.Shell";
@@ -289,23 +290,14 @@ fn watch_config(
     services: &Rc<Services>,
 ) -> Option<Vec<gio::FileMonitor>> {
     let path = config_path(cli)?;
-    let pending: Rc<std::cell::Cell<u64>> = Rc::default();
+    // Every change puts the reading off, so that it happens once, after
+    // the last.
+    let settle = Rc::new(Timer::default());
     let changed = {
         let (app, services, path) = (app.clone(), Rc::clone(services), path.clone());
         move || {
-            // Every change puts the reading off, so that it happens once,
-            // after the last.
-            let number = pending.get() + 1;
-            pending.set(number);
-            glib::timeout_add_local_once(CONFIG_SETTLE, {
-                let (app, services, path) = (app.clone(), Rc::clone(&services), path.clone());
-                let pending = Rc::clone(&pending);
-                move || {
-                    if pending.get() == number {
-                        reload_config(&app, &services, &path);
-                    }
-                }
-            });
+            let (app, services, path) = (app.clone(), Rc::clone(&services), path.clone());
+            settle.set(CONFIG_SETTLE, move || reload_config(&app, &services, &path));
         }
     };
     let watch = |file: &std::path::Path| {

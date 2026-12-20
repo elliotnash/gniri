@@ -11,7 +11,7 @@ pub mod peek;
 pub mod place;
 pub mod window;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -19,10 +19,11 @@ use std::time::Duration;
 
 use gniri_core::Subscription;
 use gniri_services::claude::{self, Attention, Command, Part};
+use gtk::gio;
 use gtk::gio::prelude::*;
-use gtk::{gio, glib};
 
 use crate::services::Services;
+use crate::timer::Timer;
 
 /// How long a burst of changes to the session records takes to settle.
 const SETTLE: Duration = Duration::from_millis(100);
@@ -62,16 +63,12 @@ fn watch(services: &Rc<Services>, dir: &Path, part: Part) -> Option<gio::FileMon
         .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
         .inspect_err(|error| eprintln!("gniri: cannot watch {}: {error}", dir.display()))
         .ok()?;
-    let pending: Rc<Cell<u64>> = Rc::default();
+    let settle = Timer::default();
     let services = Rc::downgrade(services);
     monitor.connect_changed(move |_, _, _, _| {
-        let number = pending.get() + 1;
-        pending.set(number);
-        let (services, pending) = (services.clone(), Rc::clone(&pending));
-        glib::timeout_add_local_once(SETTLE, move || {
-            if pending.get() == number
-                && let Some(services) = services.upgrade()
-            {
+        let services = services.clone();
+        settle.set(SETTLE, move || {
+            if let Some(services) = services.upgrade() {
                 services.claude.send(Command::Refresh(part));
             }
         });

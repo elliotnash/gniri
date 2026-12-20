@@ -23,6 +23,7 @@ use crate::menus::Menu;
 use crate::messages::{self, Message};
 use crate::services::Services;
 use crate::style::pixels;
+use crate::timer::Timer;
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
 use crate::widgets::motion::animated;
 
@@ -219,9 +220,9 @@ struct Inner {
     phase: Cell<Phase>,
     showing: RefCell<Option<Showing>>,
     /// Runs while the banner has time left on screen.
-    timeout: RefCell<Option<glib::SourceId>>,
+    timeout: Timer,
     /// Runs after the pointer left the banner.
-    left_timeout: RefCell<Option<glib::SourceId>>,
+    left_timeout: Timer,
     /// The banner's time is up.
     timed_out: Cell<bool>,
     pointer_in: Cell<bool>,
@@ -235,22 +236,10 @@ pub struct Tray {
 }
 
 impl Inner {
-    fn clear_timeout(&self) {
-        if let Some(timeout) = self.timeout.take() {
-            timeout.remove();
-        }
-    }
-
-    fn clear_left_timeout(&self) {
-        if let Some(timeout) = self.left_timeout.take() {
-            timeout.remove();
-        }
-    }
-
     /// `MessageTray._showNotificationCompleted`: a banner stays four
     /// seconds after it has slid in; a critical one until it is dealt with.
     fn start_timeout(self: &Rc<Self>, critical: bool) {
-        self.clear_timeout();
+        self.timeout.cancel();
         self.timed_out.set(false);
         if critical {
             return;
@@ -260,17 +249,15 @@ impl Inner {
         } else {
             Duration::ZERO
         };
-        let timeout = glib::timeout_add_local_once(slide + NOTIFICATION_TIMEOUT, {
+        self.timeout.set(slide + NOTIFICATION_TIMEOUT, {
             let inner = Rc::downgrade(self);
             move || {
                 if let Some(inner) = inner.upgrade() {
-                    inner.timeout.take();
                     inner.timed_out.set(true);
                     inner.update();
                 }
             }
         });
-        self.timeout.replace(Some(timeout));
     }
 
     /// `MessageTray._onNotificationHoverChanged`
@@ -280,28 +267,26 @@ impl Inner {
         if self.phase.get() != Phase::Shown {
             return;
         }
-        self.clear_left_timeout();
+        self.left_timeout.cancel();
         if hovered {
             self.pointer_in.set(true);
             self.update();
             return;
         }
         // Wait a little before hiding, in case the pointer comes back.
-        let timeout = glib::timeout_add_local_once(HIDE_TIMEOUT, {
+        self.left_timeout.set(HIDE_TIMEOUT, {
             let inner = Rc::downgrade(self);
             move || {
                 if let Some(inner) = inner.upgrade() {
-                    inner.left_timeout.take();
                     // `_onNotificationLeftTimeout`: having been looked at,
                     // the banner has no more time to wait out.
                     inner.pointer_in.set(false);
-                    inner.clear_timeout();
+                    inner.timeout.cancel();
                     inner.timed_out.set(true);
                     inner.update();
                 }
             }
         });
-        self.left_timeout.replace(Some(timeout));
     }
 
     fn show(self: &Rc<Self>, shown: notifications::Banner) {
@@ -360,7 +345,7 @@ impl Inner {
             crate::sound::play(&self.services, sound);
         }
         self.pointer_in.set(false);
-        self.clear_left_timeout();
+        self.left_timeout.cancel();
         self.start_timeout(critical);
         self.showing.replace(Some(Showing {
             banner,
@@ -377,8 +362,8 @@ impl Inner {
         let Some(showing) = self.showing.take() else {
             return;
         };
-        self.clear_timeout();
-        self.clear_left_timeout();
+        self.timeout.cancel();
+        self.left_timeout.cancel();
         self.phase.set(Phase::Hiding);
         showing.banner.hide(animate, {
             let inner = Rc::clone(self);
@@ -507,8 +492,8 @@ impl Tray {
             surface: Box::new(surface),
             phase: Cell::new(Phase::Hidden),
             showing: RefCell::new(None),
-            timeout: RefCell::new(None),
-            left_timeout: RefCell::new(None),
+            timeout: Timer::default(),
+            left_timeout: Timer::default(),
             timed_out: Cell::new(false),
             pointer_in: Cell::new(false),
         });

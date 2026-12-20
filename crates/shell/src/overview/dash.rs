@@ -46,6 +46,7 @@ use gtk::{glib, graphene};
 use super::icon::{self, DashButton};
 use super::layout::{self, DashMetrics};
 use crate::services::Services;
+use crate::timer::Timer;
 use crate::widgets::motion::{Eased, animated};
 use crate::widgets::scale_bin::ScaleBin;
 
@@ -112,12 +113,13 @@ struct Inner {
     /// The item the pointer is on, once its name shows.
     labelled: RefCell<Option<gtk::Box>>,
     /// Runs out when the name of the item under the pointer is to show.
-    label_timer: RefCell<Option<glib::SourceId>>,
+    label_timer: Timer,
     /// A name showed a moment ago: the next shows without waiting
     /// (`Dash._labelShowing`).
     label_showing: Cell<bool>,
-    /// Counts shows and hides, so one that was overtaken does nothing.
-    label_generation: Cell<u64>,
+    label_rest: Timer,
+    /// Runs while a name fades out.
+    label_fade: Timer,
     /// Where something dragged would go among the favourites, with the room
     /// made for it there.
     placeholder: RefCell<Option<(usize, gtk::Box)>>,
@@ -158,16 +160,10 @@ impl Inner {
                     HOVER_TIMEOUT
                 };
                 let name = name.clone();
-                let timer = glib::timeout_add_local_once(delay, {
+                inner.label_timer.set(delay, {
                     let inner = Rc::clone(&inner);
-                    move || {
-                        inner.label_timer.take();
-                        inner.show_label(&container, &name);
-                    }
+                    move || inner.show_label(&container, &name)
                 });
-                if let Some(old) = inner.label_timer.replace(Some(timer)) {
-                    old.remove();
-                }
             }
         });
         let leave = {
@@ -188,7 +184,8 @@ impl Inner {
     }
 
     fn show_label(&self, container: &gtk::Box, name: &str) {
-        self.label_generation.set(self.label_generation.get() + 1);
+        self.label_rest.cancel();
+        self.label_fade.cancel();
         self.label_showing.set(true);
         self.labelled.replace(Some(container.clone()));
         self.label.set_label(name);
@@ -201,40 +198,28 @@ impl Inner {
     }
 
     fn hide_label(self: &Rc<Self>) {
-        if let Some(timer) = self.label_timer.take() {
-            timer.remove();
-        }
+        self.label_timer.cancel();
         if self.labelled.borrow().is_none() {
             return;
         }
-        let generation = self.label_generation.get() + 1;
-        self.label_generation.set(generation);
         self.label.remove_css_class("shown");
-        let overtaken = {
+        let hide = {
             let inner = Rc::downgrade(self);
             move || {
-                inner
-                    .upgrade()
-                    .filter(|inner| inner.label_generation.get() == generation)
-            }
-        };
-        // Gone once it has faded.
-        let hide = {
-            let overtaken = overtaken.clone();
-            move || {
-                if let Some(inner) = overtaken() {
+                if let Some(inner) = inner.upgrade() {
                     inner.label.set_visible(false);
                     inner.labelled.take();
                 }
             }
         };
         if animated() {
-            glib::timeout_add_local_once(LABEL_HIDE_TIME, hide);
+            self.label_fade.set(LABEL_HIDE_TIME, hide);
         } else {
             hide();
         }
-        glib::timeout_add_local_once(HOVER_TIMEOUT, move || {
-            if let Some(inner) = overtaken() {
+        let inner = Rc::downgrade(self);
+        self.label_rest.set(HOVER_TIMEOUT, move || {
+            if let Some(inner) = inner.upgrade() {
                 inner.label_showing.set(false);
             }
         });
@@ -745,9 +730,10 @@ pub fn build(services: &Rc<Services>) -> Dash {
         sized_for: Cell::new((0, 0)),
         label,
         labelled: RefCell::new(None),
-        label_timer: RefCell::new(None),
+        label_timer: Timer::default(),
         label_showing: Cell::new(false),
-        label_generation: Cell::new(0),
+        label_rest: Timer::default(),
+        label_fade: Timer::default(),
         placeholder: RefCell::new(None),
         unpin: Cell::new(false),
     });

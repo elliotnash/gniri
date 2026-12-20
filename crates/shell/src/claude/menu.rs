@@ -40,6 +40,7 @@ use gtk::{gdk, glib};
 use super::{card, window};
 use crate::services::Services;
 use crate::style::pixels;
+use crate::timer::Timer;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
@@ -189,15 +190,7 @@ struct Desktop {
 pub struct Live {
     _view: Rc<View>,
     _subscriptions: Vec<Subscription>,
-    ages: Option<glib::SourceId>,
-}
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        if let Some(source) = self.ages.take() {
-            source.remove();
-        }
-    }
+    _ages: Timer,
 }
 
 pub fn build(services: &Rc<Services>, unfold: Option<u32>) -> (Frosted, Live) {
@@ -240,7 +233,8 @@ pub fn build(services: &Rc<Services>, unfold: Option<u32>) -> (Frosted, Live) {
             }
         }
     })];
-    let ages = glib::timeout_add_local(AGES, {
+    let ages = Timer::default();
+    ages.repeat(AGES, {
         let view = Rc::downgrade(&view);
         move || match view.upgrade() {
             Some(view) => {
@@ -266,7 +260,7 @@ pub fn build(services: &Rc<Services>, unfold: Option<u32>) -> (Frosted, Live) {
         Live {
             _view: view,
             _subscriptions: subscriptions,
-            ages: Some(ages),
+            _ages: ages,
         },
     )
 }

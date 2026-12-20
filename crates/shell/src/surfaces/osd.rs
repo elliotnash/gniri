@@ -7,7 +7,7 @@
 //! while it shows something. It fades out as a picture of itself, which
 //! takes the blur behind it along ([`Frosted`]).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use gtk::{cairo, gdk, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::style::pixels;
+use crate::timer::Timer;
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
 use crate::widgets::level::{Colours, LevelBar, token_colour};
 use crate::widgets::motion::animated;
@@ -45,7 +46,7 @@ struct Inner {
     icon: gtk::Image,
     label: gtk::Label,
     level: LevelBar,
-    hide_timer: RefCell<Option<glib::SourceId>>,
+    hide_timer: Timer,
     /// Counts shows, so a fade-out overtaken by a new show does not unmap.
     generation: Cell<u64>,
 }
@@ -106,7 +107,7 @@ pub fn build(app: &adw::Application, monitor: &gdk::Monitor) -> Osd {
             icon,
             label,
             level,
-            hide_timer: RefCell::new(None),
+            hide_timer: Timer::default(),
             generation: Cell::new(0),
         }),
     }
@@ -151,13 +152,9 @@ impl Osd {
             inner.bubble.open();
         }
 
-        if let Some(timer) = inner.hide_timer.take() {
-            timer.remove();
-        }
-        let timer = glib::timeout_add_local_once(HIDE_TIMEOUT, {
+        inner.hide_timer.set(HIDE_TIMEOUT, {
             let inner = Rc::clone(inner);
             move || {
-                inner.hide_timer.take();
                 // Starts the fade, of the bubble's picture if there is one.
                 let close = {
                     let inner = Rc::clone(&inner);
@@ -186,6 +183,5 @@ impl Osd {
                 inner.bubble.shoot(Place::Bottom, FADE_TIME, close);
             }
         });
-        inner.hide_timer.replace(Some(timer));
     }
 }

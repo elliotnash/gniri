@@ -10,17 +10,17 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use adw::prelude::*;
 use gniri_core::Subscription;
-use gniri_services::caffeine::{self, Command, On, Timer};
-use gtk::{gdk, glib};
+use gniri_services::caffeine::{self, Command, On};
+use gtk::gdk;
 
 use crate::ipc::Switch;
 use crate::outputs::Outputs;
-use crate::services::Services;
+use crate::services::{Services, SystemClock};
 use crate::surfaces::osd::Content;
+use crate::timer::Timer;
 
 pub fn start(services: &Rc<Services>, outputs: &Rc<Outputs>) -> Vec<Subscription> {
     let mut subscriptions = follow_fullscreen(services);
@@ -32,7 +32,7 @@ pub fn start(services: &Rc<Services>, outputs: &Rc<Outputs>) -> Vec<Subscription
 
 /// Switches it on until it is switched off, or for `length` seconds.
 pub fn switch_on(services: &Services, length: Option<u32>) {
-    let timer = length.map(|length| Timer::starting(services.unix_now(), length));
+    let timer = length.map(|length| caffeine::Timer::starting(services.unix_now(), length));
     services.caffeine.send(Command::Switch(Some(On { timer })));
 }
 
@@ -149,27 +149,24 @@ fn follow_lock(services: &Rc<Services>) -> Subscription {
 /// switches it off once nothing is. A scene's clock stands still, and its
 /// timer with it.
 fn count_down(services: &Rc<Services>) -> Subscription {
-    // Counts the timers: one that was replaced finds a newer number and
-    // stops.
-    let current: Rc<Cell<u64>> = Rc::default();
+    let next: Rc<Timer> = Rc::default();
     let services_then = Rc::downgrade(services);
     services
         .caffeine
         .state
         .select(caffeine::State::timer, move |timer| {
-            let generation = current.get() + 1;
-            current.set(generation);
+            next.cancel();
             let Some(services) = services_then.upgrade() else {
                 return;
             };
             match *timer {
-                Some(timer) => tick(&services, timer, Rc::clone(&current), generation),
+                Some(timer) => tick(&services, timer, &next),
                 None => services.caffeine_left.update(|left| *left = None),
             }
         })
 }
 
-fn tick(services: &Rc<Services>, timer: Timer, current: Rc<Cell<u64>>, generation: u64) {
+fn tick(services: &Rc<Services>, timer: caffeine::Timer, next: &Rc<Timer>) {
     // By the clock, not by counting seconds: the machine may have slept.
     let left = timer.left(services.unix_now());
     services.caffeine_left.update(|shown| *shown = left);
@@ -180,16 +177,11 @@ fn tick(services: &Rc<Services>, timer: Timer, current: Rc<Cell<u64>>, generatio
     if services.sandboxed {
         return;
     }
-    let microsecond = glib::DateTime::now_utc().map_or(0, |now| now.microsecond());
-    let until_next_second = Duration::from_micros(1_000_000 - microsecond.clamp(0, 999_999) as u64)
-        // Land just after the second, never just before it.
-        + Duration::from_millis(5);
-    let services = Rc::downgrade(services);
-    glib::timeout_add_local_once(until_next_second, move || {
-        if current.get() == generation
-            && let Some(services) = services.upgrade()
-        {
-            tick(&services, timer, current, generation);
+    let (_, next_second) = SystemClock::read();
+    let (services, then) = (Rc::downgrade(services), Rc::downgrade(next));
+    next.set(next_second, move || {
+        if let (Some(services), Some(next)) = (services.upgrade(), then.upgrade()) {
+            tick(&services, timer, &next);
         }
     });
 }

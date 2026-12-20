@@ -23,8 +23,8 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
 use super::backdrop;
-use super::motion::animated;
 pub use super::backdrop::PILL;
+use super::motion::animated;
 
 /// How long a picture may take to come before the box closes without one.
 /// One of a menu takes about 5 ms and one of a whole output about 30 ms.

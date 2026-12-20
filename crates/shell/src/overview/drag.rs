@@ -27,6 +27,7 @@ use super::dash::Dash;
 use super::folder::FolderDialog;
 use super::layout::{DragLocation, reorder_target};
 use crate::services::Services;
+use crate::timer::Timer;
 use crate::widgets::motion;
 
 /// appDisplay.js `DELAYED_MOVE_TIMEOUT`: how long the pointer rests at a
@@ -163,15 +164,15 @@ struct Drag {
     drop: Option<Drop>,
     /// The place the grid shows the icon at, and the one it is about to.
     shown_at: Option<usize>,
-    delayed: Option<(usize, glib::SourceId)>,
+    delayed: Option<(usize, Timer)>,
     /// The tile it is over, and whether that one shows the folder it would
     /// make yet.
     over_tile: Option<(usize, bool)>,
-    folder_preview: Option<glib::SourceId>,
-    page_switch: Option<glib::SourceId>,
+    folder_preview: Timer,
+    page_switch: Timer,
     /// Pushed against the edge: where, until it moves away again.
     overshoot: Option<f64>,
-    popdown: Option<glib::SourceId>,
+    popdown: Timer,
     /// Whether it is in its folder's grid (else the app grid).
     in_folder: bool,
 }
@@ -193,12 +194,6 @@ struct Inner {
 /// Lets icons of one overview surface be dragged.
 pub struct Dragging {
     inner: Rc<Inner>,
-}
-
-fn remove_source(source: &mut Option<glib::SourceId>) {
-    if let Some(source) = source.take() {
-        source.remove();
-    }
 }
 
 impl Inner {
@@ -300,10 +295,10 @@ impl Inner {
             shown_at: None,
             delayed: None,
             over_tile: None,
-            folder_preview: None,
-            page_switch: None,
+            folder_preview: Timer::default(),
+            page_switch: Timer::default(),
             overshoot: None,
-            popdown: None,
+            popdown: Timer::default(),
             in_folder,
         };
         let grid_shows = self
@@ -344,7 +339,7 @@ impl Inner {
             if overview.folder.is_some() && self.folder.is_open() {
                 if self.folder.contains(&self.controls, point) {
                     self.folder.set_lighter(false);
-                    remove_source(&mut drag.popdown);
+                    drag.popdown.cancel();
                     let grid = self.folder.view.grid();
                     let local = self.local(&grid, point);
                     let columns = self.folder.view.columns();
@@ -354,14 +349,13 @@ impl Inner {
                     // closing unless it comes back in time.
                     self.folder.set_lighter(true);
                     drag.drop = Some(Drop::GridPlace(usize::MAX));
-                    if drag.popdown.is_none() {
+                    if !drag.popdown.is_set() {
                         let inner = Rc::downgrade(self);
-                        drag.popdown =
-                            Some(glib::timeout_add_local_once(POPDOWN_DIALOG, move || {
-                                if let Some(inner) = inner.upgrade() {
-                                    inner.popdown();
-                                }
-                            }));
+                        drag.popdown.set(POPDOWN_DIALOG, move || {
+                            if let Some(inner) = inner.upgrade() {
+                                inner.popdown();
+                            }
+                        });
                     }
                 }
                 return;
@@ -369,9 +363,7 @@ impl Inner {
             // The dialog has closed: the drag goes on over the app grid,
             // which makes room for it.
             drag.in_folder = false;
-            if let Some((_, source)) = drag.delayed.take() {
-                source.remove();
-            }
+            drag.delayed = None;
             self.make_room(drag);
         }
 
@@ -492,36 +484,33 @@ impl Inner {
         }
         match on_tile {
             Some((tile, Shown::Folder { id, .. })) => {
-                self.cancel_delayed_move(drag);
+                drag.delayed = None;
                 self.set_over_tile(drag, view, Some((tile, false)));
                 return Some(Drop::OntoFolder(id));
             }
             Some((tile, Shown::App { id, .. })) => {
-                self.cancel_delayed_move(drag);
+                drag.delayed = None;
                 if drag.over_tile.map(|(over, _)| over) != Some(tile) {
                     self.set_over_tile(drag, view, Some((tile, false)));
-                    remove_source(&mut drag.folder_preview);
                     let inner = Rc::downgrade(self);
-                    drag.folder_preview =
-                        Some(glib::timeout_add_local_once(FOLDER_PREVIEW, move || {
-                            let Some(inner) = inner.upgrade() else {
-                                return;
-                            };
-                            let mut guard = inner.drag.borrow_mut();
-                            if let Some(drag) = guard.as_mut() {
-                                drag.folder_preview = None;
-                                if let Some((tile, false)) = drag.over_tile {
-                                    drag.over_tile = Some((tile, true));
-                                    inner.apps.set_drop_on(Some(tile), true);
-                                }
-                            }
-                        }));
+                    drag.folder_preview.set(FOLDER_PREVIEW, move || {
+                        let Some(inner) = inner.upgrade() else {
+                            return;
+                        };
+                        let mut guard = inner.drag.borrow_mut();
+                        if let Some(drag) = guard.as_mut()
+                            && let Some((tile, false)) = drag.over_tile
+                        {
+                            drag.over_tile = Some((tile, true));
+                            inner.apps.set_drop_on(Some(tile), true);
+                        }
+                    });
                 }
                 return Some(Drop::OntoApp(id));
             }
             None => {
                 self.set_over_tile(drag, view, None);
-                remove_source(&mut drag.folder_preview);
+                drag.folder_preview.cancel();
             }
         }
 
@@ -550,33 +539,31 @@ impl Inner {
         match target {
             Some(target) if Some(target) != current => {
                 if drag.delayed.as_ref().map(|(at, _)| *at) != Some(target) {
-                    self.cancel_delayed_move(drag);
                     let inner = Rc::downgrade(self);
                     let original = drag.source_index;
-                    drag.delayed = Some((
-                        target,
-                        glib::timeout_add_local_once(DELAYED_MOVE, move || {
-                            let Some(inner) = inner.upgrade() else {
-                                return;
-                            };
-                            let mut guard = inner.drag.borrow_mut();
-                            let Some(drag) = guard.as_mut() else {
-                                return;
-                            };
-                            drag.delayed = None;
-                            drag.shown_at = Some(target);
-                            let view = if in_folder {
-                                &inner.folder.view
-                            } else {
-                                &*inner.apps
-                            };
-                            view.preview(Some((original, target)));
-                        }),
-                    ));
+                    let timer = Timer::default();
+                    timer.set(DELAYED_MOVE, move || {
+                        let Some(inner) = inner.upgrade() else {
+                            return;
+                        };
+                        let mut guard = inner.drag.borrow_mut();
+                        let Some(drag) = guard.as_mut() else {
+                            return;
+                        };
+                        drag.delayed = None;
+                        drag.shown_at = Some(target);
+                        let view = if in_folder {
+                            &inner.folder.view
+                        } else {
+                            &*inner.apps
+                        };
+                        view.preview(Some((original, target)));
+                    });
+                    drag.delayed = Some((target, timer));
                 }
             }
             // At its own place, or over nothing: no move.
-            _ => self.cancel_delayed_move(drag),
+            _ => drag.delayed = None,
         }
         // Let go of now, it goes where it was about to move to, else where
         // it shows.
@@ -616,12 +603,6 @@ impl Inner {
         );
     }
 
-    fn cancel_delayed_move(&self, drag: &mut Drag) {
-        if let Some((_, source)) = drag.delayed.take() {
-            source.remove();
-        }
-    }
-
     /// `_dragMaybeSwitchPageImmediately` and the page indicators' timeout.
     fn maybe_switch_page(self: &Rc<Self>, drag: &mut Drag, under: Under, local: (f64, f64)) {
         let width = f64::from(self.apps.grid().width());
@@ -642,51 +623,38 @@ impl Inner {
             (Some(_), Some(_)) => return,
             (None, Some(at)) if (local.0 - at).abs() > PAGE_SWITCH_EDGE => {
                 drag.overshoot = None;
-                remove_source(&mut drag.page_switch);
+                drag.page_switch.cancel();
             }
             _ => {}
         }
         match under {
-            Under::PageEdge(direction) if drag.page_switch.is_none() => {
-                let inner = Rc::downgrade(self);
-                drag.page_switch = Some(glib::timeout_add_local_once(PAGE_SWITCH, move || {
-                    let Some(inner) = inner.upgrade() else {
-                        return;
-                    };
-                    inner.apps.turn(direction);
-                    let mut guard = inner.drag.borrow_mut();
-                    if let Some(drag) = guard.as_mut() {
-                        drag.page_switch = None;
-                        inner.repeat_page_switch(drag, direction);
-                    }
-                }));
+            Under::PageEdge(direction) if !drag.page_switch.is_set() => {
+                self.repeat_page_switch(drag, direction);
             }
             Under::PageEdge(_) => {}
-            _ if drag.overshoot.is_none() => remove_source(&mut drag.page_switch),
+            _ if drag.overshoot.is_none() => drag.page_switch.cancel(),
             _ => {}
         }
     }
 
     fn repeat_page_switch(self: &Rc<Self>, drag: &mut Drag, direction: isize) {
-        remove_source(&mut drag.page_switch);
         let inner = Rc::downgrade(self);
-        drag.page_switch = Some(glib::timeout_add_local(PAGE_SWITCH, move || {
-            match inner.upgrade() {
+        drag.page_switch
+            .repeat(PAGE_SWITCH, move || match inner.upgrade() {
                 Some(inner) => {
                     inner.apps.turn(direction);
                     glib::ControlFlow::Continue
                 }
                 None => glib::ControlFlow::Break,
-            }
-        }));
+            });
     }
 
     /// The pointer left the grid for the dash or the show-apps button.
     fn leave_grid(&self, drag: &mut Drag) {
-        self.cancel_delayed_move(drag);
+        drag.delayed = None;
         self.set_over_tile(drag, &self.apps, None);
-        remove_source(&mut drag.folder_preview);
-        remove_source(&mut drag.page_switch);
+        drag.folder_preview.cancel();
+        drag.page_switch.cancel();
         drag.overshoot = None;
     }
 
@@ -697,8 +665,7 @@ impl Inner {
             let Some(drag) = guard.as_mut() else {
                 return;
             };
-            drag.popdown = None;
-            self.cancel_delayed_move(drag);
+            drag.delayed = None;
             self.folder.view.preview(None);
         }
         self.services
@@ -719,14 +686,6 @@ impl Inner {
         let Some(mut drag) = self.drag.take() else {
             return;
         };
-        self.cancel_delayed_move(&mut drag);
-        for source in [
-            &mut drag.folder_preview,
-            &mut drag.page_switch,
-            &mut drag.popdown,
-        ] {
-            remove_source(source);
-        }
         self.dash.show_placeholder(None);
         self.dash.set_unpin(false);
         self.apps.set_drop_on(None, false);

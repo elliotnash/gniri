@@ -12,6 +12,7 @@ use gtk::{gdk, glib};
 use gtk4_layer_shell::Layer;
 
 use super::tooltip::Tooltip;
+use crate::timer::Timer;
 
 /// dash.js `DASH_ITEM_HOVER_TIMEOUT`.
 const HOVER_TIMEOUT: Duration = Duration::from_millis(300);
@@ -23,7 +24,7 @@ pub struct Tips {
     tooltip: OnceCell<Rc<Tooltip>>,
     /// The widget the pointer is on.
     on: RefCell<Option<gtk::Widget>>,
-    timer: RefCell<Option<glib::SourceId>>,
+    timer: Timer,
 }
 
 impl Tips {
@@ -33,7 +34,7 @@ impl Tips {
             monitor: monitor.clone(),
             tooltip: OnceCell::new(),
             on: RefCell::default(),
-            timer: RefCell::default(),
+            timer: Timer::default(),
         })
     }
 
@@ -76,13 +77,11 @@ impl Tips {
         self.hide();
         self.on.replace(Some(widget));
         let tips = Rc::downgrade(self);
-        let timer = glib::timeout_add_local_once(HOVER_TIMEOUT, move || {
+        self.timer.set(HOVER_TIMEOUT, move || {
             if let Some(tips) = tips.upgrade() {
-                tips.timer.take();
                 tips.show(text);
             }
         });
-        self.timer.replace(Some(timer));
     }
 
     fn show(&self, text: &str) {
@@ -106,19 +105,9 @@ impl Tips {
 
     pub fn hide(&self) {
         self.on.take();
-        if let Some(timer) = self.timer.take() {
-            timer.remove();
-        }
+        self.timer.cancel();
         if let Some(tooltip) = self.tooltip.get() {
             tooltip.hide();
-        }
-    }
-}
-
-impl Drop for Tips {
-    fn drop(&mut self) {
-        if let Some(timer) = self.timer.take() {
-            timer.remove();
         }
     }
 }

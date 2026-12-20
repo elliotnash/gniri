@@ -36,6 +36,7 @@ use crate::outputs::Outputs;
 use crate::quick_search::QuickSearch;
 use crate::services::Services;
 use crate::style::pixels;
+use crate::timer::Timer;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted};
 
@@ -58,7 +59,7 @@ struct Peek {
     text: gtk::Label,
     /// Its time is up: it goes once the pointer leaves.
     due: Cell<bool>,
-    timeout: RefCell<Option<glib::SourceId>>,
+    timeout: Timer,
 }
 
 struct Surface {
@@ -422,7 +423,7 @@ impl Inner {
             answer: answer.clone(),
             text,
             due: Cell::new(false),
-            timeout: RefCell::default(),
+            timeout: Timer::default(),
         });
         surface.peeks.borrow_mut().insert(0, Rc::clone(&peek));
 
@@ -470,29 +471,24 @@ impl Inner {
 
     /// Gives the turn its time on screen again.
     fn time(self: &Rc<Self>, surface: &Rc<Surface>, peek: &Rc<Peek>) {
-        if let Some(source) = peek.timeout.take() {
-            source.remove();
-        }
         peek.due.set(false);
         let (inner, surface, weak) = (
             Rc::downgrade(self),
             Rc::downgrade(surface),
             Rc::downgrade(peek),
         );
-        let source = glib::timeout_add_local_once(SHOW_TIME, move || {
+        peek.timeout.set(SHOW_TIME, move || {
             let (Some(inner), Some(surface), Some(peek)) =
                 (inner.upgrade(), surface.upgrade(), weak.upgrade())
             else {
                 return;
             };
-            peek.timeout.take();
             if surface.hovered.get() {
                 peek.due.set(true);
             } else {
                 inner.leave(&peek);
             }
         });
-        peek.timeout.replace(Some(source));
     }
 
     /// Fades the turn out and closes the gap it leaves. The last takes the
@@ -510,9 +506,7 @@ impl Inner {
         if !left {
             return;
         }
-        if let Some(source) = peek.timeout.take() {
-            source.remove();
-        }
+        peek.timeout.cancel();
         if surface.peeks.borrow().is_empty() {
             self.surface.replace(None);
             let window = surface.window.clone();

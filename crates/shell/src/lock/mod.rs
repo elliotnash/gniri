@@ -105,6 +105,7 @@ pub struct Lock {
     /// The media players, whose cards come first in that list.
     pub mpris: Service<mpris::State>,
     unlocking: Cell<bool>,
+    _ticker: Option<services::Ticker>,
 }
 
 impl Lock {
@@ -263,31 +264,30 @@ pub fn run(cli: Cli) -> glib::ExitCode {
         }
 
         let scheduler = services::scheduler();
-        let (user, authenticator, time): (User, Arc<dyn Authenticator>, Store<LocalTime>) =
-            match fixture {
-                Some(fixture) => {
-                    let now = fixture.clock().ok().flatten().map_or_else(
-                        || gniri_core::Clock::now(&SystemClock),
-                        |FixedClock(now)| now,
-                    );
-                    (
-                        fixture.user.clone(),
-                        Arc::new(auth::Fake {
-                            password: fixture.lock.password.clone(),
-                        }),
-                        Store::new(now, Rc::clone(&scheduler)),
-                    )
-                }
-                None => {
-                    let user = User::current();
-                    let authenticator = Arc::new(auth::Pam::password(&user.name));
-                    let time =
-                        Store::new(gniri_core::Clock::now(&SystemClock), Rc::clone(&scheduler));
-                    // It runs for as long as the process does.
-                    let _ = services::Ticker::start(time.clone(), false);
-                    (user, authenticator, time)
-                }
-            };
+        let authenticator: Arc<dyn Authenticator>;
+        let (user, time, ticker) = match fixture {
+            Some(fixture) => {
+                let now = fixture.clock().ok().flatten().map_or_else(
+                    || gniri_core::Clock::now(&SystemClock),
+                    |FixedClock(now)| now,
+                );
+                authenticator = Arc::new(auth::Fake {
+                    password: fixture.lock.password.clone(),
+                });
+                (
+                    fixture.user.clone(),
+                    Store::new(now, Rc::clone(&scheduler)),
+                    None,
+                )
+            }
+            None => {
+                let user = User::current();
+                authenticator = Arc::new(auth::Pam::password(&user.name));
+                let time = Store::new(gniri_core::Clock::now(&SystemClock), Rc::clone(&scheduler));
+                let ticker = services::Ticker::start(time.clone(), false);
+                (user, time, Some(ticker))
+            }
+        };
 
         let (reports, incoming) = async_channel::unbounded();
         let fingerprint_wanted = Arc::new(AtomicBool::new(false));
@@ -350,6 +350,7 @@ pub fn run(cli: Cli) -> glib::ExitCode {
             fingerprint_wake,
             screens: RefCell::new(Vec::new()),
             unlocking: Cell::new(false),
+            _ticker: ticker,
         });
 
         glib::spawn_future_local({

@@ -26,6 +26,7 @@ use crate::menus::Menus;
 use crate::overview::Overview;
 use crate::quick_search::QuickSearch;
 use crate::settings;
+use crate::timer::Timer;
 
 /// Runs store notifications from the GLib main loop.
 ///
@@ -84,7 +85,8 @@ impl SystemClock {
         }
     }
 
-    pub fn read() -> (LocalTime, u32) {
+    /// The local time, and how long it is until its next second.
+    pub fn read() -> (LocalTime, Duration) {
         let now = glib::DateTime::now_local().expect("the local time is representable");
         let time = LocalTime {
             year: now.year(),
@@ -94,7 +96,10 @@ impl SystemClock {
             minute: now.minute() as u8,
             second: now.second() as u8,
         };
-        (time, now.microsecond() as u32)
+        let left = 1_000_000 - now.microsecond().clamp(0, 999_999) as u64;
+        // Just after the second, never just before it.
+        let next_second = Duration::from_micros(left) + Duration::from_millis(5);
+        (time, next_second)
     }
 }
 
@@ -1398,9 +1403,7 @@ fn canned_search(canned: search::State, options: search::Options) -> Link<search
 /// Keeps a clock's time current.
 pub struct Ticker {
     time: Store<LocalTime>,
-    /// Counts restarts: a timer of an earlier one finds a newer number and
-    /// stops.
-    generation: Rc<Cell<u64>>,
+    timer: Rc<Timer>,
 }
 
 impl Ticker {
@@ -1412,7 +1415,7 @@ impl Ticker {
     pub fn start(time: Store<LocalTime>, every_second: bool) -> Self {
         let ticker = Self {
             time,
-            generation: Rc::default(),
+            timer: Rc::default(),
         };
         ticker.restart(every_second);
         ticker
@@ -1420,35 +1423,23 @@ impl Ticker {
 
     /// Starts over, at the other pace.
     pub fn restart(&self, every_second: bool) {
-        let generation = self.generation.get() + 1;
-        self.generation.set(generation);
-        self.time.set(SystemClock.now());
-        tick(
-            self.time.clone(),
-            every_second,
-            Rc::clone(&self.generation),
-            generation,
-        );
+        tick(self.time.clone(), every_second, &self.timer);
     }
 }
 
-fn tick(time: Store<LocalTime>, every_second: bool, current: Rc<Cell<u64>>, generation: u64) {
-    let (now, microsecond) = SystemClock::read();
-    let whole_seconds = if every_second {
+fn tick(time: Store<LocalTime>, every_second: bool, timer: &Rc<Timer>) {
+    let (now, next_second) = SystemClock::read();
+    let more_seconds = if every_second {
         0
     } else {
         59 - u64::from(now.second.min(59))
     };
-    let until_boundary = Duration::from_secs(whole_seconds)
-        + Duration::from_micros(1_000_000 - u64::from(microsecond.min(999_999)))
-        // Land just after the boundary, never just before it.
-        + Duration::from_millis(5);
-    glib::timeout_add_local_once(until_boundary, move || {
-        if current.get() != generation {
-            return;
+    time.set(now);
+    let then = Rc::downgrade(timer);
+    timer.set(next_second + Duration::from_secs(more_seconds), move || {
+        if let Some(timer) = then.upgrade() {
+            tick(time, every_second, &timer);
         }
-        time.set(SystemClock.now());
-        tick(time, every_second, current, generation);
     });
 }
 

@@ -5,7 +5,7 @@
 //! and `UnlockDialogLayout` in `js/ui/unlockDialog.js`.
 
 use gniri_core::tr;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -19,6 +19,7 @@ use super::Lock;
 use super::prompt::{self, Prompt};
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::surfaces::wallpaper;
+use crate::timer::Timer;
 use crate::widgets::motion::Eased;
 use crate::widgets::scale_bin::ScaleBin;
 
@@ -146,9 +147,9 @@ struct Inner {
     hint: gtk::Label,
     prompt: Prompt,
     /// Shows the hint after a while on the clock.
-    hint_timer: RefCell<Option<glib::SourceId>>,
+    hint_timer: Timer,
     /// Goes back to the clock after a while on the prompt.
-    idle_timer: RefCell<Option<glib::SourceId>>,
+    idle_timer: Timer,
     /// True under a fixture: no timers.
     still: bool,
     on_prompt: Cell<bool>,
@@ -168,12 +169,6 @@ impl Screen {
     }
 }
 
-fn cancel(timer: &RefCell<Option<glib::SourceId>>) {
-    if let Some(timer) = timer.take() {
-        timer.remove();
-    }
-}
-
 impl Inner {
     /// `_showClock`
     fn show_clock(self: &Rc<Self>) {
@@ -182,7 +177,7 @@ impl Inner {
         self.progress
             .ease(0.0, CROSSFADE_TIME, adw::Easing::EaseOutQuad, || {});
         self.prompt.entry.clear();
-        cancel(&self.idle_timer);
+        self.idle_timer.cancel();
         if let Some(lock) = self.lock.upgrade() {
             lock.prompt_shown(false);
         }
@@ -190,16 +185,14 @@ impl Inner {
         // `UnlockDialogClock`: the hint appears once the user has looked
         // at the clock for a while without doing anything.
         self.hint.remove_css_class("shown");
-        cancel(&self.hint_timer);
+        self.hint_timer.cancel();
         if !self.still {
             let inner = Rc::downgrade(self);
-            let timer = glib::timeout_add_local_once(HINT_TIMEOUT, move || {
+            self.hint_timer.set(HINT_TIMEOUT, move || {
                 if let Some(inner) = inner.upgrade() {
-                    inner.hint_timer.take();
                     inner.hint.add_css_class("shown");
                 }
             });
-            self.hint_timer.replace(Some(timer));
         }
     }
 
@@ -212,7 +205,7 @@ impl Inner {
         self.progress
             .ease(1.0, CROSSFADE_TIME, adw::Easing::EaseOutQuad, || {});
         self.prompt.entry.grab_focus();
-        cancel(&self.hint_timer);
+        self.hint_timer.cancel();
         self.touch();
         if let Some(lock) = self.lock.upgrade() {
             lock.prompt_shown(true);
@@ -221,18 +214,16 @@ impl Inner {
 
     /// Someone is typing: the prompt stays.
     fn touch(self: &Rc<Self>) {
-        cancel(&self.idle_timer);
+        self.idle_timer.cancel();
         if self.still || !self.on_prompt.get() {
             return;
         }
         let inner = Rc::downgrade(self);
-        let timer = glib::timeout_add_local_once(IDLE_TIMEOUT, move || {
+        self.idle_timer.set(IDLE_TIMEOUT, move || {
             if let Some(inner) = inner.upgrade() {
-                inner.idle_timer.take();
                 inner.show_clock();
             }
         });
-        self.idle_timer.replace(Some(timer));
     }
 }
 
@@ -426,8 +417,8 @@ pub fn build(lock: &Rc<Lock>, monitor: &gdk::Monitor) -> Screen {
         wants_prompt,
         hint,
         prompt,
-        hint_timer: RefCell::new(None),
-        idle_timer: RefCell::new(None),
+        hint_timer: Timer::default(),
+        idle_timer: Timer::default(),
         still: lock.still,
         on_prompt: Cell::new(false),
     });

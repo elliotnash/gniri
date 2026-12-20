@@ -30,6 +30,7 @@ mod settings;
 mod sound;
 mod style;
 mod surfaces;
+mod timer;
 mod tray;
 mod watchdog;
 mod widgets;

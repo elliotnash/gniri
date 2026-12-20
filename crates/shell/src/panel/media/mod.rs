@@ -33,6 +33,7 @@ use gtk::glib;
 use gtk::prelude::*;
 
 use crate::services::Services;
+use crate::timer::Timer;
 use crate::widgets::motion::animated;
 use crate::widgets::set_class;
 use crate::widgets::sliding;
@@ -56,7 +57,7 @@ struct Inner {
     /// Better ones, for when the line that came at this time is over.
     better: RefCell<Option<(Duration, Arc<Lyrics>)>>,
     tick: RefCell<Option<gtk::TickCallbackId>>,
-    wake: RefCell<Option<glib::SourceId>>,
+    wake: Timer,
 }
 
 /// A song, for telling one from the next.
@@ -201,20 +202,16 @@ impl Inner {
     }
 
     fn wake_after(self: &Rc<Self>, wait: Option<Duration>) {
-        if let Some(wake) = self.wake.take() {
-            wake.remove();
-        }
         let Some(wait) = wait else {
+            self.wake.cancel();
             return;
         };
         let inner = Rc::downgrade(self);
-        let wake = glib::timeout_add_local_once(wait.max(Duration::from_millis(1)), move || {
+        self.wake.set(wait.max(Duration::from_millis(1)), move || {
             if let Some(inner) = inner.upgrade() {
-                inner.wake.take();
                 inner.follow();
             }
         });
-        self.wake.replace(Some(wake));
     }
 
     fn follow_frames(self: &Rc<Self>) {
@@ -300,7 +297,7 @@ pub fn build(
         lyrics: RefCell::default(),
         better: RefCell::default(),
         tick: RefCell::default(),
-        wake: RefCell::default(),
+        wake: Timer::default(),
     });
     connect_input(&inner, &cover_button);
     let pointer = gtk::EventControllerMotion::new();
