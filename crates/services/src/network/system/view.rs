@@ -40,8 +40,8 @@ pub enum Request {
     },
 }
 
-/// What a device's connection looks like: the facts the icons in
-/// `NMWirelessDeviceItem` and `NMWiredDeviceItem` are chosen by.
+/// What a device's connection looks like: the facts its icons are chosen
+/// by.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Link {
     status: Status,
@@ -51,8 +51,8 @@ struct Link {
     strength: Option<u8>,
 }
 
-/// One row of the Wi-Fi menu: the access points GNOME's `WirelessNetwork`
-/// groups together, which share name, mode and security.
+/// One row of the Wi-Fi menu: access points that share name, mode and
+/// security.
 struct Group<'a> {
     ssid: &'a [u8],
     name: String,
@@ -63,7 +63,7 @@ struct Group<'a> {
     strength: u8,
     /// The strongest access point.
     best: &'a str,
-    /// The available profiles that are for it (`checkConnections`).
+    /// The available profiles that are for it.
     profiles: Vec<&'a str>,
     active: bool,
 }
@@ -118,7 +118,6 @@ impl System {
         };
         match command {
             Command::SetWifiEnabled(enabled) => Ok(Some(Request::SetWirelessEnabled(*enabled))),
-            // Port of `WirelessNetwork.activate`.
             Command::ConnectWifi(ssid) => {
                 let (path, device) = wifi()?;
                 let rows = self.rows(device);
@@ -133,7 +132,6 @@ impl System {
                         device,
                     }))
                 } else if !group.security.can_autoconnect() {
-                    // GNOME opens Settings for these.
                     Err(format!(
                         "{ssid:?} needs enterprise credentials, which gniri cannot set up"
                     ))
@@ -144,11 +142,9 @@ impl System {
                     }))
                 }
             }
-            // The menu has no such item in GNOME; a hotspot is stopped the
-            // way `NMWirelessDeviceItem.activate` does, so that the adapter
-            // goes back to the networks it knows. Anything else is dropped
-            // like a wired connection, which also keeps NetworkManager from
-            // joining again on its own.
+            // A hotspot is deactivated so that the adapter goes back to the
+            // networks it knows. Anything else is disconnected, which keeps
+            // NetworkManager from joining again on its own.
             Command::DisconnectWifi => {
                 let (path, device) = wifi()?;
                 Ok(object(&device.active_connection).map(|active| {
@@ -163,7 +159,6 @@ impl System {
                     }
                 }))
             }
-            // Port of `NMWirelessToggle._scanDevices`.
             Command::ScanWifi => {
                 let (path, device) = wifi()?;
                 // NetworkManager refuses while the adapter is unavailable, as
@@ -173,7 +168,6 @@ impl System {
                     device: path.to_owned(),
                 }))
             }
-            // Port of `NMDeviceItem.activate`.
             Command::SetWiredConnected(connected) => {
                 let (path, device) = wired()?;
                 let device_path = path.to_owned();
@@ -203,7 +197,6 @@ impl System {
                     }),
                 )
             }
-            // Port of `NMVpnToggle.deactivateConnection`.
             Command::DisconnectVpn(uuid) => {
                 let profile = self.vpn_profile(uuid)?;
                 Ok(self
@@ -217,10 +210,9 @@ impl System {
         }
     }
 
-    /// The device GNOME's toggle for `kind` stands for. Port of
-    /// `NMToggle._getPrimaryItem` and `NMWirelessToggle`'s: a hotspot, else
-    /// the first device with a connection, else the first. (GNOME orders
-    /// devices by name; this follows NetworkManager's order.)
+    /// The device the toggle for `kind` stands for: a hotspot, else the
+    /// first device with a connection, else the first, in NetworkManager's
+    /// order (GNOME's is by name).
     fn toggle_device(&self, kind: u32) -> Option<(&str, &Device)> {
         if !self.manager.networking_enabled {
             return None;
@@ -234,7 +226,6 @@ impl System {
         shown()
             .find(|(_, device)| self.link(device).hotspot)
             .or_else(|| {
-                // `NMMenuItem.is_active`.
                 shown().find(|(_, device)| {
                     self.active_of(device)
                         .is_some_and(|active| active.state <= ACTIVATED)
@@ -259,13 +250,11 @@ impl System {
             DEACTIVATING if device.kind == WIFI => Status::Connecting,
             _ => Status::Idle,
         };
-        // Port of `_canReachInternet`: only the primary connection can be
-        // told to be cut off.
+        // Only the primary connection can be told to be cut off.
         let is_primary =
             object(&self.manager.primary_connection) == object(&device.active_connection);
         Link {
             status,
-            // Port of `NMWirelessDeviceItem.is_hotspot`.
             hotspot: device.kind == WIFI
                 && self
                     .profiles
@@ -300,7 +289,8 @@ impl System {
         }
     }
 
-    /// Port of `Indicator._syncMainConnection` and `_updateIcon`.
+    /// What the panel icon shows: the primary connection, else the one
+    /// coming up.
     fn primary(
         &self,
         wifi: Option<(&str, &Device)>,
@@ -331,10 +321,9 @@ impl System {
                     limited: link.limited,
                 })
             }
-            // No toggle to take the icon from: GNOME shows one only once
-            // NetworkManager calls itself connected. (It has toggles for
-            // modems and Bluetooth tethers as well; those are not ported,
-            // so their connections end up here.)
+            // No toggle to take the icon from, as for modems and Bluetooth
+            // tethers: one shows only once NetworkManager calls itself
+            // connected.
             _ => (self.manager.state == CONNECTED_GLOBAL).then_some(Connection::Other {
                 limited: self.manager.connectivity != FULL,
             }),
@@ -342,8 +331,7 @@ impl System {
     }
 
     /// The Wi-Fi menu: its rows in order, each with the access points
-    /// behind it. Port of `NMWirelessDeviceItem._addAccessPoint` and
-    /// `WirelessNetwork`.
+    /// behind it.
     fn rows<'a>(&'a self, device: &'a Device) -> Vec<(Network, Group<'a>)> {
         let mut groups: Vec<Group<'a>> = Vec::new();
         for path in &device.access_points {
@@ -403,7 +391,6 @@ impl System {
                     })
                     .map(String::as_str)
                     .collect();
-                // Port of `WirelessNetwork.is_active`.
                 group.active = group
                     .access_points
                     .contains(&device.active_access_point.as_str())
@@ -473,8 +460,7 @@ impl System {
             .ok_or_else(|| format!("there is no VPN {uuid:?}"))
     }
 
-    /// The profile the wired toggle brings up. Port of
-    /// `NMDeviceItem._getActivatableItem`: the one used last, else the
+    /// The profile the wired toggle brings up: the one used last, else the
     /// first by name.
     fn activatable<'a>(&self, device: &'a Device) -> Option<&'a str> {
         let profiles = || {
@@ -693,7 +679,7 @@ mod tests {
         add_access_point(&mut system, "/ap/cafe-locked", "cafe", 85, WPA2);
         let wifi = wifi(&system);
         assert_eq!(names(&wifi), ["home", "cafe", "office"]);
-        // The stronger row is the one GNOME lists first.
+        // The stronger row is the one listed first.
         let cafe = &wifi.networks[1];
         assert_eq!((cafe.strength, cafe.secure), (85, true));
 

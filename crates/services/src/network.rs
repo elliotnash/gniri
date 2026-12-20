@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Network connections: what the panel icon shows, Wi-Fi, wired and VPNs.
-//!
-//! The state and what widgets derive from it, ported from GNOME Shell's
-//! `js/ui/status/network.js`. [`backend`] fills it in from NetworkManager.
-
 pub mod agent;
 pub mod backend;
 mod security;
@@ -19,9 +14,8 @@ use serde::Deserialize;
 use crate::collate::collate;
 use crate::model::Model;
 
-/// How many networks the Wi-Fi menu lists (`MAX_VISIBLE_NETWORKS`), and how
-/// many VPNs the VPN menu does. The state keeps them all; see
-/// [`Wifi::visible_networks`] and [`State::visible_vpns`].
+/// How many networks the Wi-Fi menu lists, and how many VPNs the VPN menu
+/// does. The state keeps them all.
 pub const MAX_VISIBLE_NETWORKS: usize = 8;
 
 /// How often to ask for a scan while the Wi-Fi menu is open.
@@ -35,8 +29,7 @@ pub struct State {
     pub primary: Option<Connection>,
     /// The Wi-Fi adapter, if the machine has one that NetworkManager runs.
     pub wifi: Option<Wifi>,
-    /// The wired adapter, while a cable is plugged in: GNOME hides the
-    /// toggle otherwise.
+    /// The wired adapter, while a cable is plugged in.
     pub wired: Option<Wired>,
     /// The saved VPN and WireGuard connections, in name order.
     pub vpns: Vec<Vpn>,
@@ -65,7 +58,7 @@ pub enum Connection {
         #[serde(default)]
         hotspot: bool,
     },
-    /// Anything GNOME has no toggle for: a VPN, a bridge, a tether.
+    /// Anything without a toggle of its own: a VPN, a bridge, a tether.
     Other {
         #[serde(default)]
         limited: bool,
@@ -82,12 +75,11 @@ fn connected() -> Status {
 pub struct Wifi {
     /// The radio is on.
     pub enabled: bool,
-    /// No hardware switch holds the radio off. GNOME makes the toggle
-    /// insensitive otherwise.
+    /// No hardware switch holds the radio off.
     pub hardware_enabled: bool,
     /// Networks in range, in the order the menu lists them, one per SSID.
     pub networks: Vec<Network>,
-    /// A scan the shell asked for is under way (the menu's spinner).
+    /// A scan the shell asked for is under way.
     pub scanning: bool,
     /// The adapter is sharing a connection as a hotspot.
     pub hotspot: bool,
@@ -158,10 +150,8 @@ pub struct Vpn {
     pub last_used: u64,
 }
 
-/// What the backend reports.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// Everything, as it is now.
     State(State),
 }
 
@@ -182,7 +172,6 @@ pub enum Command {
     DisconnectVpn(String),
 }
 
-/// Port of `signalToIcon` in `status/network.js`.
 pub fn signal_icon_name(strength: u8) -> &'static str {
     match strength {
         0..20 => "network-wireless-signal-none-symbolic",
@@ -193,10 +182,9 @@ pub fn signal_icon_name(strength: u8) -> &'static str {
     }
 }
 
-/// Port of `NMWirelessDeviceItem.icon_name` for a radio that is on. GNOME
-/// has one more icon, `network-wireless-offline-symbolic`, for a connection
-/// that is up without an access point; it calls that state unexpected and
-/// it is not told apart here.
+/// For a radio that is on. A connection that is up without an access point,
+/// which GNOME calls unexpected and gives `network-wireless-offline-symbolic`,
+/// is not told apart.
 fn wifi_icon_name(status: Status, hotspot: bool, limited: bool, strength: u8) -> &'static str {
     match status {
         Status::Connecting => "network-wireless-acquiring-symbolic",
@@ -207,7 +195,6 @@ fn wifi_icon_name(status: Status, hotspot: bool, limited: bool, strength: u8) ->
     }
 }
 
-/// Port of `NMWiredDeviceItem.icon_name`.
 fn wired_icon_name(status: Status, limited: bool) -> &'static str {
     match status {
         Status::Connecting => "network-wired-acquiring-symbolic",
@@ -218,9 +205,7 @@ fn wired_icon_name(status: Status, limited: bool) -> &'static str {
 }
 
 impl Connection {
-    /// The panel icon. GNOME binds it to the icon of the toggle the
-    /// connection belongs to; the icons for a connection without a toggle
-    /// are from `Indicator._updateIcon`.
+    /// The panel icon: that of the toggle the connection belongs to.
     pub fn icon_name(&self) -> &'static str {
         match *self {
             Self::Wired { status, limited } => wired_icon_name(status, limited),
@@ -237,25 +222,23 @@ impl Connection {
 }
 
 impl Network {
-    /// Port of `WirelessNetwork.icon_name`.
     pub fn icon_name(&self) -> &'static str {
         signal_icon_name(self.strength)
     }
 
-    /// The menu marks it with a check: it is in use or being joined. Port
-    /// of `WirelessNetwork.is_active`.
+    /// In use or being joined: the menu marks it with a check.
     pub fn is_active(&self) -> bool {
         self.status != Status::Idle
     }
 
     /// [`Command::ConnectWifi`] can join it: it is set up already, or a
-    /// password is all it takes. Port of `WirelessNetwork.canAutoconnect`.
+    /// password is all it takes.
     pub fn can_connect(&self) -> bool {
         self.known || !self.enterprise
     }
 
-    /// Port of `WirelessNetwork.compare`: known networks first, then the
-    /// stronger, then the secure, then by name.
+    /// Known networks first, then the stronger, then the secure, then by
+    /// name.
     pub fn menu_order(&self, other: &Self) -> Ordering {
         other
             .known
@@ -269,9 +252,9 @@ impl Network {
 /// Puts rows in the order the Wi-Fi menu lists them and keeps one per
 /// SSID. `network` is the network a row stands for.
 ///
-/// GNOME lists the same name twice when access points with one SSID differ
-/// in security. Commands tell networks apart by SSID alone, so only the row
-/// in use, or else the one GNOME lists first, is kept.
+/// GNOME lists a name twice when its access points differ in security.
+/// Commands tell networks apart by SSID alone, so only the row in use, or
+/// else the first, is kept.
 pub fn arrange<T>(rows: &mut Vec<T>, network: impl Fn(&T) -> &Network) {
     rows.sort_by(|one, two| network(one).menu_order(network(two)));
     let mut kept: Vec<T> = Vec::with_capacity(rows.len());
@@ -298,13 +281,12 @@ impl Wifi {
         self.networks.iter().find(|network| network.is_active())
     }
 
-    /// The networks the menu shows: GNOME stops at
-    /// [`MAX_VISIBLE_NETWORKS`] and leaves the rest to Settings.
+    /// The networks the menu shows: the first [`MAX_VISIBLE_NETWORKS`].
     pub fn visible_networks(&self) -> &[Network] {
         &self.networks[..self.networks.len().min(MAX_VISIBLE_NETWORKS)]
     }
 
-    /// The quick toggle's icon. Port of `NMWirelessDeviceItem.icon_name`.
+    /// The quick toggle's icon.
     pub fn icon_name(&self) -> &'static str {
         if !self.enabled {
             return "network-wireless-disabled-symbolic";
@@ -321,12 +303,11 @@ impl Wifi {
         }
     }
 
-    /// The quick toggle's second line: the network's name. Port of
-    /// `NMWirelessDeviceItem.name`; GNOME drops it when it would repeat the
-    /// title, which is what is left without a network.
+    /// The quick toggle's second line: the network's name. There is none
+    /// without a network, as the adapter's name would repeat the title.
     pub fn subtitle(&self) -> Option<String> {
         if self.hotspot {
-            // With the adapter's name, which is the title.
+            // The adapter's name is the title.
             return Some(fill(&tr("%s Hotspot"), &[&tr("Wi-Fi")]));
         }
         self.current().map(|network| network.ssid.clone())
@@ -344,21 +325,19 @@ impl Wifi {
 }
 
 impl Wired {
-    /// The quick toggle's icon. Port of `NMWiredDeviceItem.icon_name`. The
-    /// toggle has no second line: GNOME would show the adapter's name,
-    /// which with one adapter repeats the title ("Wired").
+    /// The quick toggle's icon. The toggle has no second line: the
+    /// adapter's name would repeat the title.
     pub fn icon_name(&self) -> &'static str {
         wired_icon_name(self.status, self.limited)
     }
 
-    /// The toggle is checked. Port of `NMMenuItem.is_active`.
+    /// The toggle is checked.
     pub fn is_active(&self) -> bool {
         self.status != Status::Idle
     }
 }
 
 impl Vpn {
-    /// Port of `NMVpnConnectionItem.icon_name`.
     pub fn icon_name(&self) -> &'static str {
         match self.status {
             Status::Connecting => "network-vpn-acquiring-symbolic",
@@ -367,13 +346,11 @@ impl Vpn {
         }
     }
 
-    /// Port of `NMMenuItem.is_active`.
     pub fn is_active(&self) -> bool {
         self.status != Status::Idle
     }
 
-    /// What a click on its row in the menu asks for. Port of
-    /// `NMConnectionItem.activate`.
+    /// What a click on its row in the menu asks for.
     pub fn toggled(&self) -> Command {
         if self.is_active() {
             Command::DisconnectVpn(self.uuid.clone())
@@ -390,7 +367,7 @@ impl State {
     }
 
     /// The VPNs the menu lists: the [`MAX_VISIBLE_NETWORKS`] used last, in
-    /// name order. Port of `NMToggle._updateItemsVisibility`.
+    /// name order.
     pub fn visible_vpns(&self) -> Vec<&Vpn> {
         let mut recent: Vec<usize> = (0..self.vpns.len()).collect();
         recent.sort_by_key(|&index| std::cmp::Reverse(self.vpns[index].last_used));
@@ -403,8 +380,8 @@ impl State {
         self.vpns.iter().filter(|vpn| vpn.is_active())
     }
 
-    /// The VPN the toggle stands for. Port of `NMToggle._getPrimaryItem`:
-    /// the first that is on, else the one used last, else the first listed.
+    /// The VPN the toggle stands for: the first that is on, else the one
+    /// used last, else the first listed.
     pub fn vpn_primary(&self) -> Option<&Vpn> {
         self.active_vpns()
             .next()
@@ -427,7 +404,7 @@ impl State {
             .map_or("network-vpn-disabled-symbolic", Vpn::icon_name)
     }
 
-    /// The VPN toggle's second line. Port of `NMToggle._transformSubtitle`.
+    /// The VPN toggle's second line.
     pub fn vpn_subtitle(&self) -> Option<String> {
         let active = self.active_vpns().count();
         if active > 1 {
@@ -437,8 +414,8 @@ impl State {
         self.vpn_primary().map(|vpn| vpn.name.clone())
     }
 
-    /// What a click on the VPN toggle asks for. Port of `NMToggle.activate`:
-    /// every VPN that is on goes off, or else the toggle's own comes up.
+    /// What a click on the VPN toggle asks for: every VPN that is on goes
+    /// off, or else the toggle's own comes up.
     pub fn vpn_toggled(&self) -> Vec<Command> {
         let active: Vec<Command> = self.active_vpns().map(Vpn::toggled).collect();
         if !active.is_empty() {

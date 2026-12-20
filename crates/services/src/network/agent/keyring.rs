@@ -2,8 +2,7 @@
 
 //! Where the agent keeps the secrets NetworkManager leaves to it: the
 //! keyring, through the Secret Service (`org.freedesktop.secrets`, which
-//! gnome-keyring provides). The part of `src/shell-network-agent.c` that
-//! uses libsecret.
+//! gnome-keyring provides).
 //!
 //! The items are GNOME's: the schema `org.freedesktop.NetworkManager.Connection`
 //! and the attributes `connection-uuid`, `setting-name` and `setting-key`,
@@ -127,12 +126,11 @@ fn flags_key(key: &str) -> String {
     }
 }
 
-/// `is_connection_always_ask`: some secret of the connection is never
-/// kept, so there is no use looking for any; the user is asked.
+/// Some secret of the connection is never kept, so there is no use looking
+/// for any; the user is asked.
 pub fn always_ask(settings: &Settings) -> bool {
     let kind = text(settings, "connection", "type");
-    // "Be a bit paranoid and only consider secrets from settings relevant
-    // to the connection type."
+    // Only the groups that belong to the connection's type count.
     let groups: &[&str] = match kind.as_str() {
         "802-11-wireless" => &["802-11-wireless-security", "802-1x"],
         "802-3-ethernet" => &["pppoe", "802-1x"],
@@ -149,7 +147,7 @@ pub fn always_ask(settings: &Settings) -> bool {
         })
 }
 
-/// One secret to keep: `save_one_secret`'s attributes and label.
+/// One secret to keep.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Kept {
     pub setting_name: String,
@@ -158,9 +156,8 @@ pub struct Kept {
 }
 
 /// The secrets of `settings` that are the agent's to keep: those whose
-/// flags say exactly "agent-owned", and that are text and not empty
-/// (`write_one_secret_to_keyring` and `save_one_secret`). VPN secrets are
-/// not among them: gniri does not ask for those.
+/// flags say exactly "agent-owned", and that are text and not empty. VPN
+/// secrets are not among them: gniri does not ask for those.
 pub fn to_keep(settings: &Settings) -> Vec<Kept> {
     let mut kept: Vec<Kept> = settings
         .iter()
@@ -262,8 +259,8 @@ impl Keyring {
             let paths: Vec<ObjectPath<'_>> = locked.iter().map(|path| path.as_ref()).collect();
             let (now, prompt) = service.unlock(&paths).await?;
             unlocked.extend(now);
-            // "This can happen if the user denied a request to unlock":
-            // what is still locked is left out.
+            // The user may have refused to unlock: what is still locked is
+            // left out.
             if self.prompt(&prompt.as_ref()).await? {
                 let (again, _) = service
                     .search_items(HashMap::from([(UUID, uuid), (SETTING_NAME, setting_name)]))
@@ -293,8 +290,7 @@ impl Keyring {
         Ok(found)
     }
 
-    /// Forgets every secret kept for the connection `uuid`
-    /// (`secret_password_clear`).
+    /// Forgets every secret kept for the connection `uuid`.
     pub async fn delete(&self, uuid: &str) -> zbus::Result<()> {
         let service = self.service().await?;
         let (unlocked, locked) = service.search_items(HashMap::from([(UUID, uuid)])).await?;
@@ -310,14 +306,13 @@ impl Keyring {
     }
 
     /// Keeps what of `settings` is the agent's to keep, in place of what
-    /// was kept for the connection before (`shell_network_agent_save_secrets`).
+    /// was kept for the connection before.
     pub async fn save(&self, settings: &Settings) -> zbus::Result<()> {
         let uuid = text(settings, "connection", "uuid");
         if uuid.is_empty() {
             return Ok(());
         }
-        // "First delete any existing items in the keyring." Its errors are
-        // ignored, as there.
+        // A failure to delete does not stop the save.
         let _ = self.delete(&uuid).await;
         let kept = to_keep(settings);
         if kept.is_empty() {
@@ -355,8 +350,8 @@ impl Keyring {
                 .create_item(properties.clone(), &value, true)
                 .await;
             let (_, prompt) = match created {
-                // libsecret's `on_store_create`: with no default keyring
-                // there is one made, which asks the user for its password.
+                // With no default keyring one is made, as libsecret does,
+                // which asks the user for its password.
                 Err(zbus::Error::MethodError(name, _, _))
                     if index == 0 && name.as_str() == NO_SUCH_OBJECT =>
                 {

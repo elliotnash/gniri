@@ -448,7 +448,7 @@ fn a_command_that_fails_undoes_the_prediction() {
 fn the_panel_follows_the_primary_connection() {
     let Some(bus) = start() else { return };
     let wifi = neighbourhood(&bus);
-    // No cable yet: GNOME shows no wired toggle.
+    // No cable yet: no wired toggle.
     let wired = wired_device(&bus, UNAVAILABLE);
     let mut network = follow(&bus);
     network.wait("the networks", |state| ssids(state).len() == 2);
@@ -586,7 +586,7 @@ fn the_panel_follows_the_primary_connection() {
     bus.set_property(NM, MANAGER, NM, "PrimaryConnection", path("/"));
     network.wait("no icon", |state| state.primary.is_none());
 
-    // NetworkManager is online through something GNOME has no toggle for.
+    // NetworkManager is online through something without a toggle.
     bus.call(
         NM,
         MAIN,

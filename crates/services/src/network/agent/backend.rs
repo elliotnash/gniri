@@ -28,8 +28,7 @@ use crate::bus::{self, Wakes, merge};
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 /// Where NetworkManager looks for an agent: the path is not negotiable.
 pub const PATH: &str = "/org/freedesktop/NetworkManager/SecretAgent";
-/// What tells this agent from others of the same user. GNOME Shell's is
-/// `org.gnome.Shell.NetworkAgent`.
+/// What tells this agent from others of the same user.
 pub const IDENTIFIER: &str = "dev.gniri.NetworkAgent";
 
 #[zbus::proxy(
@@ -299,14 +298,11 @@ impl Runner {
         }
     }
 
-    /// Port of `shell_network_agent_get_secrets`.
     async fn get(&mut self, get: Get) {
         if !self.is_network_manager(&get.sender) {
             let _ = get.reply.send(Err(denied())).await;
             return;
         }
-        // "We already have a request pending for this (connection, setting).
-        // Cancel it before starting the new one."
         self.withdraw(&get.path, &get.setting_name, "replaced by a newer request")
             .await;
         // What is kept did not work, or nothing is ever kept: the user is
@@ -339,8 +335,8 @@ impl Runner {
         self.ask(get).await;
     }
 
-    /// `get_secrets_keyring_cb`: what the keyring had is the answer;
-    /// with nothing there, the user is asked if they may be.
+    /// What the keyring had is the answer; with nothing there, the user is
+    /// asked if they may be.
     async fn found(&mut self, number: u64, secrets: HashMap<String, String>) {
         let Some(index) = self.looking.iter().position(|(other, _)| *other == number) else {
             // Withdrawn meanwhile.
@@ -424,7 +420,6 @@ impl Runner {
                 };
                 let uuid = text(&settings, "connection", "uuid");
                 keyring.clone().spawn(async move {
-                    // "The request could not be completed. Keyring result: …"
                     let deleted = keyring.delete(&uuid).await.map_err(|error| {
                         AgentError::Failed(format!(
                             "The request could not be completed.  Keyring result: {error}"
@@ -457,8 +452,7 @@ impl Runner {
                     return;
                 }
                 let answer = secrets(&active.get.setting_name, &active.request.fields, &values);
-                // "Save any updated secrets": those left to the agent go
-                // to the keyring.
+                // Those left to the agent go to the keyring.
                 if let Some(keyring) = self.keyring.clone() {
                     let settings = keyring::with_secrets(&active.get.settings, &answer);
                     keyring.clone().spawn(async move {

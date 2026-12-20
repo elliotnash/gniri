@@ -105,7 +105,6 @@ pub struct AccessPoint {
     pub mode: u32,
 }
 
-/// An active connection.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Active {
     pub state: u32,
@@ -193,10 +192,8 @@ impl Device {
         }
     }
 
-    /// GNOME gives the device a menu item, and its type a toggle. Port of
-    /// `NMDeviceToggle._shouldShowDevice`; a Wi-Fi adapter also stays while
-    /// its radio is off (`NMWirelessToggle._shouldShowDevice`), where a
-    /// wired one without a cable goes.
+    /// Its type has a toggle for it. A Wi-Fi adapter stays while its radio
+    /// is off, where a wired one without a cable goes.
     fn is_shown(&self) -> bool {
         match self.state {
             DISCONNECTED..=FAILED => true,
@@ -292,15 +289,15 @@ impl Profile {
         }
     }
 
-    /// The VPN toggle lists it. Port of `NMVpnToggle._shouldHandleConnection`.
+    /// The VPN toggle lists it.
     fn is_vpn(&self) -> bool {
         VPN_KINDS.contains(&self.kind.as_str()) && !self.controlled
     }
 
-    /// The profile is for this access point. Port of libnm's
-    /// `nm_access_point_connection_valid` up to the mode. Its band, channel
-    /// and security checks are left to NetworkManager, which has already
-    /// applied them to the profiles it calls available for the adapter.
+    /// The profile is for this access point, as libnm's
+    /// `nm_access_point_connection_valid` decides up to the mode. Its band,
+    /// channel and security checks are left to NetworkManager, which has
+    /// already applied them to the profiles it calls available.
     fn fits(&self, access_point: &AccessPoint) -> bool {
         if self.kind != "802-11-wireless" || self.ssid.is_empty() {
             return false;

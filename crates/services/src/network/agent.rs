@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The secret agent: when NetworkManager needs a password it does not have
-//! (a Wi-Fi network joined for the first time, a password that stopped
-//! working), it asks the session's agent, and the agent asks the user.
+//! The secret agent: when NetworkManager needs a password it does not have,
+//! it asks the session's agent, and the agent asks the user. What to ask for
+//! is decided here, from the connection's settings alone; [`backend`] is the
+//! object on the bus.
 //!
-//! Port of `js/ui/components/networkAgent.js` and of the part GNOME Shell
-//! has in C, `src/shell-network-agent.c`. What to ask for is decided here,
-//! from the connection's settings alone; [`backend`] is the object on the
-//! bus.
-//!
-//! Not ported: VPN connections, whose plugins bring a program of their own
+//! VPN connections are left out: their plugins bring a program of their own
 //! to do the asking.
 
 pub mod backend;
@@ -48,11 +44,9 @@ pub enum Check {
     /// Anything but nothing.
     #[default]
     NotEmpty,
-    /// `_validateWpaPsk`: 8 to 63 characters, or the 64 hexadecimal digits
-    /// of the key itself.
+    /// 8 to 63 characters, or the 64 hexadecimal digits of the key itself.
     WpaPsk,
-    /// `_validateStaticWep` for a key: 10 or 26 hexadecimal digits, or 5
-    /// or 13 letters.
+    /// 10 or 26 hexadecimal digits, or 5 or 13 letters.
     WepKey,
     /// The same for a passphrase: at most 64 characters.
     WepPassphrase,
@@ -122,8 +116,7 @@ pub struct Request {
 }
 
 impl Request {
-    /// Whether `values`, one per field, can be sent. Port of
-    /// `_updateOkButton`.
+    /// Whether `values`, one per field, can be sent.
     pub fn accepts(&self, values: &[String]) -> bool {
         values.len() == self.fields.len()
             && self
@@ -176,8 +169,8 @@ impl Model for State {
         }
     }
 
-    /// Either way the dialog closes at once, as GNOME's does; whether the
-    /// answer was right shows in the connection.
+    /// Either way the dialog closes at once; whether the answer was right
+    /// shows in the connection.
     fn predict(&mut self, command: &Command) {
         match command {
             Command::Respond(_) | Command::Cancel => self.request = None,
@@ -217,8 +210,7 @@ fn ssid(settings: &Settings) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// A field that is only shown. `label` is GNOME's English, as for
-/// [`asked`]; the field carries it in the user's language.
+/// A field that is only shown.
 fn shown(label: &str, value: String) -> Field {
     Field {
         label: tr(label),
@@ -239,7 +231,6 @@ fn asked(label: &str, key: &str, value: String, password: bool) -> Field {
     }
 }
 
-/// Port of `_get8021xSecrets`.
 fn enterprise_fields(
     settings: &Settings,
     setting_name: &str,
@@ -265,7 +256,7 @@ fn enterprise_fields(
         )
     };
 
-    // "If hints were given we know exactly what we need to ask"
+    // The hints say exactly what is needed.
     if setting_name == GROUP && !hints.is_empty() {
         let mut fields = Vec::new();
         if hinted("identity") {
@@ -282,9 +273,8 @@ fn enterprise_fields(
 
     let method = first(settings, GROUP, "eap");
     match method.as_str() {
-        // "TTLS and PEAP are actually much more complicated, but this
-        // complication is not visible here since we only care about phase2
-        // authentication (and don't even care of which one)"
+        // For TTLS and PEAP this is the password of the inner method,
+        // whichever it is.
         "md5" | "leap" | "ttls" | "peap" | "fast" => {
             Ok(vec![shown("Username", identity()), password()])
         }
@@ -293,7 +283,6 @@ fn enterprise_fields(
     }
 }
 
-/// Port of `_getWirelessSecrets`.
 fn wireless_fields(
     settings: &Settings,
     setting_name: &str,
@@ -335,8 +324,7 @@ fn wireless_fields(
 }
 
 /// What to ask the user so that NetworkManager gets the secrets of
-/// `setting_name` for the connection with these settings. Port of
-/// `NetworkSecretDialog._getContent`.
+/// `setting_name` for the connection with these settings.
 ///
 /// `Err` says why nothing can be asked: the answer to NetworkManager is
 /// then that this agent has no secrets, and it tries the next.
@@ -443,8 +431,7 @@ pub fn request(
 }
 
 /// The answer to NetworkManager: `values`, one per field, under the keys
-/// of the fields that have one. Port of `shell_network_agent_set_password`
-/// and `shell_network_agent_respond`.
+/// of the fields that have one.
 pub fn secrets(setting_name: &str, fields: &[Field], values: &[String]) -> Settings {
     let setting: HashMap<String, OwnedVariant> = fields
         .iter()

@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! NetworkManager, over the system bus.
-//!
-//! NetworkManager exports an object per device, access point and connection,
-//! and they come and go. Like libnm, the backend reads them all once through
-//! the object manager and then follows the service's signals, in the one
-//! order they were sent in, into [`System`]. What the shell sees is computed
-//! from that copy; only a saved connection's settings take a further call.
+//! NetworkManager, over the system bus. Its objects are read once and then
+//! followed through its signals, in the order they were sent, into
+//! [`System`]; only a saved connection's settings take a further call.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -23,7 +19,6 @@ use crate::bus::{self, Wakes};
 use crate::object_manager::{self, Change};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
-/// Where its object manager is.
 const OBJECTS: &str = "/org/freedesktop";
 
 /// How long changes collect before the shell hears of them. Access points
@@ -79,7 +74,7 @@ trait SavedConnection {
     fn get_settings(&self) -> zbus::Result<HashMap<String, HashMap<String, OwnedVariant>>>;
 }
 
-/// The name GNOME gives a profile's permission entry (`g_get_user_name`).
+/// The name a profile's permission entry is for.
 fn user_name() -> Option<String> {
     ["USER", "LOGNAME"]
         .into_iter()
@@ -280,10 +275,10 @@ impl Backend {
                     .activate_connection(&path(profile)?, &path(device)?, &none)
                     .await?;
             }
-            // Port of `WirelessNetwork.activate`: NetworkManager fills the
-            // profile in from the access point, and asks the secret agent
-            // for a password it turns out to need. Someone who may not
-            // change settings for everybody gets a profile of their own.
+            // NetworkManager fills the profile in from the access point, and
+            // asks the secret agent for a password it turns out to need.
+            // Someone who may not change settings for everybody gets a
+            // profile of their own.
             Request::Join {
                 device,
                 access_point,
@@ -299,7 +294,6 @@ impl Backend {
                     .add_and_activate_connection(settings, &path(device)?, &path(access_point)?)
                     .await?;
             }
-            // Port of `NMDeviceItem._autoConnect`.
             Request::AutoConnect { device } => {
                 self.manager
                     .add_and_activate_connection(HashMap::new(), &path(device)?, &none)
@@ -331,8 +325,7 @@ impl Backend {
     }
 
     /// Whether the user may make connections for everybody without being
-    /// asked to authenticate: what GNOME asks polkit, from NetworkManager's
-    /// own answer.
+    /// asked to authenticate.
     async fn may_share(&self) -> bool {
         const MODIFY_SYSTEM: &str = "org.freedesktop.NetworkManager.settings.modify.system";
         self.manager
