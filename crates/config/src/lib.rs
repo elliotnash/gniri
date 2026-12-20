@@ -289,7 +289,8 @@ impl Default for Idle {
 pub struct Lock {
     /// Lock when the screens turn off for idleness.
     pub automatic: bool,
-    /// Seconds between the screens turning off and the lock.
+    /// Seconds between the screens starting to fade and the lock, never less
+    /// than the fade.
     pub delay: u32,
     /// Lock before the machine sleeps.
     pub on_suspend: bool,
@@ -456,7 +457,7 @@ impl Default for Claude {
 pub struct Commands {
     /// The settings application. It is started as `<settings> <panel>` for
     /// entries such as "Power Settings", with GNOME Settings' panel names
-    /// (`power`, `wifi`, `bluetooth`, `sound`). Empty for none: the buttons
+    /// (`power`, `wifi`, `network`, `bluetooth`, `sound`). Empty for none: the buttons
     /// and menu entries that open settings are then hidden.
     pub settings: String,
 }
