@@ -31,8 +31,11 @@ type Described = HashMap<String, (bool, Signature, Vec<OwnedVariant>)>;
 enum Work {
     /// A bus name has another owner, or none.
     Owner(String),
-    /// The connection with this unique name changed its actions.
-    Changed(String),
+    /// The actions a connection exports at `path` changed.
+    Changed {
+        owner: String,
+        path: String,
+    },
     Command(Command),
 }
 
@@ -125,9 +128,10 @@ impl Worker {
     async fn work(&mut self, work: Work) -> bool {
         match work {
             Work::Owner(name) => !self.tracked.contains(&name) || self.look(&name).await,
-            Work::Changed(owner) => match self.owners.get(&owner).cloned() {
-                Some(app) => self.look(&app).await,
-                None => true,
+            Work::Changed { owner, path } => match self.owners.get(&owner).cloned() {
+                // Its windows have actions of their own, at other paths.
+                Some(app) if object_path(&app) == Some(path) => self.look(&app).await,
+                _ => true,
             },
             Work::Command(Command::Track(apps)) => {
                 let wanted: BTreeSet<String> = apps.into_iter().collect();
@@ -213,10 +217,16 @@ pub async fn run(
     let rule = bus::signals().interface(ACTIONS).member("Changed");
     let changes = bus::receive(&connection, rule)
         .await?
-        .filter_map(|message| Some(message.header().sender()?.to_string()));
+        .filter_map(|message| {
+            let header = message.header();
+            Some(Work::Changed {
+                owner: header.sender()?.to_string(),
+                path: header.path()?.to_string(),
+            })
+        });
     let streams: Vec<Wakes<Work>> = vec![
         Box::pin(names.map(|(name, _)| Work::Owner(name))),
-        Box::pin(changes.map(Work::Changed)),
+        Box::pin(changes),
         Box::pin(commands.map(Work::Command)),
     ];
     let mut worker = Worker {
