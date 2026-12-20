@@ -85,13 +85,30 @@ pub struct DesktopEntry {
     pub dbus_activatable: bool,
 }
 
-/// A `;`-separated list, as the specification writes them.
+/// A `;`-separated list, as the specification writes them, with its
+/// escapes undone: `\;` is a `;` within an item.
 fn list(value: &str) -> Vec<String> {
-    value
-        .split(';')
-        .map(str::trim)
+    let mut items = Vec::new();
+    let mut item = String::new();
+    let mut characters = value.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            ';' => items.push(std::mem::take(&mut item)),
+            '\\' => match characters.next() {
+                Some(';') => item.push(';'),
+                next => {
+                    item.push('\\');
+                    item.extend(next);
+                }
+            },
+            _ => item.push(character),
+        }
+    }
+    items.push(item);
+    items
+        .iter()
+        .map(|item| unescape(item.trim()))
         .filter(|item| !item.is_empty())
-        .map(str::to_owned)
         .collect()
 }
 
@@ -175,8 +192,8 @@ impl Localized {
         self.best = Some((rank, value.to_owned()));
     }
 
-    fn take(self) -> Option<String> {
-        self.best.map(|(_, value)| unescape(&value))
+    fn take<T>(self, read: fn(&str) -> T) -> Option<T> {
+        self.best.map(|(_, value)| read(&value))
     }
 }
 
@@ -229,12 +246,14 @@ pub fn directory_name_in(file: &str, dirs: &[PathBuf], languages: &[String]) -> 
             continue;
         }
         if key == "Name" {
-            plain = Some(value.to_owned());
+            plain = Some(value);
         } else if let Some(("Name", language)) = language_of(key) {
             name.offer(language, value, languages);
         }
     }
-    name.take().or(plain).filter(|name| !name.is_empty())
+    name.take(unescape)
+        .or_else(|| plain.map(unescape))
+        .filter(|name| !name.is_empty())
 }
 
 /// The directories applications install their data in, most specific
@@ -347,18 +366,18 @@ impl DesktopEntry {
         if entry.name.is_empty() {
             return None;
         }
-        if let Some(name) = name.take().filter(|name| *name != entry.name) {
+        if let Some(name) = name.take(unescape).filter(|name| *name != entry.name) {
             entry.english_name = Some(std::mem::replace(&mut entry.name, name));
         }
-        if let Some(generic_name) = generic_name.take() {
+        if let Some(generic_name) = generic_name.take(unescape) {
             entry.generic_name = Some(generic_name);
         }
-        if let Some(comment) = comment.take() {
+        if let Some(comment) = comment.take(unescape) {
             entry.comment = Some(comment);
         }
-        if let Some(keywords) = keywords.take() {
+        if let Some(keywords) = keywords.take(list) {
             // In whatever language the words are typed: both lists.
-            for keyword in list(&keywords) {
+            for keyword in keywords {
                 if !entry.keywords.contains(&keyword) {
                     entry.keywords.push(keyword);
                 }
@@ -370,7 +389,7 @@ impl DesktopEntry {
             let Some(group) = actions.remove(id.as_str()) else {
                 continue;
             };
-            let name = group.localized.take().unwrap_or(group.name);
+            let name = group.localized.take(unescape).unwrap_or(group.name);
             if !name.is_empty() {
                 entry.actions.push(Action {
                     id,
@@ -838,6 +857,13 @@ Categories=GNOME;GTK;Utility;Core;FileManager;
         );
         let entry = DesktopEntry::parse("x", "[Desktop Entry]\nName=A\\sB\\\\C\\z").unwrap();
         assert_eq!(entry.name, r"A B\C\z");
+    }
+
+    #[test]
+    fn a_lists_escapes_come_off_its_items() {
+        let text = "[Desktop Entry]\nName=X\nKeywords=a\\;b;c\\sd ;\\\\;\nKeywords[de]=e\\;f;";
+        let entry = DesktopEntry::parse_in("x", text, &["de".to_owned()]).unwrap();
+        assert_eq!(entry.keywords, ["a;b", "c d", "\\", "e;f"]);
     }
 
     #[test]
