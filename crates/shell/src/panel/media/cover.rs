@@ -248,6 +248,11 @@ impl Cover {
         });
     }
 
+    /// Whether the note shows.
+    pub fn is_bare(&self) -> bool {
+        self.widget.imp().art.borrow().texture.is_none()
+    }
+
     /// Goes back to the note at once.
     pub fn clear(&self) {
         self.asked.set(self.asked.get() + 1);

@@ -266,7 +266,9 @@ BlueZ's agent all the time.
   has not been measured against GNOME.
 - **Cover art** on the web is downloaded by gniri itself, where GNOME leaves it
   to GVfs. A cover that cannot be read shows the music note of a player without
-  one, where GNOME goes on showing the cover before it.
+  one, where GNOME goes on showing the cover before it. It is asked for again
+  after 10 seconds at the earliest, then after twice as long each time, up to
+  10 minutes.
 - **Which application.** GNOME goes by the desktop entry the player
   names. gniri first goes by the Flatpak the player runs in, since a
   Flatpak often names the entry it would have outside one, such as

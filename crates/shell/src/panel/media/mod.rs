@@ -96,7 +96,8 @@ impl Inner {
             self.better.take();
         }
         self.take_lyrics(&player);
-        if new_song || before.is_some_and(|before| before.cover != player.cover) {
+        let other_cover = before.is_some_and(|before| before.cover != player.cover);
+        if new_song || other_cover || self.cover.is_bare() {
             self.cover.set_cover(player.cover.as_ref());
         }
         if player.status == Status::Playing {

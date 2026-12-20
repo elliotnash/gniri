@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use gniri_services::notifications::{Image, Pixels};
 use gniri_services::web;
@@ -35,6 +36,33 @@ struct Addresses {
     loaded: HashMap<String, glib::WeakRef<gdk::Texture>>,
     loading: HashSet<String>,
     waiting: Vec<Waiting>,
+    failed: HashMap<String, Failed>,
+}
+
+/// How long an address that could not be read is left alone: twice as long
+/// each time, from the first to the second of these.
+const REST: (Duration, Duration) = (Duration::from_secs(10), Duration::from_secs(600));
+
+#[derive(Clone, Copy, Debug)]
+struct Failed {
+    at: Instant,
+    rest: Duration,
+}
+
+impl Failed {
+    fn again(before: Option<Self>, at: Instant) -> Self {
+        let rest = before.map_or(REST.0, |before| (before.rest * 2).min(REST.1));
+        Self { at, rest }
+    }
+
+    fn rests(&self, now: Instant) -> bool {
+        now < self.at + self.rest
+    }
+
+    /// Whether it failed so long ago that it says nothing any more.
+    fn is_over(&self, now: Instant) -> bool {
+        now > self.at + self.rest + REST.1
+    }
 }
 
 type Done = Box<dyn FnOnce(Option<&gdk::Texture>)>;
@@ -83,6 +111,14 @@ fn read_uri(uri: &str, image: Option<&gtk::Image>, done: Done) {
         done(Some(&texture));
         return;
     }
+    let rests = ADDRESSES.with_borrow(|addresses| {
+        let failed = addresses.failed.get(uri);
+        failed.is_some_and(|failed| failed.rests(Instant::now()))
+    });
+    if rests {
+        done(None);
+        return;
+    }
     let start = ADDRESSES.with_borrow_mut(|addresses| {
         addresses.waiting.push(Waiting {
             image: image.map(|image| image.downgrade()),
@@ -110,8 +146,14 @@ fn read_uri(uri: &str, image: Option<&gtk::Image>, done: Done) {
             addresses
                 .loaded
                 .retain(|_, texture| texture.upgrade().is_some());
+            let now = Instant::now();
+            let before = addresses.failed.remove(&uri);
+            addresses.failed.retain(|_, failed| !failed.is_over(now));
             if let Some(texture) = &texture {
                 addresses.loaded.insert(uri.clone(), texture.downgrade());
+            } else {
+                let failed = Failed::again(before, now);
+                addresses.failed.insert(uri.clone(), failed);
             }
             let (waiting, others): (Vec<_>, Vec<_>) = std::mem::take(&mut addresses.waiting)
                 .into_iter()
@@ -185,5 +227,28 @@ pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool
             image.set_icon_name(Some(fallback));
             fallback.ends_with("-symbolic")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_that_fails_is_left_alone_for_longer_each_time() {
+        let start = Instant::now();
+        let first = Failed::again(None, start);
+        assert!(first.rests(start + Duration::from_secs(9)));
+        assert!(!first.rests(start + Duration::from_secs(10)));
+        let mut last = first;
+        let rests: Vec<u64> = (0..8)
+            .map(|_| {
+                last = Failed::again(Some(last), last.at + last.rest);
+                last.rest.as_secs()
+            })
+            .collect();
+        assert_eq!(rests, [20, 40, 80, 160, 320, 600, 600, 600]);
+        assert!(!last.is_over(last.at + last.rest));
+        assert!(last.is_over(last.at + last.rest + Duration::from_secs(601)));
     }
 }
