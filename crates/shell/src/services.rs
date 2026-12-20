@@ -101,7 +101,7 @@ pub struct Services {
     /// Where indicators were dragged to.
     pub tray_arrangement: Store<tray::Arrangement>,
     /// Keeps `world_clocks` following GNOME Clocks' setting.
-    _world_clocks_watch: Vec<gio::Settings>,
+    _world_clocks_watch: Option<gio::Settings>,
     /// Which menu is open, and where.
     pub menus: Store<Menus>,
     /// What shows on top of niri's overview while it is open.
@@ -222,7 +222,7 @@ impl Services {
         let world_clocks_watch = match fixture {
             Some(fixture) => {
                 world_clocks.set(fixture.world_clocks.clone());
-                Vec::new()
+                None
             }
             None => settings::world_clocks(&world_clocks),
         };

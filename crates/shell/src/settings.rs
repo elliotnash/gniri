@@ -70,31 +70,22 @@ fn clocks(settings: &gio::Settings, key: &str, zones: &[world_clocks::Zone]) -> 
 /// Keeps `store` the world clocks of GNOME Clocks (`world-clocks`), or of
 /// GNOME Shell's copy of them (`org.gnome.shell.world-clocks`) where
 /// GNOME Clocks' own are not to be had. Returns what keeps it watching.
-pub fn world_clocks(store: &Store<Vec<Clock>>) -> Vec<gio::Settings> {
-    let zones = std::rc::Rc::new(world_clocks::zone_table());
-    let mut watched = Vec::new();
-    for (schema, key) in [
+pub fn world_clocks(store: &Store<Vec<Clock>>) -> Option<gio::Settings> {
+    let (schema, key) = [
         ("org.gnome.clocks", "world-clocks"),
         ("org.gnome.shell.world-clocks", "locations"),
-    ] {
-        if !installed(schema, key) {
-            continue;
-        }
-        let settings = gio::Settings::new(schema);
-        let read = {
-            let (store, zones) = (store.clone(), std::rc::Rc::clone(&zones));
-            move |settings: &gio::Settings| {
-                let clocks = clocks(settings, key, &zones);
-                store.set(clocks);
-            }
-        };
-        read(&settings);
-        settings.connect_changed(Some(key), move |settings, _| read(settings));
-        watched.push(settings);
-        // The first that is installed is the one to follow.
-        break;
-    }
-    watched
+    ]
+    .into_iter()
+    .find(|(schema, key)| installed(schema, key))?;
+    let settings = gio::Settings::new(schema);
+    let zones = world_clocks::zone_table();
+    let read = {
+        let store = store.clone();
+        move |settings: &gio::Settings| store.set(clocks(settings, key, &zones))
+    };
+    read(&settings);
+    settings.connect_changed(Some(key), move |settings, _| read(settings));
+    Some(settings)
 }
 
 /// The Dark Style toggle: `color-scheme` is `prefer-dark` or `default`.
@@ -102,12 +93,7 @@ pub fn world_clocks(store: &Store<Vec<Clock>>) -> Vec<gio::Settings> {
 pub fn dark_style() -> Link<State> {
     let (link, events, commands) = Link::<State>::new();
 
-    // Creating a `Settings` for a schema that is not installed aborts the
-    // process, so look first.
-    let installed = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup(INTERFACE_SCHEMA, true))
-        .is_some_and(|schema| schema.has_key(COLOR_SCHEME));
-    if !installed {
+    if !installed(INTERFACE_SCHEMA, COLOR_SCHEME) {
         let _ = events.try_send(Event::State(State::default()));
         return link;
     }
