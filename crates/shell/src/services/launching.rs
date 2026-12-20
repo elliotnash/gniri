@@ -5,7 +5,6 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-use gniri_config::Config;
 use gniri_core::files::on_path;
 use gniri_services::desktop_entry::DesktopEntry;
 use gniri_services::{app_actions, apps, mpris};
@@ -14,16 +13,23 @@ use gtk::gio;
 use super::Services;
 
 impl Services {
+    /// The settings application, if it is configured and installed. A scene
+    /// starts none, so it need not be installed.
+    fn settings_program(&self) -> Option<String> {
+        let program = self.config.with(|config| config.commands.settings.clone());
+        (!program.is_empty() && (self.sandboxed || on_path(&program))).then_some(program)
+    }
+
     /// Whether there is a settings application to open.
     pub fn has_settings(&self) -> bool {
-        self.settings_program.borrow().is_some()
+        self.settings_program().is_some()
     }
 
     /// Closes any open menu and opens `panel` of the settings application
     /// (its main window for an empty `panel`).
     pub fn open_settings(&self, panel: &str) {
         self.menus.update(|menus| menus.close());
-        let Some(program) = self.settings_program.borrow().clone() else {
+        let Some(program) = self.settings_program() else {
             return;
         };
         let mut command = vec![program.as_str()];
@@ -185,12 +191,4 @@ impl Services {
     pub fn has_app(&self, id: &str) -> bool {
         self.sandboxed || DesktopEntry::find(id).is_some()
     }
-}
-
-/// The settings application to start: the configured one, if it is
-/// installed. Under a fixture the program is never started, so it need not
-/// be installed for its buttons to show.
-pub(super) fn settings_program(config: &Config, sandboxed: bool) -> Option<String> {
-    Some(config.commands.settings.clone())
-        .filter(|program| !program.is_empty() && (sandboxed || on_path(program)))
 }

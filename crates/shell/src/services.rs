@@ -26,7 +26,6 @@ use gtk::{gio, glib};
 
 pub use self::clock::{SystemClock, Ticker};
 use self::compositor::follow_niri;
-use self::launching::settings_program;
 pub use self::service::{CommandLog, Service, scheduler};
 use crate::dialogs::{Modals, end_session};
 use crate::menus::Menus;
@@ -120,8 +119,6 @@ pub struct Services {
     pub commands: CommandLog,
     /// True under a fixture: nothing the shell does may reach the system.
     pub sandboxed: bool,
-    /// The settings application, if it is configured and installed.
-    settings_program: RefCell<Option<String>>,
     /// Changes Night Light's colour while it runs.
     night_light_tuner: night_light::backend::Tuner,
     /// Keeps `time` current; absent while a fixture has it stand still.
@@ -382,7 +379,6 @@ impl Services {
             modals: make.store(Modals::default()),
             user: fixture.map_or_else(User::current, |fixture| fixture.user.clone()),
             sandboxed: fixture.is_some(),
-            settings_program: RefCell::new(settings_program(&config, fixture.is_some())),
             night_light_tuner,
             ticker,
             layout_names: OnceCell::new(),
@@ -507,10 +503,6 @@ impl Services {
             && let Some(ticker) = &self.ticker
         {
             ticker.set_pace(config.clock.show_seconds);
-        }
-        if config.commands != old.commands {
-            self.settings_program
-                .replace(settings_program(&config, self.sandboxed));
         }
         self.config.set(config);
     }
