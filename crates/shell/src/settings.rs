@@ -24,22 +24,22 @@ fn installed(schema: &str, key: &str) -> bool {
         .is_some_and(|schema| schema.has_key(key))
 }
 
+/// libgweather's second format: the name, the weather station, whether it is
+/// a city, and where it and what it lies in are, in radians.
+type Location = (String, String, bool, Option<(f64, f64)>, Option<(f64, f64)>);
+
 /// The name and the place, in radians, of a location as libgweather
-/// serializes it: version 2, `(ssbm(dd)m(dd))`.
+/// serializes it.
 fn location(serialized: &glib::Variant) -> Option<(String, f64, f64)> {
     // A `v` holds it, as GNOME Clocks and GNOME Shell keep it.
     let serialized = serialized
         .as_variant()
         .unwrap_or_else(|| serialized.clone());
-    if serialized.n_children() != 2 || serialized.child_value(0).get::<u32>()? != 2 {
+    let (2, inner) = serialized.get::<(u32, glib::Variant)>()? else {
         return None;
-    }
-    let inner = serialized.child_value(1).as_variant()?;
-    let name = inner.child_value(0).str()?.to_owned();
-    let place = inner.child_value(3);
-    let place = (place.n_children() > 0).then(|| place.child_value(0))?;
-    let latitude = place.child_value(0).get::<f64>()?;
-    let longitude = place.child_value(1).get::<f64>()?;
+    };
+    let (name, _, _, place, _) = inner.get::<Location>()?;
+    let (latitude, longitude) = place?;
     Some((name, latitude, longitude))
 }
 
@@ -134,4 +134,28 @@ pub fn dark_style() -> Link<State> {
         }
     });
     link
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_location_is_read_and_anything_else_is_none() {
+        let parse = |text: &str| glib::Variant::parse(None, text).unwrap();
+        let tokyo = parse(
+            "<(uint32 2, <('Tokyo', 'RJTI', true, \
+             just (0.6, 2.4), @m(dd) nothing)>)>",
+        );
+        assert_eq!(location(&tokyo), Some(("Tokyo".to_owned(), 0.6, 2.4)));
+        for other in [
+            "<'Tokyo'>",
+            "'Tokyo'",
+            "<(uint32 1, <('Tokyo', 'RJTI', true, just (0.6, 2.4), @m(dd) nothing)>)>",
+            "<(uint32 2, <'Tokyo'>)>",
+            "<(uint32 2, <('Tokyo', '', false, @m(dd) nothing, @m(dd) nothing)>)>",
+        ] {
+            assert_eq!(location(&parse(other)), None, "{other}");
+        }
+    }
 }
