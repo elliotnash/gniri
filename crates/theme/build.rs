@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Compiles the SCSS theme and extracts its design tokens.
-//!
-//! Outputs, in OUT_DIR, for the dark variant and the light one:
-//!  - `gniri-dark.css`, `gniri-light.css`: the stylesheets the shell loads.
-//!  - `tokens.rs`, `tokens-light.rs`: `(name, value)` pairs read back from
-//!    each one's `:root` blocks, which are left out of the stylesheets: GTK
-//!    compares every custom property whenever a widget's style changes.
+//! Compiles the SCSS and takes the `--gniri-*` tokens out of it: GTK compares
+//! every custom property whenever a widget's style changes.
 
 use std::env;
 use std::fmt::Write as _;
@@ -26,7 +21,6 @@ fn main() {
         let css = match grass::from_path(scss_dir.join(format!("{name}.scss")), &options) {
             Ok(css) => css,
             Err(error) => {
-                // grass formats the error with file, line and a source excerpt.
                 eprintln!("{error}");
                 panic!("the {variant} SCSS theme failed to compile");
             }
@@ -53,7 +47,7 @@ fn without_tokens(css: &str) -> String {
     kept.join("\n") + "\n"
 }
 
-/// Turns every `--gniri-name: value;` declaration into a pair.
+/// The `--gniri-name: value;` declarations as Rust source, a slice of pairs.
 fn tokens_source(css: &str) -> String {
     let mut source = String::from("&[\n");
     let mut found = 0;

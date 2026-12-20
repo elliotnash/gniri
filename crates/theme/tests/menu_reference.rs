@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Tier 0 of the visual checks for the quick settings menu and the
-//! on-screen display: theme tokens against the values GNOME Shell 51.1
-//! (with blur-my-shell) computed for its own, as captured in
-//! `tests/visual/reference/gnome-51.1/metrics/`.
-//!
-//! Needs no display. Whether GTK lays the widgets out the same way is tier
-//! 1 (`cargo xtask diff quick-settings`, `cargo xtask diff osd`).
+//! The theme's tokens against what GNOME Shell computed for its own, as captured
+//! in `tests/visual/reference/gnome-51.1/metrics/`.
 
 mod common;
 

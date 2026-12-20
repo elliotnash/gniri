@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the tier 0 tests share: reading the GNOME reference dumps and the
-//! theme's tokens in comparable forms.
-
 #![allow(dead_code)] // Each test file uses its own part.
 
 pub use gniri_theme::token;
@@ -55,8 +52,8 @@ pub fn numbers(value: &Value) -> Vec<f64> {
         .collect()
 }
 
-/// A token colour as `[r, g, b, a]` with every channel 0 to 255, the form
-/// the reference dump uses.
+/// A token colour as the reference dump writes it: `[r, g, b, a]`, every
+/// channel 0 to 255.
 pub fn colour(name: &str) -> Vec<f64> {
     let value = token(name).unwrap_or_else(|| panic!("no token {name}"));
     if let Some(hex) = value.strip_prefix('#') {

@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Tier 0 of the visual checks for the panel: theme tokens against the
-//! values GNOME Shell 51.1 computed for its own panel, as captured in
-//! `tests/visual/reference/gnome-51.1/metrics/`.
-//!
-//! Needs no display. It checks the theme's arithmetic; whether GTK lays the
-//! widgets out the same way is tier 1 (`cargo xtask diff panel`).
+//! The theme's tokens against what GNOME Shell computed for its own, as captured
+//! in `tests/visual/reference/gnome-51.1/metrics/`.
 
 mod common;
 

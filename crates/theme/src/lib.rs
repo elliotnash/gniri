@@ -1,23 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The gniri stylesheet.
-//!
-//! The SCSS under `scss/` is compiled at build time. `scss/upstream/` holds
+//! The stylesheets, compiled from `scss/` at build time. `scss/upstream/` holds
 //! unmodified gnome-shell-sass files; everything else is written for GTK.
 
-/// The compiled dark stylesheet, ready for `gtk::CssProvider`.
 pub const DARK_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/gniri-dark.css"));
-
-/// The compiled light stylesheet.
 pub const LIGHT_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/gniri-light.css"));
 
 /// Design tokens as `(name, value)`, without the `--gniri-` prefix.
 pub const TOKENS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
 
-/// The same of the light stylesheet.
 pub const LIGHT_TOKENS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/tokens-light.rs"));
 
-/// Which of the two stylesheets: GNOME Shell's "style variant".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Variant {
     #[default]
@@ -34,12 +27,12 @@ impl Variant {
     }
 }
 
-/// Looks up one design token of the dark stylesheet.
+/// A token of the dark stylesheet.
 pub fn token(name: &str) -> Option<&'static str> {
     lookup(TOKENS, name)
 }
 
-/// Looks up one design token of the light stylesheet.
+/// A token of the light stylesheet.
 pub fn light_token(name: &str) -> Option<&'static str> {
     lookup(LIGHT_TOKENS, name)
 }
@@ -65,11 +58,9 @@ mod tests {
         numbers.try_into().expect("four channels")
     }
 
-    /// Tier 0 of the visual checks: base tokens against GNOME Shell 51.1.
-    ///
-    /// Each expected value was read from the running shell or its compiled
-    /// `gnome-shell-dark.css`; the comment names where it appears. A mismatch
-    /// means our Sass compiler disagrees with the one GNOME used.
+    /// The values are from GNOME's running shell or its compiled
+    /// `gnome-shell-dark.css`, in the rules named. A mismatch means that grass
+    /// disagrees with the Sass compiler GNOME used.
     #[test]
     fn base_tokens_match_gnome_shell_51() {
         let expected = [
@@ -90,9 +81,7 @@ mod tests {
         }
     }
 
-    /// The same for the light stylesheet, against GNOME Shell 51.1's
-    /// compiled `gnome-shell-light.css`. GNOME was never captured in its
-    /// light style, so there are no computed values to go by.
+    /// The values are from GNOME's compiled `gnome-shell-light.css`.
     #[test]
     fn light_base_tokens_match_gnome_shell_51() {
         let expected = [
@@ -100,21 +89,16 @@ mod tests {
             ("fg-color", "#222226"),            // .message color
             ("outer-borders-color", "#e6e6eb"), // .popup-menu-content border
             ("card-bg-color", "#ffffff"),       // .message background
-            // What is dark whatever the style: the display and the overview.
-            ("osd-bg-color", "#2e2e33"),      // .osd-window background
-            ("system-base-color", "#222226"), // #overviewGroup background
+            ("osd-bg-color", "#2e2e33"),        // .osd-window background
+            ("system-base-color", "#222226"),   // #overviewGroup background
             ("system-fg-color", "#fafafb"),
         ];
         for (name, value) in expected {
             assert_eq!(light_token(name), Some(value), "token {name}");
         }
-        // Upstream's light accent is the accent itself.
         assert_eq!(light_token("accent-color"), Some("var(--accent-bg-color)"));
     }
 
-    /// blur-my-shell keeps its blur as it is on the light style and
-    /// changes the tint: rgba(255,255,255,0.58) for the bar, folded like
-    /// the dark one.
     #[test]
     fn the_light_tint_is_folded_too() {
         assert_eq!(
@@ -127,7 +111,6 @@ mod tests {
         for channel in [r, g, b] {
             assert!((a * channel - 0.58 * 255.0).abs() < 0.5, "{folded}");
         }
-        // Black on it where the dark style has white.
         assert_eq!(
             light_token("bms-popup-fg-color"),
             Some("rgba(0, 0, 0, 0.85)")
@@ -140,8 +123,6 @@ mod tests {
 
     #[test]
     fn accent_tokens_resolve_at_runtime() {
-        // The accent is not known at build time, so it must stay a CSS
-        // expression over libadwaita's accent variable.
         let accent = token("accent-color").expect("accent-color token");
         assert!(accent.contains("var(--accent-bg-color)"), "got {accent}");
         assert!(accent.starts_with("color-mix("), "got {accent}");

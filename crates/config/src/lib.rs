@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The gniri configuration file.
-//!
-//! One TOML file, `$XDG_CONFIG_HOME/gniri/config.toml`. Every key is
-//! optional; a missing file means all defaults. Unknown keys are errors, so a
-//! typo is reported instead of silently ignored.
-//!
-//! `data/config.example.toml` documents every key.
+//! The configuration file, which `data/config.example.toml` shows. Every key is
+//! optional. An unknown one is an error, so that a typo is reported.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -35,21 +30,17 @@ pub struct Config {
     pub commands: Commands,
 }
 
-/// How the shell itself looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
     pub style: Style,
 }
 
-/// Which of its two styles the shell has: its bar, its menus and the rest.
-/// The names of the last two are GNOME Shell's own for its two rules.
+/// The names of the last two are GNOME Shell's for its two rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {
-    /// Always dark.
     Dark,
-    /// Always light.
     Light,
     /// GNOME's rule: dark, unless the desktop's colour scheme says
     /// "prefer light", which no switch sets. In effect dark.
@@ -80,7 +71,6 @@ pub enum HourFormat {
     H12,
 }
 
-/// The panel clock. Defaults are GNOME's.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Clock {
@@ -115,7 +105,6 @@ impl Clock {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Panel {
-    /// Show the charge level as a number beside the battery icon.
     pub show_battery_percentage: bool,
     /// Show what is playing beside the clock.
     pub media: bool,
@@ -143,13 +132,12 @@ impl Panel {
     }
 }
 
-/// The lyrics of what is playing, beside the clock.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Lyrics {
     /// Look them up on the internet.
     pub enabled: bool,
-    /// Who is asked: all of them at once.
+    /// All of them are asked at once.
     pub providers: Vec<LyricsProvider>,
 }
 
@@ -174,17 +162,13 @@ impl Default for Lyrics {
     }
 }
 
-/// The menu under the clock.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DateMenu {
-    /// Show the world clocks card: GNOME Clocks' places and their times.
     pub world_clocks: bool,
-    /// Show the "Select Weather Location…" card. gniri shows no forecast;
-    /// the card only starts GNOME Weather.
+    /// The "Select Weather Location…" card, which only starts GNOME Weather.
     pub weather: bool,
-    /// The day a week starts on in the calendar: "sunday", "monday" or
-    /// "saturday". Unset, it is the day the user's locale starts a week on.
+    /// Unset, it is the locale's.
     pub week_start: Option<WeekStart>,
 }
 
@@ -216,12 +200,10 @@ impl WeekStart {
     }
 }
 
-/// The Night Light toggle.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NightLight {
-    /// Colour temperature of the screen while night light is on, in kelvin.
-    /// Lower is warmer. 1700 to 4700, the range GNOME Settings offers.
+    /// In kelvin, 1700 to 4700, the range GNOME Settings offers.
     pub temperature: u32,
 }
 
@@ -231,8 +213,6 @@ impl Default for NightLight {
     }
 }
 
-/// The Caffeine toggle, which keeps the screen awake. The defaults are the
-/// GNOME extension's.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Caffeine {
@@ -240,7 +220,7 @@ pub struct Caffeine {
     pub durations: Vec<u32>,
     /// Stay awake while a window is fullscreen, too.
     pub fullscreen: bool,
-    /// Show on the on-screen display when it is switched on or off.
+    /// Show the on-screen display when it is switched on or off.
     pub popup: bool,
     /// Switch it on again when gniri starts, if it was on when gniri last
     /// ended.
@@ -258,11 +238,9 @@ impl Default for Caffeine {
     }
 }
 
-/// The longest time Caffeine can be set to, in minutes: a week.
+/// In minutes.
 pub const CAFFEINE_LONGEST: u32 = 7 * 24 * 60;
 
-/// What happens when nobody touches the machine. GNOME Settings calls the
-/// delay "Blank Screen Delay".
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Idle {
@@ -282,7 +260,6 @@ impl Default for Idle {
     }
 }
 
-/// The lock screen. GNOME Settings: "Automatic Screen Lock" and its delay.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Lock {
@@ -291,7 +268,6 @@ pub struct Lock {
     /// Seconds between the screens starting to fade and the lock, never less
     /// than the fade.
     pub delay: u32,
-    /// Lock before the machine sleeps.
     pub on_suspend: bool,
 }
 
@@ -305,25 +281,19 @@ impl Default for Lock {
     }
 }
 
-/// The dash at the bottom of the overview.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Dash {
-    /// The applications that are always in the dash, in order, by desktop
-    /// entry: "org.gnome.Nautilus", with or without ".desktop". One that
-    /// is not installed is left out. The default is GNOME's.
+    /// Desktop entries, with or without ".desktop".
     pub favorites: Vec<String>,
-    /// The size of the icons, of 16, 22, 24, 32, 48 and 64. Unset, it is
-    /// the largest that fits the screen, as in GNOME.
+    /// One of [`DASH_ICON_SIZES`]. Unset, the largest that fits the screen.
     pub icon_size: Option<u32>,
 }
 
-/// dash.js `baseIconSizes`.
 const DASH_ICON_SIZES: [u32; 6] = [16, 22, 24, 32, 48, 64];
 
 impl Default for Dash {
     fn default() -> Self {
-        // org.gnome.shell's `favorite-apps`.
         let favorites = [
             "org.mozilla.firefox",
             "org.gnome.Calendar",
@@ -343,11 +313,10 @@ impl Default for Dash {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Search {
-    /// Ask the applications that offer results (Files, Calculator,
-    /// Software and so on), beside finding applications by name. GNOME
-    /// Settings calls these "App Results".
+    /// Ask the applications that offer results, beside finding applications
+    /// by name.
     pub providers: bool,
-    /// Applications that are not asked, by desktop entry.
+    /// Desktop entries of the applications that are not asked.
     pub disabled: Vec<String>,
     /// Remember which application was opened for what was typed, and put
     /// it first the next time. Off, what was remembered is forgotten.
@@ -364,7 +333,6 @@ impl Default for Search {
     }
 }
 
-/// The quick search (`gniri msg search`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct QuickSearch {
@@ -382,7 +350,6 @@ impl Default for QuickSearch {
 }
 
 impl QuickSearch {
-    /// The address that searches the web for `query`, if there is one.
     pub fn web_search_url(&self, query: &str) -> Option<String> {
         if self.web_search.is_empty() {
             return None;
@@ -391,12 +358,11 @@ impl QuickSearch {
     }
 }
 
-/// The applications' indicators in the bar.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tray {
-    /// How many of them the bar shows; the others are in the menu of the
-    /// "⋯" button beside them. 0 puts them all there.
+    /// How many indicators the bar shows. The others are in the menu of the
+    /// "⋯" button.
     pub max_icons: u32,
 }
 
@@ -422,7 +388,6 @@ fn url_encode(text: &str) -> String {
     encoded
 }
 
-/// Claude Code's sessions.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Claude {
@@ -430,8 +395,7 @@ pub struct Claude {
     pub enabled: bool,
     /// Pop Claude's questions up on a card under the bar.
     pub cards: bool,
-    /// Pop a turn that finishes while its terminal is not in front up
-    /// under the bar for a few seconds.
+    /// Pop a turn up that finishes while its terminal is not in front.
     pub finished: bool,
     /// What runs a command in a new terminal window, the command after it,
     /// such as `["ghostty", "-e"]`. Empty: the first terminal found, as for
@@ -450,14 +414,11 @@ impl Default for Claude {
     }
 }
 
-/// Programs gniri starts.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Commands {
-    /// The settings application. It is started as `<settings> <panel>` for
-    /// entries such as "Power Settings", with GNOME Settings' panel names
-    /// (`power`, `wifi`, `network`, `bluetooth`, `sound`). Empty for none: the buttons
-    /// and menu entries that open settings are then hidden.
+    /// The settings application, started as `<settings> <panel>` with GNOME
+    /// Settings' panel names. Empty hides what opens it.
     pub settings: String,
 }
 
@@ -475,8 +436,7 @@ pub enum Error {
         path: PathBuf,
         source: std::io::Error,
     },
-    /// Not valid TOML, or a key or value the schema does not allow. The
-    /// message carries the line and column.
+    /// Not valid TOML, or a key or value the schema does not allow.
     Parse(String),
     /// Well-formed, but a value makes no sense.
     Invalid(String),
@@ -621,21 +581,17 @@ mod tests {
         assert!(config.lyrics.enabled);
         assert_eq!(config.lyrics.providers.len(), 3);
         assert_eq!(config.wallpaper.image, None);
-        // The locale's.
         assert_eq!(config.date_menu.week_start, None);
         assert_eq!(config.appearance.style, Style::PreferLight);
         assert_eq!(config.commands.settings, "gnome-control-center");
-        // GNOME's defaults: blank and lock after five minutes.
         assert_eq!(config.idle.blank_after, 300);
         assert!(config.idle.dim && config.lock.automatic && config.lock.on_suspend);
         assert_eq!(config.lock.delay, 0);
-        // GNOME's favourites, icons as large as fit, every provider asked.
         assert_eq!(config.dash.favorites.len(), 6);
         assert_eq!(config.dash.favorites[2], "org.gnome.Nautilus");
         assert_eq!(config.dash.icon_size, None);
         assert!(config.search.providers && config.search.disabled.is_empty());
         assert!(config.search.learn);
-        // The Caffeine extension's.
         assert_eq!(config.caffeine.durations, [15, 30, 60]);
         assert!(config.caffeine.fullscreen && config.caffeine.popup);
         assert!(!config.caffeine.restore);

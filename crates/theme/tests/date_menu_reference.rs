@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Tier 0 of the visual checks for the date menu and the notification
-//! banner: theme tokens against the values GNOME Shell 51.1 (with
-//! blur-my-shell) computed for its own, as captured in
-//! `tests/visual/reference/gnome-51.1/metrics/`.
-//!
-//! Needs no display. Whether GTK lays the widgets out the same way is tier
-//! 1 (`cargo xtask diff date-menu`, `cargo xtask diff notification-banner`).
+//! The theme's tokens against what GNOME Shell computed for its own, as captured
+//! in `tests/visual/reference/gnome-51.1/metrics/`.
 
 mod common;
 
@@ -36,8 +31,6 @@ fn date_menu() {
         all_sides(&area["style"]["padding"]),
         pixels("calendar-area-padding", em)
     );
-
-    // The calendar column.
     let column = by_class(tree, "datemenu-calendar-column");
     assert_eq!(
         number(&column["style"]["spacing"]),
@@ -64,8 +57,6 @@ fn date_menu() {
         &by_class(tree, "day-label")["style"]["fg"],
         "bms-dim-fg-color",
     );
-
-    // The calendar.
     let pager = by_class(tree, "pager-button");
     assert_eq!(
         number(&pager["style"]["width"]),
@@ -95,8 +86,6 @@ fn date_menu() {
         lengths("calendar-heading-padding", em)
     );
     assert_colour(&heading["style"]["fg"], "bms-dim-fg-color");
-
-    // The cards under it.
     let events = by_class(tree, "events-button");
     assert_eq!(
         all_sides(&events["style"]["padding"]),
@@ -154,8 +143,6 @@ fn message_list() {
         numbers(&style["margin"])[2],
         pixels("message-list-margin-bottom", em)
     );
-
-    // The cards under the first of a group.
     let stacked = |pseudo: &str| {
         find(tree, &|node| {
             node["classes"] == "message"
@@ -173,8 +160,6 @@ fn message_list() {
         &stacked("lower-in-stack")["style"]["bg"],
         "bms-lower-in-stack-color",
     );
-
-    // Its parts.
     let header = by_class(message, "message-header");
     assert_eq!(
         number(&header["style"]["spacing"]),

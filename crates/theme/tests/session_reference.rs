@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Tier 0 of the visual checks for the authentication dialog and the lock
-//! screen: theme tokens against the values GNOME Shell 51.1 (with
-//! blur-my-shell) computed for its own, as captured in
-//! `tests/visual/reference/gnome-51.1/metrics/`.
-//!
-//! Needs no display. Whether GTK lays the widgets out the same way is tier
-//! 1 (`cargo xtask diff polkit-dialog`, `lock-clock`, `lock-prompt`).
+//! The theme's tokens against what GNOME Shell computed for its own, as captured
+//! in `tests/visual/reference/gnome-51.1/metrics/`.
 
 mod common;
 
@@ -49,8 +44,6 @@ fn authentication_dialog() {
         number(&content["style"]["spacing"]),
         pixels("modal-dialog-spacing", em)
     );
-
-    // The user and the entry.
     let user = by_class(dialog, "polkit-dialog-user-layout");
     assert_eq!(
         number(&user["style"]["spacing"]),
@@ -112,8 +105,6 @@ fn authentication_dialog() {
         numbers(&message["style"]["margin"])[0],
         pixels("prompt-dialog-label-margin", em)
     );
-
-    // The buttons: one ready, one with nothing to send yet.
     let buttons = by_class(dialog, "modal-dialog-button-box");
     assert_eq!(
         numbers(&buttons["style"]["padding"])[0],
