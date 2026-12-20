@@ -785,8 +785,17 @@ struct Step {
     words: &'static str,
 }
 
+/// At least one.
 fn steps(kind: &AskKind) -> Vec<Step> {
     match kind {
+        AskKind::Questions(questions) if questions.is_empty() => vec![Step {
+            chip: None,
+            question: "Claude has a question for you in its terminal".to_owned(),
+            detail: None,
+            options: Vec::new(),
+            multiple: false,
+            words: "",
+        }],
         AskKind::Questions(questions) => questions.iter().map(question_step).collect(),
         AskKind::Plan(plan) => vec![Step {
             chip: None,
@@ -1003,7 +1012,7 @@ impl View {
     }
 
     fn current(&self) -> &Step {
-        &self.steps[self.step.get().min(self.steps.len().saturating_sub(1))]
+        &self.steps[self.step.get()]
     }
 
     fn render(self: &Rc<Self>) {
@@ -1346,6 +1355,13 @@ mod tests {
             quiet: BTreeSet::from([1]),
         };
         assert_eq!(settle(&card, &state, &known, |_| false), card);
+    }
+
+    #[test]
+    fn an_ask_with_no_question_has_a_step_all_the_same() {
+        let steps = steps(&AskKind::Questions(Vec::new()));
+        assert_eq!(steps.len(), 1);
+        assert!(steps[0].options.is_empty());
     }
 
     #[test]
