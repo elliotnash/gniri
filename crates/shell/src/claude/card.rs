@@ -147,6 +147,8 @@ struct Surface {
     /// Where the surface's corner is on its output.
     corner: (i32, i32),
     view: RefCell<Rc<View>>,
+    /// The key that was pressed last, until it is let go.
+    held: Cell<Option<gdk::Key>>,
 }
 
 struct Inner {
@@ -506,7 +508,7 @@ impl Inner {
                 })
             }
         });
-        window.add_controller(keys);
+        window.add_controller(keys.clone());
 
         let inner = Rc::downgrade(self);
         next.connect_clicked({
@@ -544,6 +546,24 @@ impl Inner {
             next,
             corner,
             view: RefCell::new(view),
+            held: Cell::new(None),
+        });
+        keys.connect_key_released({
+            let surface = Rc::downgrade(&surface);
+            move |_, _, _, _| {
+                if let Some(surface) = surface.upgrade() {
+                    surface.held.set(None);
+                }
+            }
+        });
+        // The window that has the keyboard next is told of the release.
+        window.connect_is_active_notify({
+            let surface = Rc::downgrade(&surface);
+            move |_| {
+                if let Some(surface) = surface.upgrade() {
+                    surface.held.set(None);
+                }
+            }
         });
         self.present(&surface);
         Some(surface)
@@ -652,6 +672,11 @@ impl Inner {
             return glib::Propagation::Proceed;
         };
         let view = surface.view.borrow().clone();
+        // A key held down after an answer must not answer what comes next.
+        let repeated = surface.held.replace(Some(key)) == Some(key);
+        if repeated && !view.entry.has_focus() && answers(key) {
+            return glib::Propagation::Stop;
+        }
         if key == gdk::Key::Escape {
             if view.words_open() {
                 view.close_words();
@@ -724,6 +749,19 @@ impl Inner {
     fn answer(&self, ask: u64, answer: Answer) {
         self.services.claude.send(Command::Answer { ask, answer });
     }
+}
+
+/// Whether `key` can pick an answer, or press the button that has the focus.
+fn answers(key: gdk::Key) -> bool {
+    let presses = matches!(
+        key,
+        gdk::Key::Return
+            | gdk::Key::KP_Enter
+            | gdk::Key::ISO_Enter
+            | gdk::Key::space
+            | gdk::Key::KP_Space
+    );
+    presses || key.to_unicode().is_some_and(|c| c.is_ascii_digit())
 }
 
 /// A surface under the Claude indicator of `spot`, as the card's and the
