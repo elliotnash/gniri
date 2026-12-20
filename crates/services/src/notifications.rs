@@ -393,7 +393,6 @@ impl State {
                 .iter()
                 .position(|other| other.id == id)
                 .expect("the source was found by this id");
-            let was_acknowledged = source.notifications[position].acknowledged;
             let urgency_changed = source.notifications[position].urgency != notification.urgency;
             notification.acknowledged = false;
             if urgency_changed {
@@ -403,11 +402,7 @@ impl State {
             } else {
                 source.notifications[position] = notification;
             }
-            // Something already seen asks for the banner again; something
-            // still waiting keeps its turn.
-            if was_acknowledged || self.banner.is_some_and(|banner| banner.id == id) {
-                self.request_banner(id);
-            }
+            self.request_banner(id);
             return;
         }
 
@@ -744,6 +739,24 @@ mod tests {
         // Turning critical moves it, and its group, to the top.
         state.apply(incoming(1, "mail", Urgency::Critical));
         assert_eq!(order(&state), [("mail", vec![1, 2]), ("chat", vec![3])]);
+    }
+
+    #[test]
+    fn a_replacement_that_found_the_queue_full_asks_again() {
+        let mut state = state_with(vec![
+            incoming(1, "a", Urgency::Normal),
+            incoming(2, "a", Urgency::Normal),
+            incoming(3, "a", Urgency::Normal),
+            incoming(4, "a", Urgency::Normal),
+        ]);
+        state.predict(&Command::ShowNextBanner);
+        state.predict(&Command::BannerHidden);
+        assert_eq!(state.queue, [2, 3]);
+
+        state.apply(incoming(4, "a", Urgency::Normal));
+        assert_eq!(state.queue, [2, 3, 4]);
+        state.apply(incoming(2, "a", Urgency::Normal));
+        assert_eq!(state.queue, [2, 3, 4], "one that waits keeps its turn");
     }
 
     #[test]
