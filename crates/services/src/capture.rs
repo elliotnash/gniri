@@ -15,8 +15,8 @@
 //! over a channel, and is `None` when there is no picture to be had.
 
 use std::fs::File;
+use std::io::Read;
 use std::os::fd::AsFd;
-use std::os::unix::fs::FileExt;
 use std::sync::{Arc, Mutex};
 
 use async_channel::{Receiver, Sender};
@@ -324,9 +324,9 @@ fn flipped(pixels: &[u8], stride: usize) -> Vec<u8> {
 
 /// `picture` as it is seen. A picture comes as the output scans it out,
 /// which is turned by `transform` where the output itself is.
-fn upright(picture: &Picture, transform: Transform) -> Picture {
+fn upright(picture: Picture, transform: Transform) -> Picture {
     if transform == Transform::Normal {
-        return picture.clone();
+        return picture;
     }
     let (across, down) = (picture.width as usize, picture.height as usize);
     let on_its_side = matches!(
@@ -455,12 +455,19 @@ impl Dispatch<ZwlrScreencopyFrameV1, Mutex<Pending>> for Client {
             zwlr_screencopy_frame_v1::Event::Ready { .. } => {
                 let (upside_down, transform) = (pending.upside_down, pending.transform);
                 let picture = pending.buffer.as_mut().and_then(|(_, file, picture)| {
-                    let mut pixels = vec![0; picture.stride as usize * picture.height as usize];
-                    file.read_exact_at(&mut pixels, 0).ok()?;
+                    let size = picture.stride as usize * picture.height as usize;
+                    let mut pixels = Vec::with_capacity(size);
+                    file.take(size as u64).read_to_end(&mut pixels).ok()?;
+                    if pixels.len() < size {
+                        return None;
+                    }
                     if upside_down {
                         pixels = flipped(&pixels, picture.stride as usize);
                     }
-                    picture.pixels = pixels;
+                    let picture = Picture {
+                        pixels,
+                        ..picture.clone()
+                    };
                     Some(upright(picture, transform))
                 });
                 finish(&mut pending, picture);
@@ -605,7 +612,7 @@ mod tests {
             (Transform::Flipped270, &["fc", "eb", "da"]),
         ] {
             assert_eq!(
-                upright(&picture(rows, 2), transform),
+                upright(picture(rows, 2), transform),
                 picture(&["abc", "def"], 0),
                 "{transform:?}"
             );
