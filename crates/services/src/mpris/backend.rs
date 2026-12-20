@@ -8,14 +8,16 @@
 //! signal stream is full, so the half that waits for replies must never be
 //! the one that empties the streams (docs/DECISIONS.md, M2).
 
-use gniri_core::tr;
 use std::collections::HashMap;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
+use gniri_core::tr;
 use zbus::OwnedVariant;
 
-use super::{Command, Event, Image, PREFIX, Player, Status};
+use super::{Command, Event, Image, PREFIX, Player, Position, Status};
 use crate::bus::{Wakes, merge};
 use crate::desktop_entry::DesktopEntry;
 use crate::process_app;
@@ -25,6 +27,11 @@ const ROOT: &str = "org.mpris.MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
+/// Many players announce a new track before their position is the new one's.
+const CHECK_AFTER_CHANGE: Duration = Duration::from_secs(1);
+/// Not every player says when it jumps.
+const CHECK_WHILE_PLAYING: Duration = Duration::from_secs(5);
+
 type Properties = HashMap<String, OwnedVariant>;
 
 enum Work {
@@ -33,7 +40,37 @@ enum Work {
     Vanished(String),
     /// The connection with this unique name changed a property.
     Changed(String),
+    /// Ask the players that play where they are.
+    Check,
     Command(Command),
+}
+
+/// A thread that queues a [`Work::Check`] once the last wait it was given is
+/// over: the bus thread has no clock of its own.
+fn start_clock(queue: Sender<Work>) -> mpsc::Sender<Duration> {
+    let (set, waits) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("mpris-clock".to_owned())
+        .spawn(move || {
+            while let Ok(mut wait) = waits.recv() {
+                while let Ok(other) = waits.recv_timeout(wait) {
+                    wait = other;
+                }
+                if queue.try_send(Work::Check).is_err() {
+                    return;
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("gniri: mpris: no clock: {error}");
+    }
+    set
+}
+
+/// Whether a player is where it was thought to be. Some only count whole
+/// seconds: being up to one behind says nothing.
+fn as_expected(expected: Duration, found: Duration) -> bool {
+    found <= expected + Duration::from_millis(100) && expected <= found + Duration::from_secs(1)
 }
 
 fn text(properties: &Properties, name: &str) -> Option<String> {
@@ -45,6 +82,31 @@ fn flag(properties: &Properties, name: &str) -> bool {
     properties
         .get(name)
         .is_some_and(|value| value.downcast_ref::<bool>().unwrap_or(false))
+}
+
+/// A time in microseconds, which players do not agree on the type of.
+fn time(properties: &Properties, name: &str) -> Option<Duration> {
+    let value = properties.get(name)?;
+    let micros = value
+        .downcast_ref::<i64>()
+        .ok()
+        .and_then(|micros| u64::try_from(micros).ok())
+        .or_else(|| value.downcast_ref::<u64>().ok())
+        .or_else(|| value.downcast_ref::<f64>().ok().map(|micros| micros as u64))?;
+    Some(Duration::from_micros(micros))
+}
+
+fn position(playback: &Properties, status: Status) -> Position {
+    let at = time(playback, "Position").unwrap_or_default();
+    if status != Status::Playing {
+        return Position::resting(at);
+    }
+    let rate = playback
+        .get("Rate")
+        .and_then(|rate| rate.downcast_ref::<f64>().ok())
+        .filter(|rate| *rate > 0.0)
+        .unwrap_or(1.0);
+    Position::running(at, Instant::now(), rate)
 }
 
 /// A player from the properties of its two interfaces, and the Flatpak it
@@ -92,17 +154,21 @@ pub fn player(
         None => (text(root, "Identity").unwrap_or_default(), None, None),
     };
 
+    let status = text(playback, "PlaybackStatus")
+        .map(|status| Status::from_property(&status))
+        .unwrap_or_default();
+
     Player {
         bus_name: bus_name.to_owned(),
         name,
         icon,
         app,
-        status: text(playback, "PlaybackStatus")
-            .map(|status| Status::from_property(&status))
-            .unwrap_or_default(),
+        status,
         title,
         artists,
         cover,
+        length: time(&metadata, "mpris:length").filter(|length| !length.is_zero()),
+        position: position(playback, status),
         can_play: flag(playback, "CanPlay"),
         can_go_next: flag(playback, "CanGoNext"),
         can_go_previous: flag(playback, "CanGoPrevious"),
@@ -135,6 +201,9 @@ struct Worker {
     owners: HashMap<String, String>,
     /// The Flatpak each sandboxed player runs in, by bus name.
     sandboxes: HashMap<String, String>,
+    /// Where each player that plays is thought to be, by bus name.
+    playing: HashMap<String, Position>,
+    clock: mpsc::Sender<Duration>,
 }
 
 impl Worker {
@@ -143,17 +212,48 @@ impl Worker {
     async fn read(&mut self, bus_name: &str) -> bool {
         let root = get_all(&self.connection, bus_name, ROOT).await;
         let playback = get_all(&self.connection, bus_name, PLAYER).await;
+        self.playing.remove(bus_name);
         let event = match (root, playback) {
-            (Ok(root), Ok(playback)) => Event::Player(Box::new(player(
-                bus_name,
-                &root,
-                &playback,
-                self.sandboxes.get(bus_name).map(String::as_str),
-                DesktopEntry::find,
-            ))),
+            (Ok(root), Ok(playback)) => {
+                let player = player(
+                    bus_name,
+                    &root,
+                    &playback,
+                    self.sandboxes.get(bus_name).map(String::as_str),
+                    DesktopEntry::find,
+                );
+                if player.status == Status::Playing {
+                    self.playing.insert(bus_name.to_owned(), player.position);
+                    let _ = self.clock.send(CHECK_AFTER_CHANGE);
+                }
+                Event::Player(Box::new(player))
+            }
             _ => Event::Gone(bus_name.to_owned()),
         };
         self.events.send(event).await.is_ok()
+    }
+
+    /// Reports the players that are not where they were thought to be.
+    async fn check(&mut self) -> bool {
+        for (bus_name, expected) in &mut self.playing {
+            let Ok(playback) = get_all(&self.connection, bus_name, PLAYER).await else {
+                continue;
+            };
+            let found = position(&playback, Status::Playing);
+            let now = Instant::now();
+            if as_expected(expected.at(now), found.at(now)) {
+                continue;
+            }
+            *expected = found;
+            let moved = Event::Moved(bus_name.clone(), found);
+            if self.events.send(moved).await.is_err() {
+                return false;
+            }
+        }
+        if !self.playing.is_empty() {
+            let _ = self.clock.send(CHECK_WHILE_PLAYING);
+        }
+        true
     }
 
     /// Does one piece of work; false once the shell has gone away.
@@ -203,12 +303,14 @@ impl Worker {
             Work::Vanished(bus_name) => {
                 self.owners.retain(|_, name| *name != bus_name);
                 self.sandboxes.remove(&bus_name);
+                self.playing.remove(&bus_name);
                 self.events.send(Event::Gone(bus_name)).await.is_ok()
             }
             Work::Changed(owner) => match self.owners.get(&owner).cloned() {
                 Some(bus_name) => self.read(&bus_name).await,
                 None => true,
             },
+            Work::Check => self.check().await,
             Work::Command(command) => {
                 let (bus_name, interface, method) = match &command {
                     Command::PlayPause(bus_name) => (bus_name, PLAYER, "PlayPause"),
@@ -272,6 +374,19 @@ pub async fn run(
             let sender = message.header().sender()?.to_string();
             Some(Work::Changed(sender))
         });
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface(PLAYER)
+        .member("Seeked")
+        .path(PATH)
+        .build()?;
+    let jumps = zbus::MessageStream::for_match_rule(rule, &connection, None)
+        .await?
+        .filter_map(|message| {
+            let message = message.ok()?;
+            let sender = message.header().sender()?.to_string();
+            Some(Work::Changed(sender))
+        });
 
     let (queue, queued) = async_channel::unbounded();
     // The players that are there already. Queued before any signal is read,
@@ -293,9 +408,11 @@ pub async fn run(
         }
     }
 
+    let clock = start_clock(queue.clone());
     let mut wakes = merge(vec![
         Box::pin(names) as Wakes<Work>,
         Box::pin(changes),
+        Box::pin(jumps),
         Box::pin(commands.map(Work::Command)),
     ]);
     let pump = async {
@@ -310,6 +427,8 @@ pub async fn run(
         events,
         owners: HashMap::new(),
         sandboxes: HashMap::new(),
+        playing: HashMap::new(),
+        clock,
     };
     let work = async {
         while let Ok(work) = queued.recv().await {
@@ -345,6 +464,7 @@ mod tests {
             ("xesam:title", Value::from("A Song")),
             ("xesam:artist", Value::from(vec!["One", "Two"])),
             ("mpris:artUrl", Value::from("file:///tmp/cover%201.png")),
+            ("mpris:length", Value::I64(200_000_000)),
         ]);
         let root = properties(vec![
             ("Identity", Value::from("Example Player")),
@@ -354,6 +474,7 @@ mod tests {
         let playback = properties(vec![
             ("PlaybackStatus", Value::from("Playing")),
             ("Metadata", Value::from(metadata)),
+            ("Position", Value::I64(61_500_000)),
             ("CanPlay", Value::Bool(true)),
             ("CanGoNext", Value::Bool(true)),
             ("CanGoPrevious", Value::Bool(false)),
@@ -374,6 +495,11 @@ mod tests {
         assert_eq!(plain.cover, Some(Image::File("/tmp/cover 1.png".into())));
         assert!(plain.can_play && plain.can_go_next && !plain.can_go_previous);
         assert!(plain.can_raise);
+        assert_eq!(plain.length, Some(Duration::from_secs(200)));
+        let now = Instant::now();
+        assert!(plain.position.runs());
+        assert!(plain.position.at(now) >= Duration::from_millis(61_500));
+        assert!(plain.position.at(now) < Duration::from_secs(70));
 
         let installed = player(
             "org.mpris.MediaPlayer2.example",
@@ -403,17 +529,42 @@ mod tests {
             ("xesam:title", Value::U32(7)),
             ("xesam:artist", Value::from("not a list")),
             ("mpris:artUrl", Value::U32(3)),
+            ("mpris:length", Value::I64(-1)),
         ]);
         let playback = properties(vec![("Metadata", Value::from(metadata))]);
         let player = player("x", &Properties::new(), &playback, None, no_apps);
         assert_eq!(player.title, "Unknown title");
         assert_eq!(player.artists, ["Unknown artist"]);
         assert_eq!(player.cover, None);
+        assert_eq!(player.length, None);
+        assert_eq!(player.position, Position::default());
         assert_eq!(player.status, Status::Stopped);
         assert!(!player.can_play);
 
         let empty = super::player("x", &Properties::new(), &Properties::new(), None, no_apps);
         assert_eq!(empty.title, "Unknown title");
+    }
+
+    #[test]
+    fn times_come_in_any_type() {
+        for length in [
+            Value::I64(5_000_000),
+            Value::U64(5_000_000),
+            Value::F64(5_000_000.0),
+        ] {
+            let properties = properties(vec![("mpris:length", length)]);
+            let length = time(&properties, "mpris:length");
+            assert_eq!(length, Some(Duration::from_secs(5)));
+        }
+    }
+
+    #[test]
+    fn a_player_that_counts_whole_seconds_has_not_jumped() {
+        let millis = Duration::from_millis;
+        assert!(as_expected(millis(5_900), millis(5_000)));
+        assert!(as_expected(millis(5_900), millis(5_950)));
+        assert!(!as_expected(millis(5_900), millis(7_000)), "it is ahead");
+        assert!(!as_expected(millis(5_900), millis(0)), "it started over");
     }
 
     #[test]

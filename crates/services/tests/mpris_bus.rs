@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The media player backend against a python-dbusmock object that stands in
-//! for a player.
+//! The media player backend against stand-ins for a player: a python-dbusmock
+//! object, and one the test serves itself, which needs only `dbus-daemon`.
 
 mod common;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{Follower, MockBus, TIMEOUT};
+use futures_lite::future::block_on;
 use gniri_services::mpris::{self, Command, Status};
 use zbus::Variant;
+use zbus::object_server::SignalEmitter;
 
 const BUS_NAME: &str = "org.mpris.MediaPlayer2.example";
 const PATH: &str = "/org/mpris/MediaPlayer2";
@@ -140,4 +144,103 @@ fn a_player_that_starts_later() {
     });
     assert_eq!(players.state.shown().count(), 1);
     assert_eq!(players.state.players[0].title, "First Song");
+}
+
+/// A player that plays, `micros` into its track each time it is asked.
+struct Jumpy {
+    micros: Arc<AtomicI64>,
+    status: Arc<Mutex<&'static str>>,
+}
+
+#[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
+impl Jumpy {
+    #[zbus(property)]
+    fn playback_status(&self) -> String {
+        (*self.status.lock().unwrap()).to_owned()
+    }
+
+    #[zbus(property)]
+    fn can_play(&self) -> bool {
+        true
+    }
+
+    #[zbus(property(emits_changed_signal = "false"))]
+    fn position(&self) -> i64 {
+        self.micros.load(Ordering::Relaxed)
+    }
+
+    #[zbus(signal)]
+    async fn seeked(emitter: &SignalEmitter<'_>, position: i64) -> zbus::Result<()>;
+}
+
+struct Root;
+
+#[zbus::interface(name = "org.mpris.MediaPlayer2")]
+impl Root {
+    #[zbus(property)]
+    fn identity(&self) -> String {
+        "Jumpy".to_owned()
+    }
+}
+
+#[test]
+fn a_player_that_jumps() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let micros = Arc::new(AtomicI64::new(60_000_000));
+    let status = Arc::new(Mutex::new("Playing"));
+    let connection = bus.connection();
+    block_on(async {
+        let player = Jumpy {
+            micros: Arc::clone(&micros),
+            status: Arc::clone(&status),
+        };
+        connection.object_server().at(PATH, Root).await.unwrap();
+        connection.object_server().at(PATH, player).await.unwrap();
+        connection.request_name(BUS_NAME).await.unwrap();
+    });
+    let at = |state: &mpris::State| {
+        state
+            .current()
+            .map(|player| player.position.at(Instant::now()).as_secs())
+    };
+
+    let mut players: Follower<mpris::State> = Follower::new(bus.run(mpris::backend::run));
+    players.wait("the player", |state| at(state) == Some(60));
+    assert!(players.state.players[0].position.runs());
+
+    micros.store(90_000_000, Ordering::Relaxed);
+    block_on(Jumpy::seeked(
+        &SignalEmitter::new(&connection, PATH).unwrap(),
+        90_000_000,
+    ))
+    .unwrap();
+    players.wait("the jump", |state| at(state) == Some(90));
+
+    micros.store(30_000_000, Ordering::Relaxed);
+    players.wait("the jump it did not mention", |state| {
+        at(state).is_some_and(|at| at < 60)
+    });
+
+    *status.lock().unwrap() = "Paused";
+    block_on(async {
+        let player = connection
+            .object_server()
+            .interface::<_, Jumpy>(PATH)
+            .await
+            .unwrap();
+        let emitter = player.signal_emitter().clone();
+        player
+            .get()
+            .await
+            .playback_status_changed(&emitter)
+            .await
+            .unwrap();
+    });
+    players.wait("the pause", |state| {
+        state
+            .current()
+            .is_some_and(|player| !player.position.runs())
+    });
 }
