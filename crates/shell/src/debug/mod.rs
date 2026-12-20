@@ -55,7 +55,7 @@ pub fn answer(
         DebugRequest::Commands => Ok(Value::Array(services.commands.entries())),
         DebugRequest::Frames => json(frames::take(app)),
         DebugRequest::OpenMenu { menu, output } => {
-            let output = output.or_else(|| outputs.default_output());
+            let output = output.or_else(|| outputs.focused_panel());
             services
                 .menus
                 .update(|menus| menus.open(menu, output.as_deref()));
@@ -80,7 +80,7 @@ pub fn answer(
             }
         }
         DebugRequest::OpenTrayMenu { item, output } => {
-            let output = output.or_else(|| outputs.default_output());
+            let output = output.or_else(|| outputs.focused_panel());
             panel::open_tray_menu(output.as_deref(), item.as_deref()).map(|()| Value::Null)
         }
         DebugRequest::CloseMenu => {

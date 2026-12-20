@@ -430,15 +430,10 @@ impl Outputs {
         })
     }
 
-    /// Connector name of the first output that has a panel: where a menu
-    /// opens when nobody says which output.
-    pub fn default_output(&self) -> Option<String> {
-        let outputs = self.outputs.borrow();
-        let output = outputs
-            .iter()
-            .find(|output| output.panel.is_some())
-            .or(outputs.first())?;
-        output.name()
+    /// Connector name of the output the user is looking at, of those with a
+    /// panel.
+    pub fn focused_panel(&self) -> Option<String> {
+        self.focused(|output| output.panel.is_some())?.name()
     }
 }
 

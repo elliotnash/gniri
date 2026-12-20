@@ -77,7 +77,7 @@ pub enum DebugRequest {
     /// Open a panel menu.
     OpenMenu {
         menu: PanelMenu,
-        /// Connector name of the output; the first with a panel if unset.
+        /// Connector name of the output; the focused output if unset.
         #[arg(long)]
         output: Option<String>,
     },
@@ -91,7 +91,7 @@ pub enum DebugRequest {
     /// the indicators the bar has no room for.
     OpenTrayMenu {
         item: Option<String>,
-        /// Connector name of the output; the first with a panel if unset.
+        /// Connector name of the output; the focused output if unset.
         #[arg(long)]
         output: Option<String>,
     },
