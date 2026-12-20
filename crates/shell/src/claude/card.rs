@@ -84,12 +84,10 @@ pub fn engage(services: &Services) -> bool {
     showing
 }
 
-/// Shows `ask` on the card, with the keyboard if `keyboard`.
-pub fn show(services: &Services, ask: u64, keyboard: bool) {
+pub fn show(services: &Services, ask: u64) {
     services.claude_card.update(|card| {
         card.quiet.remove(&ask);
         card.shown = Some(ask);
-        card.engaged |= keyboard;
     });
 }
 

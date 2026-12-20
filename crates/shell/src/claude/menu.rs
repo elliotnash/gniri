@@ -27,8 +27,7 @@
 //!       grid.claude-usage
 //! ```
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -38,13 +37,15 @@ use gniri_services::claude::{Command, Limit, Session, State, Status};
 use gtk::{gdk, glib};
 
 use super::{card, window};
+use crate::panel::computer_use_tool;
 use crate::services::Services;
 use crate::style::pixels;
 use crate::timer::Timer;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
+use crate::widgets::keyed::Keyed;
 use crate::widgets::popup_menu;
-use crate::widgets::set_class;
+use crate::widgets::{set_class, weakly};
 
 /// `.popup-menu { max-width }`, as the tray's menus have it, less the frame.
 const MAX_WIDTH: i32 = 400;
@@ -53,7 +54,7 @@ pub(super) const AGES: Duration = Duration::from_secs(30);
 /// The share of a limit used from which it shows as nearly used up.
 const HIGH: f64 = 80.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Section {
     NeedsYou,
     Finished,
@@ -101,13 +102,12 @@ fn ordered(state: &State) -> Vec<(Section, &Session)> {
         .map(|session| (Section::of(session), session))
         .collect();
     sessions.sort_by_key(|(section, session)| {
-        let order = *section as u8;
         // What waits longest first; else what changed last first.
         let age = match section {
             Section::NeedsYou => session.since,
             _ => -session.since,
         };
-        (order, age)
+        (*section, age)
     });
     sessions
 }
@@ -153,98 +153,122 @@ fn detail(section: Section, session: &Session, now: i64) -> String {
     }
 }
 
-struct Row {
-    widget: gtk::Box,
-    name: gtk::Label,
-    detail: gtk::Label,
-    line: gtk::Box,
-    expand: gtk::Button,
-    revealer: gtk::Revealer,
-    answer: gtk::Label,
-    answer_box: gtk::ScrolledWindow,
-    entry: gtk::Text,
-    section: std::cell::Cell<Option<Section>>,
+/// A name over what there is to say of it, each cut short where it is too long.
+fn two_lines(name_class: &str, detail_class: &str) -> (gtk::Box, gtk::Label, gtk::Label) {
+    let line = |class: &str| {
+        gtk::Label::builder()
+            .css_classes([class])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build()
+    };
+    let (name, detail) = (line(name_class), line(detail_class));
+    let lines = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .build();
+    lines.append(&name);
+    lines.append(&detail);
+    (lines, name, detail)
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// What the list is made of.
+#[derive(Clone, PartialEq)]
+enum Key {
+    Heading(Section),
+    Session(String),
+}
+
+#[derive(Clone)]
+enum Line {
+    Heading(gtk::Box),
+    Session(Rc<Row>),
+}
+
+impl AsRef<gtk::Widget> for Line {
+    fn as_ref(&self) -> &gtk::Widget {
+        match self {
+            Self::Heading(heading) => heading.upcast_ref(),
+            Self::Session(row) => row.widget.upcast_ref(),
+        }
+    }
 }
 
 struct View {
     services: Rc<Services>,
-    items: gtk::Box,
-    rows: RefCell<HashMap<String, Rc<Row>>>,
-    /// What the list was last laid out as: headings and rows, in order.
-    layout: RefCell<Vec<(Section, String)>>,
+    desktop: Desktop,
+    list: Keyed<Key, Line>,
+    empty: gtk::Label,
     note: gtk::Label,
     usage: gtk::Grid,
-    empty: gtk::Label,
-    desktop: Desktop,
-}
-
-/// The section for the session that drives the desktop through
-/// niri-computer-use, while one does.
-struct Desktop {
-    widget: gtk::Box,
-    holder: gtk::Label,
-    doing: gtk::Label,
 }
 
 /// What keeps the menu up to date while it shows.
 pub struct Live {
     _view: Rc<View>,
-    _subscriptions: Vec<Subscription>,
+    _subscription: Subscription,
     _ages: Timer,
 }
 
 pub fn build(services: &Rc<Services>, unfold: Option<u32>) -> (Frosted, Live) {
-    let items = gtk::Box::builder()
-        .css_classes(["claude-menu-items"])
-        .orientation(gtk::Orientation::Vertical)
-        .build();
-    let empty = gtk::Label::builder()
-        .css_classes(["claude-menu-empty"])
-        .label("No Claude Code sessions are running")
-        .build();
-    let note = gtk::Label::builder()
-        .css_classes(["claude-menu-note"])
-        .label("Add gniri's plugin to Claude Code to answer and reply from here")
-        .wrap(true)
-        .xalign(0.0)
-        .build();
-    let usage = gtk::Grid::builder().css_classes(["claude-usage"]).build();
-    let desktop = desktop(services);
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let view = Rc::new(View {
         services: Rc::clone(services),
-        items: items.clone(),
-        rows: RefCell::default(),
-        layout: RefCell::default(),
-        note,
-        usage,
-        empty,
-        desktop,
+        desktop: Desktop::new(services),
+        list: Keyed::new(&list),
+        empty: gtk::Label::builder()
+            .css_classes(["claude-menu-empty"])
+            .label("No Claude Code sessions are running")
+            .build(),
+        note: gtk::Label::builder()
+            .css_classes(["claude-menu-note"])
+            .label("Add gniri's plugin to Claude Code to answer and reply from here")
+            .wrap(true)
+            .xalign(0.0)
+            .build(),
+        usage: gtk::Grid::builder().css_classes(["claude-usage"]).build(),
     });
     view.refresh();
     if let Some(pid) = unfold {
         view.unfold(pid);
     }
 
-    let subscriptions = vec![services.claude.state.subscribe({
+    let subscription = services.claude.state.subscribe({
         let view = Rc::downgrade(&view);
         move |_| {
             if let Some(view) = view.upgrade() {
                 view.refresh();
             }
         }
-    })];
+    });
     let ages = Timer::default();
     ages.repeat(AGES, {
         let view = Rc::downgrade(&view);
-        move || match view.upgrade() {
-            Some(view) => {
+        move || {
+            if let Some(view) = view.upgrade() {
                 view.refresh();
-                glib::ControlFlow::Continue
             }
-            None => glib::ControlFlow::Break,
+            glib::ControlFlow::Continue
         }
     });
 
+    let items = gtk::Box::builder()
+        .css_classes(["claude-menu-items"])
+        .orientation(gtk::Orientation::Vertical)
+        .build();
+    items.append(&view.desktop.widget);
+    items.append(&list);
+    items.append(&view.empty);
+    items.append(&view.note);
+    items.append(&view.usage);
     let clamp = adw::Clamp::builder()
         .maximum_size(MAX_WIDTH)
         .tightening_threshold(MAX_WIDTH)
@@ -259,162 +283,52 @@ pub fn build(services: &Rc<Services>, unfold: Option<u32>) -> (Frosted, Live) {
         widget,
         Live {
             _view: view,
-            _subscriptions: subscriptions,
+            _subscription: subscription,
             _ages: ages,
         },
     )
 }
 
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
-/// The desktop section: the holder, which goes to its session, and a way
-/// to take the desktop back.
-fn desktop(services: &Rc<Services>) -> Desktop {
-    let holder = gtk::Label::builder()
-        .css_classes(["claude-session-name"])
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .build();
-    let doing = gtk::Label::builder()
-        .css_classes(["claude-session-detail"])
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .build();
-    let texts = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .hexpand(true)
-        .build();
-    texts.append(&holder);
-    texts.append(&doing);
-    let icon = gtk::Image::builder()
-        .icon_name("input-mouse-symbolic")
-        .css_classes(["claude-desktop-icon"])
-        .valign(gtk::Align::Center)
-        .build();
-    let go = popup_menu::item(&[icon.upcast(), texts.upcast()]);
-    go.add_css_class("claude-desktop-session");
-    go.connect_clicked({
-        let services = Rc::clone(services);
-        move |_| {
-            let session = services.claude.state.with(|state| {
-                let pid = state.computer_use.as_ref()?.session?;
-                state.session_by_pid(pid).cloned()
-            });
-            services.menus.update(|menus| menus.close());
-            if let Some(session) = session {
-                window::jump(&services, &session);
-            }
-        }
-    });
-    let stop = popup_menu::text_item("Take Back the Desktop");
-    stop.add_css_class("claude-desktop-stop");
-    stop.connect_clicked({
-        let services = Rc::clone(services);
-        move |_| {
-            services.menus.update(|menus| menus.close());
-            services.launch(&["niri-computer-use", "stop"]);
-        }
-    });
-    let widget = gtk::Box::builder()
-        .css_classes(["claude-desktop"])
-        .orientation(gtk::Orientation::Vertical)
-        .visible(false)
-        .build();
-    widget.append(&popup_menu::separator(Some("Using the Desktop")));
-    widget.append(&go);
-    widget.append(&stop);
-    Desktop {
-        widget,
-        holder,
-        doing,
-    }
-}
-
 impl View {
-    fn refresh(self: &Rc<Self>) {
-        let state = self.services.claude.state.get();
+    fn refresh(&self) {
         let now = self.services.unix_now();
-        let sessions = ordered(&state);
-
-        let layout: Vec<(Section, String)> = sessions
-            .iter()
-            .map(|(section, session)| (*section, session.id.clone()))
-            .collect();
-        let relaid = self.items.first_child().is_none() || *self.layout.borrow() != layout;
-
-        {
-            let mut rows = self.rows.borrow_mut();
-            rows.retain(|id, _| layout.iter().any(|(_, other)| other == id));
-            for (section, session) in &sessions {
-                let row = rows
-                    .entry(session.id.clone())
-                    .or_insert_with(|| self.row(&session.id));
-                row.update(*section, session, now);
-            }
-        }
-
-        if relaid {
-            let focused = self.focused_entry();
-            while let Some(child) = self.items.first_child() {
-                self.items.remove(&child);
-            }
-            self.items.append(&self.desktop.widget);
-            let rows = self.rows.borrow();
-            let mut last = None;
-            for (section, id) in &layout {
-                if last != Some(*section) {
-                    self.items
-                        .append(&popup_menu::separator(Some(section.heading())));
-                    last = Some(*section);
-                }
-                if let Some(row) = rows.get(id) {
-                    self.items.append(&row.widget);
-                }
-            }
-            if layout.is_empty() {
-                self.items.append(&self.empty);
-            }
-            self.items.append(&self.note);
-            self.items.append(&self.usage);
-            if let Some(entry) = focused {
-                entry.grab_focus();
-            }
-            self.layout.replace(layout);
-        }
-
-        self.show_desktop(&state);
-        let bridged = state.sessions.iter().any(|session| session.bridged);
-        self.note
-            .set_visible(!state.sessions.is_empty() && !bridged && state.usage.is_empty());
-        self.show_usage(&state.usage, now);
+        self.services.claude.state.with(|state| {
+            self.desktop.show(state);
+            self.show_sessions(&ordered(state), now);
+            self.empty.set_visible(state.sessions.is_empty());
+            let bridged = state.sessions.iter().any(|session| session.bridged);
+            self.note
+                .set_visible(!state.sessions.is_empty() && !bridged && state.usage.is_empty());
+            self.show_usage(&state.usage, now);
+        });
     }
 
-    fn show_desktop(&self, state: &State) {
-        let Some(lease) = &state.computer_use else {
-            self.desktop.widget.set_visible(false);
-            return;
-        };
-        self.desktop.widget.set_visible(true);
-        let holder = lease
-            .session
-            .and_then(|pid| state.session_by_pid(pid))
-            .map_or_else(|| lease.label.clone(), |session| session.name.clone());
-        self.desktop.holder.set_label(&holder);
-        let doing = match (&lease.tool, lease.pending) {
-            (_, true) => "Waiting for you to allow it".to_owned(),
-            (Some(tool), false) if lease.acting => {
-                capitalized(&crate::panel::computer_use_tool(tool))
-            }
-            (Some(tool), false) => format!("Last: {}", crate::panel::computer_use_tool(tool)),
-            (None, false) => "Holds the desktop".to_owned(),
-        };
-        self.desktop.doing.set_label(&doing);
+    fn show_sessions(&self, sessions: &[(Section, &Session)], now: i64) {
+        let mut items: Vec<(Section, Option<&Session>)> = Vec::new();
+        for group in sessions.chunk_by(|(one, _), (other, _)| one == other) {
+            items.push((group[0].0, None));
+            items.extend(
+                group
+                    .iter()
+                    .map(|(section, session)| (*section, Some(*session))),
+            );
+        }
+        self.list.show(
+            &items,
+            |(section, session)| match session {
+                None => Key::Heading(*section),
+                Some(session) => Key::Session(session.id.clone()),
+            },
+            |(section, session)| match session {
+                None => Line::Heading(popup_menu::separator(Some(section.heading()))),
+                Some(session) => Line::Session(Row::new(&self.services, &session.id)),
+            },
+            |line, (section, session)| {
+                if let (Line::Session(row), Some(session)) = (line, session) {
+                    row.update(*section, session, now);
+                }
+            },
+        );
     }
 
     /// Unfolds the row of the session with `pid`, if it can be replied
@@ -425,52 +339,165 @@ impl View {
             .claude
             .state
             .with(|state| state.session_by_pid(pid).map(|session| session.id.clone()));
-        let rows = self.rows.borrow();
-        let Some(row) = id.and_then(|id| rows.get(&id)) else {
+        let Some(Line::Session(row)) = id.and_then(|id| self.list.get(&Key::Session(id))) else {
             return;
         };
         if row.expand.is_visible() {
-            unfolded(&row.line, &row.revealer, true);
-            let entry = row.entry.clone();
+            row.set_unfolded(true);
+            // The stage takes the focus off everything as it opens.
             glib::idle_add_local_once(move || {
-                entry.grab_focus();
+                row.entry.grab_focus();
             });
         }
     }
 
-    fn focused_entry(&self) -> Option<gtk::Text> {
-        self.rows
-            .borrow()
-            .values()
-            .find(|row| row.entry.has_focus())
-            .map(|row| row.entry.clone())
+    fn show_usage(&self, limits: &[Limit], now: i64) {
+        while let Some(child) = self.usage.first_child() {
+            self.usage.remove(&child);
+        }
+        self.usage.set_visible(!limits.is_empty());
+        for (line, limit) in (0..).zip(limits) {
+            let name = match limit.kind.as_str() {
+                "five_hour" => "5-hour limit",
+                "seven_day" => "Weekly limit",
+                "spend_limit" => "Spending limit",
+                other => other,
+            };
+            let value = match limit.resets {
+                Some(resets) => format!("{:.0}% · resets {}", limit.percent, until(resets, now)),
+                None => format!("{:.0}%", limit.percent),
+            };
+            let label = |text: &str, class: &str| {
+                gtk::Label::builder()
+                    .label(text)
+                    .css_classes([class])
+                    .xalign(0.0)
+                    .build()
+            };
+            let level = gtk::LevelBar::builder()
+                .css_classes(["claude-limit-level"])
+                .min_value(0.0)
+                .max_value(100.0)
+                .value(limit.percent.clamp(0.0, 100.0))
+                .hexpand(true)
+                .valign(gtk::Align::Center)
+                .build();
+            for offset in [
+                gtk::LEVEL_BAR_OFFSET_LOW,
+                gtk::LEVEL_BAR_OFFSET_HIGH,
+                gtk::LEVEL_BAR_OFFSET_FULL,
+            ] {
+                level.remove_offset_value(Some(offset));
+            }
+            set_class(&level, "high", limit.percent >= HIGH);
+            let cells = [
+                label(name, "claude-limit-name").upcast::<gtk::Widget>(),
+                level.upcast(),
+                label(&value, "claude-limit-value").upcast(),
+            ];
+            for (column, cell) in (0..).zip(cells) {
+                self.usage.attach(&cell, column, line, 1, 1);
+            }
+        }
+    }
+}
+
+/// The section for the session that drives the desktop through
+/// niri-computer-use, while one does.
+struct Desktop {
+    widget: gtk::Box,
+    holder: gtk::Label,
+    doing: gtk::Label,
+}
+
+impl Desktop {
+    fn new(services: &Rc<Services>) -> Self {
+        let (texts, holder, doing) = two_lines("claude-session-name", "claude-session-detail");
+        let icon = gtk::Image::builder()
+            .icon_name("input-mouse-symbolic")
+            .css_classes(["claude-desktop-icon"])
+            .valign(gtk::Align::Center)
+            .build();
+        let go = popup_menu::item(&[icon.upcast(), texts.upcast()]);
+        go.add_css_class("claude-desktop-session");
+        go.connect_clicked({
+            let services = Rc::clone(services);
+            move |_| {
+                let session = services.claude.state.with(|state| {
+                    let pid = state.computer_use.as_ref()?.session?;
+                    state.session_by_pid(pid).cloned()
+                });
+                services.menus.update(|menus| menus.close());
+                if let Some(session) = session {
+                    window::jump(&services, &session);
+                }
+            }
+        });
+        let stop = popup_menu::text_item("Take Back the Desktop");
+        stop.add_css_class("claude-desktop-stop");
+        stop.connect_clicked({
+            let services = Rc::clone(services);
+            move |_| {
+                services.menus.update(|menus| menus.close());
+                services.launch(&["niri-computer-use", "stop"]);
+            }
+        });
+        let widget = gtk::Box::builder()
+            .css_classes(["claude-desktop"])
+            .orientation(gtk::Orientation::Vertical)
+            .build();
+        widget.append(&popup_menu::separator(Some("Using the Desktop")));
+        widget.append(&go);
+        widget.append(&stop);
+        Self {
+            widget,
+            holder,
+            doing,
+        }
     }
 
-    fn row(self: &Rc<Self>, id: &str) -> Rc<Row> {
+    fn show(&self, state: &State) {
+        self.widget.set_visible(state.computer_use.is_some());
+        let Some(lease) = &state.computer_use else {
+            return;
+        };
+        let session = lease.session.and_then(|pid| state.session_by_pid(pid));
+        self.holder
+            .set_label(session.map_or(&lease.label, |session| &session.name));
+        self.doing.set_label(&match (&lease.tool, lease.pending) {
+            (_, true) => "Waiting for you to allow it".to_owned(),
+            (Some(tool), false) if lease.acting => capitalized(&computer_use_tool(tool)),
+            (Some(tool), false) => format!("Last: {}", computer_use_tool(tool)),
+            (None, false) => "Holds the desktop".to_owned(),
+        });
+    }
+}
+
+struct Row {
+    services: Rc<Services>,
+    id: String,
+    widget: gtk::Box,
+    section: Cell<Option<Section>>,
+    name: gtk::Label,
+    detail: gtk::Label,
+    line: gtk::Box,
+    expand: gtk::Button,
+    revealer: gtk::Revealer,
+    answer: gtk::Label,
+    answer_box: gtk::ScrolledWindow,
+    entry: gtk::Text,
+}
+
+impl Row {
+    fn new(services: &Rc<Services>, id: &str) -> Rc<Self> {
         let status = gtk::Box::builder()
             .css_classes(["claude-status"])
             .valign(gtk::Align::Center)
             .build();
-        let name = gtk::Label::builder()
-            .css_classes(["claude-session-name"])
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        let detail = gtk::Label::builder()
-            .css_classes(["claude-session-detail"])
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        let texts = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .hexpand(true)
-            .build();
-        texts.append(&name);
-        texts.append(&detail);
+        let (texts, name, detail) = two_lines("claude-session-name", "claude-session-detail");
         let go = popup_menu::item(&[status.upcast(), texts.upcast()]);
         go.add_css_class("claude-session-go");
         go.set_hexpand(true);
-
         let expand = gtk::Button::builder()
             .css_classes(["claude-session-expand"])
             .icon_name("pan-down-symbolic")
@@ -493,7 +520,7 @@ impl View {
             // A selectable label that takes the focus selects all of it.
             .focusable(false)
             .build();
-        let scrolled = gtk::ScrolledWindow::builder()
+        let answer_box = gtk::ScrolledWindow::builder()
             .css_classes(["claude-answer-scroll"])
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
@@ -521,7 +548,7 @@ impl View {
             .css_classes(["claude-session-more"])
             .orientation(gtk::Orientation::Vertical)
             .build();
-        more.append(&scrolled);
+        more.append(&answer_box);
         more.append(&reply);
         let revealer = gtk::Revealer::builder()
             .transition_type(gtk::RevealerTransitionType::SlideDown)
@@ -536,172 +563,119 @@ impl View {
         widget.append(&line);
         widget.append(&revealer);
 
-        let session = {
-            let (view, id) = (Rc::downgrade(self), id.to_owned());
-            move || {
-                view.upgrade().and_then(|view| {
-                    view.services
-                        .claude
-                        .state
-                        .with(|state| state.session(&id).cloned())
-                })
-            }
-        };
-        let services = Rc::downgrade(&self.services);
-        go.connect_clicked({
-            let (services, session) = (services.clone(), session.clone());
-            move |_| {
-                if let (Some(services), Some(session)) = (services.upgrade(), session()) {
-                    services.menus.update(|menus| menus.close());
-                    let cards = services.config.with(|config| config.claude.cards);
-                    match session.open_ask().filter(|_| cards) {
-                        Some(ask) => card::show(&services, ask.id, false),
-                        None => window::jump(&services, &session),
-                    }
-                }
-            }
-        });
-        expand.connect_clicked({
-            let (line, revealer, entry) = (line.clone(), revealer.clone(), entry.clone());
-            move |_| {
-                let open = !revealer.reveals_child();
-                unfolded(&line, &revealer, open);
-                if open {
-                    entry.grab_focus();
-                }
-            }
-        });
-        let send = {
-            let (services, session, entry) = (services.clone(), session.clone(), entry.clone());
-            move |continue_there: bool| {
-                let (Some(services), Some(session)) = (services.upgrade(), session()) else {
-                    return;
-                };
-                let text = entry.text().trim().to_owned();
-                if continue_there {
-                    if !text.is_empty() {
-                        services.claude.send(Command::Fill {
-                            session: session.id.clone(),
-                            text,
-                        });
-                    }
-                    services.menus.update(|menus| menus.close());
-                    window::jump(&services, &session);
-                } else if !text.is_empty() {
-                    services.claude.send(Command::Reply {
-                        session: session.id.clone(),
-                        text,
-                    });
-                    services.menus.update(|menus| menus.close());
-                }
-                entry.set_text("");
-            }
-        };
-        entry.connect_activate({
-            let send = send.clone();
-            move |_| send(false)
-        });
-        let keys = gtk::EventControllerKey::new();
-        keys.connect_key_pressed({
-            let send = send.clone();
-            move |_, key, _, modifiers| {
-                let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
-                if enter && modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
-                    send(true);
-                    glib::Propagation::Stop
-                } else {
-                    glib::Propagation::Proceed
-                }
-            }
-        });
-        entry.add_controller(keys);
-        terminal.connect_clicked(move |_| send(true));
-
-        Rc::new(Row {
+        let row = Rc::new(Self {
+            services: Rc::clone(services),
+            id: id.to_owned(),
             widget,
+            section: Cell::new(None),
             name,
             detail,
             line,
             expand,
             revealer,
             answer,
-            answer_box: scrolled,
+            answer_box,
             entry,
-            section: std::cell::Cell::new(None),
-        })
-    }
-
-    fn show_usage(&self, limits: &[Limit], now: i64) {
-        while let Some(child) = self.usage.first_child() {
-            self.usage.remove(&child);
-        }
-        self.usage.set_visible(!limits.is_empty());
-        for (line, limit) in limits.iter().enumerate() {
-            let line = line as i32;
-            let name = match limit.kind.as_str() {
-                "five_hour" => "5-hour limit",
-                "seven_day" => "Weekly limit",
-                "spend_limit" => "Spending limit",
-                other => other,
-            };
-            let label = |text: &str, class: &str| {
-                gtk::Label::builder()
-                    .label(text)
-                    .css_classes([class])
-                    .xalign(0.0)
-                    .build()
-            };
-            let level = gtk::LevelBar::builder()
-                .css_classes(["claude-limit-level"])
-                .min_value(0.0)
-                .max_value(100.0)
-                .value(limit.percent.clamp(0.0, 100.0))
-                .hexpand(true)
-                .valign(gtk::Align::Center)
-                .build();
-            level.remove_offset_value(Some(gtk::LEVEL_BAR_OFFSET_LOW));
-            level.remove_offset_value(Some(gtk::LEVEL_BAR_OFFSET_HIGH));
-            level.remove_offset_value(Some(gtk::LEVEL_BAR_OFFSET_FULL));
-            if limit.percent >= HIGH {
-                level.add_css_class("high");
+        });
+        go.connect_clicked(weakly(&row, |row| row.go()));
+        row.expand.connect_clicked(weakly(&row, |row| {
+            let unfold = !row.revealer.reveals_child();
+            row.set_unfolded(unfold);
+            if unfold {
+                row.entry.grab_focus();
             }
-            self.usage
-                .attach(&label(name, "claude-limit-name"), 0, line, 1, 1);
-            self.usage.attach(&level, 1, line, 1, 1);
-            let value = match limit.resets {
-                Some(resets) => format!("{:.0}% · resets {}", limit.percent, until(resets, now)),
-                None => format!("{:.0}%", limit.percent),
-            };
-            self.usage
-                .attach(&label(&value, "claude-limit-value"), 2, line, 1, 1);
-        }
+        }));
+        row.entry.connect_activate(weakly(&row, |row| row.reply()));
+        terminal.connect_clicked(weakly(&row, |row| row.continue_there()));
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed({
+            let row = Rc::downgrade(&row);
+            move |_, key, _, modifiers| {
+                let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
+                if enter && modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+                    if let Some(row) = row.upgrade() {
+                        row.continue_there();
+                    }
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+        });
+        row.entry.add_controller(keys);
+        row
     }
-}
 
-impl Row {
     fn update(&self, section: Section, session: &Session, now: i64) {
-        if self.section.get() != Some(section) {
-            if let Some(old) = self.section.get() {
-                self.widget.remove_css_class(old.class());
-            }
-            self.widget.add_css_class(section.class());
-            self.section.set(Some(section));
+        if let Some(old) = self.section.replace(Some(section))
+            && old != section
+        {
+            self.widget.remove_css_class(old.class());
         }
+        self.widget.add_css_class(section.class());
         self.name.set_label(&session.name);
         self.detail.set_label(&detail(section, session, now));
         self.expand.set_visible(session.bridged);
         if !session.bridged {
-            unfolded(&self.line, &self.revealer, false);
+            self.set_unfolded(false);
         }
-        let answer = session.answer.as_deref().unwrap_or("");
-        self.answer.set_label(answer.trim());
-        self.answer_box.set_visible(!answer.trim().is_empty());
+        let answer = session.answer.as_deref().unwrap_or("").trim();
+        self.answer.set_label(answer);
+        self.answer_box.set_visible(!answer.is_empty());
     }
-}
 
-fn unfolded(line: &gtk::Box, revealer: &gtk::Revealer, open: bool) {
-    revealer.set_reveal_child(open);
-    set_class(line, "open", open);
+    fn set_unfolded(&self, unfolded: bool) {
+        self.revealer.set_reveal_child(unfolded);
+        set_class(&self.line, "open", unfolded);
+    }
+
+    fn session(&self) -> Option<Session> {
+        self.services
+            .claude
+            .state
+            .with(|state| state.session(&self.id).cloned())
+    }
+
+    fn go(&self) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        self.services.menus.update(|menus| menus.close());
+        let cards = self.services.config.with(|config| config.claude.cards);
+        match session.open_ask().filter(|_| cards) {
+            Some(ask) => card::show(&self.services, ask.id),
+            None => window::jump(&self.services, &session),
+        }
+    }
+
+    /// What is typed, which the field then forgets.
+    fn take_text(&self) -> Option<String> {
+        let text = self.entry.text().trim().to_owned();
+        self.entry.set_text("");
+        Some(text).filter(|text| !text.is_empty())
+    }
+
+    fn reply(&self) {
+        if let Some(session) = self.session()
+            && let Some(text) = self.take_text()
+        {
+            let session = session.id;
+            self.services.claude.send(Command::Reply { session, text });
+            self.services.menus.update(|menus| menus.close());
+        }
+    }
+
+    fn continue_there(&self) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        if let Some(text) = self.take_text() {
+            let session = session.id.clone();
+            self.services.claude.send(Command::Fill { session, text });
+        }
+        self.services.menus.update(|menus| menus.close());
+        window::jump(&self.services, &session);
+    }
 }
 
 #[cfg(test)]

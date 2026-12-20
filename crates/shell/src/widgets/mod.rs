@@ -5,6 +5,7 @@ pub mod backdrop;
 pub mod boxpointer;
 pub mod canvas;
 pub mod frosted;
+pub mod keyed;
 pub mod level;
 pub mod motion;
 pub mod password_entry;
@@ -18,6 +19,8 @@ pub mod snap;
 pub mod square;
 pub mod still;
 
+use std::rc::Rc;
+
 use gtk::prelude::*;
 
 pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
@@ -25,5 +28,19 @@ pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
         widget.add_css_class(class);
     } else {
         widget.remove_css_class(class);
+    }
+}
+
+/// A callback that does `act` with `owner` while it lives, whatever it is
+/// called with, so that it does not keep `owner` alive.
+pub fn weakly<O: 'static, T: ?Sized>(
+    owner: &Rc<O>,
+    act: impl Fn(&Rc<O>) + 'static,
+) -> impl Fn(&T) + 'static {
+    let owner = Rc::downgrade(owner);
+    move |_| {
+        if let Some(owner) = owner.upgrade() {
+            act(&owner);
+        }
     }
 }
