@@ -13,6 +13,11 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
+/// Whether GTK's animations are on. They are off under a test's fixture.
+pub fn animated() -> bool {
+    gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
+}
+
 pub struct Eased {
     /// Weakly, as the widget may be what keeps this.
     widget: glib::WeakRef<gtk::Widget>,

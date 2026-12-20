@@ -34,6 +34,7 @@ use crate::services::Services;
 use crate::tray;
 use crate::widgets::boxpointer::{self, Rect, Side};
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
+use crate::widgets::motion::animated;
 
 /// boxpointer.js `POPUP_ANIMATION_TIME`: how long a menu takes to fade in or
 /// out. The theme's transition on `.popup-menu-content` lasts as long.
@@ -350,9 +351,7 @@ impl Inner {
                         }
                     }
                 };
-                let animated = gtk::Settings::default()
-                    .is_some_and(|settings| settings.is_gtk_enable_animations());
-                if animated {
+                if animated() {
                     glib::timeout_add_local_once(POPUP_ANIMATION, unmap);
                 } else {
                     unmap();

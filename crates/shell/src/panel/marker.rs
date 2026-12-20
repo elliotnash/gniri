@@ -49,6 +49,7 @@ pub const ICON: Vigour = Vigour {
     squash: 0.07,
     swell: None,
 };
+use crate::widgets::motion::animated;
 
 /// How a pill is filled.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,12 +199,8 @@ mod imp {
             let started = self.started.get().unwrap_or(now);
             self.started.set(Some(started));
             let since = (now - started) as f64 / 1_000_000.0;
-            let pose = Some(self.obj().settings())
-                .filter(|settings| settings.is_gtk_enable_animations())
-                .and_then(|_| {
-                    let breathes = self.vigour.get().swell.is_some();
-                    Pose::at(since, self.attention.get(), breathes)
-                });
+            let breathes = self.vigour.get().swell.is_some();
+            let pose = Pose::at(since, self.attention.get(), breathes).filter(|_| animated());
             self.set_pose(pose.unwrap_or(Pose::STILL));
             if pose.is_some() {
                 return glib::ControlFlow::Continue;

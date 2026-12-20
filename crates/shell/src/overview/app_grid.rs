@@ -38,6 +38,7 @@ use gtk::subclass::prelude::*;
 use super::icon::{Tile, set_class};
 use super::layout::{self, DropTarget, Grid, GridKind, GridStyle};
 use crate::services::Services;
+use crate::widgets::motion;
 use crate::widgets::snap;
 
 /// `.icon-grid` in the theme (crates/theme/scss/widgets/_app-grid.scss).
@@ -336,8 +337,7 @@ impl IconGrid {
         if *imp.order.borrow() == order {
             return;
         }
-        let animated =
-            gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations());
+        let animated = motion::animated();
         // Where each icon is drawn now, mid-move or not: where it sets out
         // from.
         let now: Vec<Option<(f64, f64)>> = {

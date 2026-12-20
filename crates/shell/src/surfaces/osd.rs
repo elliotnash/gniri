@@ -18,6 +18,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use crate::style::pixels;
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
 use crate::widgets::level::{Colours, LevelBar, token_colour};
+use crate::widgets::motion::animated;
 
 /// osdWindow.js `HIDE_TIMEOUT`.
 const HIDE_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -175,9 +176,7 @@ impl Osd {
                                 }
                             }
                         };
-                        let animated = gtk::Settings::default()
-                            .is_some_and(|settings| settings.is_gtk_enable_animations());
-                        if animated {
+                        if animated() {
                             glib::timeout_add_local_once(FADE_TIME, unmap);
                         } else {
                             unmap();

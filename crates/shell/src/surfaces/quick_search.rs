@@ -71,6 +71,7 @@ use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted};
+use crate::widgets::motion::animated;
 use crate::widgets::picture;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
 
@@ -1300,9 +1301,7 @@ impl View {
             let (card, window) = (self.card.clone(), self.window.clone());
             move |shot| {
                 card.close(shot);
-                let animated = gtk::Settings::default()
-                    .is_some_and(|settings| settings.is_gtk_enable_animations());
-                if animated {
+                if animated() {
                     glib::timeout_add_local_once(FADE, move || window.destroy());
                 } else {
                     window.destroy();

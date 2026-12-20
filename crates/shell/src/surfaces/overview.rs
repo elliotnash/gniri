@@ -48,7 +48,7 @@ use crate::services::Services;
 use crate::style;
 use crate::widgets::boxpointer::{Rect, Side};
 use crate::widgets::frosted;
-use crate::widgets::motion::Eased;
+use crate::widgets::motion::{Eased, animated};
 
 /// The class of the icon whose menu is open: it is drawn as if the pointer
 /// were on it (`AppIcon.setForcedHighlight`), which it cannot be while
@@ -370,9 +370,7 @@ impl Inner {
                 }
             }
         };
-        let animated =
-            gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations());
-        if animated {
+        if animated() {
             glib::timeout_add_local_once(CONTROLS_ANIMATION, unmap);
         } else {
             unmap();

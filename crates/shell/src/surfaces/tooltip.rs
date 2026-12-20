@@ -18,6 +18,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::layer;
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
+use crate::widgets::motion::animated;
 
 /// dash.js `DASH_ITEM_LABEL_SHOW_TIME` and `DASH_ITEM_LABEL_HIDE_TIME`; the
 /// theme's transitions last as long.
@@ -138,9 +139,7 @@ impl Tooltip {
                     tooltip.window.set_visible(false);
                 }
             };
-            let animated = gtk::Settings::default()
-                .is_some_and(|settings| settings.is_gtk_enable_animations());
-            if animated {
+            if animated() {
                 glib::timeout_add_local_once(HIDE_TIME, unmap);
             } else {
                 unmap();

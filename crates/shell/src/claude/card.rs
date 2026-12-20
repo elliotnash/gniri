@@ -49,6 +49,7 @@ use crate::services::Services;
 use crate::style::pixels;
 use crate::surfaces::layer;
 use crate::widgets::frosted::{self, Frosted, Place};
+use crate::widgets::motion::animated;
 
 /// As long as a notification banner's.
 pub(super) const ANIMATION_TIME: Duration = Duration::from_millis(200);
@@ -771,7 +772,7 @@ pub(super) fn fade_out(frosted: &Frosted, corner: (i32, i32), done: impl FnOnce(
     let closing = frosted.clone();
     frosted.shoot(Place::At { x, y }, ANIMATION_TIME, move |shot| {
         closing.close(shot);
-        if gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations()) {
+        if animated() {
             glib::timeout_add_local_once(ANIMATION_TIME, done);
         } else {
             done();

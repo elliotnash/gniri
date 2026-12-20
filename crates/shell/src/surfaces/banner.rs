@@ -24,6 +24,7 @@ use crate::messages::{self, Message};
 use crate::services::Services;
 use crate::style::pixels;
 use crate::widgets::frosted::{self, Frosted, Place, Shot};
+use crate::widgets::motion::animated;
 
 /// messageTray.js `ANIMATION_TIME`. The theme's transition on
 /// `.notification-banner` lasts as long.
@@ -33,10 +34,6 @@ const NOTIFICATION_TIMEOUT: Duration = Duration::from_millis(4000);
 /// messageTray.js `HIDE_TIMEOUT`: how long after the pointer left a banner
 /// it goes away.
 const HIDE_TIMEOUT: Duration = Duration::from_millis(200);
-
-fn animated() -> bool {
-    gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
-}
 
 struct Surface {
     window: gtk::ApplicationWindow,

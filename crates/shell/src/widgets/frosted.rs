@@ -23,6 +23,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
 use super::backdrop;
+use super::motion::animated;
 pub use super::backdrop::PILL;
 
 /// How long a picture may take to come before the box closes without one.
@@ -31,10 +32,6 @@ const PATIENCE: Duration = Duration::from_millis(100);
 
 thread_local! {
     static CAPTURER: std::cell::OnceCell<Capturer> = const { std::cell::OnceCell::new() };
-}
-
-fn animated() -> bool {
-    gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
 }
 
 /// The process's connection for pictures, made when first asked for.

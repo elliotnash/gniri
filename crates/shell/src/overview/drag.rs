@@ -27,6 +27,7 @@ use super::dash::Dash;
 use super::folder::FolderDialog;
 use super::layout::{DragLocation, reorder_target};
 use crate::services::Services;
+use crate::widgets::motion;
 
 /// appDisplay.js `DELAYED_MOVE_TIMEOUT`: how long the pointer rests at a
 /// place before the icons make room there.
@@ -774,8 +775,7 @@ impl Inner {
             .as_ref()
             .filter(|widget| widget.is_mapped())
             .and_then(|widget| widget.compute_point(&self.layer, &graphene::Point::new(0.0, 0.0)));
-        let animated =
-            gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations());
+        let animated = motion::animated();
         let (Some(home), true) = (home, animated) else {
             self.layer.remove(&drag.icon);
             if let Some(hidden) = hidden {

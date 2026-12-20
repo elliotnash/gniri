@@ -33,6 +33,7 @@ use gtk::glib;
 use gtk::prelude::*;
 
 use crate::services::Services;
+use crate::widgets::motion::animated;
 use crate::widgets::sliding;
 use cover::{Cover, RING_STEPS};
 use words::{Motion, Pace, Words};
@@ -164,7 +165,7 @@ impl Inner {
                 self.lyrics.replace(better);
             }
             let lyrics = self.lyrics.borrow();
-            let calm = !self.pill.settings().is_gtk_enable_animations();
+            let calm = !animated();
             let motion = match lyrics.at(at) {
                 Some(line) if calm => self.words.show(&line.text, Pace::Still),
                 Some(line) => self.words.sing(line, at),

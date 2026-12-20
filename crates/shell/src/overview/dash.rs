@@ -46,7 +46,7 @@ use gtk::{glib, graphene};
 use super::icon::{self, DashButton};
 use super::layout::{self, DashMetrics};
 use crate::services::Services;
-use crate::widgets::motion::Eased;
+use crate::widgets::motion::{Eased, animated};
 use crate::widgets::scale_bin::ScaleBin;
 
 /// The dash's own lengths in the theme (crates/theme/scss/widgets/_dash.scss),
@@ -228,9 +228,7 @@ impl Inner {
                 }
             }
         };
-        let animated =
-            gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations());
-        if animated {
+        if animated() {
             glib::timeout_add_local_once(LABEL_HIDE_TIME, hide);
         } else {
             hide();

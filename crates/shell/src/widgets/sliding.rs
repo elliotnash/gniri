@@ -15,6 +15,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, graphene};
 
+use super::motion::animated;
+
 /// As GNOME's workspace switch, which the workspace dots move with.
 const DURATION: Duration = Duration::from_millis(250);
 /// What a bar is given this soon after it shows was there before it.
@@ -393,7 +395,7 @@ mod imp {
                 .filter_map(|widget| layout(&widget))
                 .last();
             widget.is_mapped()
-                && widget.settings().is_gtk_enable_animations()
+                && animated()
                 && bar
                     .and_then(|bar| bar.imp().since.get())
                     .is_some_and(|since| since.elapsed() >= QUIET)

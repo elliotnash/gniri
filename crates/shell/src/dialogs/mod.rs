@@ -35,6 +35,7 @@ use crate::ipc;
 use crate::services::Services;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::widgets::frosted::{self, Frosted};
+use crate::widgets::motion::animated;
 
 /// modalDialog.js `OPEN_AND_CLOSE_TIME`. The theme's transition on
 /// `.modal-dialog-lightbox` lasts as long.
@@ -300,9 +301,7 @@ impl Modal {
                 let (lightbox, window) = (self.lightbox.clone(), self.window.clone());
                 move |shot| {
                     lightbox.close(shot);
-                    let animated = gtk::Settings::default()
-                        .is_some_and(|settings| settings.is_gtk_enable_animations());
-                    if animated {
+                    if animated() {
                         glib::timeout_add_local_once(OPEN_AND_CLOSE_TIME, move || window.destroy());
                     } else {
                         window.destroy();
