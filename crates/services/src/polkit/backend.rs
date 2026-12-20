@@ -15,10 +15,11 @@ use zbus::{OwnedVariant, Variant};
 
 use super::helper::{Helper, Line, Session};
 use super::{Command, Event, Request, choose_identity};
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, Wakes, merge};
 use crate::logind;
 use crate::user;
 
+const POLKIT: &str = "org.freedesktop.PolicyKit1";
 /// Where GNOME Shell serves its agent too.
 pub const PATH: &str = "/org/freedesktop/PolicyKit1/AuthenticationAgent";
 
@@ -141,6 +142,8 @@ impl Agent {
 enum Wake {
     Call(Call),
     Command(Command),
+    /// polkit came back (true) or went.
+    Polkit(bool),
     /// From the helper with this number.
     Helper(u64, Line),
 }
@@ -265,6 +268,12 @@ impl Runner {
                     let _ = begin.reply.send(Err(withdrawn())).await;
                 }
             }
+            // Its requests went with it, the waiting ones too.
+            Wake::Polkit(_) => {
+                self.waiting.clear();
+                self.end(Err(AgentError::Failed("polkit went away".to_owned())))
+                    .await;
+            }
             Wake::Command(Command::Cancel) => {
                 self.end(Err(AgentError::Cancelled(
                     "the user dismissed the dialog".to_owned(),
@@ -320,6 +329,7 @@ pub async fn run(
     commands: Receiver<Command>,
     options: Options,
 ) -> zbus::Result<()> {
+    let locale = options.locale.clone();
     let (calls, incoming) = async_channel::unbounded();
     connection.object_server().at(PATH, Agent { calls }).await?;
 
@@ -327,18 +337,28 @@ pub async fn run(
         Some(id) => id.clone(),
         None => logind::session(&connection, None).await?.id().await?,
     };
-    let subject = (
-        "unix-session",
-        HashMap::from([("session-id", Variant::from(session_id.as_str()))]),
-    );
-    AuthorityProxy::new(&connection)
-        .await?
-        .register_authentication_agent(&subject, &options.locale, PATH)
-        .await?;
+    let authority = AuthorityProxy::new(&connection).await?;
+    let register = async || {
+        let subject = (
+            "unix-session",
+            HashMap::from([("session-id", Variant::from(session_id.as_str()))]),
+        );
+        authority
+            .register_authentication_agent(&subject, &locale, PATH)
+            .await
+    };
+    if let Err(error) = bus::start(&connection, POLKIT).await {
+        eprintln!("gniri: polkit: {error}");
+    }
+    let mut owners = Box::pin(bus::follow_owner(&connection, POLKIT).await?);
+    if owners.next().await.flatten().is_some() {
+        register().await?;
+    }
 
     let (lines, helper_lines) = async_channel::unbounded();
     let mut wakes = merge(vec![
         Box::pin(incoming.map(Wake::Call)) as Wakes<Wake>,
+        Box::pin(owners.map(|owner| Wake::Polkit(owner.is_some()))),
         Box::pin(commands.map(Wake::Command)),
         Box::pin(helper_lines.map(|(number, line)| Wake::Helper(number, line))),
     ]);
@@ -354,6 +374,11 @@ pub async fn run(
         // The dialog closing its end means the agent is shutting down.
         if runner.events.is_closed() {
             break;
+        }
+        if let Wake::Polkit(true) = wake
+            && let Err(error) = register().await
+        {
+            eprintln!("gniri: polkit: cannot register again: {error}");
         }
         runner.handle(wake).await;
     }

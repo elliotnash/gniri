@@ -200,6 +200,13 @@ pub async fn owner(connection: &zbus::Connection, name: &str) -> Option<String> 
     reply.ok()?.body().deserialize().ok()
 }
 
+/// Has the bus start what owns `name`, unless it runs.
+pub async fn start(connection: &zbus::Connection, name: &str) -> zbus::Result<()> {
+    let body = (name, 0u32);
+    call(connection, BUS, "StartServiceByName", &body, STARTING).await?;
+    Ok(())
+}
+
 /// The process behind a bus name.
 pub async fn process_id(connection: &zbus::Connection, name: &str) -> Option<u32> {
     let method = "GetConnectionUnixProcessID";
