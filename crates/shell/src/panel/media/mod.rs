@@ -300,6 +300,16 @@ pub fn build(
         wake: Timer::default(),
     });
     connect_input(&inner, &cover_button);
+    // How far a line has been sung is measured in its font, which it has only
+    // once it is in a window.
+    inner.words.widget.connect_map({
+        let inner = Rc::downgrade(&inner);
+        move |_| {
+            if let Some(inner) = inner.upgrade() {
+                inner.follow();
+            }
+        }
+    });
     let pointer = gtk::EventControllerMotion::new();
     pointer.connect_contains_pointer_notify({
         let inner = Rc::downgrade(&inner);
