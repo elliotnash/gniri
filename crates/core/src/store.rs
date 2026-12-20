@@ -110,10 +110,10 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
     }
 
     /// Reads the current state without copying it.
-    ///
-    /// `read` must not call [`Store::update`] on the same store.
     pub fn with<R>(&self, read: impl FnOnce(&S) -> R) -> R {
-        read(&self.inner.state.borrow())
+        // Not borrowed while `read` runs: it may change the store.
+        let state = Rc::clone(&self.inner.state.borrow());
+        read(&state)
     }
 
     /// Changes the state. Subscribers hear about it on the next flush, and
@@ -363,6 +363,19 @@ mod tests {
         );
         assert_eq!(store.get().volume, 100);
         assert_eq!(seen.borrow().last().map(|s| s.volume), Some(100));
+    }
+
+    #[test]
+    fn an_observer_may_update_the_store_from_its_first_call() {
+        let scheduler = ManualScheduler::new();
+        let store = Store::new(Audio::default(), scheduler.clone());
+        let target = store.clone();
+        let _subscription = store.observe(move |state| {
+            if !state.muted {
+                target.update(|s| s.muted = true);
+            }
+        });
+        assert!(store.get().muted);
     }
 
     #[test]
