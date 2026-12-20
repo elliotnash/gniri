@@ -76,11 +76,6 @@
     }
 }
 
-// A row of the overflow's menu being dragged looks pointed at.
-.tray-menu .popup-menu-item.tray-dragging {
-    background-color: $hover_bg_color;
-}
-
 // An indicator dragged out of the overflow's menu follows the pointer in
 // a pill like the dash's label.
 .tray-drag-ghost {
