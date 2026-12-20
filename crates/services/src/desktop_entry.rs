@@ -29,8 +29,7 @@ pub struct Action {
     pub id: String,
     /// What a menu calls it, in the user's language where the file has it.
     pub name: String,
-    /// Its `Exec` key as written. An entry that is `DBusActivatable` may
-    /// leave it out.
+    /// An entry that is `DBusActivatable` may leave it out.
     pub exec: Option<String>,
 }
 
@@ -51,7 +50,7 @@ pub struct DesktopEntry {
     /// finds the application by either.
     pub english_name: Option<String>,
     pub icon: Option<String>,
-    /// The `Exec` key as written.
+    /// The `Exec` key, for [`split_exec`].
     pub exec: Option<String>,
     pub generic_name: Option<String>,
     pub comment: Option<String>,
@@ -174,7 +173,7 @@ impl Localized {
     }
 
     fn take(self) -> Option<String> {
-        self.best.map(|(_, value)| value)
+        self.best.map(|(_, value)| unescape(&value))
     }
 }
 
@@ -294,7 +293,7 @@ impl DesktopEntry {
             if action.is_none() && group != "Desktop Entry" {
                 continue;
             }
-            let text = || Some(value.to_owned()).filter(|value| !value.is_empty());
+            let text = || Some(unescape(value)).filter(|value| !value.is_empty());
             let localized = language_of(key);
             if let Some(id) = action {
                 let action = actions.entry(id).or_default();
@@ -302,7 +301,7 @@ impl DesktopEntry {
                     (_, Some(("Name", language))) => {
                         action.localized.offer(language, value, languages);
                     }
-                    ("Name", None) => action.name = value.to_owned(),
+                    ("Name", None) => action.name = unescape(value),
                     ("Exec", None) => action.exec = text(),
                     _ => {}
                 }
@@ -319,7 +318,7 @@ impl DesktopEntry {
                 continue;
             }
             match key {
-                "Name" => entry.name = value.to_owned(),
+                "Name" => entry.name = unescape(value),
                 "Icon" => entry.icon = text(),
                 "Exec" => entry.exec = text(),
                 "GenericName" => entry.generic_name = text(),
@@ -472,64 +471,72 @@ impl DesktopEntry {
             && self.try_exec.as_deref().is_none_or(on_path)
     }
 
-    /// The command that starts the application with no files: `Exec` split
-    /// into arguments as the desktop entry specification says, without its
-    /// field codes.
+    /// The command that starts the application with no files.
     pub fn command(&self) -> Option<Vec<String>> {
         split_exec(self.exec.as_deref()?, &self.name)
     }
 }
 
-/// Splits an `Exec` value into arguments as the desktop entry specification
-/// says, leaving out the field codes that stand for files. `name` is what
-/// `%c` stands for.
-pub fn split_exec(exec: &str, name: &str) -> Option<Vec<String>> {
-    let mut arguments = Vec::new();
-    let mut current = String::new();
-    let mut has_current = false;
-    let mut quoted = false;
-    let mut characters = exec.chars();
+/// A string value with its escapes undone. One that is none is kept.
+fn unescape(value: &str) -> String {
+    let mut text = String::with_capacity(value.len());
+    let mut characters = value.chars();
     while let Some(character) = characters.next() {
-        match character {
-            '"' => {
-                quoted = !quoted;
-                has_current = true;
-            }
-            '\\' if quoted => {
-                if let Some(next) = characters.next() {
-                    current.push(next);
-                }
-            }
-            ' ' | '\t' if !quoted => {
-                if has_current {
-                    arguments.push(std::mem::take(&mut current));
-                    has_current = false;
-                }
-            }
-            '%' if !quoted => match characters.next() {
-                Some('%') => {
-                    current.push('%');
-                    has_current = true;
-                }
-                Some('c') => {
-                    current.push_str(name);
-                    has_current = true;
-                }
-                // %f, %u, %i and the rest: no files, no icon argument.
-                _ => {}
-            },
-            other => {
-                current.push(other);
-                has_current = true;
-            }
+        if character != '\\' {
+            text.push(character);
+            continue;
+        }
+        match characters.next() {
+            Some('s') => text.push(' '),
+            Some('n') => text.push('\n'),
+            Some('t') => text.push('\t'),
+            Some('r') => text.push('\r'),
+            Some('\\') | None => text.push('\\'),
+            Some(other) => text.extend(['\\', other]),
         }
     }
-    if quoted {
+    text
+}
+
+/// Splits an `Exec` value into arguments, leaving out the field codes that
+/// stand for files. `name` is what `%c` stands for.
+///
+/// This goes by what GLib does and not by the specification, which has no
+/// single quotes and no field codes within quotes: installed entries have
+/// both.
+pub fn split_exec(exec: &str, name: &str) -> Option<Vec<String>> {
+    let mut arguments = Vec::new();
+    let mut argument: Option<String> = None;
+    let mut quote = None;
+    let mut characters = exec.chars();
+    while let Some(character) = characters.next() {
+        match (character, quote) {
+            ('%', _) => match characters.next() {
+                Some('%') | None => argument.get_or_insert_default().push('%'),
+                Some('c') => argument.get_or_insert_default().push_str(name),
+                _ => {}
+            },
+            ('\'', Some('\'')) | ('"', Some('"')) => quote = None,
+            ('\'' | '"', None) => {
+                quote = Some(character);
+                argument.get_or_insert_default();
+            }
+            ('\\', None | Some('"')) => {
+                let next = characters.next()?;
+                let argument = argument.get_or_insert_default();
+                if quote.is_some() && !"\"`$\\".contains(next) {
+                    argument.push('\\');
+                }
+                argument.push(next);
+            }
+            (' ' | '\t' | '\n', None) => arguments.extend(argument.take()),
+            (other, _) => argument.get_or_insert_default().push(other),
+        }
+    }
+    if quote.is_some() {
         return None;
     }
-    if has_current {
-        arguments.push(current);
-    }
+    arguments.extend(argument);
     (!arguments.is_empty()).then_some(arguments)
 }
 
@@ -770,14 +777,47 @@ Categories=GNOME;GTK;Utility;Core;FileManager;
         );
         assert_eq!(
             entry("sh -c \"echo \\\"hi\\\" 100%%\"").command().unwrap(),
-            ["sh", "-c", "echo \"hi\" 100%%"]
+            ["sh", "-c", "echo \"hi\" 100%"]
         );
         assert_eq!(
             entry("printf 100%% \"\"").command().unwrap(),
             ["printf", "100%", ""]
         );
+        assert_eq!(
+            entry("sh -c 'foo \"%F\" \\x' a\\ b").command().unwrap(),
+            ["sh", "-c", "foo \"\" \\x", "a b"]
+        );
+        assert_eq!(
+            entry(r#"foo "\d \$HOME""#).command().unwrap(),
+            ["foo", r"\d $HOME"]
+        );
         assert_eq!(entry("\"unterminated").command(), None);
+        assert_eq!(entry("'unterminated").command(), None);
         assert_eq!(entry("%U").command(), None);
+    }
+
+    #[test]
+    fn a_values_escapes_come_off_before_the_commands_quoting() {
+        let command = |exec: &str| {
+            let text = format!("[Desktop Entry]\nName=X\nExec={exec}");
+            DesktopEntry::parse("x", &text).unwrap().command().unwrap()
+        };
+        assert_eq!(
+            command(r#"/bin/sh -c "\\$SHELL -i -c 'scrcpy --stay-awake'""#),
+            ["/bin/sh", "-c", "$SHELL -i -c 'scrcpy --stay-awake'"]
+        );
+        // As Wine writes them.
+        assert_eq!(
+            command(r"wine C:\\\\windows\\\\start.exe /Unix /home/me/Start\\ Menu/Game.lnk"),
+            [
+                "wine",
+                r"C:\windows\start.exe",
+                "/Unix",
+                "/home/me/Start Menu/Game.lnk"
+            ]
+        );
+        let entry = DesktopEntry::parse("x", "[Desktop Entry]\nName=A\\sB\\\\C\\z").unwrap();
+        assert_eq!(entry.name, r"A B\C\z");
     }
 
     #[test]
