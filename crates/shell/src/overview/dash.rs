@@ -242,6 +242,12 @@ impl Inner {
         });
     }
 
+    /// Whether the overview shows. Windows come and go, and change their
+    /// titles, all the time; [`Dash::refresh`] catches up as it opens.
+    fn on_screen(&self) -> bool {
+        self.apps.root().is_some_and(|root| root.is_mapped())
+    }
+
     /// The dash as it should be now.
     fn dash(&self) -> apps::Dash {
         let favorites = self.services.favorites();
@@ -602,6 +608,11 @@ impl Dash {
         Some(Some(position))
     }
 
+    /// Shows the windows there are now.
+    pub fn refresh(&self) {
+        self.inner.sync(&self.inner.dash());
+    }
+
     /// Shows the room for something dragged at `position`, or none.
     pub fn show_placeholder(&self, position: Option<usize>) {
         self.inner.set_placeholder(position);
@@ -765,9 +776,13 @@ pub fn build(services: &Rc<Services>) -> Dash {
                 move |_| refresh()
             },
         ),
-        services.niri.select(|niri| niri.windows.clone(), {
-            let refresh = refresh.clone();
-            move |_| refresh()
+        services.niri.subscribe({
+            let inner = Rc::downgrade(&inner);
+            move |_| {
+                if let Some(inner) = inner.upgrade().filter(|inner| inner.on_screen()) {
+                    inner.sync(&inner.dash());
+                }
+            }
         }),
         // Checked while the app grid shows.
         services

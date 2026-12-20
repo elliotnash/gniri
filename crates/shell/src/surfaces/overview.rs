@@ -328,6 +328,8 @@ impl Inner {
     fn open(self: &Rc<Self>) {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
+        self.dash.refresh();
+        self.app_display.refresh();
         // The output's height less the surface's is what the panel takes.
         self.window.present();
         self.entry.grab_focus();

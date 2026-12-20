@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use adw::prelude::*;
 use gniri_core::Subscription;
 use gniri_services::apps::{self, GridItem};
+use gniri_services::niri;
 use gtk::glib;
 use gtk::subclass::prelude::*;
 
@@ -553,6 +554,18 @@ pub struct AppView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// What the open windows are of, which is all the grid's dots go by.
+fn programs(niri: &niri::State) -> Vec<(Option<String>, Option<String>)> {
+    let mut programs: Vec<_> = niri
+        .windows
+        .iter()
+        .map(|window| (window.app_id.clone(), window.sandbox.clone()))
+        .collect();
+    programs.sort_unstable();
+    programs.dedup();
+    programs
+}
+
 /// The applications of folder `id` as the grid has them.
 fn folder_items<'a>(items: Vec<GridItem<'a>>, id: &str) -> Vec<&'a apps::App> {
     items
@@ -572,6 +585,10 @@ impl Inner {
             .services
             .overview
             .with(|overview| overview.folder.clone());
+        if self.view == View::Folder && folder.is_none() {
+            // What the dialog showed, as it shrinks away.
+            return self.shown.borrow().clone();
+        }
         self.services.apps.state.with(|apps| {
             let dash = self
                 .services
@@ -602,13 +619,18 @@ impl Inner {
                         },
                     })
                     .collect(),
-                View::Folder => match &folder {
-                    Some(id) => folder_items(items, id).into_iter().map(app).collect(),
-                    // What the dialog showed, as it shrinks away.
-                    None => self.shown.borrow().clone(),
-                },
+                View::Folder => folder_items(items, folder.as_deref().unwrap_or_default())
+                    .into_iter()
+                    .map(app)
+                    .collect(),
             }
         })
+    }
+
+    /// Whether the overview shows; [`AppView::refresh`] catches up as it
+    /// opens.
+    fn on_screen(&self) -> bool {
+        self.grid.root().is_some_and(|root| root.is_mapped())
     }
 
     fn sync(self: &Rc<Self>) {
@@ -829,6 +851,11 @@ pub enum Under {
 }
 
 impl AppView {
+    /// Shows the applications and the windows there are now.
+    pub fn refresh(&self) {
+        self.inner.sync();
+    }
+
     /// How many icons there are and how a page holds them, for the arrow
     /// keys.
     pub fn shape(&self) -> (usize, (usize, usize)) {
@@ -1084,9 +1111,13 @@ pub fn build(services: &Rc<Services>, view: View) -> AppView {
                 let refresh = refresh.clone();
                 move |_| refresh()
             }),
-        services.niri.select(|niri| niri.windows.clone(), {
-            let refresh = refresh.clone();
-            move |_| refresh()
+        services.niri.select(programs, {
+            let inner = Rc::downgrade(&inner);
+            move |_| {
+                if let Some(inner) = inner.upgrade().filter(|inner| inner.on_screen()) {
+                    inner.sync();
+                }
+            }
         }),
         services
             .config
