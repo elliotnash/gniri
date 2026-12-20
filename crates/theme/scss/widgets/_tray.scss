@@ -124,10 +124,14 @@
     }
 
     .popup-sub-menu {
-        border-radius: 0 0 ($menuitem_border_radius + 1px) ($menuitem_border_radius + 1px);
         margin-bottom: $base_padding;
         border: 1px solid transparent;
         border-top-width: 0;
+
+        > .popup-sub-menu-box {
+            background-color: $bms_sub_menu_box_color;
+            border-radius: 0 0 ($menuitem_border_radius + 1px) ($menuitem_border_radius + 1px);
+        }
 
         .popup-menu-item {
             border-radius: 0;

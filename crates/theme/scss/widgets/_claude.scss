@@ -1,27 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Claude Code's sessions: the indicator in the bar
-// (crates/shell/src/panel/claude.rs), the computer-use one beside screen
-// sharing (panel/computer_use.rs) and their menu
-// (crates/shell/src/claude/menu.rs). GNOME has none of them. Their colours
-// on the blurred menu are in _bms-popup.scss.
-//
-//   .gniri-panel
-//     button.panel-button#panelActivities
-//       box
-//         widget.claude-arrow.leading           (.left .right .up .down)
-//           image
-//         box.workspace-indicators
-//           widget.workspace-dot                  (.claude-waiting .claude-finished)
-//         widget.claude-arrow
-//     button.panel-button.claude-indicator   (.working .claude-waiting .claude-finished)
-//       widget
-//         image.system-status-icon
-//     button.panel-button.computer-use-indicator   (.pending)
-//       box
-//         image
-//         label.computer-use-tool
-
 $claude_waiting_color: $privacy_indicator_color;
 
 .gniri-panel .panel-button.claude-indicator {
@@ -130,6 +108,21 @@ $claude_hover_time: 120ms;
     }
 }
 
+// A round button with an icon.
+@mixin claude-icon-button {
+    all: unset;
+    @include bms-button(0, 0.15, 0.3);
+    @include bms-focus-ring;
+    padding: $base_padding;
+    border-radius: $forced_circular_radius;
+    -gtk-icon-size: $scalable_icon_size;
+}
+
+.claude-menu .st-entry,
+.claude-card .st-entry {
+    @include bms-entry;
+}
+
 .claude-menu {
     .claude-menu-items { min-width: em_at_most(320px); }
 
@@ -143,7 +136,10 @@ $claude_hover_time: 120ms;
         &:dir(ltr) { padding-right: $base_padding; }
         &:dir(rtl) { padding-left: $base_padding; }
 
+        &:hover { background-color: bms-ink(0.13); }
+
         &.open {
+            background-color: bms-ink(0.19);
             border-radius: $menuitem_border_radius $menuitem_border_radius 0 0;
 
             .claude-session-expand image { -gtk-icon-transform: rotate(180deg); }
@@ -153,6 +149,8 @@ $claude_hover_time: 120ms;
     .claude-session-go {
         &:dir(ltr) { padding-right: $base_padding; }
         &:dir(rtl) { padding-left: $base_padding; }
+
+        &:hover, &:active { background-color: transparent; }
     }
 
     .claude-session-go .popup-menu-box,
@@ -161,23 +159,31 @@ $claude_hover_time: 120ms;
     .claude-desktop-icon { color: $claude_waiting_color; }
 
     .claude-status {
+        background-color: bms-ink(0.35);
         min-width: 8px;
         min-height: 8px;
         border-radius: $forced_circular_radius;
     }
+    .waiting .claude-status { background-color: $claude_waiting_color; }
+    .finished .claude-status { background-color: $accent_color; }
+    .working .claude-status {
+        background-color: $bms_popup_fg_color;
+        animation: claude-pulse 1.6s ease-in-out infinite;
+    }
 
-    .claude-session-detail { @include caption; }
+    .claude-session-detail {
+        color: $bms_dim_fg_color;
+        @include caption;
+    }
 
     .claude-session-expand {
-        all: unset;
-        padding: $base_padding;
-        border-radius: $forced_circular_radius;
-        -gtk-icon-size: $scalable_icon_size;
+        @include claude-icon-button;
 
         image { transition: -gtk-icon-transform 250ms $ease_out_expo; }
     }
 
     .claude-session-more {
+        background-color: $bms_sub_menu_box_color;
         padding: $base_padding $base_padding ($base_padding * 2) ($base_padding * 2);
         margin-bottom: $base_padding;
         border-radius: 0 0 $menuitem_border_radius $menuitem_border_radius;
@@ -200,15 +206,11 @@ $claude_hover_time: 120ms;
 
     .claude-reply { border-spacing: $base_padding; }
 
-    .claude-continue {
-        all: unset;
-        padding: $base_padding;
-        border-radius: $forced_circular_radius;
-        -gtk-icon-size: $scalable_icon_size;
-    }
+    .claude-continue { @include claude-icon-button; }
 
     .claude-menu-empty,
     .claude-menu-note {
+        color: $bms_dim_fg_color;
         @include caption;
         padding: $base_padding ($base_padding * 2);
     }
@@ -219,35 +221,38 @@ $claude_hover_time: 120ms;
         border-spacing: $base_padding ($base_padding * 1.5);
     }
 
+    .claude-limit-value { color: $bms_dim_fg_color; }
+
     .claude-limit-level {
         min-width: 60px;
 
         trough {
+            background-color: bms-ink(0.15);
             min-height: 6px;
             border-radius: 3px;
         }
 
-        block.filled { border-radius: 3px; }
+        block.filled {
+            background-color: $bms_popup_fg_color;
+            border-radius: 3px;
+        }
+        block.empty { background-color: transparent; }
+        &.high block.filled { background-color: $warning_color; }
     }
-
-    .working .claude-status { animation: claude-pulse 1.6s ease-in-out infinite; }
 }
 
 @keyframes claude-pulse {
     50% { opacity: 0.35; }
 }
 
-// Claude's card (crates/shell/src/claude/card.rs): a question, plan or
-// permission prompt, under the indicator. Its look and its way in and out
-// are a menu's (`.popup-menu-content`).
-
-// How far the surface reaches past the card at the sides and below, so its
-// shadow is not cut off; and how far under the bar the card starts.
+// How far the surface reaches past a card at the sides and below, for its
+// shadow; and how far under the bar the card starts.
 $claude_card_room: 12px;
 $claude_card_gap: $popup_arrow_rise;
 
 .claude-card-area { padding: 0 $claude_card_room $claude_card_room; }
 
+// Also a .popup-menu-content, for its look and its way in and out.
 .claude-card {
     margin-top: $claude_card_gap;
     padding: 0;
@@ -265,16 +270,14 @@ $claude_card_gap: $popup_arrow_rise;
     .claude-card-title { font-weight: bold; }
 
     .claude-card-subtitle,
-    .claude-card-count { @include caption; }
+    .claude-card-count {
+        color: $bms_dim_fg_color;
+        @include caption;
+    }
 
     .claude-card-count { font-feature-settings: "tnum"; }
 
-    .claude-card-button {
-        all: unset;
-        padding: $base_padding;
-        border-radius: $forced_circular_radius;
-        -gtk-icon-size: $scalable_icon_size;
-    }
+    .claude-card-button { @include claude-icon-button; }
 
     .claude-card-body {
         min-width: em_at_most(340px);
@@ -284,6 +287,7 @@ $claude_card_gap: $popup_arrow_rise;
     .claude-card-page { border-spacing: $base_padding * 1.5; }
 
     .claude-card-chip {
+        background-color: bms-ink(0.1);
         @include caption_heading;
         padding: 1px $base_padding * 1.5;
         border-radius: $forced_circular_radius;
@@ -292,6 +296,7 @@ $claude_card_gap: $popup_arrow_rise;
     .claude-card-question { font-weight: bold; }
 
     .claude-card-detail {
+        background-color: bms-ink(0.06);
         padding: $base_padding ($base_padding * 1.5);
         border-radius: $base_border_radius;
 
@@ -302,12 +307,17 @@ $claude_card_gap: $popup_arrow_rise;
 
     .claude-card-option {
         all: unset;
+        @include bms-button(0.06, 0.12, 0.2);
+        @include bms-focus-ring;
         padding: $base_padding ($base_padding * 1.5);
         border-radius: $base_border_radius;
         transition: background-color 150ms $st_transition_easing;
+
+        &.checked { background-color: bms-ink(0.16); }
     }
 
     .claude-card-key {
+        background-color: bms-ink(0.12);
         @include caption_heading;
         min-width: 10px;
         padding: 1px $base_padding;
@@ -316,7 +326,10 @@ $claude_card_gap: $popup_arrow_rise;
         font-feature-settings: "tnum";
     }
 
-    .claude-card-option-description { @include caption; }
+    .claude-card-option-description {
+        color: $bms_dim_fg_color;
+        @include caption;
+    }
 
     .claude-card-check {
         margin-left: $base_padding;
@@ -336,35 +349,45 @@ $claude_card_gap: $popup_arrow_rise;
     .claude-card-steps { border-spacing: $base_padding; }
 
     .claude-card-step {
+        background-color: bms-ink(0.25);
         min-width: 6px;
         min-height: 6px;
         border-radius: $forced_circular_radius;
         transition: min-width 200ms $ease_out_quad, background-color 200ms $ease_out_quad;
 
-        &.current { min-width: 16px; }
+        &.done { background-color: bms-ink(0.55); }
+        &.current {
+            background-color: $bms_popup_fg_color;
+            min-width: 16px;
+        }
     }
 
     .claude-card-send {
         all: unset;
+        @include bms-button(0.1, 0.15, 0.3);
+        @include bms-focus-ring;
         padding: $base_padding ($base_padding * 3);
         border-radius: $forced_circular_radius;
         font-weight: bold;
+
+        &:disabled { @include bms-button-disabled; }
     }
 }
 
-// Finished turns (crates/shell/src/claude/peek.rs) are cards too, in the
-// colour of a turn nobody has seen.
+// A finished turn.
 .claude-peek {
     min-width: em_at_most(340px);
 
     .claude-card-icon { color: $accent_color; }
-}
 
-.claude-peek-answer {
-    all: unset;
-    margin: 0 $base_padding $base_padding;
-    padding: $base_padding ($base_padding * 1.5);
-    border-radius: $menuitem_border_radius;
+    .claude-peek-answer {
+        all: unset;
+        @include bms-button(0, 0.06, 0.12);
+        @include bms-focus-ring;
+        margin: 0 $base_padding $base_padding;
+        padding: $base_padding ($base_padding * 1.5);
+        border-radius: $menuitem_border_radius;
+    }
 }
 
 :root {
