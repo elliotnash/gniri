@@ -628,7 +628,7 @@ pub fn build(
     );
 
     // The subscriptions, which the bar keeps, keep the indicators.
-    subscriptions.extend(tray::follow(services, {
+    subscriptions.push(tray::follow(services, {
         let inner = Rc::clone(&inner);
         move |placement| inner.update(placement)
     }));

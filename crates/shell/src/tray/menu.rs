@@ -125,7 +125,7 @@ struct View {
 /// and tells the applications their menus closed.
 pub struct Live {
     view: Rc<View>,
-    _subscriptions: Vec<Subscription>,
+    _subscription: Subscription,
 }
 
 impl Drop for Live {
@@ -722,8 +722,8 @@ pub fn build(
             }
         }
     };
-    let subscriptions = if menu.item.is_some() {
-        vec![services.tray.state.subscribe(move |_| refresh())]
+    let subscription = if menu.item.is_some() {
+        services.tray.state.subscribe(move |_| refresh())
     } else {
         drag_rows(&view);
         super::follow(services, move |_| refresh())
@@ -734,7 +734,7 @@ pub fn build(
         widget,
         Live {
             view,
-            _subscriptions: subscriptions,
+            _subscription: subscription,
         },
     ))
 }

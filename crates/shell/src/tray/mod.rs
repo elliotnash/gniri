@@ -12,9 +12,10 @@ pub mod menu;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::ptr;
+use std::rc::{Rc, Weak};
 
-use gniri_core::Subscription;
+use gniri_core::{Store, Subscription};
 use gniri_services::apps;
 use gniri_services::niri::Window;
 use gniri_services::tray::{self, Item, Placed};
@@ -76,7 +77,7 @@ fn identify(services: &Services) -> Vec<(String, Item)> {
 }
 
 /// Where the indicators that show go, each with the id it is arranged by.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Placement {
     pub bar: Vec<(String, Item)>,
     pub overflow: Vec<(String, Item)>,
@@ -115,52 +116,81 @@ pub fn place(services: &Services) -> Placement {
     }
 }
 
-/// Calls `changed` with where the indicators go, now and whenever that, or
-/// something about one of them, changes.
-pub fn follow(
-    services: &Rc<Services>,
-    changed: impl Fn(&Placement) + 'static,
-) -> Vec<Subscription> {
-    let look = Rc::new({
-        let services = Rc::downgrade(services);
-        let last = RefCell::new(None);
-        move || {
-            let Some(services) = services.upgrade() else {
-                return;
-            };
-            let now = Rc::new(place(&services));
-            if last.borrow().as_ref() != Some(&now) {
-                last.replace(Some(Rc::clone(&now)));
-                changed(&now);
-            }
-        }
-    });
-    look();
-    vec![
-        services.tray.state.subscribe(calls(&look)),
-        services.tray_arrangement.subscribe(calls(&look)),
-        services
-            .config
-            .select(|config| config.tray.clone(), calls(&look)),
-        services
-            .apps
-            .state
-            .select(|apps| apps.installed.clone(), calls(&look)),
-        services.niri.select(
-            |niri| {
-                niri.windows
-                    .iter()
-                    .map(|window| (window.pid, window.app_id.clone()))
-                    .collect::<Vec<_>>()
-            },
-            calls(&look),
-        ),
-    ]
+thread_local! {
+    static FOLLOWED: RefCell<Weak<Followed>> = RefCell::default();
 }
 
-fn calls<T, F: Fn() + 'static>(look: &Rc<F>) -> impl Fn(&T) + use<T, F> {
-    let look = Rc::clone(look);
-    move |_| look()
+/// Where the indicators go, worked out once however many bars follow it, for
+/// as long as something does.
+struct Followed {
+    services: Weak<Services>,
+    placement: Store<Placement>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Followed {
+    fn new(services: &Rc<Services>) -> Self {
+        let placement = Store::new(place(services), crate::services::scheduler());
+        let update = Rc::new({
+            let (services, placement) = (Rc::downgrade(services), placement.clone());
+            move || {
+                if let Some(services) = services.upgrade() {
+                    placement.set(place(&services));
+                }
+            }
+        });
+        Self {
+            services: Rc::downgrade(services),
+            placement,
+            _subscriptions: vec![
+                services.tray.state.subscribe(calls_back(&update)),
+                services.tray_arrangement.subscribe(calls_back(&update)),
+                services
+                    .config
+                    .select(|config| config.tray.clone(), calls_back(&update)),
+                services
+                    .apps
+                    .state
+                    .select(|apps| apps.installed.clone(), calls_back(&update)),
+                services.niri.select(
+                    |niri| {
+                        niri.windows
+                            .iter()
+                            .map(|window| (window.pid, window.app_id.clone()))
+                            .collect::<Vec<_>>()
+                    },
+                    calls_back(&update),
+                ),
+            ],
+        }
+    }
+}
+
+fn calls_back<T, F: Fn() + 'static>(update: &Rc<F>) -> impl Fn(&T) + use<T, F> {
+    let update = Rc::clone(update);
+    move |_| update()
+}
+
+/// Calls `changed` with where the indicators go, now and whenever that, or
+/// something about one of them, changes.
+pub fn follow(services: &Rc<Services>, changed: impl Fn(&Placement) + 'static) -> Subscription {
+    let followed = FOLLOWED.with(|followed| {
+        let known = followed
+            .borrow()
+            .upgrade()
+            .filter(|known| ptr::eq(known.services.as_ptr(), Rc::as_ptr(services)));
+        known.unwrap_or_else(|| {
+            let new = Rc::new(Followed::new(services));
+            followed.replace(Rc::downgrade(&new));
+            new
+        })
+    });
+    let placement = followed.placement.clone();
+    placement.observe(move |placement| {
+        // What is followed is kept by what follows it.
+        let _kept = &followed;
+        changed(placement);
+    })
 }
 
 /// Writes down that the indicator arranged as `id` was let go of at `spot`.
