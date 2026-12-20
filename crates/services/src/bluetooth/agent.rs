@@ -2,14 +2,9 @@
 
 //! The pairing agent: when a Bluetooth device is paired, or one that is not
 //! trusted connects, BlueZ asks the session's agent what the user says: to
-//! type a PIN, to compare two numbers, to allow it at all.
-//!
-//! GNOME Shell has no such agent. GNOME Settings brings one while its
-//! Bluetooth panel is open (the gnome-bluetooth library), and nothing
-//! answers BlueZ the rest of the time. gniri's is there all the time, and
-//! asks with the words of gnome-bluetooth's pairing dialog, as the
-//! installed library has them (its source was not at hand).
-//! [`backend`] is the object on the bus.
+//! type a PIN, to compare two numbers, to allow it at all. It asks with the
+//! words of gnome-bluetooth's pairing dialog. [`backend`] is the object on
+//! the bus.
 
 pub mod backend;
 
@@ -55,8 +50,7 @@ pub fn passkey_text(passkey: u32) -> String {
 }
 
 impl Request {
-    /// The dialog's title. The texts are gnome-bluetooth's
-    /// (`BluetoothPairingDialog`).
+    /// The dialog's title.
     pub fn title(&self) -> String {
         match self.kind {
             Kind::EnterPin | Kind::EnterPasskey | Kind::Confirm(_) => tr("Confirm Bluetooth PIN"),

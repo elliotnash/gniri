@@ -2,10 +2,6 @@
 
 //! BlueZ, over the system bus.
 //!
-//! GNOME goes through the gnome-bluetooth library; this talks to `org.bluez`
-//! directly and ports the library's rules that `status/bluetooth.js` relies
-//! on (`bluetooth-client.c`, `bluetooth-device.c`, `bluetooth-utils.c`).
-//!
 //! Nothing here waits for a reply in line. A connect takes seconds, and the
 //! bus connection stops reading once a queue of unread signals is full, so a
 //! reply awaited while signals pile up would never arrive. Every call runs
@@ -97,24 +93,16 @@ async fn off_thread<T: Send + 'static>(
         .unwrap_or_else(|_| Err(std::io::Error::other("the thread stopped")))
 }
 
-/// Switches Bluetooth on or off. Port of `BtClient.toggleActive`:
+/// Switches Bluetooth on or off.
 ///
-/// ```js
-/// this._proxy.BluetoothAirplaneMode = active;
-/// if (!this._client.default_adapter_powered)
-///     this._client.default_adapter_powered = true;
-/// ```
-///
-/// Off, to GNOME, is the Bluetooth kill switch: it survives a reboot and
+/// Off is the Bluetooth kill switch, as in GNOME: it survives a reboot and
 /// powers the radio down, and an adapter behind a blocked switch refuses to
-/// be powered. So the switch is set first, as gnome-settings-daemon does for
-/// `BluetoothAirplaneMode`, and that needs no adapter: on some laptops the
-/// adapter is gone while its switch is off.
+/// be powered. So the switch is set first, and that needs no adapter: on
+/// some laptops the adapter is gone while its switch is off.
 ///
-/// Then `Powered` is set, off as well as on, which GNOME leaves to the
-/// switch: without a kill switch, or without the right to write to
-/// `/dev/rfkill`, it is all there is, and BlueZ makes nothing of being told
-/// what it already did.
+/// Then `Powered` is set, off as well as on: without a kill switch, or
+/// without the right to write to `/dev/rfkill`, it is all there is, and
+/// BlueZ makes nothing of being told what it already did.
 async fn set_power(
     connection: zbus::Connection,
     adapter: Option<String>,
@@ -239,9 +227,8 @@ impl Backend {
             .start(async move { Finished::Power { result: call.await } });
     }
 
-    /// Port of `bluetooth_client_connect_service`: `Connect` and
-    /// `Disconnect` on the device, which BlueZ answers once it is done or
-    /// has given up.
+    /// `Connect` or `Disconnect` on the device, which BlueZ answers once it
+    /// is done or has given up.
     fn request(&mut self, address: &str, method: &'static str, status: Status) {
         let Some(path) = self.objects.device_path(address).map(str::to_owned) else {
             return;
@@ -289,7 +276,6 @@ impl Backend {
                     self.busy.devices.remove(&path);
                 }
                 if let Err(error) = result {
-                    // By name, as GNOME logs it.
                     let name = self.objects.alias(&path).unwrap_or("a device that is gone");
                     eprintln!("gniri: bluetooth: request to {name} failed: {error}");
                 }

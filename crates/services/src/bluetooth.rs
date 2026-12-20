@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Bluetooth: the default adapter and the devices set up with it.
-//!
-//! [`backend`] talks to BlueZ. What the quick settings show is a port of
-//! `status/bluetooth.js`; where that leans on the gnome-bluetooth library
-//! (which devices can be connected to, what state the adapter is in), the
-//! library's rule is ported with it.
-
 pub mod agent;
 pub mod backend;
 mod kind;
@@ -35,8 +28,7 @@ pub struct State {
 pub struct Adapter {
     /// On, or on its way there.
     pub powered: bool,
-    /// Still on its way to `powered`: GNOME's "turning on" and "turning
-    /// off" adapter states.
+    /// Still on its way to `powered`: turning on or off.
     pub changing: bool,
 }
 
@@ -54,7 +46,7 @@ pub struct Device {
     /// Charge in percent, when the device reports it.
     pub battery: Option<u8>,
     /// The device offers something to connect to (audio, input, MIDI).
-    /// GNOME's menu hides the others, though they count as connected.
+    /// The menu hides the others, though they count as connected.
     pub connectable: bool,
 }
 
@@ -82,10 +74,8 @@ pub enum Status {
     Disconnecting,
 }
 
-/// What the backend reports.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// Everything, as it is now.
     State(State),
 }
 
@@ -107,8 +97,8 @@ impl Device {
         }
     }
 
-    /// What GNOME counts as connected: the link is up. It still is while a
-    /// disconnect is under way, and is not yet while connecting.
+    /// The link is up: it still is while a disconnect is under way, and is
+    /// not yet while connecting.
     pub fn connected(&self) -> bool {
         matches!(self.status, Status::Connected | Status::Disconnecting)
     }
@@ -119,8 +109,7 @@ impl Device {
         matches!(self.status, Status::Connecting | Status::Disconnecting)
     }
 
-    /// The row's second label: what a click does. Port of the `connected`
-    /// binding in `BluetoothDeviceItem`.
+    /// The row's second label: what a click does.
     pub fn action_label(&self) -> String {
         if self.connected() {
             tr("Disconnect")
@@ -129,7 +118,7 @@ impl Device {
         }
     }
 
-    /// Port of `BluetoothDeviceItem._updateAccessibleName`.
+    /// The row's name for screen readers.
     pub fn accessible_name(&self) -> String {
         if self.connected() {
             fill(&tr("Disconnect %s"), &[&self.name])
@@ -138,9 +127,8 @@ impl Device {
         }
     }
 
-    /// What clicking the row asks for. Port of `BtClient.toggleDevice`,
-    /// except while a request is under way: GNOME sends the same request
-    /// again, which BlueZ refuses as already in progress.
+    /// What clicking the row asks for: nothing while a request is under
+    /// way, which BlueZ would refuse as already in progress.
     pub fn activated(&self) -> Option<Command> {
         match self.status {
             Status::Disconnected => Some(Command::Connect(self.address.clone())),
@@ -149,8 +137,7 @@ impl Device {
         }
     }
 
-    /// The menu's order: connected devices first, then by name. Port of
-    /// `BluetoothToggle._getSortedDevices`.
+    /// The menu's order: connected devices first, then by name.
     pub fn menu_order(&self, other: &Self) -> Ordering {
         other
             .connected()
@@ -166,8 +153,7 @@ impl State {
         self.adapter.as_ref().is_some_and(|adapter| adapter.powered)
     }
 
-    /// Port of `BtClient.getDevices`: "Ignore any lingering device
-    /// references when turned off".
+    /// None while the adapter is off, whatever BlueZ still lists.
     fn listed(&self) -> &[Device] {
         if self.powered() { &self.devices } else { &[] }
     }
@@ -176,14 +162,12 @@ impl State {
         self.listed().iter().filter(|device| device.connected())
     }
 
-    /// The rows of the menu: the devices worth connecting to. Port of the
-    /// `connectable` binding in `BluetoothDeviceItem`.
+    /// The rows of the menu: the devices worth connecting to.
     pub fn menu_devices(&self) -> impl Iterator<Item = &Device> {
         self.listed().iter().filter(|device| device.connectable)
     }
 
-    /// The text the menu shows instead of an empty list. Port of
-    /// `BluetoothToggle._updatePlaceholder`.
+    /// The text the menu shows instead of an empty list.
     pub fn placeholder(&self) -> Option<String> {
         if self.menu_devices().next().is_some() {
             None
@@ -194,8 +178,7 @@ impl State {
         }
     }
 
-    /// The quick toggle's icon. Port of
-    /// `BluetoothToggle._getIconNameFromState`.
+    /// The quick toggle's icon.
     pub fn icon_name(&self) -> &'static str {
         match &self.adapter {
             Some(adapter) if adapter.changing => "bluetooth-acquiring-symbolic",
@@ -205,7 +188,6 @@ impl State {
     }
 
     /// The quick toggle's second line: the connected device, or how many.
-    /// Port of `BluetoothToggle._sync`.
     pub fn subtitle(&self) -> Option<String> {
         let mut connected = self.connected();
         let first = connected.next()?;
@@ -221,13 +203,12 @@ impl State {
         }
     }
 
-    /// GNOME shows the panel icon only while a device is connected. Port
-    /// of `Indicator._sync`.
+    /// The panel icon shows only while a device is connected.
     pub fn shows_indicator(&self) -> bool {
         self.connected().next().is_some()
     }
 
-    /// What clicking the toggle asks for. Port of `BtClient.toggleActive`.
+    /// What clicking the toggle asks for.
     pub fn toggled(&self) -> Command {
         Command::SetPowered(!self.powered())
     }

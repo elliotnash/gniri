@@ -39,11 +39,9 @@ impl AdapterRecord {
         update(&mut self.power_state, properties, "PowerState");
     }
 
-    /// Port of `adapter_get_state` in `bluetooth-client.c`. `target` is the
-    /// power state a request of ours is still bringing about, which stands
-    /// in for the answer until it is there, as `BtClient._predictedState`
-    /// does: "on many systems, there's a significant delay until the rfkill
-    /// state results in an adapter state change".
+    /// `target` is the power state a request of ours is still bringing
+    /// about. It stands in for the answer until that is there: the kill
+    /// switch can take a while to show in the adapter's state.
     fn adapter(&self, target: Option<bool>) -> Adapter {
         if let Some(powered) = target {
             return Adapter {
@@ -178,18 +176,15 @@ impl Objects {
     }
 
     /// The adapter everything is about: the first by object path.
-    ///
-    /// gnome-bluetooth takes the *last* instead (`should_be_default_adapter`
-    /// in `bluetooth-client.c`), so that a dongle plugged in later wins
-    /// over the built-in adapter. With one adapter the two agree.
+    /// gnome-bluetooth takes the last, so that a dongle plugged in later
+    /// wins over the built-in adapter.
     fn default_adapter(&self) -> Option<(&str, &AdapterRecord)> {
         self.adapters
             .first_key_value()
             .map(|(path, record)| (path.as_str(), record))
     }
 
-    /// The devices of the default adapter that `BtClient.getDevices` yields:
-    /// "paired or trusted".
+    /// The paired or trusted devices of the default adapter.
     fn listed(&self) -> impl Iterator<Item = (&str, &DeviceRecord)> {
         let adapter = self.default_adapter().map(|(path, _)| path);
         self.devices
@@ -221,8 +216,7 @@ impl Objects {
             return State::default();
         };
         let adapter = record.adapter(busy.power);
-        // `BtClient.getDevices`: "Ignore any lingering device references
-        // when turned off".
+        // BlueZ can still list devices while the adapter is off.
         let mut devices: Vec<Device> = if adapter.powered {
             self.listed()
                 .map(|(path, device)| Device {

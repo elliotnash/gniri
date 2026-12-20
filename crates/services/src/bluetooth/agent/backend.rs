@@ -33,7 +33,7 @@ pub const CAPABILITY: &str = "KeyboardDisplay";
     default_path = "/org/bluez"
 )]
 trait AgentManager {
-    /// Asking must not start BlueZ, which gnome-bluetooth does not either.
+    /// Asking must not start BlueZ.
     #[zbus(no_autostart)]
     fn register_agent(&self, agent: &ObjectPath<'_>, capability: &str) -> zbus::Result<()>;
     #[zbus(no_autostart)]
@@ -299,9 +299,8 @@ impl Runner {
         }
         let info = self.device(&device).await;
         // A device that was paired is let in without asking: it is one
-        // the user set up. (gnome-bluetooth's agent lets in paired input
-        // devices only, and marks them trusted; whether to trust a device
-        // for good is left to the user here.)
+        // the user set up. Unlike gnome-bluetooth, this does not mark it
+        // trusted for good.
         if kind == Kind::Connect && info.paired {
             if let Some(reply) = reply {
                 let _ = reply.send(Ok(Answer::Accepted)).await;

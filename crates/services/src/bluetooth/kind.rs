@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What kind of device BlueZ describes, by gnome-bluetooth's rules
-//! (`bluetooth-device.c`, `bluetooth-utils.c`): the icon it gets and whether
-//! it has anything to connect to.
+//! What kind of device BlueZ describes, by gnome-bluetooth's rules: the icon
+//! it gets and whether it has anything to connect to.
 
-/// Port of `update_connectable` in `bluetooth-device.c`: the device has a
-/// profile that connecting to makes use of.
+/// The device has a profile that connecting to makes use of.
 pub fn connectable(uuids: &[String]) -> bool {
     uuids.iter().any(|uuid| is_connectable(uuid))
 }
 
-/// Port of `bluetooth_uuid_to_string` in `bluetooth-utils.c`, for the
-/// profiles in `connectable_uuids` only.
 fn is_connectable(uuid: &str) -> bool {
     const MIDI: &str = "03B80E5A-EDE8-4B33-A751-6CE34EC4C700";
     // The library reads these as vendor numbers, none of which connects.
@@ -28,7 +24,6 @@ fn is_connectable(uuid: &str) -> bool {
     u32::from_str_radix(short, 16).is_ok_and(|profile| CONNECTABLE.contains(&profile))
 }
 
-/// `connectable_uuids` in `bluetooth-device.c`, by number.
 const CONNECTABLE: [u32; 10] = [
     0x1108, // HSP
     0x110A, // AudioSource
@@ -55,7 +50,6 @@ enum Kind {
     Other,
 }
 
-/// Port of `bluetooth_appearance_to_type` in `bluetooth-utils.c`.
 fn appearance_kind(appearance: u16) -> Option<Kind> {
     match (appearance & 0xffc0) >> 6 {
         // Phone, computer.
@@ -83,7 +77,6 @@ fn appearance_kind(appearance: u16) -> Option<Kind> {
     }
 }
 
-/// Port of `bluetooth_class_to_type` in `bluetooth-utils.c`.
 fn class_kind(class: u32) -> Option<Kind> {
     match (class & 0x1f00) >> 8 {
         // Computer, network.
@@ -134,14 +127,9 @@ fn class_kind(class: u32) -> Option<Kind> {
     }
 }
 
-/// Port of `device_resolve_type_and_icon` and `icon_override` in
-/// `bluetooth-client.c`: BlueZ's icon, except where the library knows
-/// better ("audio-card, you're ugly"). The result is what
-/// [`super::Device::icon`] holds, without "-symbolic".
-///
-/// Left out: the library names phones by maker, from the address
-/// ("phone-apple-iphone"); no icon theme GNOME ships has such icons, so the
-/// shell falls back to BlueZ's "phone" all the same.
+/// BlueZ's icon, except where the device's type says better; without
+/// "-symbolic". gnome-bluetooth also names phones by maker
+/// ("phone-apple-iphone"), which no icon theme has, so that is left out.
 pub fn icon(name: &str, bluez_icon: &str, class: u32, appearance: u16) -> String {
     if matches!(name, "ION iCade Game Controller" | "8Bitdo Zero GamePad") {
         return "input-gaming".to_owned();
