@@ -44,6 +44,16 @@ pub fn start(services: &Rc<Services>) -> Watch {
             _subscriptions: subscriptions,
         };
     }
+    subscriptions.push(services.config.select(|config| config.claude.enabled, {
+        let services = Rc::downgrade(services);
+        move |enabled| {
+            if let Some(services) = services.upgrade().filter(|_| *enabled) {
+                for part in [Part::Sessions, Part::ComputerUse] {
+                    services.claude.send(Command::Refresh(part));
+                }
+            }
+        }
+    }));
     let mut monitors = Vec::new();
     if let Some(dir) = claude::claude_dir() {
         monitors.extend(watch(services, &dir.join("sessions"), Part::Sessions));
@@ -57,6 +67,10 @@ pub fn start(services: &Rc<Services>) -> Watch {
     }
 }
 
+fn enabled(services: &Services) -> bool {
+    services.config.with(|config| config.claude.enabled)
+}
+
 /// Has `part` read again after `dir` changes, once the changes settle.
 fn watch(services: &Rc<Services>, dir: &Path, part: Part) -> Option<gio::FileMonitor> {
     let monitor = gio::File::for_path(dir)
@@ -68,7 +82,7 @@ fn watch(services: &Rc<Services>, dir: &Path, part: Part) -> Option<gio::FileMon
     monitor.connect_changed(move |_, _, _, _| {
         let services = services.clone();
         settle.set(SETTLE, move || {
-            if let Some(services) = services.upgrade() {
+            if let Some(services) = services.upgrade().filter(|it| enabled(it)) {
                 services.claude.send(Command::Refresh(part));
             }
         });
@@ -146,6 +160,7 @@ fn mark_wanting(services: &Rc<Services>) -> Vec<Subscription> {
                         state
                             .queue()
                             .into_iter()
+                            .filter(|_| enabled(&services))
                             .map(|session| {
                                 let window = window::find(session, niri, &learned);
                                 (session.id.clone(), (session.attention(), window))
@@ -202,8 +217,14 @@ fn mark_wanting(services: &Rc<Services>) -> Vec<Subscription> {
             move |_| check()
         },
     );
-    let on_sessions = services.claude.state.subscribe(move |_| check());
-    vec![on_niri, on_sessions]
+    let on_sessions = services.claude.state.subscribe({
+        let check = check.clone();
+        move |_| check()
+    });
+    let on_config = services
+        .config
+        .select(|config| config.claude.enabled, move |_| check());
+    vec![on_niri, on_sessions, on_config]
 }
 
 /// What was learned of a window goes with it.

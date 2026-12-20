@@ -219,7 +219,7 @@ fn urgent_terminals(niri: &niri::State) -> Vec<u64> {
 pub fn jump_next(services: &Rc<Services>) -> bool {
     let state = services.claude.state.get();
     let queue = state.queue();
-    if queue.is_empty() {
+    if queue.is_empty() || !super::enabled(services) {
         return false;
     }
     let learned = services.claude_windows.get();
