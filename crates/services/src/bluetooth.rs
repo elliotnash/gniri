@@ -9,6 +9,8 @@
 
 pub mod agent;
 pub mod backend;
+mod kind;
+mod objects;
 
 use gniri_core::{fill, tr, tr_n};
 use std::cmp::Ordering;
