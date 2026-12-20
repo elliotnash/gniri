@@ -154,7 +154,7 @@ $quick_search_spacing: 10px;
 
 .quick-search-description { @include fontsize(10pt); }
 
-.quick-search-status {
+.quick-search .quick-search-status {
     padding: 14px;
     @include title_4;
 }
