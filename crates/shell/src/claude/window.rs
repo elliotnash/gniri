@@ -215,23 +215,18 @@ fn urgent_terminals(niri: &niri::State) -> Vec<u64> {
 }
 
 /// Jumps to the session that has waited longest for the user, or, from
-/// one of them, to the next. False when none waits.
-pub fn jump_next(services: &Rc<Services>) -> bool {
+/// one of them, to the next.
+pub fn jump_next(services: &Rc<Services>) {
     let state = services.claude.state.get();
     let queue = state.queue();
     if queue.is_empty() || !super::enabled(services) {
-        return false;
+        return;
     }
-    let learned = services.claude_windows.get();
-    let next = services.niri.with(|niri| {
-        let focused = niri.windows.iter().find(|window| window.focused)?;
-        let current = queue
-            .iter()
-            .position(|session| find(session, niri, &learned) == Some(focused.id))?;
-        Some((current + 1) % queue.len())
-    });
-    jump(services, queue[next.unwrap_or(0)]);
-    true
+    let current = queue
+        .iter()
+        .position(|session| has_focus(services, session));
+    let next = current.map_or(0, |current| (current + 1) % queue.len());
+    jump(services, queue[next]);
 }
 
 #[cfg(test)]
