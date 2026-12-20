@@ -188,6 +188,41 @@ $bms_drop_ring: inset 0 0 0 2px st-transparentize(-st-accent-color, 0.2);
     }
 }
 
+// The dash's items, as an application dragged over them would land.
+#dash .overview-tile.drop .overview-icon { background-color: $bms_dash_active; }
+
+// What light.css says beyond the colours above: black on the cards, and
+// the states of what lies on one.
+@if $bms_light {
+    .controls-manager {
+        // An icon the keyboard is on is brighter than one pointed at.
+        .icon-grid .overview-tile.selected {
+            background-color: rgba(255, 255, 255, 0.19);
+        }
+
+        .search-section-content,
+        .search-section-content label,
+        .search-provider-icon,
+        .page-navigation-arrow {
+            color: rgba(0, 0, 0, 0.85);
+        }
+
+        .search-section-content .app-grid-running-dot {
+            background-color: rgba(0, 0, 0, 0.65);
+        }
+
+        .list-search-result,
+        .search-provider-icon {
+            &:hover, &.selected { background-color: rgba(0, 0, 0, 0.13); }
+            &:active, &.selected:hover, &.selected:active {
+                background-color: rgba(0, 0, 0, 0.19);
+            }
+        }
+
+        .list-search-result-description { color: $bms_overview_description_fg; }
+    }
+}
+
 // The folder's dialog: appfolders.css `.appfolder-dialogs-dark` and
 // `-light`. The shade is `DIALOG_SHADE_NORMAL` and `_HIGHLIGHT` at a
 // quarter, as the extension has them.
@@ -226,12 +261,14 @@ $bms_folder_fg: bms-pick(rgba(255, 255, 255, 0.9), rgba(0, 0, 0, 0.85));
         &:focus-visible { box-shadow: inset 0 0 0 2px $bms_focus_ring_color; }
     }
 
-    .overview-tile {
+    // As specific as the app grid's own tiles, which are white when pointed at.
+    .icon-grid .overview-tile {
         color: $bms_folder_fg;
         background-color: transparent;
 
         &:hover, &.selected, &.menu-open { background-color: bms-ink(0.13); }
-        &:active { background-color: bms-ink(0.19); }
+        &:active, &.selected:hover { background-color: bms-ink(0.19); }
+        &.selected:active { background-color: bms-ink(bms-pick(0.24, 0.19)); }
     }
 
     .page-indicator-icon {
@@ -245,41 +282,6 @@ $bms_folder_fg: bms-pick(rgba(255, 255, 255, 0.9), rgba(0, 0, 0, 0.85));
     }
 
     .app-grid-running-dot { background-color: bms-pick($system_fg_color, #222226); }
-}
-
-// The dash's items, as an application dragged over them would land.
-#dash .overview-tile.drop .overview-icon { background-color: $bms_dash_active; }
-
-// What light.css says beyond the colours above: black on the cards, and
-// the states of what lies on one.
-@if $bms_light {
-    .controls-manager {
-        // An icon the keyboard is on is brighter than one pointed at.
-        .icon-grid .overview-tile.selected {
-            background-color: rgba(255, 255, 255, 0.19);
-        }
-
-        .search-section-content,
-        .search-section-content label,
-        .search-provider-icon,
-        .page-navigation-arrow {
-            color: rgba(0, 0, 0, 0.85);
-        }
-
-        .search-section-content .app-grid-running-dot {
-            background-color: rgba(0, 0, 0, 0.65);
-        }
-
-        .list-search-result,
-        .search-provider-icon {
-            &:hover, &.selected { background-color: rgba(0, 0, 0, 0.13); }
-            &:active, &.selected:hover, &.selected:active {
-                background-color: rgba(0, 0, 0, 0.19);
-            }
-        }
-
-        .list-search-result-description { color: $bms_overview_description_fg; }
-    }
 }
 
 :root {
