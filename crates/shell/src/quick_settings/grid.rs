@@ -8,11 +8,13 @@
 //! the row its item is in, across the full width, pushing the rows below it
 //! down.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
-use gtk::glib;
-use gtk::prelude::*;
-use gtk::subclass::prelude::*;
+use adw::prelude::*;
+use adw::subclass::prelude::*;
+use gtk::{glib, graphene};
+
+use crate::widgets::motion::Eased;
 
 /// GNOME Shell places an open menu one pixel left of and above where the
 /// grid makes room for it: the menus live in an overlay bound to the menu's
@@ -20,6 +22,10 @@ use gtk::subclass::prelude::*;
 /// Measured on GNOME Shell 51.1 (tests/visual/reference: the grid is at x
 /// 1403 and the row above the menu ends at y 295; the menu is at 1402, 294).
 const MENU_OFFSET: (i32, i32) = (-1, -1);
+
+/// How long `QuickSettingsMenu._setDimmed` takes: as the transition of
+/// `.popup-menu-content.shaded` in the theme.
+const DIM_TIME: u32 = 400;
 
 struct Item {
     widget: gtk::Widget,
@@ -36,6 +42,8 @@ mod imp {
         pub(super) columns: Cell<usize>,
         pub(super) row_spacing: Cell<i32>,
         pub(super) column_spacing: Cell<i32>,
+        /// How bright the items are, 1 unless a menu is open.
+        pub(super) brightness: OnceCell<Eased>,
     }
 
     #[glib::object_subclass]
@@ -105,6 +113,32 @@ mod imp {
     }
 
     impl WidgetImpl for QuickGrid {
+        /// The items between two menus are dimmed as one: each on its own
+        /// would take the GPU an image of its own at every frame.
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let brightness = self.brightness.get().map_or(1.0, Eased::value) as f32;
+            if brightness == 1.0 {
+                self.parent_snapshot(snapshot);
+                return;
+            }
+            let obj = self.obj();
+            let shown = |item: &Item| item.menu.as_ref().is_some_and(|menu| menu.is_visible());
+            let dim = graphene::Matrix::new_scale(brightness, brightness, brightness);
+            for items in self.items.borrow().split_inclusive(shown) {
+                snapshot.push_color_matrix(&dim, &graphene::Vec4::zero());
+                for item in items {
+                    obj.snapshot_child(&item.widget, snapshot);
+                }
+                snapshot.pop();
+                if let Some(Item {
+                    menu: Some(menu), ..
+                }) = items.last()
+                {
+                    obj.snapshot_child(menu, snapshot);
+                }
+            }
+        }
+
         /// A menu's text can wrap (Bluetooth's "No available or connected
         /// devices"), so how high the grid is depends on how wide it is.
         fn request_mode(&self) -> gtk::SizeRequestMode {
@@ -210,6 +244,12 @@ impl QuickGrid {
         imp.columns.set(columns);
         imp.row_spacing.set(row_spacing);
         imp.column_spacing.set(column_spacing);
+        let weak = grid.downgrade();
+        let _ = imp.brightness.set(Eased::new(&grid, 1.0, move |_| {
+            if let Some(grid) = weak.upgrade() {
+                grid.queue_draw();
+            }
+        }));
         grid
     }
 
@@ -230,19 +270,18 @@ impl QuickGrid {
     }
 
     /// Dims every item, leaving the menus as they are. GNOME dims the whole
-    /// menu under the open submenu (`QuickSettingsMenu._setDimmed`); the
-    /// submenu is a child of this grid here, so the items are dimmed one by
-    /// one instead.
-    ///
-    /// The class is not called "dimmed": libadwaita has a class of that
-    /// name, which makes a widget 55% opaque.
+    /// menu under the open submenu (`QuickSettingsMenu._setDimmed`), which is
+    /// a child of this grid here.
     pub fn set_dimmed(&self, dimmed: bool) {
-        for item in self.imp().items.borrow().iter() {
-            if dimmed {
-                item.widget.add_css_class("shaded");
-            } else {
-                item.widget.remove_css_class("shaded");
-            }
+        let brightness = if dimmed {
+            crate::style::token("quick-settings-dim-brightness")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        if let Some(eased) = self.imp().brightness.get() {
+            eased.ease(brightness, DIM_TIME, adw::Easing::EaseOutQuad, || {});
         }
     }
 }

@@ -43,13 +43,6 @@ $quick_toggle_height: 48px; // $scalable_icon_size * 3
     .icon-button, .button {
         padding: ceil($base_padding * 1.75);
     }
-
-    // `QuickSettingsMenu._setDimmed`
-    .quick-settings-grid > * {
-        transition: filter $quick_settings_dim_time $ease_out_quad;
-
-        &.shaded { filter: brightness($quick_settings_dim_brightness); }
-    }
 }
 
 .quick-toggle, .quick-toggle-has-menu {
