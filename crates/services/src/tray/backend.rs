@@ -819,8 +819,8 @@ impl Worker {
                         &(x, y),
                     )
                     .await;
-                if let Some(Err(zbus::Error::MethodError(name, _, _))) = &answer
-                    && name.as_str() == "org.freedesktop.DBus.Error.UnknownMethod"
+                if let Some(Err(zbus::Error::FDO(error))) = answer
+                    && matches!(*error, zbus::fdo::Error::UnknownMethod(_))
                 {
                     self.items[index].reported.activates = false;
                     return self.send(Event::CannotActivate(key)).await;

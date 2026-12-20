@@ -135,6 +135,21 @@ impl Indicator {
     }
 }
 
+/// An item that says it has `Activate`, and then knows nothing of it.
+struct Boaster;
+
+#[zbus::interface(name = "org.kde.StatusNotifierItem")]
+impl Boaster {
+    fn activate(&self, _x: i32, _y: i32) -> zbus::fdo::Result<()> {
+        Err(zbus::fdo::Error::UnknownMethod("no Activate".to_owned()))
+    }
+
+    #[zbus(property)]
+    fn id(&self) -> String {
+        "boaster".to_owned()
+    }
+}
+
 fn entry(
     id: i32,
     properties: Vec<(&str, Variant<'static>)>,
@@ -449,6 +464,33 @@ fn an_indicator_registered_by_its_path_opens_its_menu_on_a_click() {
     );
     assert_eq!(item.name(), "solaar", "named by its id without a title");
     assert!(item.app_hints.contains(&"solaar".to_owned()));
+}
+
+#[test]
+fn an_item_without_the_activate_it_lists_is_found_out() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let mut tray = Follower::<State>::new(bus.run(backend::run));
+    bus.wait_for_name(WATCHER);
+
+    let app = bus.connection();
+    let path = "/StatusNotifierItem";
+    block_on(app.object_server().at(path, Boaster)).unwrap();
+    register(&app, path);
+    let key = format!("{}{path}", app.unique_name().unwrap());
+    tray.wait("the item", |state| {
+        state.item(&key).is_some_and(|item| item.activates)
+    });
+
+    tray.send(Command::Activate {
+        key: key.clone(),
+        at: Point::default(),
+        token: None,
+    });
+    tray.wait("the item to be found out", |state| {
+        state.item(&key).is_some_and(|item| !item.activates)
+    });
 }
 
 /// Another program's watcher, listing one item and taking hosts.

@@ -438,13 +438,9 @@ struct Answer {
 
 /// A bus error that only says the provider is not there to be asked.
 fn absent(error: &zbus::Error) -> bool {
-    matches!(
-        error,
-        zbus::Error::MethodError(name, _, _) if matches!(
-            name.as_str(),
-            "org.freedesktop.DBus.Error.ServiceUnknown" | "org.freedesktop.DBus.Error.NameHasNoOwner"
-        )
-    )
+    use zbus::fdo::Error::{NameHasNoOwner, ServiceUnknown};
+    matches!(error, zbus::Error::FDO(error)
+        if matches!(**error, ServiceUnknown(_) | NameHasNoOwner(_)))
 }
 
 async fn has_owner(connection: &zbus::Connection, bus_name: &str) -> zbus::Result<bool> {
@@ -1184,6 +1180,15 @@ Version=2
         let without_id = [metas[0].clone(), meta(vec![("name", text("Second"))])];
         assert!(results(&ids, &without_id).is_err());
         assert_eq!(results(&[], &[]).unwrap(), []);
+    }
+
+    #[test]
+    fn a_provider_that_is_not_there_is_no_fault() {
+        use zbus::fdo::Error;
+        let text = || "org.example.Absent".to_owned();
+        assert!(absent(&Error::ServiceUnknown(text()).into()));
+        assert!(absent(&Error::NameHasNoOwner(text()).into()));
+        assert!(!absent(&Error::UnknownMethod(text()).into()));
     }
 
     #[test]
