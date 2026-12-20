@@ -458,10 +458,6 @@ impl Client {
         }
     }
 
-    pub fn toggle_overview(&self) -> Result<(), String> {
-        self.action(Action::ToggleOverview {})
-    }
-
     pub fn focus_workspace(&self, id: u64) -> Result<(), String> {
         self.action(Action::FocusWorkspace {
             reference: WorkspaceReferenceArg::Id(id),
