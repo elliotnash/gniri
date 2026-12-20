@@ -12,6 +12,8 @@
 //! Nothing here moves anything on screen. A drag ends in one of the
 //! methods of [`State`] that return the arrangement as it is afterwards.
 
+use std::collections::HashMap;
+
 use gniri_core::tr;
 use serde::{Deserialize, Serialize};
 
@@ -286,20 +288,25 @@ impl State {
             .collect();
         items.extend(folders.into_iter().map(GridItem::Folder));
 
+        let mut places = HashMap::new();
+        for (place, entry) in self.layout.grid.iter().enumerate() {
+            let key = match entry {
+                Entry::App(id) => (false, bare_id(id)),
+                Entry::Folder { folder } => (true, folder.as_str()),
+            };
+            places.entry(key).or_insert(place);
+        }
         let place = |item: &GridItem| {
-            let entry = item.entry();
-            self.layout
-                .grid
-                .iter()
-                .position(|other| match (other, &entry) {
-                    (Entry::App(a), Entry::App(b)) => bare_id(a) == b,
-                    (a, b) => a == b,
-                })
+            let key = match item {
+                GridItem::App(app) => (false, app.id.as_str()),
+                GridItem::Folder(folder) => (true, folder.id),
+            };
+            places.get(&key).copied().unwrap_or(usize::MAX)
         };
         // Stable, so that what has no place stays in name order, and the
         // folders among the applications.
-        items.sort_by_key(|item| item.name().to_lowercase());
-        items.sort_by_key(|item| place(item).unwrap_or(usize::MAX));
+        items.sort_by_cached_key(|item| item.name().to_lowercase());
+        items.sort_by_key(place);
         items
     }
 
