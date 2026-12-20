@@ -7,12 +7,13 @@ mod common;
 
 use std::collections::HashMap;
 use std::process::Command as Process;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 use gniri_core::LocalTime;
+use gniri_services::bus::within;
 use gniri_services::notifications::backend::{NAME, PATH, run};
 use gniri_services::notifications::{Command, Image, State, Urgency};
 use zbus::Variant;
@@ -65,21 +66,9 @@ impl Signals {
     {
         let deadline = Instant::now() + TIMEOUT;
         loop {
-            assert!(Instant::now() < deadline, "no {member} signal arrived");
-            let message = block_on(futures_lite::future::or(
-                async { self.0.next().await.and_then(Result::ok) },
-                async {
-                    let (sender, receiver) = async_channel::bounded::<()>(1);
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(200));
-                        let _ = sender.send_blocking(());
-                    });
-                    let _ = receiver.recv().await;
-                    None
-                },
-            ));
-            let Some(message) = message else {
-                continue;
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Some(Some(Ok(message))) = block_on(within(left, self.0.next())) else {
+                panic!("no {member} signal arrived");
             };
             let header = message.header();
             if header.message_type() == zbus::message::Type::Signal

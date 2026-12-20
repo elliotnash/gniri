@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use async_channel::{Receiver, Sender};
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
+use gniri_services::bus::within;
 use gniri_services::events::{self, Command, backend};
 use zbus::OwnedVariant;
 use zbus::object_server::SignalEmitter;
@@ -108,21 +109,10 @@ fn events_follow_the_calendar_server() {
     });
 
     calendar.send(Command::SetRange(1000, 2000));
-    let asked = block_on(futures_lite::future::or(
-        async { asks.recv().await.ok() },
-        async {
-            let (sender, receiver) = async_channel::bounded::<()>(1);
-            std::thread::spawn(move || {
-                std::thread::sleep(TIMEOUT);
-                let _ = sender.send_blocking(());
-            });
-            let _ = receiver.recv().await;
-            None
-        },
-    ));
+    let asked = block_on(within(TIMEOUT, asks.recv()));
     assert_eq!(
         asked,
-        Some((1000, 2000, true)),
+        Some(Ok((1000, 2000, true))),
         "asked for the span, afresh"
     );
     calendar.wait("the span's events", |state| state.events.len() == 3);

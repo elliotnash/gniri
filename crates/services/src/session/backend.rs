@@ -2,15 +2,16 @@
 
 //! logind, over the system bus, and the screen locker.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
+use futures_lite::future::or;
 use zbus::OwnedFd;
 
 use super::locker::{Exit, Locker, Report};
 use super::{Command, Event};
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, Wakes, merge};
 use crate::logind::{self, ManagerProxy, SessionProxy};
 
 /// A locker that keeps crashing is started again this often, then given
@@ -40,7 +41,8 @@ enum Wake {
 struct Lock<'a> {
     locker: Box<dyn Locker>,
     reports: Sender<Report>,
-    retries: Sender<()>,
+    /// When to start a crashed locker again.
+    retry_at: Option<Instant>,
     events: Sender<Event>,
     manager: ManagerProxy<'a>,
     session: Option<SessionProxy<'a>>,
@@ -144,11 +146,7 @@ impl Lock<'_> {
                         // compositor showing nothing until another takes
                         // over; one that dies before was still asked for.
                         eprintln!("gniri: session: the screen locker failed; starting it again");
-                        let retries = self.retries.clone();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(RETRY_DELAY);
-                            let _ = retries.send_blocking(());
-                        });
+                        self.retry_at = Some(Instant::now() + RETRY_DELAY);
                         true
                     }
                 }
@@ -191,11 +189,9 @@ pub async fn run(
     }
 
     let (reports, locker_reports) = async_channel::unbounded();
-    let (retries, retry) = async_channel::unbounded();
     let mut streams: Vec<Wakes<Wake>> = vec![
         Box::pin(commands.map(Wake::Command)),
         Box::pin(locker_reports.map(Wake::Locker)),
-        Box::pin(retry.map(|()| Wake::Retry)),
         Box::pin(
             manager
                 .receive_prepare_for_sleep()
@@ -216,7 +212,7 @@ pub async fn run(
     let mut lock = Lock {
         locker,
         reports,
-        retries,
+        retry_at: None,
         events,
         manager: manager.clone(),
         session: session.clone(),
@@ -229,7 +225,14 @@ pub async fn run(
     };
     lock.hold_sleep().await;
 
-    while let Some(wake) = wakes.next().await {
+    loop {
+        let retry = async {
+            bus::until(lock.retry_at).await;
+            Some(Wake::Retry)
+        };
+        let Some(wake) = or(retry, wakes.next()).await else {
+            break;
+        };
         match wake {
             Wake::Command(command) => {
                 let result = match command {
@@ -261,7 +264,11 @@ pub async fn run(
                     }
                 }
             }
-            Wake::LockRequested | Wake::Retry => lock.start(),
+            Wake::LockRequested => lock.start(),
+            Wake::Retry => {
+                lock.retry_at = None;
+                lock.start();
+            }
             Wake::Sleep(true) => {
                 lock.sleeping = true;
                 if lock.lock_on_suspend && !lock.locked {

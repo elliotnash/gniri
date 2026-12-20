@@ -28,6 +28,7 @@ use zbus::Variant;
 use super::{
     ALL_RESULTS, Command, Event, Image, MAX_RESULTS, ProviderInfo, ResultItem, filter_results,
 };
+use crate::bus::until;
 use crate::desktop_entry::{self, DesktopEntry};
 use crate::values::{Properties, non_empty};
 
@@ -332,64 +333,6 @@ impl<T> Tasks<T> {
     }
 }
 
-/// One alarm at a time, kept by a thread that sleeps: the bus thread has
-/// no clock of its own to wait on.
-struct Alarm {
-    set: std::sync::mpsc::Sender<Option<(u64, Instant)>>,
-    /// Yields the number an alarm was set with, once its time has come.
-    rang: Receiver<u64>,
-}
-
-impl Alarm {
-    fn start() -> Option<Self> {
-        let (set, changes) = std::sync::mpsc::channel::<Option<(u64, Instant)>>();
-        let (ring, rang) = async_channel::unbounded();
-        let spawned = std::thread::Builder::new()
-            .name("search-alarm".to_owned())
-            .spawn(move || {
-                let mut pending: Option<(u64, Instant)> = None;
-                loop {
-                    let change = match pending {
-                        Some((number, at)) => {
-                            let left = at.saturating_duration_since(Instant::now());
-                            match changes.recv_timeout(left) {
-                                Ok(change) => change,
-                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                                    if ring.send_blocking(number).is_err() {
-                                        return;
-                                    }
-                                    None
-                                }
-                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-                            }
-                        }
-                        None => match changes.recv() {
-                            Ok(change) => change,
-                            Err(_) => return,
-                        },
-                    };
-                    pending = change;
-                }
-            });
-        match spawned {
-            Ok(_) => Some(Self { set, rang }),
-            Err(error) => {
-                eprintln!("gniri: search: no timeouts, cannot start their thread: {error}");
-                None
-            }
-        }
-    }
-
-    /// Replaces whatever alarm is set.
-    fn set(&self, number: u64, after: Duration) {
-        let _ = self.set.send(Some((number, Instant::now() + after)));
-    }
-
-    fn cancel(&self) {
-        let _ = self.set.send(None);
-    }
-}
-
 /// What a provider said to one search.
 struct Answer {
     provider: String,
@@ -580,8 +523,8 @@ enum Wake {
     /// The shell went away.
     Closed,
     Answer(Answer),
-    /// The alarm set for the search of this number rang.
-    Late(u64),
+    /// The search has run for as long as it may.
+    Late,
     /// A call nobody waited for is through.
     Told,
 }
@@ -610,10 +553,9 @@ pub async fn serve(
         return Ok(());
     }
 
-    let alarm = Alarm::start();
-    // The search that is running: its number, its terms, the tasks asking
-    // each provider, and the providers that have yet to answer.
-    let mut number = 0;
+    // The search that is running: when its time is up, its terms, the tasks
+    // asking each provider, and the providers that have yet to answer.
+    let mut ends: Option<Instant> = None;
     let mut terms: Vec<String> = Vec::new();
     let mut asking: Tasks<Answer> = Tasks::new();
     let mut awaited: Vec<String> = Vec::new();
@@ -628,14 +570,8 @@ pub async fn serve(
             or(
                 async { commands.recv().await.map_or(Wake::Closed, Wake::Command) },
                 async {
-                    match &alarm {
-                        Some(alarm) => match alarm.rang.recv().await {
-                            Ok(number) => Wake::Late(number),
-                            // The thread is gone; there will be no alarms.
-                            Err(_) => std::future::pending().await,
-                        },
-                        None => std::future::pending().await,
-                    }
+                    until(ends).await;
+                    Wake::Late
                 },
             ),
             or(async { Wake::Answer(asking.next().await) }, async {
@@ -645,13 +581,6 @@ pub async fn serve(
         )
         .await;
 
-        let finished = |awaited: &[String]| {
-            if awaited.is_empty()
-                && let Some(alarm) = &alarm
-            {
-                alarm.cancel();
-            }
-        };
         // The terms to search for afresh, if this wake asks for that.
         let search = match wake {
             Wake::Closed => return Ok(()),
@@ -717,7 +646,9 @@ pub async fn serve(
             }
             Wake::Answer(answer) => {
                 awaited.retain(|provider| *provider != answer.provider);
-                finished(&awaited);
+                if awaited.is_empty() {
+                    ends = None;
+                }
                 // A provider expanded while its answer was on the way:
                 // the rest of what it found is asked for at once.
                 if !answer.all
@@ -749,11 +680,8 @@ pub async fn serve(
                 }
                 None
             }
-            Wake::Late(late) => {
-                // An alarm of a search that has been replaced since.
-                if late != number {
-                    continue;
-                }
+            Wake::Late => {
+                ends = None;
                 asking.clear();
                 for provider in std::mem::take(&mut awaited) {
                     eprintln!("gniri: search: {provider} did not answer in {timeout:?}");
@@ -778,10 +706,9 @@ pub async fn serve(
         asking.clear();
         awaited.clear();
         found.clear();
-        number += 1;
+        ends = None;
         terms = new_terms;
         if terms.is_empty() {
-            finished(&awaited);
             continue;
         }
         let started = Event::Started {
@@ -800,9 +727,8 @@ pub async fn serve(
                 all,
             ));
         }
-        match &alarm {
-            Some(alarm) if !awaited.is_empty() => alarm.set(number, timeout),
-            _ => {}
+        if !awaited.is_empty() {
+            ends = Some(Instant::now() + timeout);
         }
     }
 }
@@ -1184,18 +1110,5 @@ Version=2
             let waited = or(async { Some(tasks.next().await) }, async { None }).await;
             assert_eq!(waited, None);
         });
-    }
-
-    #[test]
-    fn the_alarm_rings_once_for_the_last_time_set() {
-        let alarm = Alarm::start().unwrap();
-        alarm.set(1, Duration::from_secs(60));
-        alarm.set(2, Duration::from_millis(20));
-        assert_eq!(alarm.rang.recv_blocking().unwrap(), 2);
-        alarm.set(3, Duration::from_millis(20));
-        alarm.cancel();
-        alarm.set(4, Duration::from_millis(40));
-        assert_eq!(alarm.rang.recv_blocking().unwrap(), 4);
-        assert!(alarm.rang.is_empty());
     }
 }

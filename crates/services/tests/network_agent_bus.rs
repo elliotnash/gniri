@@ -12,6 +12,7 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
+use gniri_services::bus::within;
 use gniri_services::network::agent::backend::{self, IDENTIFIER, PATH};
 use gniri_services::network::agent::keyring::Keyring;
 use gniri_services::network::agent::{
@@ -66,19 +67,9 @@ fn network_manager(bus: &MockBus) -> (zbus::Connection, Receiver<String>) {
 }
 
 fn next_registration(registered: &Receiver<String>) -> String {
-    block_on(futures_lite::future::or(
-        async { registered.recv().await.ok() },
-        async {
-            let (sender, receiver) = async_channel::bounded::<()>(1);
-            std::thread::spawn(move || {
-                std::thread::sleep(TIMEOUT);
-                let _ = sender.send_blocking(());
-            });
-            let _ = receiver.recv().await;
-            None
-        },
-    ))
-    .expect("the agent registers")
+    block_on(within(TIMEOUT, registered.recv()))
+        .expect("the agent registers in time")
+        .expect("the manager is there")
 }
 
 fn setup() -> Option<Setup> {

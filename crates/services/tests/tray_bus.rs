@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use async_channel::{Receiver, Sender};
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
+use gniri_services::bus::within;
 use gniri_services::tray::backend::{self, WATCHER, WATCHER_PATH};
 use gniri_services::tray::{Command, Point, State, Toggle};
 use zbus::object_server::SignalEmitter;
@@ -235,19 +236,9 @@ impl DbusMenu {
 
 /// Waits for the next thing an application was asked.
 fn next(asks: &Receiver<String>) -> String {
-    block_on(futures_lite::future::or(
-        async { asks.recv().await.ok() },
-        async {
-            let (sender, receiver) = async_channel::bounded::<()>(1);
-            std::thread::spawn(move || {
-                std::thread::sleep(TIMEOUT);
-                let _ = sender.send_blocking(());
-            });
-            let _ = receiver.recv().await;
-            None
-        },
-    ))
-    .expect("the application was asked something in time")
+    block_on(within(TIMEOUT, asks.recv()))
+        .expect("the application was asked something in time")
+        .expect("the application is there")
 }
 
 fn register(app: &zbus::Connection, service: &str) {
