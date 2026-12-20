@@ -177,9 +177,8 @@ fn tick(services: &Rc<Services>, timer: caffeine::Timer, next: &Rc<Timer>) {
     if services.sandboxed {
         return;
     }
-    let (_, next_second) = SystemClock::read();
     let (services, then) = (Rc::downgrade(services), Rc::downgrade(next));
-    next.set(next_second, move || {
+    next.set(SystemClock::until_next_second(), move || {
         if let (Some(services), Some(next)) = (services.upgrade(), then.upgrade()) {
             tick(&services, timer, &next);
         }

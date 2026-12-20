@@ -23,6 +23,7 @@ serde_json.workspace = true
 async-channel.workspace = true
 glib-unix.workspace = true
 libc.workspace = true
+rustix.workspace = true
 
 [build-dependencies]
 glib-build-tools = "0.22"

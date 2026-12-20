@@ -55,6 +55,8 @@ niri-ipc = "=26.4.0"
 # numbers (no calls into libc, which would be `unsafe`).
 glib-unix = "0.22"
 libc = "0.2"
+# The system's timers, for the clock.
+rustix = { version = "1", features = ["time"] }
 
 [workspace.lints.rust]
 # To be avoided. The exceptions are marked `#[expect(unsafe_code)]`, each

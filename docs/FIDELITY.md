@@ -47,8 +47,6 @@ are tested against a capture of GNOME's dark style (docs/TESTING.md). See
   or narrower. In GNOME the bar makes room at once.
 - **Keyboard focus.** GNOME's panel can be reached with Ctrl+Alt+Tab. gniri's
   takes none.
-- **Clock after resume.** After a suspend the clock can be stale until the
-  next minute starts.
 - **The clock's text is centred in its pill**, a pixel lower than GNOME
   draws it. GNOME's sits about a pixel above the middle of the pill that
   shows on hover and while the date menu is open, and looked wrong there.

@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,13 +21,17 @@ use gniri_services::{
     search, session, state, toggles, tray,
 };
 use gtk::glib;
+use rustix::io::Errno;
+use rustix::time::{
+    Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create,
+    timerfd_settime,
+};
 
 use crate::dialogs::{Modals, end_session};
 use crate::menus::Menus;
 use crate::overview::Overview;
 use crate::quick_search::QuickSearch;
 use crate::settings;
-use crate::timer::Timer;
 
 /// Runs store notifications from the GLib main loop.
 ///
@@ -75,37 +80,30 @@ impl SystemClock {
         let time = glib::DateTime::from_unix_local(unix)
             .or_else(|_| glib::DateTime::now_local())
             .expect("the local time is representable");
-        LocalTime {
-            year: time.year(),
-            month: time.month() as u8,
-            day: time.day_of_month() as u8,
-            hour: time.hour() as u8,
-            minute: time.minute() as u8,
-            second: time.second() as u8,
-        }
+        local_time(&time)
     }
 
-    /// The local time, and how long it is until its next second.
-    pub fn read() -> (LocalTime, Duration) {
-        let now = glib::DateTime::now_local().expect("the local time is representable");
-        let time = LocalTime {
-            year: now.year(),
-            month: now.month() as u8,
-            day: now.day_of_month() as u8,
-            hour: now.hour() as u8,
-            minute: now.minute() as u8,
-            second: now.second() as u8,
-        };
-        let left = 1_000_000 - now.microsecond().clamp(0, 999_999) as u64;
-        // Just after the second, never just before it.
-        let next_second = Duration::from_micros(left) + Duration::from_millis(5);
-        (time, next_second)
+    /// How long it is until just after the clock's next second.
+    pub fn until_next_second() -> Duration {
+        let into = glib::real_time().rem_euclid(1_000_000) as u64;
+        Duration::from_micros(1_000_000 - into) + Duration::from_millis(5)
+    }
+}
+
+fn local_time(time: &glib::DateTime) -> LocalTime {
+    LocalTime {
+        year: time.year(),
+        month: time.month() as u8,
+        day: time.day_of_month() as u8,
+        hour: time.hour() as u8,
+        minute: time.minute() as u8,
+        second: time.second() as u8,
     }
 }
 
 impl Clock for SystemClock {
     fn now(&self) -> LocalTime {
-        Self::read().0
+        local_time(&glib::DateTime::now_local().expect("the local time is representable"))
     }
 }
 
@@ -872,7 +870,7 @@ impl Services {
         if config.clock.show_seconds != old.clock.show_seconds
             && let Some(ticker) = &self.ticker
         {
-            ticker.restart(config.clock.show_seconds);
+            ticker.set_pace(config.clock.show_seconds);
         }
         if config.commands != old.commands {
             self.settings_program
@@ -1402,45 +1400,91 @@ fn canned_search(canned: search::State, options: search::Options) -> Link<search
 
 /// Keeps a clock's time current.
 pub struct Ticker {
+    tick: Rc<Tick>,
+    source: Option<glib::SourceId>,
+}
+
+/// By an alarm of the system's clock. A timeout of the main loop's would
+/// stand still while the machine sleeps, and not hear of a clock that is set:
+/// the alarm rings for both, as well as on time.
+struct Tick {
     time: Store<LocalTime>,
-    timer: Rc<Timer>,
+    every_second: Cell<bool>,
+    alarm: OwnedFd,
 }
 
 impl Ticker {
     /// Updates `time` at each minute boundary, or at each second's with
     /// `every_second`: when what the clock shows would change.
-    ///
-    /// The timer does not run while the machine is suspended, so after a
-    /// resume the clock can be stale until the next boundary.
     pub fn start(time: Store<LocalTime>, every_second: bool) -> Self {
-        let ticker = Self {
+        let alarm = timerfd_create(
+            TimerfdClockId::Realtime,
+            TimerfdFlags::CLOEXEC | TimerfdFlags::NONBLOCK,
+        )
+        .expect("the system has timers");
+        let descriptor = alarm.as_raw_fd();
+        let tick = Rc::new(Tick {
             time,
-            timer: Rc::default(),
-        };
-        ticker.restart(every_second);
-        ticker
+            every_second: Cell::new(every_second),
+            alarm,
+        });
+        tick.run();
+        let source = glib_unix::unix_fd_add_local(descriptor, glib::IOCondition::IN, {
+            let tick = Rc::clone(&tick);
+            move |_, _| tick.run()
+        });
+        Self {
+            tick,
+            source: Some(source),
+        }
     }
 
-    /// Starts over, at the other pace.
-    pub fn restart(&self, every_second: bool) {
-        tick(self.time.clone(), every_second, &self.timer);
+    /// Goes on at the other pace.
+    pub fn set_pace(&self, every_second: bool) {
+        self.tick.every_second.set(every_second);
+        self.tick.run();
     }
 }
 
-fn tick(time: Store<LocalTime>, every_second: bool, timer: &Rc<Timer>) {
-    let (now, next_second) = SystemClock::read();
-    let more_seconds = if every_second {
-        0
-    } else {
-        59 - u64::from(now.second.min(59))
-    };
-    time.set(now);
-    let then = Rc::downgrade(timer);
-    timer.set(next_second + Duration::from_secs(more_seconds), move || {
-        if let Some(timer) = then.upgrade() {
-            tick(time, every_second, &timer);
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        if let Some(source) = self.source.take() {
+            source.remove();
         }
-    });
+    }
+}
+
+impl Tick {
+    /// Takes the time, and sets the alarm for when it next changes. That also
+    /// silences an alarm that rings.
+    fn run(&self) -> glib::ControlFlow {
+        loop {
+            let now = glib::DateTime::now_local().expect("the local time is representable");
+            self.time.set(local_time(&now));
+            let left = if self.every_second.get() {
+                1
+            } else {
+                60 - now.second()
+            };
+            let at = Itimerspec {
+                it_interval: Timespec::default(),
+                it_value: Timespec {
+                    tv_sec: now.to_unix() + i64::from(left),
+                    tv_nsec: 0,
+                },
+            };
+            let flags = TimerfdTimerFlags::ABSTIME | TimerfdTimerFlags::CANCEL_ON_SET;
+            match timerfd_settime(&self.alarm, flags, &at) {
+                Ok(_) => return glib::ControlFlow::Continue,
+                // The clock was set since it was read.
+                Err(Errno::CANCELED) => {}
+                Err(error) => {
+                    eprintln!("gniri: the clock stands still: {error}");
+                    return glib::ControlFlow::Break;
+                }
+            }
+        }
+    }
 }
 
 fn follow_niri(

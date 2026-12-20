@@ -714,6 +714,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "niri-ipc",
+ "rustix",
  "serde",
  "serde_json",
 ]
