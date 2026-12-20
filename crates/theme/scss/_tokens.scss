@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Design tokens, exported as CSS custom properties.
+// Design tokens, written as CSS custom properties.
 //
-// build.rs reads this block back out of the compiled CSS to generate the
-// `TOKENS` table, which tests compare against values measured from GNOME
-// Shell. Widget styles use the Sass variables directly; the custom
-// properties exist for inspection and for the token check.
+// build.rs takes this block out of the compiled CSS to generate the
+// `TOKENS` table, which the shell reads and tests compare against values
+// measured from GNOME Shell. Widget styles use the Sass variables directly:
+// `var(--gniri-*)` is not there to use.
 
 :root {
     --gniri-base-color: #{$base_color};

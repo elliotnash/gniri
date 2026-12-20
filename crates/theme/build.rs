@@ -5,7 +5,8 @@
 //! Outputs, in OUT_DIR, for the dark variant and the light one:
 //!  - `gniri-dark.css`, `gniri-light.css`: the stylesheets the shell loads.
 //!  - `tokens.rs`, `tokens-light.rs`: `(name, value)` pairs read back from
-//!    each one's `:root` blocks.
+//!    each one's `:root` blocks, which are left out of the stylesheets: GTK
+//!    compares every custom property whenever a widget's style changes.
 
 use std::env;
 use std::fmt::Write as _;
@@ -30,9 +31,26 @@ fn main() {
                 panic!("the {variant} SCSS theme failed to compile");
             }
         };
-        fs::write(out_dir.join(format!("{name}.css")), &css).expect("write compiled CSS");
+        fs::write(out_dir.join(format!("{name}.css")), without_tokens(&css))
+            .expect("write compiled CSS");
         fs::write(out_dir.join(tokens), tokens_source(&css)).expect("write the tokens");
     }
+}
+
+/// `css` without its `--gniri-*` declarations and the blocks they leave empty.
+fn without_tokens(css: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for line in css.lines() {
+        if line.trim_start().starts_with("--gniri-") {
+            continue;
+        }
+        if line == "}" && kept.last() == Some(&":root {") {
+            kept.pop();
+            continue;
+        }
+        kept.push(line);
+    }
+    kept.join("\n") + "\n"
 }
 
 /// Turns every `--gniri-name: value;` declaration into a pair.

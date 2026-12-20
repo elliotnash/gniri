@@ -167,6 +167,14 @@ mod tests {
     }
 
     #[test]
+    fn the_stylesheets_have_no_tokens() {
+        for css in [DARK_CSS, LIGHT_CSS] {
+            assert!(!css.contains("--gniri-"));
+            assert!(css.contains(".gniri-panel {"));
+        }
+    }
+
+    #[test]
     fn no_st_functions_survive_compilation() {
         for function in [
             "st-mix(",
