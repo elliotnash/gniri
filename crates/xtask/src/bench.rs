@@ -200,6 +200,23 @@ const SCENARIOS: &[Scenario] = &[
         },
     },
     Scenario {
+        name: "titles",
+        scene: "app-grid",
+        prepare: |stage| {
+            for _ in 0..3 {
+                stage.session.spawn_window("#f6f5f4")?;
+            }
+            stage
+                .session
+                .spawn_debug_window_with(&["--title", "gniri", "--busy", "50"])?;
+            stage.act(Action::CloseOverview {}, 600)
+        },
+        round: |stage| {
+            stage.rest(4000);
+            Ok(())
+        },
+    },
+    Scenario {
         name: "quick-settings",
         scene: "quick-settings",
         prepare: no_menu,

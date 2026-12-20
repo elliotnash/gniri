@@ -5,6 +5,8 @@
 //! Tests need an ordinary application window to give a workspace something
 //! on it, to go fullscreen, or to sit under a blurred surface.
 
+use std::time::Duration;
+
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
@@ -13,8 +15,14 @@ use gtk::{gdk, gio, glib};
 const APP_ID: &str = "dev.gniri.DebugWindow";
 
 /// `app_id` is the application the window says it belongs to: a test's
-/// stand-in for a running application.
-pub fn run(colour: &str, app_id: Option<&str>, title: &str) -> glib::ExitCode {
+/// stand-in for a running application. With `busy` a sign before the title
+/// changes that often.
+pub fn run(
+    colour: &str,
+    app_id: Option<&str>,
+    title: &str,
+    busy: Option<Duration>,
+) -> glib::ExitCode {
     let Ok(colour) = gdk::RGBA::parse(colour) else {
         eprintln!("gniri: {colour:?} is not a colour");
         return glib::ExitCode::FAILURE;
@@ -34,13 +42,24 @@ pub fn run(colour: &str, app_id: Option<&str>, title: &str) -> glib::ExitCode {
             &provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
-        gtk::ApplicationWindow::builder()
+        let window = gtk::ApplicationWindow::builder()
             .application(app)
             .title(&title)
             .css_classes(["gniri-debug-window"])
             .decorated(false)
-            .build()
-            .present();
+            .build();
+        window.present();
+        if let Some(busy) = busy {
+            let (window, title) = (window.downgrade(), title.clone());
+            let mut signs = ["⠂", "⠐"].into_iter().cycle();
+            glib::timeout_add_local(busy, move || match (window.upgrade(), signs.next()) {
+                (Some(window), Some(sign)) => {
+                    window.set_title(Some(&format!("{sign} {title}")));
+                    glib::ControlFlow::Continue
+                }
+                _ => glib::ControlFlow::Break,
+            });
+        }
     });
     app.run_with_args::<&str>(&[])
 }

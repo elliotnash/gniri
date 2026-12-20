@@ -114,6 +114,10 @@ enum Command {
         app_id: Option<String>,
         #[arg(long, default_value = "gniri debug window")]
         title: String,
+        /// Put a sign that changes this often in front of the title, as a
+        /// terminal does that Claude Code works in.
+        #[arg(long, value_name = "MILLISECONDS")]
+        busy: Option<u64>,
     },
 }
 
@@ -361,7 +365,11 @@ fn main() -> glib::ExitCode {
             color,
             app_id,
             title,
-        }) => debug::window::run(color, app_id.as_deref(), title),
+            busy,
+        }) => {
+            let busy = busy.map(std::time::Duration::from_millis);
+            debug::window::run(color, app_id.as_deref(), title, busy)
+        }
         Some(Command::Claude(command)) => {
             use gniri_services::claude::{client, socket_path};
             let Some(socket) = socket_path() else {

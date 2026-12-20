@@ -654,23 +654,25 @@ impl Session {
         app_id: Option<&str>,
         title: Option<&str>,
     ) -> Result<()> {
+        let mut arguments = vec!["--color", colour];
+        if let Some(app_id) = app_id {
+            arguments.extend(["--app-id", app_id]);
+        }
+        if let Some(title) = title {
+            arguments.extend(["--title", title]);
+        }
+        self.spawn_debug_window_with(&arguments)
+    }
+
+    /// The same, with the `arguments` as they are.
+    pub fn spawn_debug_window_with(&self, arguments: &[&str]) -> Result<()> {
         let before = self.window_count()?;
         let gniri = self
             .gniri
             .to_str()
             .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
-        let mut command = vec![
-            gniri.to_owned(),
-            "debug-window".to_owned(),
-            "--color".to_owned(),
-            colour.to_owned(),
-        ];
-        if let Some(app_id) = app_id {
-            command.extend(["--app-id".to_owned(), app_id.to_owned()]);
-        }
-        if let Some(title) = title {
-            command.extend(["--title".to_owned(), title.to_owned()]);
-        }
+        let mut command = vec![gniri.to_owned(), "debug-window".to_owned()];
+        command.extend(arguments.iter().map(|&argument| argument.to_owned()));
         self.action(Action::Spawn { command })?;
         wait_until("the debug window to open", || {
             Ok(self.window_count()? > before)
