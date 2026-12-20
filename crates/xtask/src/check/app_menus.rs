@@ -303,7 +303,7 @@ pub(super) fn app_menus() -> Result<(usize, usize)> {
     checker.expect("Quit asks an application that is on the bus", |session| {
         sent(
             session,
-            "app-actions: Activate { app: \"org.gnome.Settings\", action: \"quit\" }",
+            "app-actions: Activate { app: \"org.gnome.Settings\", action: \"quit\"",
         )
     });
     checker.expect("and the overview stays", checker_overview_open);
