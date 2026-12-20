@@ -275,7 +275,9 @@ impl Inner {
         }
         // The entry and the dash change their tint as the cover fades in
         // behind them or out (_bms-overview.scss).
-        icon::set_class(&self.controls, "covered", apps || searching);
+        for part in [self.entry.widget.upcast_ref(), &self.dash.background()] {
+            icon::set_class(part, "covered", apps || searching);
+        }
         self.covering.ease(
             if apps || searching { 1.0 } else { 0.0 },
             time,
@@ -967,8 +969,8 @@ pub fn build(
                 move |niri| workspace_below(niri, output.as_deref())
             },
             {
-                let controls = inner.controls.clone();
-                move |below| icon::set_class(&controls, "workspace-below", *below)
+                let plate = inner.dash.background();
+                move |below| icon::set_class(&plate, "workspace-below", *below)
             },
         ),
         services.niri.select(|niri| niri.windows.len(), {

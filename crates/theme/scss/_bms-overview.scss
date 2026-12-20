@@ -15,11 +15,11 @@
 // (data/niri/gniri.kdl). That is mostly the backdrop, but niri's overview
 // also passes the workspace above the active one behind the entry and the
 // one below behind the dash, and nothing has dimmed those or their
-// windows. While one is below (the controls are `.workspace-below`), the
+// windows. While one is below (the dash is `.workspace-below`), the
 // dash's tint has the dimming folded in, as a menu's has (`bms-fold`).
 // Over the cover, behind the app grid and a search, the backdrop is
-// behind it again whatever the workspaces: the controls are `.covered`,
-// and the tint changes as the cover fades.
+// behind it again whatever the workspaces: the dash and the entry are
+// `.covered`, and the tint changes as the cover fades.
 //
 // The entry's fill is the extension's until something light is behind it:
 // 7% of white over a white window is white, with white text on it. The
@@ -77,7 +77,7 @@ $bms_dash_checked_hover: bms-ink(0.25);
     transition: background-color $overview_controls_time $ease_out_quad;
 }
 
-.controls-manager.workspace-below:not(.covered) #dash .dash-background {
+#dash .dash-background.workspace-below:not(.covered) {
     background-color: bms-fold($bms_dash_tint);
 }
 
@@ -117,7 +117,7 @@ $bms_dash_checked_hover: bms-ink(0.25);
     &.focused { background-color: $bms_overview_entry_focus; }
 
     @if not $bms_light {
-        .controls-manager:not(.covered) > &.light-behind {
+        &.light-behind:not(.covered) {
             background-color: $bms_overview_fill_light_behind;
 
             &.focused {
