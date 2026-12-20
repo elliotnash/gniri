@@ -7,7 +7,7 @@
 //! the start and the end of each file are read, and only files that changed
 //! since the last look.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -31,7 +31,7 @@ impl Index {
     /// The past sessions, most recent first, and the folders they ran in.
     pub fn scan(&mut self, projects: &Path) -> (Vec<Past>, Vec<PathBuf>) {
         let now = SystemTime::now();
-        let mut seen = Vec::new();
+        let mut seen = HashSet::new();
         for project in std::fs::read_dir(projects).into_iter().flatten().flatten() {
             for file in std::fs::read_dir(project.path())
                 .into_iter()
@@ -60,7 +60,7 @@ impl Index {
                     let past = read(&path, modified);
                     self.files.insert(path.clone(), (modified, size, past));
                 }
-                seen.push(path);
+                seen.insert(path);
             }
         }
         self.files.retain(|path, _| seen.contains(path));

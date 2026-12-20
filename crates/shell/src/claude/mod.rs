@@ -26,25 +26,11 @@ use crate::services::Services;
 
 /// How long a burst of changes to the session records takes to settle.
 const SETTLE: Duration = Duration::from_millis(100);
-/// A process that ends or stops changes no file.
-const LIVENESS: Duration = Duration::from_secs(5);
-const HISTORY: Duration = Duration::from_secs(60);
 
 /// Keeps the service told while it lives.
 pub struct Watch {
     _monitors: Vec<gio::FileMonitor>,
-    _ticks: Vec<TimeoutGuard>,
     _subscriptions: Vec<Subscription>,
-}
-
-struct TimeoutGuard(Option<glib::SourceId>);
-
-impl Drop for TimeoutGuard {
-    fn drop(&mut self) {
-        if let Some(source) = self.0.take() {
-            source.remove();
-        }
-    }
 }
 
 pub fn start(services: &Rc<Services>) -> Watch {
@@ -54,7 +40,6 @@ pub fn start(services: &Rc<Services>) -> Watch {
     if services.sandboxed {
         return Watch {
             _monitors: Vec::new(),
-            _ticks: Vec::new(),
             _subscriptions: subscriptions,
         };
     }
@@ -65,25 +50,8 @@ pub fn start(services: &Rc<Services>) -> Watch {
     if let Some(dir) = claude::computer_use::dir() {
         monitors.extend(watch(services, &dir, Part::ComputerUse));
     }
-    let ticks = [(LIVENESS, Part::Sessions), (HISTORY, Part::History)]
-        .into_iter()
-        .map(|(every, part)| {
-            let services = Rc::downgrade(services);
-            TimeoutGuard(Some(glib::timeout_add_local(
-                every,
-                move || match services.upgrade() {
-                    Some(services) => {
-                        services.claude.send(Command::Refresh(part));
-                        glib::ControlFlow::Continue
-                    }
-                    None => glib::ControlFlow::Break,
-                },
-            )))
-        })
-        .collect();
     Watch {
         _monitors: monitors,
-        _ticks: ticks,
         _subscriptions: subscriptions,
     }
 }

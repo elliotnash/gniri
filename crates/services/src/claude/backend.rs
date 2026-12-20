@@ -14,7 +14,7 @@ use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_channel::Sender;
 use serde_json::Value;
@@ -22,7 +22,8 @@ use serde_json::Value;
 use super::protocol::{self, Hello, Order, Report};
 use super::registry::{self, Proc};
 use super::{
-    Ask, AskKind, Command, Event, Lease, Limit, Part, Session, State, Status, computer_use, history,
+    Ask, AskKind, Command, Event, Lease, Limit, Part, Past, Session, State, Status, computer_use,
+    history,
 };
 use crate::model::Link;
 
@@ -87,12 +88,16 @@ struct Worker {
     /// By connection: the session's process, and the way to it.
     bridges: HashMap<u64, (u32, UnixStream)>,
     index: history::Index,
+    history: Option<(Vec<Past>, Vec<PathBuf>)>,
     sent: Option<Vec<Session>>,
     usage: Vec<Limit>,
     lease: Option<Lease>,
 }
 
 const WRITE_PATIENCE: Duration = Duration::from_secs(1);
+/// A process that ends or stops changes no file.
+const LIVENESS: Duration = Duration::from_secs(5);
+const HISTORY: Duration = Duration::from_secs(60);
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -152,16 +157,15 @@ pub fn spawn_with(places: Places) -> Link<State> {
                 pending: Vec::new(),
                 bridges: HashMap::new(),
                 index: history::Index::default(),
+                history: None,
                 sent: None,
                 usage: Vec::new(),
                 lease: None,
             };
             worker.refresh(Part::Sessions);
             worker.refresh(Part::ComputerUse);
-            worker.refresh(Part::History);
-            while let Ok(work) = queue.recv() {
-                worker.work(work);
-            }
+            worker.read_history();
+            worker.run(&queue);
         });
     if let Err(error) = forwarded.and(worked) {
         eprintln!("gniri: claude: cannot start a thread: {error}");
@@ -232,6 +236,33 @@ fn read(connection: u64, stream: UnixStream, work: &mpsc::Sender<Work>) {
 }
 
 impl Worker {
+    fn run(&mut self, queue: &mpsc::Receiver<Work>) {
+        let mut look = Instant::now() + LIVENESS;
+        let mut read = Instant::now() + HISTORY;
+        loop {
+            // Without a session nothing can end, and nothing writes history.
+            let work = if self.records.is_empty() && self.pending.is_empty() {
+                queue.recv().map_err(mpsc::RecvTimeoutError::from)
+            } else {
+                let now = Instant::now();
+                if now >= look {
+                    self.refresh(Part::Sessions);
+                    look = now + LIVENESS;
+                }
+                if now >= read {
+                    self.read_history();
+                    read = now + HISTORY;
+                }
+                queue.recv_timeout(look.min(read).saturating_duration_since(now))
+            };
+            match work {
+                Ok(work) => self.work(work),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    }
+
     fn work(&mut self, work: Work) {
         match work {
             Work::Command(command) => self.command(command),
@@ -357,16 +388,13 @@ impl Worker {
                 };
                 let records = registry::read(&dir.join("sessions"), &self.places.proc);
                 self.note_changes(&records);
+                let last_ended = records.is_empty() && !self.records.is_empty();
                 self.records = records;
                 self.close_answered();
                 self.publish();
-            }
-            Part::History => {
-                let Some(dir) = &self.places.claude_dir else {
-                    return;
-                };
-                let (past, projects) = self.index.scan(&dir.join("projects"));
-                let _ = self.events.send_blocking(Event::History { past, projects });
+                if last_ended {
+                    self.read_history();
+                }
             }
             Part::ComputerUse => {
                 let lease = self
@@ -379,6 +407,18 @@ impl Worker {
                     let _ = self.events.send_blocking(Event::ComputerUse(lease));
                 }
             }
+        }
+    }
+
+    fn read_history(&mut self) {
+        let Some(dir) = &self.places.claude_dir else {
+            return;
+        };
+        let history = self.index.scan(&dir.join("projects"));
+        if self.history.as_ref() != Some(&history) {
+            self.history = Some(history.clone());
+            let (past, projects) = history;
+            let _ = self.events.send_blocking(Event::History { past, projects });
         }
     }
 
@@ -616,6 +656,14 @@ mod tests {
         bench.refresh();
         bench.wait(|state| state.sessions[0].asks.is_empty());
         assert_eq!(line(&hook), None);
+    }
+
+    #[test]
+    fn a_session_whose_process_ends_goes_without_being_told() {
+        let bench = Bench::new("ends");
+        bench.wait(|state| !state.sessions.is_empty());
+        std::fs::remove_dir_all(bench.fake.root.join("proc/100")).unwrap();
+        bench.wait(|state| state.sessions.is_empty());
     }
 
     #[test]

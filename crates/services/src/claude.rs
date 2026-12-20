@@ -283,7 +283,6 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Sessions,
-    History,
     ComputerUse,
 }
 
