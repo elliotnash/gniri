@@ -6,8 +6,8 @@ use anyhow::{Result, anyhow};
 use niri_ipc::Action;
 
 use super::{
-    Checker, Tally, key, on_surface, spot, surface, surface_origin, tile, tile_names, times_sent,
-    type_text,
+    Checker, Tally, WINDOW, key, on_surface, spot, surface, surface_origin, tile, tile_names,
+    times_sent, type_text,
 };
 use crate::session::Session;
 use crate::tree;
@@ -202,15 +202,30 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     let favorites = dash(&checker.session)?.len();
     let help = tile_spot(&checker.session, GRID, "Help")?;
     let first = tile_spot(&checker.session, DASH, "Zen Browser")?;
+    let has_room = |session: &Session| {
+        Ok(on_surface(session, "gniri-overview", "#dash .placeholder")?.is_some())
+    };
+    checker.session.pointer()?.move_to(help)?;
+    checker.session.pointer()?.press()?;
+    std::thread::sleep(Duration::from_millis(50));
     checker
         .session
         .pointer()?
-        .drag(help, (first.0 + 10.0, first.1), REST)?;
+        .glide_to((first.0 + 10.0, first.1))?;
+    checker.expect("an application held over the dash has room there", has_room);
+    checker
+        .session
+        .spawn_app_window(WINDOW, "org.gnome.Settings")?;
+    checker.expect("(another starts)", |session| {
+        Ok(dash(session)?.len() == favorites + 1)
+    });
+    checker.expect("and keeps it when another starts", has_room);
+    checker.session.pointer()?.release()?;
     checker.expect(
         "an application dragged to the dash is pinned there",
         |session| {
             let dash = dash(session)?;
-            Ok(dash.len() == favorites + 1 && dash.get(1).is_some_and(|name| name == "Help"))
+            Ok(dash.len() == favorites + 2 && dash.get(1).is_some_and(|name| name == "Help"))
         },
     );
     checker.expect("and is no longer in the grid", |session| {
@@ -227,7 +242,8 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     };
     checker.session.pointer()?.drag(pinned, show_apps, REST)?;
     checker.expect("dropped on the apps button, it is unpinned", |session| {
-        Ok(dash(session)?.len() == favorites && grid(session)?.iter().any(|name| name == "Help"))
+        Ok(dash(session)?.len() == favorites + 1
+            && grid(session)?.iter().any(|name| name == "Help"))
     });
 
     println!("a drag let go of nowhere");

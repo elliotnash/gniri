@@ -286,7 +286,6 @@ impl Inner {
     /// applications that stay are kept, so a pointer over one stays over
     /// it.
     fn sync(self: &Rc<Self>, dash: &apps::Dash) {
-        self.set_placeholder(None);
         let wanted: Vec<&DashItem> = dash.favorites.iter().chain(&dash.running).collect();
         let shown = |item: &DashItem| (item.id.clone(), item.name.clone(), item.icon.clone());
         let mut items = self.items.borrow_mut();
@@ -296,9 +295,11 @@ impl Inner {
                 .iter()
                 .zip(&wanted)
                 .all(|(item, wanted)| item.shown == shown(wanted));
+        let placeholder = self.placeholder.borrow().as_ref().map(|(at, _)| *at);
         let mut grown = Vec::new();
         let mut gone = Vec::new();
         if !unchanged {
+            self.set_placeholder(None);
             // The item a name shows over may be about to go.
             self.hide_label();
             let mut old: Vec<Item> = std::mem::take(&mut items);
@@ -374,6 +375,7 @@ impl Inner {
             );
         }
         if !unchanged {
+            self.set_placeholder(placeholder.map(|at| at.min(dash.favorites.len())));
             // More or fewer items may want another icon size.
             let (width, height) = self.sized_for.get();
             self.set_max_size(width, height);
