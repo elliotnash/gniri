@@ -8,8 +8,8 @@ window.gniri-layer {
     -gtk-icon-palette: success #4e9a06, warning #f5793e, error #cc0000;
 }
 
-// One pixel of the stage that is always drawn, as good as clear, so that no
-// frame of it is empty (crates/shell/src/surfaces/stage.rs).
+// One pixel of a surface that is always drawn, as good as clear, so that no
+// frame of it is empty (crates/shell/src/surfaces/layer.rs).
 .stage-ink { background-color: rgba(0, 0, 0, 0.01); }
 
 .gniri-fade { background-color: black; }
