@@ -11,7 +11,7 @@ use std::time::Duration;
 use gniri_config::Config;
 use gniri_core::files::on_path;
 use gniri_core::{Clock, LocalTime, Scheduler, Store};
-use gniri_services::desktop_entry::DesktopEntry;
+use gniri_services::desktop_entry::{DesktopEntry, bare_id};
 use gniri_services::keyboard::LayoutNames;
 use gniri_services::user::User;
 use gniri_services::{
@@ -1318,12 +1318,7 @@ fn canned_search(canned: search::State, options: search::Options) -> Link<search
     let (link, events, commands) = Link::new();
     glib::spawn_future_local(async move {
         let asked = |options: &search::Options| -> Vec<search::Provider> {
-            let left_out = |id: &str| {
-                options
-                    .disabled
-                    .iter()
-                    .any(|other| other.strip_suffix(".desktop").unwrap_or(other) == id)
-            };
+            let left_out = |id: &str| options.disabled.iter().any(|other| bare_id(other) == id);
             canned
                 .providers
                 .iter()
