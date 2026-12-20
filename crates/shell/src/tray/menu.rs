@@ -46,7 +46,6 @@ use super::{Icon, activation_token, point_under};
 use crate::menus::TrayMenu;
 use crate::panel;
 use crate::services::Services;
-use crate::style::pixels;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
@@ -54,14 +53,6 @@ use crate::widgets::set_class;
 
 /// popupMenu.js: a submenu unfolds and folds in this long.
 const SUBMENU_ANIMATION: u32 = 250;
-/// `.app-menu { max-width: 27.25em }` at the theme's 11pt, in points, as
-/// the application menus have it: the most the menu takes, whatever the
-/// entries' labels.
-const MAX_WIDTH: f64 = 27.25 * 11.0;
-/// `.popup-menu-content`'s padding and border on both sides: 14px, in
-/// points.
-const CONTENT_FRAME: f64 = 14.0 * 0.75;
-
 /// Something unfolded: an indicator (by its key), and the entry of its
 /// menu; 0 is its row in the overflow's menu.
 type Place = (String, i32);
@@ -823,18 +814,7 @@ pub fn build(
         items.add_controller(row_drag(&view));
     }
 
-    let limit = MAX_WIDTH - CONTENT_FRAME;
-    let clamp = adw::Clamp::builder()
-        .unit(adw::LengthUnit::Pt)
-        .maximum_size(limit.floor() as i32)
-        .tightening_threshold(limit.floor() as i32)
-        .child(&items)
-        .build();
-    let widget = Frosted::new(
-        &["popup-menu-content", "tray-menu", Side::Top.class()],
-        pixels("popup-menu-radius"),
-    );
-    widget.append(&clamp);
+    let widget = popup_menu::frame(&items, "tray-menu", Side::Top, popup_menu::MAX_WIDTH);
     Some((
         widget,
         Live {

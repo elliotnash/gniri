@@ -34,17 +34,10 @@ use gniri_services::apps::App;
 use gniri_services::desktop_entry::bare_id;
 
 use crate::services::Services;
-use crate::style::pixels;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
 
-/// `.app-menu { max-width: 27.25em }` at the theme's 11pt, in points: the
-/// most the whole menu takes, whatever the names in it.
-const MAX_WIDTH: f64 = 27.25 * 11.0;
-/// `.popup-menu-content`'s padding and border on both sides, which the
-/// width counts in: 14px, in points.
-const CONTENT_FRAME: f64 = 14.0 * 0.75;
 /// `.popup-menu-boxpointer { -arrow-rise }`, which the width counts in
 /// too where the menu is beside its icon: 6px, in points.
 const RISE: f64 = 6.0 * 0.75;
@@ -374,19 +367,8 @@ pub fn build(services: &Rc<Services>, id: &str, side: Side) -> Option<Frosted> {
     // The pointer's rise is part of the menu's width where the menu is
     // beside its icon (`BoxPointer.vfunc_get_preferred_width`).
     let rise = if side.vertical() { 0.0 } else { RISE };
-    let limit = MAX_WIDTH - CONTENT_FRAME - rise;
-    let clamp = adw::Clamp::builder()
-        .unit(adw::LengthUnit::Pt)
-        .maximum_size(limit.floor() as i32)
-        .tightening_threshold(limit.floor() as i32)
-        .child(&items)
-        .build();
-    let menu = Frosted::new(
-        &["popup-menu-content", "app-menu", side.class()],
-        pixels("popup-menu-radius"),
-    );
-    menu.append(&clamp);
-    Some(menu)
+    let width = popup_menu::MAX_WIDTH - rise;
+    Some(popup_menu::frame(&items, "app-menu", side, width))
 }
 
 /// Whether the application called `id` would have anything in its menu.

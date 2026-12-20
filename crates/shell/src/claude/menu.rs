@@ -15,7 +15,6 @@ use gtk::{gdk, glib};
 use super::{AGES, age, card, two_lines, window};
 use crate::panel::computer_use_tool;
 use crate::services::Services;
-use crate::style::pixels;
 use crate::timer::Timer;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
@@ -23,8 +22,8 @@ use crate::widgets::keyed::Keyed;
 use crate::widgets::popup_menu;
 use crate::widgets::{set_class, weakly};
 
-/// `.popup-menu { max-width }`, as the tray's menus have it, less the frame.
-const MAX_WIDTH: i32 = 400;
+/// In points.
+const MAX_WIDTH: f64 = 300.0;
 /// The share of a limit used from which it shows as nearly used up.
 const HIGH: f64 = 80.0;
 
@@ -211,16 +210,7 @@ pub fn build(services: &Rc<Services>, unfold: Option<u32>) -> (Frosted, Live) {
     items.append(&view.empty);
     items.append(&view.note);
     items.append(&view.usage);
-    let clamp = adw::Clamp::builder()
-        .maximum_size(MAX_WIDTH)
-        .tightening_threshold(MAX_WIDTH)
-        .child(&items)
-        .build();
-    let widget = Frosted::new(
-        &["popup-menu-content", "claude-menu", Side::Top.class()],
-        pixels("popup-menu-radius"),
-    );
-    widget.append(&clamp);
+    let widget = popup_menu::frame(&items, "claude-menu", Side::Top, MAX_WIDTH);
     (
         widget,
         Live {
