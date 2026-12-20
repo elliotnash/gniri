@@ -15,76 +15,6 @@
     }
 }
 
-// Modal dialogs. base.css and dark.css, and `dialog_backdrops.js`.
-//
-// The extension blurs the whole screen behind a dialog's shade (its
-// "blur behind dialogs"), dimmed to its brightness like every blur of its
-// own. So the shade here is a blurred surface too, and the dimming is
-// folded into the shade's black.
-.modal-dialog-lightbox {
-    background-image: radial-gradient(
-        farthest-corner at center,
-        lightbox-shade(0, $bms_brightness),
-        lightbox-shade(1, $bms_brightness)
-    );
-}
-
-// The dialog is a blurred surface of its own on top of that: its tint over
-// what is under it (the shaded screen), dimmed once more and darkened by
-// the dialog's own shadow, which St paints under it too. Measured over
-// flat #808080 in the middle of the screen: (25,25,27).
-$bms_dialog_backdrop: $bms_brightness * (1 - 0.03);
-// The extension's "dialog corner radius".
-$bms_dialog_radius: 18px;
-
-.modal-dialog {
-    color: $bms_popup_fg_color;
-    background-color: bms-fold($bms_popup_tint, $bms_dialog_backdrop);
-    border: 1px solid $bms_dialog_border_color;
-    border-radius: $bms_dialog_radius;
-
-    .modal-dialog-button-box .modal-dialog-button {
-        @include bms-button(0.1, 0.15, 0.3);
-        @include bms-focus-ring;
-
-        &:disabled {
-            color: bms-ink(0.35);
-            background-color: bms-ink(0.05);
-        }
-    }
-
-    // `StEntry` and its states.
-    .st-entry {
-        background-color: bms-ink(0.1);
-        color: bms-pick(rgba(255, 255, 255, 0.7), $bms_popup_fg_color);
-
-        &:focus-within {
-            color: $bms_popup_fg_color;
-            // %entry's focus ring, in the extension's colour.
-            box-shadow: inset 0 0 0 2px $bms_focus_ring_color;
-        }
-
-        &:disabled {
-            background-color: bms-ink(0.05);
-            color: $bms_disabled_fg_color;
-        }
-
-        > text > placeholder { color: $bms_disabled_fg_color; }
-    }
-
-    .user-icon { color: bms-pick(#ffffff, $bms_popup_fg_color); }
-}
-
-// Clearer than a menu, as it mostly lies on the quick search's card, which is
-// dimmed already. Over white its text still has a contrast of 4.5 to 1.
-$tooltip_backdrop: 0.75;
-
-.gniri-tooltip {
-    color: $bms_popup_fg_color;
-    background-color: bms-fold($bms_popup_tint, $tooltip_backdrop);
-    border: 1px solid $bms_dialog_border_color;
-}
-
 // The quick search, which is gniri's own: a card in the popups' tint, with
 // the entry and the buttons of a dialog, and its cards and sections sheets
 // of white as the messages in the list are. What the keys are on is
@@ -173,23 +103,6 @@ $tooltip_backdrop: 0.75;
     .quick-search-show-category { @include bms-focus-ring; }
 }
 
-:root {
-    --gniri-bms-dialog-color: #{bms-fold($bms_popup_tint, $bms_dialog_backdrop)};
-    --gniri-bms-dialog-border-color: #{$bms_dialog_border_color};
-    --gniri-bms-dialog-radius: #{$bms_dialog_radius};
-    --gniri-bms-dialog-button-color: #{bms-ink(0.1)};
-    --gniri-bms-dialog-button-disabled-color: #{bms-ink(0.05)};
-    --gniri-bms-dialog-button-disabled-fg-color: #{bms-ink(0.35)};
-    --gniri-bms-entry-color: #{bms-ink(0.1)};
-    --gniri-bms-entry-hint-color: #{$bms_disabled_fg_color};
-    --gniri-bms-lightbox-centre-color: #{lightbox-shade(0, $bms_brightness)};
-    --gniri-bms-lightbox-corner-color: #{lightbox-shade(1, $bms_brightness)};
-}
-
-:root {
-    --gniri-bms-menu-color: #{bms-fold($bms_popup_tint, $bms_menu_backdrop)};
-}
-
 // Claude Code's menu (widgets/_claude.scss).
 .claude-menu {
     .claude-session-detail { color: $bms_dim_fg_color; }
@@ -275,14 +188,7 @@ $tooltip_backdrop: 0.75;
 }
 
 // The fields Claude's menu and card have.
-.claude-menu,
-.claude-card {
-    .st-entry {
-        background-color: bms-ink(0.1);
-        color: $bms_popup_fg_color;
-
-        &:focus-within { box-shadow: inset 0 0 0 2px $bms_focus_ring_color; }
-
-        > text > placeholder { color: $bms_disabled_fg_color; }
-    }
+.claude-menu .st-entry,
+.claude-card .st-entry {
+    @include bms-entry;
 }
