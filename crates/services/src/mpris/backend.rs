@@ -45,6 +45,13 @@ enum Work {
     Command(Command),
 }
 
+impl Work {
+    /// Whether `self` does what `other` does, so one of them can be left out.
+    fn repeats(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Changed(owner), Self::Changed(other)) if owner == other)
+    }
+}
+
 /// A thread that queues a [`Work::Check`] once the last wait it was given is
 /// over: the bus thread has no clock of its own.
 fn start_clock(queue: Sender<Work>) -> mpsc::Sender<Duration> {
@@ -466,9 +473,19 @@ pub async fn run(
         clock,
     };
     let work = async {
-        while let Ok(work) = queued.recv().await {
-            if !worker.work(work).await {
-                break; // The shell went away.
+        while let Ok(first) = queued.recv().await {
+            // A track that changes comes as several signals, and one look
+            // at the player answers them all.
+            let mut batch = vec![first];
+            while let Ok(next) = queued.try_recv() {
+                if !batch.iter().any(|earlier| earlier.repeats(&next)) {
+                    batch.push(next);
+                }
+            }
+            for work in batch {
+                if !worker.work(work).await {
+                    return; // The shell went away.
+                }
             }
         }
     };
