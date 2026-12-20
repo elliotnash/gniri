@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A slider: a level bar with a round handle that can be dragged. Port of
-//! `js/ui/slider.js`.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -14,14 +11,10 @@ use super::canvas::Canvas;
 use super::level::{self, Colours, Level};
 use crate::style::colour;
 
-/// slider.js `SLIDER_SCROLL_STEP`.
 const SCROLL_STEP: f64 = 0.02;
-/// What the left and right arrow keys move by.
 const KEY_STEP: f64 = 0.1;
-/// `.slider { -barlevel-height }`
 const BAR_HEIGHT: f64 = 4.0;
 
-/// Called with the new value when the user moves the slider.
 type Changed = Box<dyn Fn(f64)>;
 
 struct Inner {
@@ -40,7 +33,6 @@ fn draw(widget: &Canvas, snapshot: &gtk::Snapshot, level: &Level) {
     let (width, height) = (f64::from(widget.width()), f64::from(widget.height()));
     let colours = Colours {
         trough: colour("slider-trough-color"),
-        // `-st-accent-color`, which follows the system setting.
         active: adw::StyleManager::default().accent_color_rgba(),
         overdrive: colour("destructive-color"),
     };
@@ -49,8 +41,7 @@ fn draw(widget: &Canvas, snapshot: &gtk::Snapshot, level: &Level) {
     let foreground = widget.color();
     level::draw(snapshot, width, height, level, &colours, &foreground);
 
-    // `Slider.vfunc_repaint`: the handle, `-slider-handle-radius` (half the
-    // slider's height) in radius.
+    // The handle, as high as the slider.
     let left = (width - height) * (level.value / level.maximum);
     let round = (height / 2.0, height / 2.0);
     let across = (0.0, height);
@@ -81,7 +72,7 @@ impl Slider {
         slider
     }
 
-    /// The user put the handle's centre at `x`. `_moveHandle`.
+    /// Moves the handle's centre to `x`.
     fn move_to(&self, x: f64) {
         let width = f64::from(self.widget.width());
         let radius = f64::from(self.widget.height()) / 2.0;
@@ -157,7 +148,7 @@ impl Slider {
         self.inner.level.get().value
     }
 
-    /// The user moved the slider: show it and tell whoever listens.
+    /// The user moved the slider.
     fn change(&self, value: f64) {
         let mut level = self.inner.level.get();
         let value = value.clamp(0.0, level.maximum);

@@ -17,7 +17,7 @@ use gtk::{glib, graphene};
 
 use super::motion::animated;
 
-/// As GNOME's workspace switch, which the workspace dots move with.
+/// As the workspace dots move.
 const DURATION: Duration = Duration::from_millis(250);
 /// What a bar is given this soon after it shows was there before it.
 const QUIET: Duration = Duration::from_secs(1);

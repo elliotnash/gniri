@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A value that eases towards where it is sent, as Clutter's
-//! `ease_property` does for an actor's property.
-//!
-//! The animation is libadwaita's, tied to a widget: it skips to its end
-//! while the widget is not mapped, and when GTK's animations are off (as
-//! under a test fixture).
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -18,6 +11,8 @@ pub fn animated() -> bool {
     gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
 }
 
+/// A value that eases towards where it is sent. It is there at once while the
+/// widget it belongs to is not mapped, and where animations are off.
 pub struct Eased {
     /// Weakly, as the widget may be what keeps this.
     widget: glib::WeakRef<gtk::Widget>,
@@ -37,7 +32,6 @@ impl Eased {
         }
     }
 
-    /// Where it is now.
     pub fn value(&self) -> f64 {
         self.value.get()
     }

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What a scrolled window scrolls, faded out toward an edge that has more
-//! beyond it. Port of `StScrollViewFade` (st-scroll-view-fade.c), which
-//! St's `-st-vfade-offset` sets: the fade is as long as the offset, or as
-//! what is left to scroll that way if that is less.
+//! beyond it. The fade is as long as what is left to scroll that way, up to the
+//! theme's `vfade-offset`.
 //!
 //! It sits in the viewport, under the scrollbar, which is not faded.
 
@@ -15,7 +14,6 @@ use gtk::{gdk, glib, graphene, gsk};
 
 use crate::style::pixels;
 
-/// `ensureActorVisibleInScrollView`'s `SCROLL_TIME`.
 const SCROLL_TIME_MS: u32 = 100;
 /// Straight pieces a smooth fade is drawn with.
 const SMOOTH_STEPS: u16 = 8;
@@ -23,10 +21,9 @@ const SMOOTH_STEPS: u16 = 8;
 /// How the content comes in over the length of the fade.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Curve {
-    /// A scroll view's (`StScrollViewFade`).
     #[default]
     Linear,
-    /// The notification list's (`MessageList.FadeEffect`): a smoothstep.
+    /// A smoothstep.
     Smooth,
 }
 
@@ -162,8 +159,7 @@ impl ScrollFade {
     }
 
     /// Scrolls `widget`, somewhere in the child, into sight and out of the
-    /// fade (`ensureActorVisibleInScrollView`): eased as GNOME does, or at
-    /// once.
+    /// fade.
     pub fn reveal(&self, widget: &impl IsA<gtk::Widget>, eased: bool) {
         let imp = self.imp();
         let Some(adjustment) = imp.adjustment.borrow().clone() else {

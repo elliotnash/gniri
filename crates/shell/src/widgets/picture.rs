@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Showing the pictures notifications and media players come with: an icon
-//! name, an image file, an address on the web or one GIO reads, or raw
-//! pixels.
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -55,7 +51,7 @@ fn texture(pixels: &Pixels) -> gdk::Texture {
     .upcast()
 }
 
-/// Pictures read from addresses, as St's texture cache keeps them.
+/// Pictures read from addresses.
 #[derive(Default)]
 struct Addresses {
     /// Each picture lives as long as an image shows it.
@@ -94,8 +90,7 @@ impl Failed {
 type Done = Box<dyn FnOnce(Option<&gdk::Texture>)>;
 
 struct Waiting {
-    /// The image it is for, if it is for one: it waits for one picture at a
-    /// time.
+    /// An image waits for one picture at a time.
     image: Option<glib::WeakRef<gtk::Image>>,
     uri: String,
     done: Done,
@@ -105,9 +100,8 @@ thread_local! {
     static ADDRESSES: RefCell<Addresses> = RefCell::default();
 }
 
-/// Shows the picture at `uri` in `image` once it is read, keeping what
-/// `image` shows until then, as `StIcon` does, or the icon called
-/// `fallback` if it cannot be read.
+/// Shows the picture at `uri` in `image` once it is read. Until then `image`
+/// keeps what it shows.
 fn show_uri(image: &gtk::Image, uri: &str, fallback: &str) {
     let (weak, fallback) = (image.downgrade(), fallback.to_owned());
     let done = move |texture: Option<&gdk::Texture>| {
@@ -211,10 +205,9 @@ pub fn read(picture: &Image, done: impl FnOnce(Option<gdk::Texture>) + 'static) 
     }
 }
 
-/// Shows `picture` in `image`, or the icon called `fallback` if there is
-/// none or it cannot be loaded. Returns whether what is shown is a symbolic
-/// icon, which GNOME styles differently from a picture. A picture at an
-/// address is shown once it is read, so what `image` shows can change later.
+/// Shows `picture` in `image`, or the icon called `fallback` if there is none or
+/// it cannot be loaded. Returns whether what is shown is a symbolic icon. A
+/// picture at an address is shown once it is read.
 pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool {
     ADDRESSES.with_borrow_mut(|addresses| {
         addresses.waiting.retain(|waiting| match &waiting.image {

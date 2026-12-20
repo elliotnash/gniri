@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A box the compositor blurs behind that can fade away with its blur: a
-//! menu, a banner, the OSD, a dialog's shade.
+//! A box the compositor blurs behind that can fade away with its blur.
 //!
-//! The compositor draws the blur at full strength wherever the surface
-//! says, whatever the opacity of what is drawn there, and GTK says where
-//! for as long as the widget is drawn at all. A blurred widget that only
-//! fades keeps its blur to the last frame, where it goes at once
+//! The compositor draws the blur at full strength whatever the opacity of what
+//! is over it. So as the box starts to fade out it takes a picture of the screen
+//! where it is, which has the blur in it, and draws that in place of itself
 //! (docs/DECISIONS.md, "Closing what is blurred").
-//!
-//! So as it starts to fade out, the box takes a picture of the screen where
-//! it is, and draws that in place of itself and without the blur. The
-//! picture has the blur in it, and the theme's transition fades and moves
-//! the box as before.
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -34,15 +27,12 @@ thread_local! {
     static CAPTURER: std::cell::OnceCell<Capturer> = const { std::cell::OnceCell::new() };
 }
 
-/// The process's connection for pictures, made when first asked for.
 pub(crate) fn capturer() -> Capturer {
     CAPTURER.with(|capturer| capturer.get_or_init(Capturer::spawn).clone())
 }
 
-/// Makes the connection for pictures ahead of the first close, which
-/// would come too soon after it for the compositor to have named its
-/// outputs. Nothing is made where nothing animates, as under a test's
-/// fixture.
+/// Makes the connection for pictures ahead of the first close, which would come
+/// too soon after it for the compositor to have named its outputs.
 pub fn prepare() {
     if animated() {
         capturer();
@@ -52,21 +42,24 @@ pub fn prepare() {
 /// Where the compositor has put a box's surface on its output.
 #[derive(Clone, Copy, Debug)]
 pub enum Place {
-    /// Over all of it.
     Fill,
-    /// At the top, in the middle, under whatever keeps `below` logical
-    /// pixels to itself there (the panel).
-    Top { below: i32 },
+    /// At the top, in the middle, under the `below` pixels the panel keeps.
+    Top {
+        below: i32,
+    },
     /// At the bottom, in the middle.
     Bottom,
     /// With its corner there.
-    At { x: i32, y: i32 },
+    At {
+        x: i32,
+        y: i32,
+    },
 }
 
-/// A picture of the screen where a box is, placed in the box's own
-/// coordinates.
+/// A picture of the screen where a box is.
 struct Shot {
     texture: gdk::Texture,
+    /// In the box's own coordinates.
     bounds: graphene::Rect,
 }
 
