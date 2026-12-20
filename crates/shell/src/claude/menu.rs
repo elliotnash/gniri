@@ -29,14 +29,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use adw::prelude::*;
 use gniri_core::Subscription;
 use gniri_services::claude::{Command, Limit, Session, State, Status};
 use gtk::{gdk, glib};
 
-use super::{card, window};
+use super::{AGES, age, card, two_lines, window};
 use crate::panel::computer_use_tool;
 use crate::services::Services;
 use crate::style::pixels;
@@ -49,8 +48,6 @@ use crate::widgets::{set_class, weakly};
 
 /// `.popup-menu { max-width }`, as the tray's menus have it, less the frame.
 const MAX_WIDTH: i32 = 400;
-/// How often the ages shown are brought up to date.
-pub(super) const AGES: Duration = Duration::from_secs(30);
 /// The share of a limit used from which it shows as nearly used up.
 const HIGH: f64 = 80.0;
 
@@ -112,18 +109,6 @@ fn ordered(state: &State) -> Vec<(Section, &Session)> {
     sessions
 }
 
-/// "now", "4 min", "2 h", "3 d": how long ago `since` (in milliseconds
-/// since the epoch) was.
-pub fn age(since_ms: i64, now: i64) -> String {
-    let seconds = (now - since_ms / 1000).max(0);
-    match seconds {
-        0..60 => "now".to_owned(),
-        60..3600 => format!("{} min", seconds / 60),
-        3600..86_400 => format!("{} h", seconds / 3600),
-        _ => format!("{} d", seconds / 86_400),
-    }
-}
-
 /// "in 2 h 10 min", "in 3 d": how long until `then` (seconds).
 fn until(then: i64, now: i64) -> String {
     let seconds = (then - now).max(0);
@@ -151,25 +136,6 @@ fn detail(section: Section, session: &Session, now: i64) -> String {
         Section::Working => format!("{folder} · working · {age}"),
         Section::Finished | Section::Idle => format!("{folder} · {age}"),
     }
-}
-
-/// A name over what there is to say of it, each cut short where it is too long.
-fn two_lines(name_class: &str, detail_class: &str) -> (gtk::Box, gtk::Label, gtk::Label) {
-    let line = |class: &str| {
-        gtk::Label::builder()
-            .css_classes([class])
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build()
-    };
-    let (name, detail) = (line(name_class), line(detail_class));
-    let lines = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .hexpand(true)
-        .build();
-    lines.append(&name);
-    lines.append(&detail);
-    (lines, name, detail)
 }
 
 fn capitalized(text: &str) -> String {
@@ -721,12 +687,8 @@ mod tests {
     }
 
     #[test]
-    fn ages_and_times_left_are_short() {
+    fn times_left_are_short() {
         let now = 100_000;
-        assert_eq!(age(now * 1000 - 5_000, now), "now");
-        assert_eq!(age((now - 240) * 1000, now), "4 min");
-        assert_eq!(age((now - 7300) * 1000, now), "2 h");
-        assert_eq!(age((now - 3 * 86_400) * 1000, now), "3 d");
         assert_eq!(until(now + 90, now), "in 2 min");
         assert_eq!(until(now + 7800, now), "in 2 h 10 min");
         assert_eq!(until(now + 7200, now), "in 2 h");

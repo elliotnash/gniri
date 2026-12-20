@@ -5,19 +5,6 @@
 //! pointer is on them: the session, its folder and the start of its
 //! answer. They never take the keyboard. An answer opens the Claude menu
 //! with its session unfolded, ready for a reply.
-//!
-//! ```text
-//! window.gniri-claude-peek-window                      gniri-claude-peek
-//!   box.claude-card-area
-//!     clamp > box.claude-peeks
-//!       revealer                                         one per turn
-//!         GniriFrosted.popup-menu-content.claude-card.claude-peek(.open)
-//!           box.claude-card-header
-//!             image.claude-card-icon
-//!             box > label.claude-card-title, label.claude-card-subtitle
-//!             button.claude-card-button.claude-card-(terminal|close)
-//!           button.claude-peek-answer > label
-//! ```
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -29,23 +16,21 @@ use gniri_core::Subscription;
 use gniri_services::claude::Session;
 use gtk::glib;
 
-use super::card::{self, ANIMATION_TIME, MAX_WIDTH};
-use super::menu::AGES;
-use super::window;
+use super::popup::{self, ANIMATION_TIME, Header};
+use super::{AGES, window};
 use crate::menus::ClaudeMenu;
 use crate::outputs::Outputs;
 use crate::quick_search::QuickSearch;
 use crate::services::Services;
 use crate::style::pixels;
-use crate::surfaces::layer;
 use crate::timer::Timer;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::frosted::{self, Frosted, Place};
+use crate::widgets::weakly;
 
 /// How long a finished turn shows while the pointer is elsewhere.
 const SHOW_TIME: Duration = Duration::from_secs(10);
-/// messageTray.js `HIDE_TIMEOUT`: how long after the pointer leaves the
-/// turns whose time is up go.
+/// How long after the pointer leaves the turns whose time is up go.
 const HIDE_TIMEOUT: Duration = Duration::from_millis(200);
 /// The most turns shown at once. The menu lists them all.
 const MOST: usize = 4;
@@ -55,8 +40,7 @@ struct Peek {
     session: String,
     revealer: gtk::Revealer,
     frosted: Frosted,
-    title: gtk::Label,
-    subtitle: gtk::Label,
+    header: Header,
     answer: gtk::Button,
     text: gtk::Label,
     /// Its time is up: it goes once the pointer leaves.
@@ -102,51 +86,40 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
         unread: RefCell::new(unread(services)),
         surface: RefCell::default(),
     });
-    let look = {
-        let inner = Rc::downgrade(&inner);
-        move |_: &_| {
-            if let Some(inner) = inner.upgrade() {
-                inner.look();
-            }
-        }
-    };
     let subscriptions = vec![
-        services.claude.state.subscribe(look),
-        services.screens.subscribe({
-            let inner = Rc::downgrade(&inner);
-            move |_| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.outputs_changed();
-                }
-            }
-        }),
+        services.claude.state.subscribe(weakly(&inner, Inner::look)),
+        services
+            .screens
+            .subscribe(weakly(&inner, |inner| inner.outputs_changed())),
         services.config.select(
             |config| {
                 let claude = &config.claude;
                 (claude.enabled, claude.finished, claude.cards)
             },
-            settle(&inner),
+            weakly(&inner, Inner::settle),
         ),
         services
             .session
             .state
-            .select(|session| session.locked, settle(&inner)),
-        services
-            .menus
-            .select(|menus| menus.claude().is_some(), settle(&inner)),
+            .select(|session| session.locked, weakly(&inner, Inner::settle)),
+        services.menus.select(
+            |menus| menus.claude().is_some(),
+            weakly(&inner, Inner::settle),
+        ),
         services
             .claude_card
-            .select(|card| card.shown.is_some(), settle(&inner)),
+            .select(|card| card.shown.is_some(), weakly(&inner, Inner::settle)),
         services
             .quick_search
-            .select(QuickSearch::is_open, settle(&inner)),
+            .select(QuickSearch::is_open, weakly(&inner, Inner::settle)),
         services
             .do_not_disturb
             .state
-            .select(|toggle| toggle.on, settle(&inner)),
-        services
-            .niri
-            .select(|niri| !niri.screencast_sessions.is_empty(), settle(&inner)),
+            .select(|toggle| toggle.on, weakly(&inner, Inner::settle)),
+        services.niri.select(
+            |niri| !niri.screencast_sessions.is_empty(),
+            weakly(&inner, Inner::settle),
+        ),
     ];
     Peeks {
         _inner: inner,
@@ -163,15 +136,6 @@ fn unread(services: &Services) -> HashSet<String> {
             .map(|session| session.id.clone())
             .collect()
     })
-}
-
-fn settle<T>(inner: &Rc<Inner>) -> impl Fn(&T) + 'static {
-    let inner = Rc::downgrade(inner);
-    move |_| {
-        if let Some(inner) = inner.upgrade() {
-            inner.settle();
-        }
-    }
 }
 
 /// The sessions of `finished` whose turn is new since `known` and whose
@@ -276,32 +240,19 @@ impl Inner {
         }
     }
 
-    /// The surface, mapped under the indicator if it is not yet.
     fn surface(self: &Rc<Self>) -> Option<Rc<Surface>> {
         if let Some(surface) = self.surface.borrow().clone() {
             return Some(surface);
         }
         let spot = self.outputs.upgrade()?.claude_indicator()?;
-        let (window, corner) = card::under_indicator(&self.app, &spot, "claude-peek");
         let stack = gtk::Box::builder()
             .css_classes(["claude-peeks"])
             .orientation(gtk::Orientation::Vertical)
             .build();
-        let clamp = adw::Clamp::builder()
-            .maximum_size(MAX_WIDTH)
-            .tightening_threshold(MAX_WIDTH)
-            .child(&stack)
-            .build();
-        let area = gtk::Box::builder()
-            .css_classes(["claude-card-area"])
-            .build();
-        area.append(&clamp);
-        let layers = gtk::Overlay::builder().child(&area).build();
-        layers.add_overlay(&layer::ink());
-        window.set_child(Some(&layers));
-
+        let (window, corner) =
+            popup::window(&self.app, &spot, "claude-peek", &popup::clamp(&stack));
         let surface = Rc::new(Surface {
-            window: window.clone(),
+            window,
             stack,
             corner,
             indicator: spot.indicator,
@@ -311,31 +262,20 @@ impl Inner {
             left: Timer::default(),
             ages: Timer::default(),
         });
-        surface.ages.repeat(AGES, {
-            let inner = Rc::downgrade(self);
-            move || {
-                if let Some(inner) = inner.upgrade() {
-                    inner.refresh();
-                }
-                glib::ControlFlow::Continue
-            }
+        let refresh = weakly(self, |inner| inner.refresh());
+        surface.ages.repeat(AGES, move || {
+            refresh(&());
+            glib::ControlFlow::Continue
         });
         let motion = gtk::EventControllerMotion::new();
-        motion.connect_enter({
-            let surface = Rc::downgrade(&surface);
-            move |_, _, _| {
-                if let Some(surface) = surface.upgrade() {
-                    surface.hovered.set(true);
-                    surface.left.cancel();
-                }
-            }
+        let entered = weakly(&surface, |surface| {
+            surface.hovered.set(true);
+            surface.left.cancel();
         });
+        motion.connect_enter(move |motion, _, _| entered(motion));
         motion.connect_leave({
-            let (inner, surface) = (Rc::downgrade(self), Rc::downgrade(&surface));
-            move |_| {
-                let Some(surface) = surface.upgrade() else {
-                    return;
-                };
+            let inner = Rc::downgrade(self);
+            weakly(&surface, move |surface| {
                 surface.hovered.set(false);
                 let inner = inner.clone();
                 surface.left.set(HIDE_TIMEOUT, move || {
@@ -345,63 +285,18 @@ impl Inner {
                         }
                     }
                 });
-            }
+            })
         });
-        area.add_controller(motion);
+        surface.window.add_controller(motion);
         self.surface.replace(Some(Rc::clone(&surface)));
-        window.present();
         Some(surface)
     }
 
     /// A turn's card, on top of the others.
     fn peek(self: &Rc<Self>, surface: &Rc<Surface>, session: &Session) -> Rc<Peek> {
-        let icon = gtk::Image::builder()
-            .icon_name("claude-symbolic")
-            .css_classes(["claude-card-icon"])
-            .valign(gtk::Align::Center)
-            .build();
-        let title = gtk::Label::builder()
-            .css_classes(["claude-card-title"])
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        let subtitle = gtk::Label::builder()
-            .css_classes(["claude-card-subtitle"])
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        let titles = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        titles.append(&title);
-        titles.append(&subtitle);
-        let button = |icon: &str, tooltip: &str, class: &str| {
-            gtk::Button::builder()
-                .css_classes(["claude-card-button", class])
-                .icon_name(icon)
-                .tooltip_text(tooltip)
-                .valign(gtk::Align::Center)
-                .build()
-        };
-        let terminal = button(
-            "utilities-terminal-symbolic",
-            "Open Terminal",
-            "claude-card-terminal",
-        );
-        let close = button("window-close-symbolic", "Close", "claude-card-close");
-        let header = gtk::Box::builder()
-            .css_classes(["claude-card-header"])
-            .build();
-        for widget in [
-            icon.upcast_ref::<gtk::Widget>(),
-            titles.upcast_ref(),
-            terminal.upcast_ref(),
-            close.upcast_ref(),
-        ] {
-            header.append(widget);
-        }
+        let terminal = popup::terminal_button();
+        let close = popup::button("window-close-symbolic", "Close", "claude-card-close");
+        let header = Header::new(&[terminal.upcast_ref(), close.upcast_ref()]);
         let text = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
@@ -416,7 +311,7 @@ impl Inner {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .build();
-        content.append(&header);
+        content.append(&header.widget);
         content.append(&answer);
         let frosted = Frosted::new(
             &["popup-menu-content", "claude-card", "claude-peek"],
@@ -434,52 +329,41 @@ impl Inner {
 
         let peek = Rc::new(Peek {
             session: session.id.clone(),
-            revealer: revealer.clone(),
-            frosted: frosted.clone(),
-            title,
-            subtitle,
-            answer: answer.clone(),
+            revealer,
+            frosted,
+            header,
+            answer,
             text,
             due: Cell::new(false),
             timeout: Timer::default(),
         });
         surface.peeks.borrow_mut().insert(0, Rc::clone(&peek));
 
-        let weak = Rc::downgrade(&peek);
-        let inner = Rc::downgrade(self);
-        let id = session.id.clone();
-        terminal.connect_clicked({
-            let (inner, weak, id) = (inner.clone(), weak.clone(), id.clone());
-            move |_| {
-                if let (Some(inner), Some(peek)) = (inner.upgrade(), weak.upgrade()) {
-                    inner.leave(&peek);
-                    let session = inner
-                        .services
-                        .claude
-                        .state
-                        .with(|state| state.session(&id).cloned());
-                    if let Some(session) = session {
-                        window::jump(&inner.services, &session);
-                    }
+        let on_click = |act: fn(&Rc<Self>, &Rc<Peek>)| {
+            let inner = Rc::downgrade(self);
+            weakly(&peek, move |peek| {
+                if let Some(inner) = inner.upgrade() {
+                    act(&inner, peek);
                 }
+            })
+        };
+        terminal.connect_clicked(on_click(|inner, peek| {
+            inner.leave(peek);
+            let services = &inner.services;
+            let session = services
+                .claude
+                .state
+                .with(|state| state.session(&peek.session).cloned());
+            if let Some(session) = session {
+                window::jump(services, &session);
             }
-        });
-        close.connect_clicked({
-            let (inner, weak) = (inner.clone(), weak.clone());
-            move |_| {
-                if let (Some(inner), Some(peek)) = (inner.upgrade(), weak.upgrade()) {
-                    inner.leave(&peek);
-                }
-            }
-        });
-        answer.connect_clicked(move |_| {
-            if let Some(inner) = inner.upgrade() {
-                inner.unfold(&id);
-            }
-        });
+        }));
+        close.connect_clicked(on_click(|inner, peek| inner.leave(peek)));
+        peek.answer
+            .connect_clicked(on_click(|inner, peek| inner.unfold(&peek.session)));
 
-        revealer.set_reveal_child(true);
-        frosted.present(&surface.window);
+        peek.revealer.set_reveal_child(true);
+        peek.frosted.present(&surface.window);
         peek
     }
 
@@ -557,12 +441,7 @@ impl Inner {
                 let Some(session) = state.session(&peek.session) else {
                     continue;
                 };
-                peek.title.set_label(&session.name);
-                peek.subtitle.set_label(&format!(
-                    "{} · {}",
-                    session.folder(),
-                    super::menu::age(session.since, now)
-                ));
+                peek.header.show(session, session.since, now);
                 let answer = session
                     .answer
                     .as_deref()
@@ -580,7 +459,7 @@ impl Inner {
         let gone = self
             .surface
             .borrow_mut()
-            .take_if(|surface| card::is_gone(&self.services, surface.output.as_deref()));
+            .take_if(|surface| popup::is_gone(&self.services, surface.output.as_deref()));
         if let Some(surface) = gone {
             surface.window.destroy();
         }

@@ -1184,7 +1184,7 @@ impl View {
                     Attention::None if session.status == claude::Status::Working => {
                         "working".to_owned()
                     }
-                    Attention::None => crate::claude::menu::age(session.since, now),
+                    Attention::None => crate::claude::age(session.since, now),
                 };
                 Some(Look {
                     icon: Icon::Symbol("claude-symbolic"),
@@ -1209,7 +1209,7 @@ impl View {
                     description: Some(format!(
                         "Resume · {} · {}",
                         highlight(&claude::folder_name(&past.cwd), terms),
-                        crate::claude::menu::age(past.modified * 1000, now)
+                        crate::claude::age(past.modified * 1000, now)
                     )),
                 })
             }

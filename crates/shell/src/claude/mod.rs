@@ -5,10 +5,12 @@
 //! something changed; this tells it, and says when the user has seen a
 //! session.
 
+mod ask;
 pub mod card;
 pub mod menu;
 pub mod peek;
 pub mod place;
+mod popup;
 pub mod window;
 
 use std::cell::RefCell;
@@ -17,16 +19,18 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use adw::prelude::*;
 use gniri_core::Subscription;
 use gniri_services::claude::{self, Attention, Command, Part};
 use gtk::gio;
-use gtk::gio::prelude::*;
 
 use crate::services::Services;
 use crate::timer::Timer;
 
 /// How long a burst of changes to the session records takes to settle.
 const SETTLE: Duration = Duration::from_millis(100);
+/// How often the ages shown are brought up to date.
+const AGES: Duration = Duration::from_secs(30);
 
 /// Keeps the service told while it lives.
 pub struct Watch {
@@ -244,4 +248,50 @@ fn forget_closed(services: &Rc<Services>) -> Subscription {
             }
         },
     )
+}
+
+/// "now", "4 min", "2 h", "3 d": how long ago `since` (in milliseconds
+/// since the epoch) was.
+pub fn age(since_ms: i64, now: i64) -> String {
+    let seconds = (now - since_ms / 1000).max(0);
+    match seconds {
+        0..60 => "now".to_owned(),
+        60..3600 => format!("{} min", seconds / 60),
+        3600..86_400 => format!("{} h", seconds / 3600),
+        _ => format!("{} d", seconds / 86_400),
+    }
+}
+
+/// A name over what there is to say of it, each cut short where it is too long.
+fn two_lines(name_class: &str, detail_class: &str) -> (gtk::Box, gtk::Label, gtk::Label) {
+    let line = |class: &str| {
+        gtk::Label::builder()
+            .css_classes([class])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build()
+    };
+    let (name, detail) = (line(name_class), line(detail_class));
+    let lines = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
+    lines.append(&name);
+    lines.append(&detail);
+    (lines, name, detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ages_are_short() {
+        let now = 100_000;
+        assert_eq!(age(now * 1000 - 5_000, now), "now");
+        assert_eq!(age((now - 240) * 1000, now), "4 min");
+        assert_eq!(age((now - 7300) * 1000, now), "2 h");
+        assert_eq!(age((now - 3 * 86_400) * 1000, now), "3 d");
+    }
 }
