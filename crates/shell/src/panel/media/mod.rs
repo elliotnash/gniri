@@ -334,7 +334,6 @@ pub fn build(
             inner.show(player);
         }
     };
-    show();
     subscriptions.push(
         services
             .mpris
@@ -344,7 +343,7 @@ pub fn build(
                 move |_| show()
             }),
     );
-    subscriptions.push(services.lyrics.state.select(Clone::clone, {
+    subscriptions.push(services.lyrics.state.subscribe({
         let show = show.clone();
         move |_| show()
     }));
