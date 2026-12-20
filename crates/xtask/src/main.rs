@@ -8,6 +8,7 @@ mod diff;
 mod host;
 mod install;
 mod pointer;
+mod processes;
 mod report;
 mod runtime;
 mod scene;
@@ -145,6 +146,7 @@ impl SessionArgs {
 
 fn run() -> Result<bool> {
     let cli = Cli::parse();
+    processes::end_on_signals()?;
     // Stopped when it goes out of scope, after the sessions in it.
     let _host = match cli.command {
         Command::Install { .. } | Command::Uninstall { .. } => None,

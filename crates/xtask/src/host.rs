@@ -19,12 +19,13 @@
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::processes::Group;
 use crate::runtime::RuntimeDir;
 use crate::session;
 
@@ -45,9 +46,9 @@ pub fn display() -> Option<&'static Path> {
 
 /// The running host. Dropping it stops it.
 pub struct Host {
+    mutter: Group,
     /// The host's private session bus.
-    bus: Child,
-    mutter: Child,
+    _bus: Group,
     bus_address: String,
     /// The Wayland socket mutter listens on.
     socket: PathBuf,
@@ -72,27 +73,23 @@ impl Host {
         // may already have.
         let mut bus = Command::new("dbus-daemon");
         runtime.apply(&mut bus);
-        let mut bus = bus
-            .args(["--session", "--nofork", "--print-address"])
+        bus.args(["--session", "--nofork", "--print-address"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("starting dbus-daemon for the headless host")?;
+            .stderr(Stdio::null());
+        let mut bus = Group::spawn(&mut bus).context("starting dbus-daemon")?;
+        let output = bus.leader().stdout.take().expect("stdout is piped");
         let mut bus_address = String::new();
-        let read =
-            BufReader::new(bus.stdout.take().expect("stdout is piped")).read_line(&mut bus_address);
+        BufReader::new(output).read_line(&mut bus_address)?;
         let bus_address = bus_address.trim().to_owned();
-        if read.is_err() || bus_address.is_empty() {
-            let _ = bus.kill();
-            let _ = bus.wait();
+        if bus_address.is_empty() {
             bail!("dbus-daemon gave the headless host no bus address");
         }
 
         let log = File::create(logs.join("host-mutter.log"))?;
         let mut mutter = Command::new("mutter");
         runtime.apply(&mut mutter);
-        let mutter = mutter
+        mutter
             .args(["--headless", "--wayland", "--no-x11"])
             .arg("--virtual-monitor")
             .arg(format!("{}x{}@{refresh}", MONITOR.0, MONITOR.1))
@@ -107,20 +104,10 @@ impl Host {
             .env_remove("DISPLAY")
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
-            .stderr(log)
-            .spawn();
-        let mutter = match mutter {
-            Ok(mutter) => mutter,
-            Err(error) => {
-                let _ = bus.kill();
-                let _ = bus.wait();
-                return Err(error).context("starting mutter (is it installed?)");
-            }
-        };
-        // From here on, dropping the host stops both.
+            .stderr(log);
         let mut host = Self {
-            bus,
-            mutter,
+            mutter: Group::spawn(&mut mutter).context("starting mutter (is it installed?)")?,
+            _bus: bus,
             bus_address,
             socket,
             _runtime: runtime,
@@ -128,7 +115,7 @@ impl Host {
 
         let started = Instant::now();
         while !(host.socket.exists() && host.display_config("GetCurrentState", &[]).is_ok()) {
-            if let Some(status) = host.mutter.try_wait()? {
+            if let Some(status) = host.mutter.ended()? {
                 bail!(
                     "the headless mutter exited ({status}); see {}",
                     logs.join("host-mutter.log").display()
@@ -201,22 +188,15 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
-        // SIGTERM first, so that mutter can end in order.
-        if matches!(self.mutter.try_wait(), Ok(None)) {
-            let _ = Command::new("kill")
-                .args(["-TERM", &self.mutter.id().to_string()])
-                .status();
-            let started = Instant::now();
-            while matches!(self.mutter.try_wait(), Ok(None))
-                && started.elapsed() < Duration::from_secs(2)
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let _ = self.mutter.kill();
-            let _ = self.mutter.wait();
+        // So that mutter can end in order.
+        let _ = Command::new("kill")
+            .args(["-TERM", &self.mutter.id().to_string()])
+            .status();
+        let started = Instant::now();
+        while matches!(self.mutter.ended(), Ok(None)) && started.elapsed() < Duration::from_secs(2)
+        {
+            std::thread::sleep(Duration::from_millis(20));
         }
-        let _ = self.bus.kill();
-        let _ = self.bus.wait();
     }
 }
 

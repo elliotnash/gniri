@@ -15,11 +15,10 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -27,6 +26,7 @@ use niri_ipc::socket::Socket;
 use niri_ipc::{Action, Event, Request, Response};
 
 use crate::host;
+use crate::processes::Group;
 use crate::runtime::{self, RuntimeDir};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -42,7 +42,7 @@ pub struct SessionOptions {
 
 pub struct Session {
     /// `dbus-run-session`, whose child is niri, whose child is gniri.
-    process: Child,
+    process: Group,
     gniri_pid: u32,
     /// The gniri binary the session runs.
     gniri: PathBuf,
@@ -416,14 +416,11 @@ impl Session {
             )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(File::create(&niri_log)?)
-            // Its own process group, so the wrappers, niri and gniri can all
-            // be stopped together and none is left behind.
-            .process_group(0);
+            .stderr(File::create(&niri_log)?);
         language.apply(&mut command);
         runtime.apply(&mut command);
 
-        let mut process = command.spawn().context("starting dbus-run-session niri")?;
+        let mut process = Group::spawn(&mut command).context("starting dbus-run-session niri")?;
 
         let started = Instant::now();
         let mut host_window = None;
@@ -434,7 +431,7 @@ impl Session {
             if let Ok(contents) = fs::read_to_string(&ready_file) {
                 break contents;
             }
-            if let Some(status) = process.try_wait()? {
+            if let Some(status) = process.ended()? {
                 bail!(
                     "niri exited early ({status}).\n--- {}\n{}\n--- {}\n{}",
                     niri_log.display(),
@@ -444,7 +441,6 @@ impl Session {
                 );
             }
             if started.elapsed() > READY_TIMEOUT {
-                kill_group(&mut process);
                 bail!(
                     "gniri did not become ready within {READY_TIMEOUT:?}.\n--- {}\n{}\n--- {}\n{}",
                     niri_log.display(),
@@ -902,32 +898,25 @@ impl Session {
         Ok(())
     }
 
-    /// Blocks until the session ends or this process is told to stop (for
-    /// `xtask nest`).
-    ///
-    /// The session runs in its own process group, so a Ctrl-C in the terminal
-    /// does not reach it: catch the signal here and let `Drop` end the session.
+    /// Blocks until the session ends.
     pub fn wait(mut self) -> Result<()> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&stop);
-        ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))
-            .context("installing the Ctrl-C handler")?;
-        while self.process.try_wait()?.is_none() && !stop.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        self.process.leader().wait()?;
         Ok(())
     }
 
     /// Asks niri to quit and waits for the whole session to end.
     pub fn quit(mut self) -> Result<()> {
+        self.end(Duration::from_secs(5))
+    }
+
+    fn end(&mut self, limit: Duration) -> Result<()> {
         // niri may close the socket before replying; that still means it quit.
         let _ = self.action(Action::Quit {
             skip_confirmation: true,
         });
         let started = Instant::now();
-        while self.process.try_wait()?.is_none() {
-            if started.elapsed() > Duration::from_secs(5) {
-                kill_group(&mut self.process);
+        while self.process.ended()?.is_none() {
+            if started.elapsed() > limit {
                 bail!("niri did not exit after quit; killed it");
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -938,28 +927,10 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // Never leave a nested compositor behind, whatever went wrong.
-        if matches!(self.process.try_wait(), Ok(None)) {
-            let _ = self.action(Action::Quit {
-                skip_confirmation: true,
-            });
-            std::thread::sleep(Duration::from_millis(200));
-            if matches!(self.process.try_wait(), Ok(None)) {
-                kill_group(&mut self.process);
-            }
+        if matches!(self.process.ended(), Ok(None)) {
+            let _ = self.end(Duration::from_millis(500));
         }
     }
-}
-
-/// Kills every process of the session.
-///
-/// SIGKILL, not SIGTERM: a niri stalled behind a lock screen ignores SIGTERM.
-/// `process` leads its own process group (see `Session::start`), so the group
-/// ID is its PID.
-fn kill_group(process: &mut Child) {
-    let group = format!("-{}", process.id());
-    let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
-    let _ = process.wait();
 }
 
 /// Polls `done` until it returns true, for at most three seconds.

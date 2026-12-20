@@ -112,16 +112,30 @@ impl Drop for RuntimeDir {
     }
 }
 
-/// Removes the directories of runs that were killed, or stopped with a
-/// Ctrl-C, before they could do it themselves.
+/// Removes the directories of runs that were killed before they could do it
+/// themselves.
 fn remove_abandoned(parent: &Path) {
+    remove_of(parent, |process| {
+        !Path::new(&format!("/proc/{process}")).exists()
+    });
+}
+
+/// Removes this process's directories, whoever still holds one.
+pub fn remove_own() {
+    if let Ok(parent) = of_the_user() {
+        remove_of(&parent, |process| process == std::process::id());
+    }
+}
+
+/// Removes the directories made by the processes `of` picks.
+fn remove_of(parent: &Path, of: impl Fn(u32) -> bool) {
     for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let process = name
             .to_str()
             .and_then(|name| name.strip_prefix(PREFIX)?.split_once('-'))
-            .and_then(|(process, _)| process.parse::<u32>().ok());
-        if process.is_some_and(|process| !Path::new(&format!("/proc/{process}")).exists()) {
+            .and_then(|(process, _)| process.parse().ok());
+        if process.is_some_and(&of) {
             let _ = remove(&entry.path());
         }
     }
