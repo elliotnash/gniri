@@ -207,6 +207,14 @@ pub async fn process_id(connection: &zbus::Connection, name: &str) -> Option<u32
     reply.ok()?.body().deserialize().ok()
 }
 
+/// Every name that is on the bus.
+pub async fn names(connection: &zbus::Connection) -> zbus::Result<Vec<String>> {
+    call(connection, BUS, "ListNames", &(), PATIENCE)
+        .await?
+        .body()
+        .deserialize()
+}
+
 pub fn signals() -> zbus::match_rule::Builder<'static> {
     zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal)
 }
