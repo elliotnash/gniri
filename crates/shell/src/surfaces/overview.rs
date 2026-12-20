@@ -862,7 +862,7 @@ pub fn build(
     inner.controls.add_controller(long_press);
 
     // The input region and the cover's place follow the layout.
-    window.connect_map({
+    window.connect_realize({
         let inner = Rc::downgrade(&inner);
         move |window| {
             let Some(surface) = window.surface() else {

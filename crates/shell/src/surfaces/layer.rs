@@ -28,10 +28,14 @@ pub fn pointer_ignored() -> bool {
 /// lays the surface out again.
 pub fn take_no_input(window: &gtk::ApplicationWindow) {
     window.connect_map(|window| {
+        if let Some(surface) = window.surface() {
+            surface.set_input_region(Some(&cairo::Region::create()));
+        }
+    });
+    window.connect_realize(|window| {
         let Some(surface) = window.surface() else {
             return;
         };
-        surface.set_input_region(Some(&cairo::Region::create()));
         surface.connect_layout(|surface, _, _| {
             surface.set_input_region(Some(&cairo::Region::create()));
         });

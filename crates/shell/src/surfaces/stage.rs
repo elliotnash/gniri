@@ -437,7 +437,7 @@ pub fn build(
     });
 
     // GTK may replace the input region when the surface is resized.
-    window.connect_map({
+    window.connect_realize({
         let inner = Rc::downgrade(&inner);
         move |window| {
             let Some(surface) = window.surface() else {
