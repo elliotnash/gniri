@@ -1340,6 +1340,16 @@ takes that stylesheet out again (`crates/shell/src/outside_css.rs`).
   needs, nor an async runtime with timers. A provider gets a thread for each
   song, which ends with its answer.
 
+## Covers on the web
+
+GIO hands web addresses to GVfs, which has a mount for them in a process of its
+own. On one machine that mount went away while the process ran on, and GIO kept
+asking for it: every new cover failed with "Object does not exist at path
+/org/gtk/vfs/mount/5" until gniri was restarted. What ends the mount is not
+known; ending the process does not cause it. So gniri asks for covers itself,
+with the client the lyrics use (`crates/services/src/web.rs`). Addresses that
+are neither on the web nor files still go to GIO.
+
 ## Claude Code
 
 ### Structure

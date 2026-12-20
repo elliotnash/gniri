@@ -41,6 +41,7 @@ pub mod state;
 pub mod toggles;
 pub mod tray;
 pub mod user;
+pub mod web;
 pub mod world_clocks;
 
 pub use bus::Bus;

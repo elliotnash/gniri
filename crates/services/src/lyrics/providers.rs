@@ -3,13 +3,12 @@
 //! The services on the internet that know lyrics, and how each is asked.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde::Deserialize;
 
 use super::{Lyrics, Song, format, only_letters};
+use crate::web;
 
-const PATIENCE: Duration = Duration::from_secs(12);
 const MOST_BYTES: u64 = 2 * 1024 * 1024;
 /// How much longer or shorter a song can be and still be the same
 /// recording.
@@ -51,7 +50,7 @@ pub enum Failure {
     Other(String),
 }
 
-/// The way to the providers. Says what gniri is, and nothing of who runs it.
+/// The way to the providers.
 #[derive(Clone)]
 pub struct Web {
     agent: ureq::Agent,
@@ -61,16 +60,9 @@ pub struct Web {
 impl Web {
     pub fn new(hosts: Hosts) -> Self {
         let all = [&hosts.lrclib, &hosts.lyricsplus, &hosts.better_lyrics];
-        let agent = ureq::Agent::config_builder()
-            // Nor may one lead elsewhere. A test's are on this machine.
-            .https_only(all.iter().all(|host| host.starts_with("https:")))
-            .user_agent(concat!("gniri/", env!("CARGO_PKG_VERSION")))
-            .timeout_global(Some(PATIENCE))
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
         Self {
-            agent,
+            // Nor may one lead elsewhere. A test's are on this machine.
+            agent: web::agent(all.iter().all(|host| host.starts_with("https:"))),
             hosts: Arc::new(hosts),
         }
     }
@@ -294,6 +286,8 @@ impl Provider {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]

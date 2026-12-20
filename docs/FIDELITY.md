@@ -264,9 +264,9 @@ BlueZ's agent all the time.
 - **Not compared.** The reference capture was taken with no player running,
   so the media card is built from GNOME's stylesheet and source alone and
   has not been measured against GNOME.
-- **Cover art** is read through GIO, as in GNOME, so a cover on the web
-  needs GVfs. One that cannot be read shows the music note of a player
-  without a cover, where GNOME goes on showing the cover before it.
+- **Cover art** on the web is downloaded by gniri itself, where GNOME leaves it
+  to GVfs. A cover that cannot be read shows the music note of a player without
+  one, where GNOME goes on showing the cover before it.
 - **Which application.** GNOME goes by the desktop entry the player
   names. gniri first goes by the Flatpak the player runs in, since a
   Flatpak often names the entry it would have outside one, such as

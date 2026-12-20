@@ -626,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cover_on_the_web_is_kept_for_gio() {
+    fn a_cover_on_the_web_keeps_its_address() {
         let url = "https://i.scdn.co/image/ab67616d0000b273";
         let metadata: HashMap<&str, Value<'_>> =
             HashMap::from([("mpris:artUrl", Value::from(url))]);

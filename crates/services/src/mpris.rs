@@ -131,7 +131,7 @@ pub struct Player {
     pub title: String,
     pub artists: Vec<String>,
     pub album: Option<String>,
-    /// The cover: a local file, or any other address GIO reads.
+    /// The cover: a local file, or what is at another address.
     pub cover: Option<Image>,
     /// Unset for what has no end, such as a radio station.
     #[serde(deserialize_with = "seconds")]

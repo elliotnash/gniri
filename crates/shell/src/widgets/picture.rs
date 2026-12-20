@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Showing the pictures notifications and media players come with: an icon
-//! name, an image file, an address GIO reads, or raw pixels.
+//! name, an image file, an address on the web or one GIO reads, or raw
+//! pixels.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use gniri_services::notifications::{Image, Pixels};
+use gniri_services::web;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
@@ -66,6 +68,15 @@ fn show_uri(image: &gtk::Image, uri: &str, fallback: &str) {
     read_uri(uri, Some(image), Box::new(done));
 }
 
+fn texture_at(uri: &str) -> Result<gdk::Texture, String> {
+    let texture = if web::is_web(uri) {
+        gdk::Texture::from_bytes(&glib::Bytes::from_owned(web::read(uri)?))
+    } else {
+        gdk::Texture::from_file(&gio::File::for_uri(uri))
+    };
+    texture.map_err(|error| error.to_string())
+}
+
 fn read_uri(uri: &str, image: Option<&gtk::Image>, done: Done) {
     let loaded = ADDRESSES.with_borrow(|addresses| addresses.loaded.get(uri)?.upgrade());
     if let Some(texture) = loaded {
@@ -85,8 +96,8 @@ fn read_uri(uri: &str, image: Option<&gtk::Image>, done: Done) {
     }
     let uri = uri.to_owned();
     glib::spawn_future_local(async move {
-        let file = gio::File::for_uri(&uri);
-        let texture = match gio::spawn_blocking(move || gdk::Texture::from_file(&file)).await {
+        let address = uri.clone();
+        let texture = match gio::spawn_blocking(move || texture_at(&address)).await {
             Ok(Ok(texture)) => Some(texture),
             Ok(Err(error)) => {
                 eprintln!("gniri: cannot read {uri}: {error}");
