@@ -84,14 +84,31 @@ const DASH_ANIMATION_TIME: u32 = 200;
 
 /// One application's item.
 struct Item {
-    /// What it shows; rebuilt when this changes.
-    shown: (String, String, Option<String>),
+    shown: DashItem,
     container: gtk::Box,
     button: DashButton,
     /// What the row holds: the container, scaled as it comes and goes
     /// (`DashItemContainer`'s scale).
     bin: ScaleBin,
     scale: Rc<Eased>,
+}
+
+impl Item {
+    fn show(&mut self, item: &DashItem) {
+        let looks_the_same = (&self.shown.name, &self.shown.icon) == (&item.name, &item.icon);
+        self.shown.clone_from(item);
+        if !looks_the_same {
+            self.fill();
+        }
+        self.button.set_running(item.running());
+    }
+
+    fn fill(&self) {
+        let DashButton { button, image, .. } = &self.button;
+        picture::show_app(image, self.shown.icon.as_deref());
+        button.set_widget_name(&self.shown.name);
+        button.update_property(&[gtk::accessible::Property::Label(&self.shown.name)]);
+    }
 }
 
 struct Inner {
@@ -144,26 +161,26 @@ fn container(child: &impl IsA<gtk::Widget>) -> gtk::Box {
 }
 
 impl Inner {
-    /// Shows `name` above `container` while the pointer is on `button`
-    /// (`Dash._hookUpLabel` and `_syncLabel`).
-    fn hook_label(self: &Rc<Self>, container: &gtk::Box, button: &gtk::Button, name: &str) {
+    /// Names the item in `container` above it while the pointer is on
+    /// `button`.
+    fn hook_label(self: &Rc<Self>, container: &gtk::Box, button: &gtk::Button) {
         let motion = gtk::EventControllerMotion::new();
         motion.connect_enter({
-            let (inner, container, name) =
-                (Rc::downgrade(self), container.downgrade(), name.to_owned());
+            let (inner, container) = (Rc::downgrade(self), container.downgrade());
             move |_, _, _| {
-                let (Some(inner), Some(container)) = (inner.upgrade(), container.upgrade()) else {
+                let Some(dash) = inner.upgrade() else {
                     return;
                 };
-                let delay = if inner.label_showing.get() {
+                let delay = if dash.label_showing.get() {
                     Duration::ZERO
                 } else {
                     HOVER_TIMEOUT
                 };
-                let name = name.clone();
-                inner.label_timer.set(delay, {
-                    let inner = Rc::clone(&inner);
-                    move || inner.show_label(&container, &name)
+                let (inner, container) = (inner.clone(), container.clone());
+                dash.label_timer.set(delay, move || {
+                    if let (Some(inner), Some(container)) = (inner.upgrade(), container.upgrade()) {
+                        inner.show_label(&container);
+                    }
                 });
             }
         });
@@ -184,17 +201,39 @@ impl Inner {
         button.connect_clicked(move |_| leave());
     }
 
-    fn show_label(&self, container: &gtk::Box, name: &str) {
+    /// What to call the item in `container`, unless it has gone.
+    fn name_of(&self, container: &gtk::Box) -> Option<String> {
+        if self.show_apps.button.is_ancestor(container) {
+            return Some(tr(if self.unpin.get() {
+                "Unpin"
+            } else {
+                "Show Apps"
+            }));
+        }
+        let items = self.items.borrow();
+        let item = items.iter().find(|item| item.container == *container)?;
+        Some(item.shown.name.clone())
+    }
+
+    fn show_label(&self, container: &gtk::Box) {
         self.label_rest.cancel();
         self.label_fade.cancel();
         self.label_showing.set(true);
         self.labelled.replace(Some(container.clone()));
-        self.label.set_label(name);
+        self.update_label();
         self.label.set_visible(true);
         self.label.add_css_class("shown");
         // It may be showing already, over another item.
         if let Some(parent) = self.label.parent() {
             parent.queue_allocate();
+        }
+    }
+
+    /// Has the label say what the item it is over is called now.
+    fn update_label(&self) {
+        let labelled = self.labelled.borrow();
+        if let Some(name) = labelled.as_ref().and_then(|item| self.name_of(item)) {
+            self.label.set_label(&name);
         }
     }
 
@@ -287,14 +326,13 @@ impl Inner {
     /// it.
     fn sync(self: &Rc<Self>, dash: &apps::Dash) {
         let wanted: Vec<&DashItem> = dash.favorites.iter().chain(&dash.running).collect();
-        let shown = |item: &DashItem| (item.id.clone(), item.name.clone(), item.icon.clone());
         let mut items = self.items.borrow_mut();
         let unchanged = items.len() == wanted.len()
             && self.favorites.get() == dash.favorites.len()
             && items
                 .iter()
                 .zip(&wanted)
-                .all(|(item, wanted)| item.shown == shown(wanted));
+                .all(|(item, wanted)| item.shown.id == wanted.id);
         let placeholder = self.placeholder.borrow().as_ref().map(|(at, _)| *at);
         let mut grown = Vec::new();
         let mut gone = Vec::new();
@@ -315,7 +353,7 @@ impl Inner {
                 if index == dash.favorites.len() {
                     row.push(self.separator.clone().upcast());
                 }
-                let item = match old.iter().position(|item| item.shown == shown(wanted)) {
+                let item = match old.iter().position(|item| item.shown.id == wanted.id) {
                     Some(index) => old.swap_remove(index),
                     None => {
                         let item = self.build_item(wanted);
@@ -352,10 +390,11 @@ impl Inner {
         // something in them.
         self.separator
             .set_visible(!dash.favorites.is_empty() && !dash.running.is_empty());
-        for (item, wanted) in items.iter().zip(&wanted) {
-            item.button.set_running(wanted.running());
+        for (item, wanted) in items.iter_mut().zip(wanted) {
+            item.show(wanted);
         }
         drop(items);
+        self.update_label();
         for scale in grown {
             scale.ease(1.0, DASH_ANIMATION_TIME, adw::Easing::EaseOutQuad, || {});
         }
@@ -384,18 +423,12 @@ impl Inner {
 
     fn refresh_icons(&self) {
         for item in self.items.borrow().iter() {
-            let (_, _, icon) = &item.shown;
-            picture::show_app(&item.button.image, icon.as_deref());
+            picture::show_app(&item.button.image, item.shown.icon.as_deref());
         }
     }
 
     fn build_item(self: &Rc<Self>, item: &DashItem) -> Item {
         let button = DashButton::new("overview-tile", self.icon_size.get());
-        picture::show_app(&button.image, item.icon.as_deref());
-        button.button.set_widget_name(&item.name);
-        button
-            .button
-            .update_property(&[gtk::accessible::Property::Label(&item.name)]);
         button.button.connect_clicked({
             let inner = Rc::downgrade(self);
             let id = item.id.clone();
@@ -411,7 +444,7 @@ impl Inner {
             }
         });
         let container = container(&button.button);
-        self.hook_label(&container, &button.button, &item.name);
+        self.hook_label(&container, &button.button);
         let bin = ScaleBin::new(&container);
         bin.set_scale(0.0);
         bin.set_opacity(0.0);
@@ -424,13 +457,15 @@ impl Inner {
                 }
             }
         }));
-        Item {
-            shown: (item.id.clone(), item.name.clone(), item.icon.clone()),
+        let built = Item {
+            shown: item.clone(),
             container,
             button,
             bin,
             scale,
-        }
+        };
+        built.fill();
+        built
     }
 
     /// Sizes the icons for a dash that may be `max_width` by `max_height`
@@ -514,7 +549,7 @@ impl Dash {
                 .iter()
                 .position(|item| item.button.button.upcast_ref::<gtk::Widget>() == &widget)
             {
-                return Some((items[index].shown.0.clone(), index < favorites));
+                return Some((items[index].shown.id.clone(), index < favorites));
             }
             current = widget.parent();
         }
@@ -527,7 +562,7 @@ impl Dash {
             .items
             .borrow()
             .iter()
-            .find(|item| item.shown.0 == app)
+            .find(|item| item.shown.id == app)
             .map(|item| item.button.button.clone())
     }
 
@@ -637,7 +672,7 @@ impl Dash {
             .and_then(|parent| parent.downcast::<gtk::Box>().ok());
         if let Some(container) = container {
             if unpin {
-                inner.show_label(&container, &tr("Unpin"));
+                inner.show_label(&container);
             } else {
                 inner.hide_label();
             }
@@ -740,11 +775,7 @@ pub fn build(services: &Rc<Services>) -> Dash {
         placeholder: RefCell::new(None),
         unpin: Cell::new(false),
     });
-    inner.hook_label(
-        &show_apps_container,
-        &inner.show_apps.button,
-        &tr("Show Apps"),
-    );
+    inner.hook_label(&show_apps_container, &inner.show_apps.button);
 
     // The row follows the installed applications and the open windows.
     let refresh = {
