@@ -60,6 +60,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 
 use crate::dialogs::Modals;
 use crate::menus::{SearchMenu, SearchMenuKind};
+use crate::monitors;
 use crate::overview::icon as app_icon;
 use crate::overview::search_results::highlight;
 use crate::quick_search::results::{self, Block, ShowAll, Sources, Status, Step, Target};
@@ -1311,7 +1312,7 @@ impl Inner {
             view.close();
         }
         let Some(output) = output else { return };
-        match crate::dialogs::monitor(Some(output)) {
+        match monitors::named_or_first(Some(output)) {
             Some(monitor) => {
                 let view = View::open(&self.app, &monitor, &self.services);
                 self.shown.replace(Some((monitor, view)));
@@ -1321,13 +1322,12 @@ impl Inner {
     }
 
     /// An output went away: the card on it closes.
-    fn outputs_changed(&self, monitors: &gio::ListModel) {
-        let gone = self.shown.borrow().as_ref().is_some_and(|(monitor, _)| {
-            !monitors
-                .iter::<gdk::Monitor>()
-                .filter_map(Result::ok)
-                .any(|present| present == *monitor)
-        });
+    fn outputs_changed(&self) {
+        let gone = self
+            .shown
+            .borrow()
+            .as_ref()
+            .is_some_and(|(monitor, _)| !monitors::present().contains(monitor));
         if gone {
             quick_search::close(&self.services);
         }
@@ -1337,17 +1337,8 @@ impl Inner {
 /// Shows the quick search while its state says it is open. Dropping it
 /// stops that.
 pub struct Host {
-    _inner: Rc<Inner>,
     _subscription: Subscription,
-    monitors: Option<(gio::ListModel, glib::SignalHandlerId)>,
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        if let Some((monitors, handler)) = self.monitors.take() {
-            monitors.disconnect(handler);
-        }
-    }
+    _watch: monitors::Watch,
 }
 
 pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
@@ -1360,22 +1351,10 @@ pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
         let inner = Rc::clone(&inner);
         move |output: &Option<String>| inner.show(output.as_deref())
     });
-    let monitors = gdk::Display::default().map(|display| {
-        let monitors = display.monitors();
-        let handler = monitors.connect_items_changed({
-            let inner = Rc::downgrade(&inner);
-            move |monitors, _, _, _| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.outputs_changed(monitors);
-                }
-            }
-        });
-        (monitors, handler)
-    });
+    let watch = monitors::watch(move || inner.outputs_changed());
     Host {
-        _inner: inner,
         _subscription: subscription,
-        monitors,
+        _watch: watch,
     }
 }
 

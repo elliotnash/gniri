@@ -16,6 +16,7 @@ mod keys;
 mod lock;
 mod menus;
 mod messages;
+mod monitors;
 mod outputs;
 mod outside_css;
 mod overview;

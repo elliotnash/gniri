@@ -3,15 +3,16 @@
 //! One set of surfaces per output, kept in step with outputs coming and
 //! going and with the settings changing.
 
-use std::cell::{Cell, Ref, RefCell};
+use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gniri_config::Config;
 use gniri_core::Subscription;
 use gniri_services::niri::Screen;
-use gtk::{gdk, gio};
+use gtk::gdk;
 
+use crate::monitors;
 use crate::ready::ReadyTracker;
 use crate::services::Services;
 use crate::surfaces::banner::{self, Banner, Tray};
@@ -130,14 +131,6 @@ impl Changes {
     }
 }
 
-/// Whether the compositor has said what `monitor` is. GTK lists an output
-/// that is plugged in before that, and an output's connector name comes
-/// before its geometry.
-fn described(monitor: &gdk::Monitor) -> bool {
-    let geometry = monitor.geometry();
-    geometry.width() > 0 && geometry.height() > 0
-}
-
 fn screen(monitor: &gdk::Monitor) -> Option<Screen> {
     let geometry = monitor.geometry();
     Some(Screen {
@@ -165,9 +158,8 @@ pub struct Outputs {
     outputs: RefCell<Vec<Output>>,
     /// Shows notification banners on the focused output.
     tray: RefCell<Option<Tray>>,
+    watch: RefCell<Option<monitors::Watch>>,
     config: RefCell<Option<Subscription>>,
-    /// Set by a test: behave as if every output had been unplugged.
-    unplugged: Cell<bool>,
 }
 
 impl Outputs {
@@ -189,17 +181,11 @@ impl Outputs {
             applied: RefCell::new(config),
             outputs: RefCell::new(Vec::new()),
             tray: RefCell::new(None),
+            watch: RefCell::new(None),
             config: RefCell::new(None),
-            unplugged: Cell::new(false),
         });
 
-        let monitors = gdk::Display::default()
-            .expect("GTK is initialised, so there is a display")
-            .monitors();
-        for monitor in monitors.iter::<gdk::Monitor>().filter_map(Result::ok) {
-            outputs.watch(&monitor);
-        }
-        outputs.sync(&monitors);
+        outputs.sync();
         for output in outputs.outputs.borrow().iter() {
             for window in output.windows() {
                 ready.watch(window);
@@ -211,20 +197,14 @@ impl Outputs {
             move || outputs.upgrade().and_then(|outputs| outputs.banner())
         })));
 
-        monitors.connect_items_changed({
+        outputs.watch.replace(Some(monitors::watch({
             let outputs = Rc::downgrade(&outputs);
-            move |monitors, position, _, added| {
-                let Some(outputs) = outputs.upgrade() else {
-                    return;
-                };
-                for index in position..position + added {
-                    if let Some(monitor) = monitors.item(index).and_downcast::<gdk::Monitor>() {
-                        outputs.watch(&monitor);
-                    }
+            move || {
+                if let Some(outputs) = outputs.upgrade() {
+                    outputs.sync();
                 }
-                outputs.sync(monitors);
             }
-        });
+        })));
         outputs.config.replace(Some(services.config.subscribe({
             let outputs = Rc::downgrade(&outputs);
             move |config| {
@@ -236,26 +216,8 @@ impl Outputs {
         outputs
     }
 
-    fn watch(self: &Rc<Self>, monitor: &gdk::Monitor) {
-        let outputs = Rc::downgrade(self);
-        monitor.connect_geometry_notify(move |monitor| {
-            if let Some(outputs) = outputs.upgrade() {
-                outputs.sync(&monitor.display().monitors());
-            }
-        });
-    }
-
-    fn sync(&self, monitors: &gio::ListModel) {
-        let present: Vec<gdk::Monitor> = if self.unplugged.get() {
-            Vec::new()
-        } else {
-            monitors
-                .iter::<gdk::Monitor>()
-                .filter_map(Result::ok)
-                .filter(described)
-                .collect()
-        };
-
+    fn sync(&self) {
+        let present = monitors::present();
         self.services
             .set_screens(present.iter().filter_map(screen).collect());
 
@@ -296,16 +258,6 @@ impl Outputs {
         // Nor has a banner that was up there.
         if let Some(tray) = &*self.tray.borrow() {
             tray.outputs_changed();
-        }
-    }
-
-    /// For tests, which have one output that cannot be unplugged: with
-    /// `true`, takes every output's surfaces away as if all outputs had
-    /// gone; with `false`, builds them again for the outputs there are.
-    pub fn set_unplugged(&self, unplugged: bool) {
-        self.unplugged.set(unplugged);
-        if let Some(display) = gdk::Display::default() {
-            self.sync(&display.monitors());
         }
     }
 

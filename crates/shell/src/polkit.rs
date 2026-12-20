@@ -22,8 +22,9 @@ use gtk::{gio, glib};
 
 use crate::Cli;
 use crate::app;
-use crate::dialogs::{self, auth};
+use crate::dialogs::auth;
 use crate::ipc::Role;
+use crate::monitors;
 use crate::services::{self, CommandLog, Service};
 
 /// How often the shell starts an agent again that crashed.
@@ -208,7 +209,8 @@ pub fn run(cli: Cli, with_shell: bool) -> glib::ExitCode {
                     let Some(request) = service.state.with(|state| state.request.clone()) else {
                         return;
                     };
-                    let Some(monitor) = dialogs::monitor(focused_output().as_deref()) else {
+                    let Some(monitor) = monitors::named_or_first(focused_output().as_deref())
+                    else {
                         // No screen to ask on.
                         service.send(Command::Cancel);
                         return;

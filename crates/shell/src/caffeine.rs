@@ -11,10 +11,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use adw::prelude::*;
 use gniri_core::Subscription;
 use gniri_services::caffeine::{self, Command, On};
-use gtk::gdk;
 
 use crate::ipc::Switch;
 use crate::outputs::Outputs;
@@ -55,20 +53,13 @@ pub fn request(services: &Services, switch: Switch, length: Option<u32>) -> Resu
 
 /// Whether a window covers all of one of the outputs.
 fn any_fullscreen(services: &Services) -> bool {
-    let Some(display) = gdk::Display::default() else {
-        return false;
-    };
-    services.niri.with(|niri| {
-        display
-            .monitors()
-            .iter::<gdk::Monitor>()
-            .flatten()
-            .any(|monitor| {
-                let size = monitor.geometry();
-                monitor.connector().is_some_and(|output| {
-                    niri.covers(&output, f64::from(size.width()), f64::from(size.height()))
-                })
+    services.screens.with(|screens| {
+        services.niri.with(|niri| {
+            screens.iter().any(|screen| {
+                let (width, height) = (screen.width.into(), screen.height.into());
+                niri.covers(&screen.name, width, height)
             })
+        })
     })
 }
 
@@ -92,34 +83,13 @@ fn follow_fullscreen(services: &Rc<Services>) -> Vec<Subscription> {
             }
         }
     });
-    // The size of an output is GTK's to say, and may arrive after niri has
-    // said what size its window has.
-    if let Some(display) = gdk::Display::default() {
-        let follow = {
-            let update = Rc::clone(&update);
-            move |monitor: &gdk::Monitor| {
-                let update = Rc::clone(&update);
-                monitor.connect_geometry_notify(move |_| update());
-            }
-        };
-        let monitors = display.monitors();
-        monitors
-            .iter::<gdk::Monitor>()
-            .flatten()
-            .for_each(|m| follow(&m));
-        monitors.connect_items_changed({
-            let update = Rc::clone(&update);
-            move |monitors, position, _, added| {
-                for index in position..position + added {
-                    if let Some(monitor) = monitors.item(index).and_downcast::<gdk::Monitor>() {
-                        follow(&monitor);
-                    }
-                }
-                update();
-            }
-        });
-    }
+    // An output's size may arrive after niri has said what size its window
+    // has.
     vec![
+        services.screens.select(Clone::clone, {
+            let update = Rc::clone(&update);
+            move |_| update()
+        }),
         services.niri.select(|niri| niri.front.clone(), {
             let update = Rc::clone(&update);
             move |_| update()

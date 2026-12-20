@@ -9,10 +9,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::gdk;
 use gtk4_layer_shell::Layer;
 
 use super::layer::{self, Anchor, Zone};
+use crate::monitors;
 use crate::widgets::motion::Eased;
 
 pub struct Fade {
@@ -32,14 +32,9 @@ impl Fade {
     /// [`Fade::stop`] came first.
     pub fn start(&self, done: impl FnOnce() + 'static) {
         self.stop();
-        let monitors = gdk::Display::default().map(|display| display.monitors());
         let mut done = Some(done);
         let mut shown = self.shown.borrow_mut();
-        for monitor in monitors
-            .iter()
-            .flat_map(|monitors| monitors.iter::<gdk::Monitor>())
-            .filter_map(Result::ok)
-        {
+        for monitor in monitors::present() {
             let window = layer::window(
                 &self.app,
                 &monitor,

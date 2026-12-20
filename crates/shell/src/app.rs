@@ -19,6 +19,7 @@ use crate::idle;
 use crate::ipc;
 use crate::keys;
 use crate::menus::Menus;
+use crate::monitors;
 use crate::outputs::Outputs;
 use crate::polkit;
 use crate::ready::ReadyTracker;
@@ -49,7 +50,7 @@ fn application_id(role: ipc::Role) -> String {
 /// Everything that must live as long as the application.
 struct Running {
     _outputs: Rc<Outputs>,
-    _dialogs: Rc<dialogs::Host>,
+    _dialogs: dialogs::Host,
     _quick_search: crate::surfaces::quick_search::Host,
     _ipc: Option<ipc::Server>,
     _subscriptions: Vec<gniri_core::Subscription>,
@@ -465,10 +466,9 @@ fn activate(
     let config_watch = ConfigWatch::start(app, cli, &services);
     let apps_watch = (!services.sandboxed).then(|| watch_applications(&services));
 
-    let dialogs = Rc::new(dialogs::host(app, &services));
+    let dialogs = dialogs::host(app, &services);
     let ipc = ipc::serve(ipc::Role::Shell, {
         let (app, services, outputs) = (app.clone(), Rc::clone(&services), Rc::clone(&outputs));
-        let dialogs = Rc::clone(&dialogs);
         move |request| -> ipc::Pending {
             match request {
                 ipc::Request::Sync => Box::pin(sync(app.clone())),
@@ -476,8 +476,7 @@ fn activate(
                     crate::lock::notifications::answer(Rc::clone(&services), known),
                 ),
                 ipc::Request::Outputs(plugged) => {
-                    outputs.set_unplugged(!plugged);
-                    dialogs.set_unplugged(!plugged);
+                    monitors::set_unplugged(!plugged);
                     Box::pin(async { Ok(serde_json::Value::Null) })
                 }
                 // The polkit agent's dialog, on the stack until `serve`

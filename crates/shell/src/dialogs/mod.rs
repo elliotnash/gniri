@@ -28,10 +28,11 @@ use adw::prelude::*;
 use gniri_core::{Store, Subscription};
 use gniri_services::bluetooth::agent as bluetooth_agent;
 use gniri_services::network::agent as network_agent;
-use gtk::{gdk, gio, glib};
+use gtk::{gdk, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 
 use crate::ipc;
+use crate::monitors;
 use crate::services::Services;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::widgets::frosted::{self, Frosted};
@@ -121,21 +122,6 @@ enum Held {
         /// The connection to the shell, if there is one.
         _shell: Option<std::os::unix::net::UnixStream>,
     },
-}
-
-/// The monitor a dialog opens on: the one called `output` (niri's focused
-/// output), or else the first.
-pub fn monitor(output: Option<&str>) -> Option<gdk::Monitor> {
-    let monitors: Vec<gdk::Monitor> = gdk::Display::default()?
-        .monitors()
-        .iter::<gdk::Monitor>()
-        .filter_map(Result::ok)
-        .collect();
-    monitors
-        .iter()
-        .find(|monitor| output.is_some() && monitor.connector().as_deref() == output)
-        .or(monitors.first())
-        .cloned()
 }
 
 /// One open dialog: its surface, and the parts a dialog fills in.
@@ -353,8 +339,6 @@ struct Dialogs {
     end_session: RefCell<Option<Shown<end_session::Dialog>>>,
     network: RefCell<Option<Shown<network::Dialog>>>,
     pairing: RefCell<Option<Shown<pairing::Dialog>>>,
-    /// Set by a test: behave as if every output had been unplugged.
-    unplugged: Cell<bool>,
 }
 
 impl Dialogs {
@@ -363,11 +347,8 @@ impl Dialogs {
         if self.services.session.state.with(|session| session.locked) {
             return Place::Locked;
         }
-        if self.unplugged.get() {
-            return Place::Nowhere;
-        }
         let output = self.services.niri.with(|niri| niri.focused_output.clone());
-        monitor(output.as_deref()).map_or(Place::Nowhere, Place::On)
+        monitors::named_or_first(output.as_deref()).map_or(Place::Nowhere, Place::On)
     }
 
     /// Opens the end-session dialog, or with `None` closes it.
@@ -436,19 +417,7 @@ impl Dialogs {
     /// opens again where the user is now, and a question that had no
     /// output to be asked on is asked.
     fn outputs_changed(&self) {
-        let present: Vec<gdk::Monitor> = if self.unplugged.get() {
-            Vec::new()
-        } else {
-            gdk::Display::default()
-                .map(|display| {
-                    display
-                        .monitors()
-                        .iter::<gdk::Monitor>()
-                        .filter_map(Result::ok)
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
+        let present = monitors::present();
         // A dialog that is where it can stay is left alone.
         fn misplaced<D>(slot: &RefCell<Option<Shown<D>>>, present: &[gdk::Monitor]) -> bool {
             slot.borrow()
@@ -472,26 +441,8 @@ impl Dialogs {
 /// Shows the shell's own dialogs when their state says so. Dropping it
 /// stops that.
 pub struct Host {
-    dialogs: Rc<Dialogs>,
     _subscriptions: Vec<Subscription>,
-    monitors: Option<(gio::ListModel, glib::SignalHandlerId)>,
-}
-
-impl Host {
-    /// For tests, with [`crate::outputs::Outputs::set_unplugged`]: behave
-    /// as if every output had been unplugged, or plugged in again.
-    pub fn set_unplugged(&self, unplugged: bool) {
-        self.dialogs.unplugged.set(unplugged);
-        self.dialogs.outputs_changed();
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        if let Some((monitors, handler)) = self.monitors.take() {
-            monitors.disconnect(handler);
-        }
-    }
+    _watch: monitors::Watch,
 }
 
 /// Opens each dialog while its state asks for it, on the output the user
@@ -504,7 +455,6 @@ pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
         end_session: RefCell::new(None),
         network: RefCell::new(None),
         pairing: RefCell::new(None),
-        unplugged: Cell::new(false),
     });
     let subscriptions = vec![
         services.end_session.select(|kind| *kind, {
@@ -530,22 +480,10 @@ pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
                 }
             }),
     ];
-    let monitors = gdk::Display::default().map(|display| {
-        let monitors = display.monitors();
-        let handler = monitors.connect_items_changed({
-            let dialogs = Rc::downgrade(&dialogs);
-            move |_, _, _, _| {
-                if let Some(dialogs) = dialogs.upgrade() {
-                    dialogs.outputs_changed();
-                }
-            }
-        });
-        (monitors, handler)
-    });
+    let watch = monitors::watch(move || dialogs.outputs_changed());
     Host {
-        dialogs,
         _subscriptions: subscriptions,
-        monitors,
+        _watch: watch,
     }
 }
 
