@@ -169,21 +169,20 @@ pub struct Tracker {
 }
 
 impl Tracker {
-    /// Applies one event and returns the state after it.
-    pub fn apply(&mut self, event: Event) -> State {
+    /// Takes one event in. [`Tracker::state`] is what it all comes to.
+    pub fn apply(&mut self, event: Event) {
         // niri-ipc panics on the end of a screencast it has not seen start,
         // and `read_events` skips what it cannot read.
         if let Event::CastStopped { stream_id } = &event
             && !self.raw.casts.casts.contains_key(stream_id)
         {
-            return self.state();
+            return;
         }
         // `apply` hands back events it does not know; nothing to do with them.
         let _ = self.raw.apply(event);
-        self.state()
     }
 
-    fn state(&mut self) -> State {
+    pub fn state(&mut self) -> State {
         let mut workspaces: Vec<Workspace> = self
             .raw
             .workspaces
@@ -482,6 +481,13 @@ mod tests {
 
     use super::*;
 
+    impl Tracker {
+        fn after(&mut self, event: Event) -> State {
+            self.apply(event);
+            self.state()
+        }
+    }
+
     fn workspace(id: u64, idx: u8, output: &str, is_active: bool) -> niri_ipc::Workspace {
         niri_ipc::Workspace {
             id,
@@ -587,7 +593,7 @@ mod tests {
         let mut tracker = Tracker::default();
         let sessions: Vec<_> = events
             .into_iter()
-            .map(|event| tracker.apply(event).screencast_sessions)
+            .map(|event| tracker.after(event).screencast_sessions)
             .collect();
         assert_eq!(
             sessions,
@@ -619,8 +625,8 @@ mod tests {
     #[test]
     fn the_end_of_a_screencast_whose_start_was_skipped_changes_nothing() {
         let mut tracker = Tracker::default();
-        let before = tracker.apply(Event::OverviewOpenedOrClosed { is_open: true });
-        let after = tracker.apply(Event::CastStopped { stream_id: 7 });
+        let before = tracker.after(Event::OverviewOpenedOrClosed { is_open: true });
+        let after = tracker.after(Event::CastStopped { stream_id: 7 });
         assert_eq!(before, after);
     }
 
@@ -632,7 +638,7 @@ mod tests {
     #[test]
     fn workspaces_are_grouped_by_output_in_order() {
         let mut tracker = Tracker::default();
-        let state = tracker.apply(Event::WorkspacesChanged {
+        let state = tracker.after(Event::WorkspacesChanged {
             workspaces: vec![
                 workspace(7, 2, "eDP-1", false),
                 workspace(9, 1, "HDMI-A-1", true),
@@ -648,14 +654,14 @@ mod tests {
     #[test]
     fn activating_a_workspace_moves_the_active_flag_on_its_output_only() {
         let mut tracker = Tracker::default();
-        tracker.apply(Event::WorkspacesChanged {
+        tracker.after(Event::WorkspacesChanged {
             workspaces: vec![
                 workspace(3, 1, "eDP-1", true),
                 workspace(7, 2, "eDP-1", false),
                 workspace(9, 1, "HDMI-A-1", true),
             ],
         });
-        let state = tracker.apply(Event::WorkspaceActivated {
+        let state = tracker.after(Event::WorkspaceActivated {
             id: 7,
             focused: true,
         });
@@ -668,16 +674,16 @@ mod tests {
         let mut tracker = Tracker::default();
         assert!(
             tracker
-                .apply(Event::OverviewOpenedOrClosed { is_open: true })
+                .after(Event::OverviewOpenedOrClosed { is_open: true })
                 .overview_open
         );
-        tracker.apply(Event::KeyboardLayoutsChanged {
+        tracker.after(Event::KeyboardLayoutsChanged {
             keyboard_layouts: KeyboardLayouts {
                 names: vec!["English (US)".to_owned(), "German".to_owned()],
                 current_idx: 0,
             },
         });
-        let state = tracker.apply(Event::KeyboardLayoutSwitched { idx: 1 });
+        let state = tracker.after(Event::KeyboardLayoutSwitched { idx: 1 });
         assert_eq!(state.keyboard_layouts, ["English (US)", "German"]);
         assert_eq!(state.keyboard_layout, 1);
         assert!(state.overview_open);
@@ -704,7 +710,7 @@ mod tests {
             focus_timestamp: is_focused.then_some(niri_ipc::Timestamp { secs: 5, nanos: 7 }),
         };
         let mut tracker = Tracker::default();
-        let state = tracker.apply(Event::WindowsChanged {
+        let state = tracker.after(Event::WindowsChanged {
             windows: vec![
                 window(9, "org.example.B", true),
                 window(4, "org.example.A", false),
@@ -726,13 +732,13 @@ mod tests {
         );
         assert_eq!(state.windows[2].focus_time, Some((5, 7)));
 
-        let state = tracker.apply(Event::WindowClosed { id: 4 });
+        let state = tracker.after(Event::WindowClosed { id: 4 });
         assert_eq!(state.windows.len(), 2);
-        let state = tracker.apply(Event::WindowFocusChanged { id: Some(6) });
+        let state = tracker.after(Event::WindowFocusChanged { id: Some(6) });
         assert!(state.windows[0].focused && !state.windows[1].focused);
         assert_eq!(state.windows[0].workspace_id, Some(1));
 
-        let state = tracker.apply(Event::WindowUrgencyChanged {
+        let state = tracker.after(Event::WindowUrgencyChanged {
             id: 9,
             urgent: true,
         });
@@ -764,7 +770,7 @@ mod tests {
         };
         let showing = |shown: u64, active_window: u64| {
             let mut tracker = Tracker::default();
-            tracker.apply(Event::WindowsChanged {
+            tracker.after(Event::WindowsChanged {
                 windows: vec![
                     window(1, 3, (1645.71, 1028.57), 20, false),
                     window(2, 3, (800.0, 980.0), 10, false),
@@ -772,7 +778,7 @@ mod tests {
                     window(8, 7, (800.0, 980.0), 40, false),
                 ],
             });
-            tracker.apply(Event::WorkspacesChanged {
+            tracker.after(Event::WorkspacesChanged {
                 workspaces: [3, 7]
                     .map(|id| niri_ipc::Workspace {
                         active_window_id: Some(if id == 7 { 8 } else { active_window }),
@@ -805,13 +811,13 @@ mod tests {
             pw_node_id: None,
         };
         let mut tracker = Tracker::default();
-        let state = tracker.apply(Event::CastsChanged {
+        let state = tracker.after(Event::CastsChanged {
             casts: vec![cast(1, 10, true), cast(2, 10, true), cast(3, 11, false)],
         });
         assert_eq!(state.screencast_sessions, [10]);
-        let state = tracker.apply(Event::CastStopped { stream_id: 1 });
+        let state = tracker.after(Event::CastStopped { stream_id: 1 });
         assert_eq!(state.screencast_sessions, [10]);
-        let state = tracker.apply(Event::CastStopped { stream_id: 2 });
+        let state = tracker.after(Event::CastStopped { stream_id: 2 });
         assert!(state.screencast_sessions.is_empty());
     }
 }

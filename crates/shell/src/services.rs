@@ -1466,19 +1466,24 @@ fn follow_niri(
 ) {
     glib::spawn_future_local(async move {
         let mut tracker = niri::Tracker::default();
-        while let Ok(message) = messages.recv().await {
-            match message {
-                niri::Message::Event(event) => {
-                    let mut state = tracker.apply(event);
-                    niri::OtherScreen::add(&others, &mut state);
-                    store.update(|current| *current = state);
+        while let Ok(first) = messages.recv().await {
+            // One change in niri is often several events.
+            let queued = std::iter::from_fn(|| messages.try_recv().ok());
+            let mut disconnected = None;
+            for message in std::iter::once(first).chain(queued) {
+                match message {
+                    niri::Message::Event(event) => tracker.apply(event),
+                    niri::Message::Disconnected(reason) => disconnected = Some(reason),
                 }
-                niri::Message::Disconnected(reason) => {
-                    eprintln!("gniri: lost the niri event stream: {reason}");
-                    store.update(|current| current.connected = false);
-                    lost();
-                    break;
-                }
+            }
+            let mut state = tracker.state();
+            niri::OtherScreen::add(&others, &mut state);
+            state.connected = disconnected.is_none();
+            store.set(state);
+            if let Some(reason) = disconnected {
+                eprintln!("gniri: lost the niri event stream: {reason}");
+                lost();
+                break;
             }
         }
     });
