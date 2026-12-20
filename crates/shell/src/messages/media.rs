@@ -4,6 +4,7 @@
 //! `MediaMessage` (mpris.js). The date menu's list shows one per player,
 //! and so does the lock screen.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gniri_services::mpris::{self, Player};
@@ -16,6 +17,7 @@ pub struct MediaCard {
     play_pause: gtk::Button,
     previous: gtk::Button,
     next: gtk::Button,
+    shown: RefCell<Option<Player>>,
 }
 
 impl MediaCard {
@@ -50,11 +52,19 @@ impl MediaCard {
             play_pause,
             previous,
             next,
+            shown: RefCell::default(),
         }
     }
 
     /// `MediaMessage._update`
     pub fn update(&self, player: &Player) {
+        let player = Player {
+            position: mpris::Position::default(),
+            ..player.clone()
+        };
+        if self.shown.borrow().as_ref() == Some(&player) {
+            return;
+        }
         self.message.set_source(&player.name, player.icon.as_ref());
         self.message.set_title(&player.title);
         self.message.set_body(&player.artists_text());
@@ -69,5 +79,6 @@ impl MediaCard {
         }
         self.previous.set_sensitive(player.can_go_previous);
         self.next.set_sensitive(player.can_go_next);
+        self.shown.replace(Some(player));
     }
 }

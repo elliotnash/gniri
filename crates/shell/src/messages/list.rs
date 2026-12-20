@@ -11,14 +11,14 @@ use std::rc::{Rc, Weak};
 
 use gniri_core::Subscription;
 use gniri_services::mpris::{self, Player};
-use gniri_services::notifications::{self, Command};
+use gniri_services::notifications::{self, Command, Image, Notification};
 use gtk::glib;
 use gtk::prelude::*;
 
 use super::group::MessageGroup;
 use super::media::MediaCard;
 use super::message::Message;
-use super::{notification_message, show_notification};
+use super::{age, notification_message, show_notification};
 use crate::services::Services;
 use crate::widgets::motion::Eased;
 use crate::widgets::scale_bin::ScaleBin;
@@ -28,7 +28,13 @@ struct Group {
     widget: MessageGroup,
     title: gtk::Label,
     /// By notification id.
-    messages: HashMap<u32, Message>,
+    cards: HashMap<u32, Card>,
+}
+
+struct Card {
+    message: Message,
+    /// The source's name and icon, and the notification, as last shown.
+    shown: Option<(String, Option<Image>, Notification)>,
 }
 
 /// messageList.js `MESSAGE_ANIMATION_TIME`
@@ -242,7 +248,7 @@ impl Inner {
         Group {
             widget,
             title,
-            messages: HashMap::new(),
+            cards: HashMap::new(),
         }
     }
 
@@ -269,8 +275,8 @@ impl Inner {
             let open = expanded.as_deref() == Some(key.as_str());
             if !open {
                 // `NotificationMessageGroup.collapse`
-                for message in group.messages.values() {
-                    message.unexpand();
+                for card in group.cards.values() {
+                    card.message.unexpand();
                 }
             }
             group.widget.set_expanded(open);
@@ -286,6 +292,17 @@ impl Inner {
                 card.message.root().add_css_class("shaded");
             } else {
                 card.message.root().remove_css_class("shaded");
+            }
+        }
+    }
+
+    fn update_ages(&self) {
+        let now = self.services.time.get();
+        for group in self.groups.borrow().values() {
+            for card in group.cards.values() {
+                if let Some((.., notification)) = &card.shown {
+                    card.message.set_time(Some(&age(notification, &now)));
+                }
             }
         }
     }
@@ -324,16 +341,17 @@ impl Inner {
                 let group = groups
                     .entry(source.key.clone())
                     .or_insert_with(|| self.build_group(&source.key));
-                group.title.set_label(&source.display_title());
-                group.messages.retain(|id, _| {
+                let title = source.display_title();
+                group.title.set_label(&title);
+                group.cards.retain(|id, _| {
                     source
                         .notifications
                         .iter()
                         .any(|notification| notification.id == *id)
                 });
-                let mut cards = Vec::new();
+                let mut messages = Vec::new();
                 for notification in &source.notifications {
-                    let message = group.messages.entry(notification.id).or_insert_with(|| {
+                    let card = group.cards.entry(notification.id).or_insert_with(|| {
                         let stacked = {
                             let (inner, key) = (Rc::downgrade(self), source.key.clone());
                             move || inner.upgrade().is_some_and(|inner| inner.is_stacked(&key))
@@ -346,12 +364,24 @@ impl Inner {
                                 }
                             }
                         };
-                        notification_message(services, notification.id, stacked, open_group)
+                        Card {
+                            message: notification_message(
+                                services,
+                                notification.id,
+                                stacked,
+                                open_group,
+                            ),
+                            shown: None,
+                        }
                     });
-                    show_notification(message, source, notification, &now);
-                    cards.push(message.root().clone().upcast());
+                    let wanted = (title.clone(), source.icon.clone(), notification.clone());
+                    if card.shown.as_ref() != Some(&wanted) {
+                        show_notification(&card.message, source, notification, &now);
+                        card.shown = Some(wanted);
+                    }
+                    messages.push(card.message.root().clone().upcast());
                 }
-                group.widget.set_messages(&cards);
+                group.widget.set_messages(&messages);
                 wanted.push((group.widget.clone().upcast(), true));
             }
         }
@@ -517,10 +547,13 @@ impl MessageList {
                 let sync = sync(&inner);
                 move |_: &mpris::State| sync()
             }),
-            // The ages in the headers.
             services.time.subscribe({
-                let sync = sync(&inner);
-                move |_| sync()
+                let inner = Rc::downgrade(&inner);
+                move |_| {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.update_ages();
+                    }
+                }
             }),
             services
                 .menus
