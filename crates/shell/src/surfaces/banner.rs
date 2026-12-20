@@ -176,7 +176,7 @@ struct Inner {
 /// Shows the notifications that ask for a banner, one at a time. Dropping
 /// it stops that.
 pub struct Tray {
-    _inner: Rc<Inner>,
+    inner: Rc<Inner>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -340,9 +340,8 @@ impl Inner {
 
         match self.phase.get() {
             Phase::Hidden => match wanted {
-                Some(shown) if blocked => {
-                    // Its turn came just as the list opened over it.
-                    let _ = shown;
+                // Its turn came just as the list opened over it.
+                Some(_) if blocked => {
                     self.services.notifications.send(Command::BannerHidden);
                 }
                 Some(shown) => self.show(shown),
@@ -413,13 +412,13 @@ impl Tray {
     /// them is over, and the next gets its turn elsewhere.
     pub fn outputs_changed(&self) {
         let orphaned = self
-            ._inner
+            .inner
             .showing
             .borrow()
             .as_ref()
             .is_some_and(|showing| !showing.banner.window.is_realized());
         if orphaned {
-            self._inner.hide(false, true);
+            self.inner.hide(false, true);
         }
     }
 
@@ -462,7 +461,7 @@ impl Tray {
             }),
         ];
         Self {
-            _inner: inner,
+            inner,
             _subscriptions: subscriptions,
         }
     }
