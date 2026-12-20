@@ -37,9 +37,6 @@ pub fn build(
 
     let button = button(&content);
     button.add_css_class("computer-use-indicator");
-    button.update_property(&[gtk::accessible::Property::Label(
-        "Claude Is Using the Desktop",
-    )]);
     button.connect_clicked({
         let (services, output) = (Rc::clone(services), output.map(str::to_owned));
         move |button| {
@@ -78,11 +75,13 @@ pub fn build(
             if let Some(name) = name {
                 tool.set_label(&name);
             }
-            button.set_tooltip_text(Some(if lease.pending {
+            let says = if lease.pending {
                 "Claude Asks to Use the Desktop"
             } else {
                 "Claude Is Using the Desktop"
-            }));
+            };
+            button.set_tooltip_text(Some(says));
+            button.update_property(&[gtk::accessible::Property::Label(says)]);
         }
     };
     show();
