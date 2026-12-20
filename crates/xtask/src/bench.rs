@@ -57,6 +57,11 @@ struct Cost {
     /// Instructions in user space.
     gniri: u64,
     niri: u64,
+    /// Nanoseconds the GPU worked for each, where its driver says.
+    #[serde(default)]
+    gniri_gpu: Option<u64>,
+    #[serde(default)]
+    niri_gpu: Option<u64>,
     surfaces: BTreeMap<String, Surface>,
 }
 
@@ -578,6 +583,36 @@ impl Counter {
     }
 }
 
+/// The time the GPU has worked for a process, in nanoseconds: what the kernel
+/// says in `/proc/<PID>/fdinfo` (drm-usage-stats).
+fn gpu_time(process: u32) -> Option<u64> {
+    // Files of the same client say the same.
+    let mut clients = BTreeMap::new();
+    for file in fs::read_dir(format!("/proc/{process}/fdinfo")).ok()? {
+        let Ok(text) = fs::read_to_string(file.ok()?.path()) else {
+            continue;
+        };
+        if let Some((client, time)) = client_gpu_time(&text) {
+            clients.insert(client, time);
+        }
+    }
+    (!clients.is_empty()).then(|| clients.values().sum())
+}
+
+/// A DRM client's number and the time of all its engines.
+fn client_gpu_time(fdinfo: &str) -> Option<(u64, u64)> {
+    let fields = || fdinfo.lines().filter_map(|line| line.split_once(':'));
+    let (_, client) = fields().find(|(name, _)| *name == "drm-client-id")?;
+    let times: Vec<u64> = fields()
+        .filter(|(name, _)| name.starts_with("drm-engine-"))
+        .filter_map(|(_, value)| value.trim().strip_suffix(" ns")?.parse().ok())
+        .collect();
+    if times.is_empty() {
+        return None;
+    }
+    Some((client.trim().parse().ok()?, times.iter().sum()))
+}
+
 fn frames(session: &Session) -> Result<BTreeMap<String, Surface>> {
     let text = session.gniri_msg(&["debug", "frames"])?;
     serde_json::from_str(&text).context("reading the shell's frames")
@@ -585,16 +620,20 @@ fn frames(session: &Session) -> Result<BTreeMap<String, Surface>> {
 
 fn measure(stage: &mut Stage, scenario: &Scenario, directory: &Path) -> Result<Cost> {
     let niri = stage.session.niri_pid()?;
+    let processes = [stage.session.gniri_pid(), niri];
     frames(&stage.session)?;
-    let counters =
-        [stage.session.gniri_pid(), niri].map(|process| Counter::start(process, directory));
-    let [gniri, niri] = counters;
+    let [gniri, niri] = processes.map(|process| Counter::start(process, directory));
     let (gniri, niri) = (gniri?, niri?);
+    let gpu_before = processes.map(gpu_time);
     (scenario.round)(stage)?;
+    let gpu_after = processes.map(gpu_time);
     let (gniri, niri) = (gniri.stop()?, niri.stop()?);
+    let gpu = |process: usize| gpu_after[process]?.checked_sub(gpu_before[process]?);
     Ok(Cost {
         gniri,
         niri,
+        gniri_gpu: gpu(0),
+        niri_gpu: gpu(1),
         surfaces: frames(&stage.session)?,
     })
 }
@@ -677,6 +716,16 @@ fn print(name: &str, cost: &Cost, before: Option<&Cost>) {
         cost.niri as f64 / 1e6,
         change(cost.niri, before.map(|cost| cost.niri)),
     );
+    if let (Some(gniri), Some(niri)) = (cost.gniri_gpu, cost.niri_gpu) {
+        println!(
+            "    {:<20} gniri {:>7.1} ms {:>5}  niri {:>7.1} ms {:>5}",
+            "GPU",
+            gniri as f64 / 1e6,
+            change(gniri, before.and_then(|cost| cost.gniri_gpu)),
+            niri as f64 / 1e6,
+            change(niri, before.and_then(|cost| cost.niri_gpu)),
+        );
+    }
     for (surface, drawn) in &cost.surfaces {
         let before = before.and_then(|cost| cost.surfaces.get(surface));
         let each = |total: u64| total as f64 / f64::from(drawn.frames.max(1)) / 1000.0;
@@ -756,4 +805,26 @@ pub fn run(options: &Options) -> Result<bool> {
         println!("{}", path.display());
     }
     Ok(complete)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clients_gpu_time_is_that_of_all_its_engines() {
+        let fdinfo = "pos:\t0\ndrm-driver:\ti915\ndrm-client-id:\t19\n\
+                      drm-engine-render:\t4617 ns\ndrm-engine-copy:\t83 ns\n\
+                      drm-engine-capacity-video:\t2\n";
+        assert_eq!(client_gpu_time(fdinfo), Some((19, 4700)));
+    }
+
+    #[test]
+    fn other_files_have_no_gpu_time() {
+        assert_eq!(client_gpu_time("pos:\t0\nflags:\t02\n"), None);
+        assert_eq!(
+            client_gpu_time("drm-client-id:\t3\ndrm-cycles-rcs:\t12\n"),
+            None
+        );
+    }
 }

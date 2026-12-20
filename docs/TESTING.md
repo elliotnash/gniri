@@ -401,8 +401,10 @@ cargo xtask --headless --refresh 120 bench osd --record          # a profile of 
 `bench` plays a scene with animations on in a release build, then opens,
 scrolls or types something in it a few times (`crates/xtask/src/bench.rs`).
 For the round in the middle it prints the instructions gniri and niri ran in
-user space and, for each surface, its frames and how long one took on the main
-thread. Run nothing else meanwhile. It needs `perf` and no privileges.
+user space, how long the GPU worked for each and, for each surface, its frames
+and how long one took on the main thread. Run nothing else meanwhile. It needs
+`perf` and no privileges. The GPU's time is there with drivers that give it in
+nanoseconds (i915, amdgpu), and depends on its clock speed.
 
 Results and profiles are in `target/visual/bench/`. A profile is of the main
 thread: `perf report -i target/visual/bench/osd.perf --no-inline`. GTK's
