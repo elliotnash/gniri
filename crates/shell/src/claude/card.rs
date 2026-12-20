@@ -379,6 +379,9 @@ impl Inner {
             let old = surface.view.replace(Rc::clone(&view));
             surface.stack.add_child(&view.root);
             surface.stack.set_visible_child(&view.root);
+            if view.has_keyboard() {
+                view.focus();
+            }
             let stack = surface.stack.clone();
             glib::timeout_add_local_once(ANIMATION_TIME, move || {
                 if old.root.parent().is_some() {
