@@ -156,6 +156,8 @@ struct Inner {
     /// takes it away from every window for a while, and gives it back.
     focused: Cell<Option<u64>>,
     surface: RefCell<Option<Rc<Surface>>>,
+    /// The card while a menu covers it, to show again after that.
+    covered: RefCell<Option<Rc<Surface>>>,
 }
 
 /// Shows the card while there is something on it. Dropping it stops that.
@@ -173,6 +175,7 @@ pub fn start(app: &adw::Application, services: &Rc<Services>, outputs: &Rc<Outpu
         known: RefCell::default(),
         focused: Cell::new(None),
         surface: RefCell::default(),
+        covered: RefCell::default(),
     });
     let weak = || {
         let inner = Rc::downgrade(&inner);
@@ -354,12 +357,8 @@ impl Inner {
         };
         let (session, ask) = &asks[index];
         let existing = self.surface.borrow().clone();
-        let surface = match existing {
-            Some(surface) => surface,
-            None => match self.build() {
-                Some(surface) => surface,
-                None => return,
-            },
+        let Some(surface) = existing.or_else(|| self.uncover()).or_else(|| self.build()) else {
+            return;
         };
         surface.title.set_label(&session.name);
         surface
@@ -538,22 +537,67 @@ impl Inner {
             corner,
             view: RefCell::new(view),
         });
-        self.surface.replace(Some(Rc::clone(&surface)));
-        window.present();
-        // The surface must be on screen in the card's closed look before
-        // the class that starts the transition is added.
-        glib::idle_add_local_once(move || frosted.open());
+        self.present(&surface);
         Some(surface)
     }
 
-    /// Fades the card out and takes the surface away.
-    fn hide(&self) {
+    fn present(&self, surface: &Rc<Surface>) {
+        self.surface.replace(Some(Rc::clone(surface)));
+        surface.window.present();
+        // The surface must be on screen in the card's closed look before
+        // the class that starts the transition is added.
+        let frosted = surface.frosted.clone();
+        glib::idle_add_local_once(move || frosted.open());
+    }
+
+    fn asks_shown(&self, surface: &Surface) -> bool {
+        let shown = self.services.claude_card.with(|card| card.shown);
+        shown == Some(surface.view.borrow().ask.id)
+    }
+
+    /// Shows the card that was covered again, if it is still about what is to
+    /// show and goes where it was.
+    fn uncover(&self) -> Option<Rc<Surface>> {
+        let surface = self.covered.take()?;
+        let spot = self.outputs.upgrade().and_then(|it| it.claude_indicator());
+        let in_place = spot.is_some_and(|spot| {
+            surface.window.monitor().as_ref() == Some(&spot.monitor)
+                && surface.corner == corner(&spot)
+        });
+        if !in_place || !self.asks_shown(&surface) {
+            surface.window.destroy();
+            return None;
+        }
+        self.present(&surface);
+        Some(surface)
+    }
+
+    /// Fades the card out, and lets go of it unless it is only covered.
+    fn hide(self: &Rc<Self>) {
+        let mut covered = self.covered.borrow_mut();
+        if let Some(old) = covered.take_if(|covered| !self.asks_shown(covered)) {
+            old.window.destroy();
+        }
+        drop(covered);
         let Some(surface) = self.surface.take() else {
             return;
         };
         surface.window.set_keyboard_mode(KeyboardMode::None);
         let frosted = surface.frosted.clone();
-        fade_out(&frosted, surface.corner, move || surface.window.destroy());
+        let inner = Rc::downgrade(self);
+        fade_out(&frosted, surface.corner, move || {
+            let inner = inner
+                .upgrade()
+                .filter(|inner| inner.surface.borrow().is_none() && inner.asks_shown(&surface));
+            let Some(inner) = inner else {
+                surface.window.destroy();
+                return;
+            };
+            surface.window.set_visible(false);
+            if let Some(older) = inner.covered.replace(Some(surface)) {
+                older.window.destroy();
+            }
+        });
     }
 
     /// Gives the card the keyboard while it is engaged and nothing else
@@ -691,8 +735,8 @@ pub(super) fn under_indicator(
     window.set_monitor(Some(&spot.monitor));
     window.set_anchor(Edge::Top, true);
     window.set_anchor(Edge::Left, true);
-    let left = (spot.indicator.x - room).max(0);
-    window.set_margin(Edge::Left, left);
+    let corner = corner(spot);
+    window.set_margin(Edge::Left, corner.0);
     window.set_keyboard_mode(KeyboardMode::None);
     window.connect_realize(move |window| {
         let Some(surface) = window.surface() else {
@@ -711,7 +755,13 @@ pub(super) fn under_indicator(
             surface.set_input_region(Some(&region));
         });
     });
-    (window, (left, spot.panel_height))
+    (window, corner)
+}
+
+/// Where the corner of a surface under the indicator of `spot` is.
+fn corner(spot: &ClaudeSpot) -> (i32, i32) {
+    let left = spot.indicator.x - pixels("claude-card-room");
+    (left.max(0), spot.panel_height)
 }
 
 /// Fades `frosted`, on a surface with its corner at `corner`, out as a
