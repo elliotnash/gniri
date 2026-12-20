@@ -22,7 +22,7 @@ use gtk::{gio, glib};
 use serde::{Deserialize, Serialize};
 
 use crate::dialogs::end_session;
-use crate::menus::{Menu, Submenu};
+use crate::menus::{PanelMenu, Submenu};
 
 /// Which of gniri's processes a request is for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
@@ -61,7 +61,7 @@ pub enum Request {
     Frames,
     /// Open a panel menu, on `output` or the first output with a panel.
     OpenMenu {
-        menu: Menu,
+        menu: PanelMenu,
         output: Option<String>,
     },
     /// Open a menu inside the quick settings menu.

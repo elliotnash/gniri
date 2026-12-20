@@ -93,10 +93,11 @@ pub fn checked_under_menu(
     let weak = button.downgrade();
     services.menus.select(
         move |menus| {
-            menus.is_open(Menu::Claude, output.as_deref())
-                && weak
-                    .upgrade()
-                    .is_some_and(|button| menus.claude().map(|menu| menu.source) == source(&button))
+            let Some(Menu::Claude(menu)) = menus.on(output.as_deref()) else {
+                return false;
+            };
+            weak.upgrade()
+                .is_some_and(|button| source(&button) == Some(menu.source))
         },
         {
             let button = button.clone();

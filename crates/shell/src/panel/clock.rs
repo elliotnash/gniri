@@ -10,7 +10,7 @@ use gniri_core::{Subscription, panel_clock_text};
 use gtk::prelude::*;
 
 use super::{button, set_checked};
-use crate::menus::Menu;
+use crate::menus::PanelMenu;
 use crate::services::Services;
 use crate::style::pixels;
 use crate::widgets::sliding;
@@ -78,11 +78,11 @@ pub fn build(
         move |_| {
             services
                 .menus
-                .update(|menus| menus.toggle(Menu::DateMenu, output.as_deref()));
+                .update(|menus| menus.toggle(PanelMenu::DateMenu, output.as_deref()));
         }
     });
     subscriptions.push(services.menus.select(
-        move |menus| menus.is_open(Menu::DateMenu, output.as_deref()),
+        move |menus| menus.is_open(PanelMenu::DateMenu, output.as_deref()),
         {
             let button = button.clone();
             move |open| set_checked(&button, *open)

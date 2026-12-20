@@ -19,7 +19,7 @@ use gtk::{cairo, gdk};
 use gtk4_layer_shell::Layer;
 
 use super::layer::{self, Anchor, Zone};
-use crate::menus::Menu;
+use crate::menus::Menus;
 use crate::messages::{self, Message};
 use crate::services::Services;
 use crate::style::pixels;
@@ -335,12 +335,8 @@ impl Inner {
         // `Main.messageTray.bannerBlocked`: no banners over the list they
         // would end up in, nor under the lock screen, which lists what
         // was not seen.
-        let blocked = self.services.menus.with(|menus| {
-            menus
-                .open
-                .as_ref()
-                .is_some_and(|open| open.menu == Menu::DateMenu)
-        }) || self.services.session.state.with(|session| session.locked);
+        let blocked = self.services.menus.with(Menus::date_menu)
+            || self.services.session.state.with(|session| session.locked);
 
         match self.phase.get() {
             Phase::Hidden => match wanted {
@@ -456,12 +452,10 @@ impl Tray {
                     let update = update(&inner);
                     move |_| update()
                 }),
-            services
-                .menus
-                .select(|menus| menus.open.as_ref().map(|open| open.menu), {
-                    let update = update(&inner);
-                    move |_| update()
-                }),
+            services.menus.select(Menus::date_menu, {
+                let update = update(&inner);
+                move |_| update()
+            }),
             services.session.state.select(|session| session.locked, {
                 let update = update(&inner);
                 move |_| update()

@@ -196,7 +196,7 @@ enum DebugRequest {
     Frames,
     /// Open a panel menu.
     OpenMenu {
-        menu: menus::Menu,
+        menu: menus::PanelMenu,
         /// Connector name of the output; the first with a panel if unset.
         #[arg(long)]
         output: Option<String>,

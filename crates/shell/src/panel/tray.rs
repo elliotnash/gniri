@@ -728,14 +728,13 @@ impl Inner {
 
     /// Shows the indicator whose menu is open as pressed.
     fn show_menu_state(&self) {
-        let open = self.services.menus.with(|menus| {
-            menus
-                .open
-                .as_ref()
-                .filter(|open| open.menu == Menu::Tray && open.output == self.output)
-                .and_then(|open| open.tray.as_ref())
-                .map(|menu| menu.item.clone())
-        });
+        let open = self
+            .services
+            .menus
+            .with(|menus| match menus.on(self.output.as_deref()) {
+                Some(Menu::Tray(menu)) => Some(menu.item.clone()),
+                _ => None,
+            });
         for indicator in self.indicators.borrow().iter() {
             set_checked(
                 &indicator.button,

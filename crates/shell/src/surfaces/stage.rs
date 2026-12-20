@@ -14,7 +14,8 @@
 //! left out of the input region, so the panel's own buttons still work while
 //! a menu is open (S12).
 
-use std::cell::{Cell, RefCell};
+use std::any::Any;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -27,7 +28,7 @@ use super::layer::{self, Anchor, Zone};
 use crate::app_menu;
 use crate::date_menu::{self, DateMenu};
 use crate::dialogs::Modals;
-use crate::menus::{AppMenu, Menu};
+use crate::menus::{AppMenu, ClaudeMenu, Menu, SearchMenu};
 use crate::quick_search;
 use crate::quick_settings::{self, QuickSettings};
 use crate::services::Services;
@@ -52,19 +53,16 @@ struct Inner {
     /// The output the stage covers.
     monitor: gdk::Monitor,
     /// Built when first opened, then kept.
-    quick_settings: RefCell<Option<QuickSettings>>,
-    date_menu: RefCell<Option<DateMenu>>,
-    /// The menu that opens beside something, an application's icon's, one
-    /// of the quick search's or one of the bar's indicators': built each
-    /// time one opens, and kept until the next.
+    quick_settings: OnceCell<QuickSettings>,
+    date_menu: OnceCell<DateMenu>,
+    /// The menu that opened beside something last: those are built each
+    /// time one opens.
     beside: RefCell<Option<Frosted>>,
-    /// What keeps an indicator's menu up to date while it shows; dropped
-    /// as it closes, which tells the application so.
-    tray_live: RefCell<Option<tray::menu::Live>>,
-    /// What keeps the Claude menu up to date while it shows.
-    claude_live: RefCell<Option<crate::claude::menu::Live>>,
-    /// The menu that is showing.
-    shown: Cell<Option<Menu>>,
+    /// The menu that shows, or showed last.
+    shown: RefCell<Option<Frosted>>,
+    /// What keeps an indicator's or the Claude menu up to date while it
+    /// shows; dropped as it closes, which tells the application so.
+    live: RefCell<Option<Box<dyn Any>>>,
 }
 
 /// One output's stage. Dropping it stops it following the menu state;
@@ -75,55 +73,39 @@ pub struct Stage {
 }
 
 impl Inner {
-    /// The widget of `menu`, if it has been built.
-    fn widget(&self, menu: Menu) -> Option<Frosted> {
-        match menu {
-            Menu::QuickSettings => self
-                .quick_settings
-                .borrow()
-                .as_ref()
-                .map(|menu| menu.widget.clone()),
-            Menu::DateMenu => self
-                .date_menu
-                .borrow()
-                .as_ref()
-                .map(|menu| menu.widget.clone()),
-            Menu::App | Menu::Search | Menu::Tray | Menu::Claude => self.beside.borrow().clone(),
+    /// Puts a menu that is kept under the panel, at `align` of it.
+    fn put_under_panel(&self, widget: &Frosted, align: gtk::Align) {
+        if widget.parent().is_none() {
+            widget.set_hexpand(true);
+            widget.set_vexpand(true);
+            widget.set_halign(align);
+            widget.set_valign(gtk::Align::Start);
+            if align == gtk::Align::End {
+                widget.set_margin_end(ARROW_RISE);
+            }
+            self.root.append(widget);
         }
+        widget.set_visible(true);
+        widget.set_margin_top((self.panel_height)() + ARROW_RISE);
     }
 
-    /// Builds the menu of an application's icon and puts it beside the
-    /// icon (`BoxPointer._reposition`). `None` if the application has
-    /// nothing to put in a menu.
-    fn app_menu(&self, app: &AppMenu) -> Option<Frosted> {
-        self.take_beside();
-        let rtl = self.root.direction() == gtk::TextDirection::Rtl;
-        let side = app.side.in_direction(rtl);
-        let widget = app_menu::build(&self.services, &app.app, side)?;
-        Some(self.put_beside(widget, app.source, side))
-    }
-
-    /// Takes away the last menu that opened beside something.
-    fn take_beside(&self) {
-        if let Some(old) = self.beside.take() {
-            old.shut();
+    /// Puts `widget` beside `source`, which is on its `side`, in place of the
+    /// last menu that was put so.
+    fn put_beside(&self, widget: &Frosted, source: Rect, side: Side) {
+        if let Some(old) = self.beside.replace(Some(widget.clone())) {
             // The keyboard may still be on the item that was chosen from
             // it. GTK moves the focus on from a widget that is taken away,
             // later, and would put it on an item of the new menu.
             gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
             self.root.remove(&old);
         }
-    }
-
-    /// Puts `widget` beside `source`, which is on its `side`.
-    fn put_beside(&self, widget: Frosted, source: Rect, side: Side) -> Frosted {
         let rtl = self.root.direction() == gtk::TextDirection::Rtl;
         widget.set_hexpand(true);
         widget.set_vexpand(true);
         widget.set_halign(gtk::Align::Start);
         widget.set_valign(gtk::Align::Start);
         // In the tree before it is measured: its texts are the stage's.
-        self.root.append(&widget);
+        self.root.append(widget);
         let (_, width, _, _) = widget.measure(gtk::Orientation::Horizontal, -1);
         let (_, height, _, _) = widget.measure(gtk::Orientation::Vertical, width);
 
@@ -148,142 +130,107 @@ impl Inner {
             placed.x
         });
         widget.set_margin_top(placed.y);
-        self.beside.replace(Some(widget.clone()));
-        widget
     }
 
-    fn show(&self, menu: Menu) {
-        // Only one menu shows; another, if it was open, goes at once.
-        self.shown.set(Some(menu));
-        self.tray_live.take();
-        self.claude_live.take();
-        for other in [
-            Menu::QuickSettings,
-            Menu::DateMenu,
-            Menu::App,
-            Menu::Search,
-            Menu::Tray,
-            Menu::Claude,
-        ] {
-            if other != menu
-                && let Some(widget) = self.widget(other)
-            {
-                widget.shut();
-                widget.set_visible(false);
-            }
-        }
-
-        if matches!(menu, Menu::App | Menu::Search | Menu::Tray | Menu::Claude) {
-            let built = if menu == Menu::App {
-                let app = self.services.menus.with(|menus| menus.app().cloned());
-                app.and_then(|app| self.app_menu(&app).map(|widget| (app.keyboard, widget)))
-            } else if menu == Menu::Claude {
-                let claude = self.services.menus.with(|menus| menus.claude());
-                claude.map(|claude| {
-                    self.take_beside();
-                    let (widget, live) = crate::claude::menu::build(&self.services, claude.unfold);
-                    self.claude_live.replace(Some(live));
-                    (
-                        claude.keyboard,
-                        self.put_beside(widget, claude.source, Side::Top),
-                    )
-                })
-            } else if menu == Menu::Tray {
-                let tray = self.services.menus.with(|menus| menus.tray().cloned());
-                tray.and_then(|tray| {
-                    self.take_beside();
-                    let output = self.monitor.connector();
-                    let (widget, live) =
-                        tray::menu::build(&self.services, &tray, output.as_deref())?;
-                    self.tray_live.replace(Some(live));
-                    // It opens under its button in the bar.
-                    Some((false, self.put_beside(widget, tray.source, Side::Top)))
-                })
-            } else {
-                let search = self.services.menus.with(|menus| menus.search().cloned());
-                search.map(|search| {
-                    self.take_beside();
-                    // It opens under its button.
-                    let widget = quick_search::menu::build(&self.services, &search.kind);
-                    let widget = self.put_beside(widget, search.source, Side::Top);
-                    (search.keyboard, widget)
-                })
-            };
-            let Some((keyboard, widget)) = built else {
-                // Nothing to show: then no menu is open.
-                self.shown.set(None);
-                self.services.menus.update(|menus| menus.close());
-                return;
-            };
-            widget.present(&self.window);
-            // A window that is shown gives the keyboard to the first
-            // thing that takes it, without showing so. A menu the pointer
-            // opened has it on nothing, and an arrow key starts at the
-            // first item (`PopupMenuManager`): the focus is taken away
-            // again, and the way down to where it was, or the next arrow
-            // key would go on from there.
-            gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
-            let mut on_the_way = Some(self.window.clone().upcast::<gtk::Widget>());
-            while let Some(widget) = on_the_way {
-                on_the_way = widget.focus_child();
-                widget.set_focus_child(None::<&gtk::Widget>);
-            }
-            // A menu the keyboard opened has it on its first item, for
-            // all to see (`AppIcon._onKeyboardPopupMenu`).
-            if keyboard {
-                widget.child_focus(gtk::DirectionType::TabForward);
-                self.window.set_focus_visible(true);
-            }
-            return;
-        }
-
-        let (widget, align) = match menu {
+    /// Builds `menu` and puts it in its place. `None` if it has nothing to
+    /// show.
+    fn place(&self, menu: &Menu) -> Option<Frosted> {
+        let services = &self.services;
+        let (widget, source, side) = match menu {
             Menu::QuickSettings => {
                 // Something else may have changed the backlight since the
                 // slider last heard of it.
-                self.services
+                services
                     .brightness
                     .send(gniri_services::brightness::Command::Refresh);
-                let mut quick_settings = self.quick_settings.borrow_mut();
-                let quick_settings =
-                    quick_settings.get_or_insert_with(|| quick_settings::build(&self.services));
-                // It opens under the status area: the right end of the
-                // panel.
-                (quick_settings.widget.clone(), gtk::Align::End)
+                let menu = self
+                    .quick_settings
+                    .get_or_init(|| quick_settings::build(services));
+                self.put_under_panel(&menu.widget, gtk::Align::End);
+                return Some(menu.widget.clone());
             }
             Menu::DateMenu => {
-                let mut date_menu = self.date_menu.borrow_mut();
-                let date_menu = date_menu.get_or_insert_with(|| date_menu::build(&self.services));
-                date_menu.opened();
-                // It opens under the clock: the middle of the panel.
-                (date_menu.widget.clone(), gtk::Align::Center)
+                let menu = self.date_menu.get_or_init(|| date_menu::build(services));
+                menu.opened();
+                self.put_under_panel(&menu.widget, gtk::Align::Center);
+                return Some(menu.widget.clone());
             }
-            Menu::App | Menu::Search | Menu::Tray | Menu::Claude => return,
+            Menu::App(app) => {
+                let rtl = self.root.direction() == gtk::TextDirection::Rtl;
+                let side = app.side.in_direction(rtl);
+                let widget = app_menu::build(services, &app.app, side)?;
+                (widget, app.source, side)
+            }
+            Menu::Search(search) => {
+                let widget = quick_search::menu::build(services, &search.kind);
+                (widget, search.source, Side::Top)
+            }
+            Menu::Tray(tray) => {
+                let output = self.monitor.connector();
+                let (widget, live) = tray::menu::build(services, tray, output.as_deref())?;
+                self.live.replace(Some(Box::new(live)));
+                (widget, tray.source, Side::Top)
+            }
+            Menu::Claude(claude) => {
+                let (widget, live) = crate::claude::menu::build(services, claude.unfold);
+                self.live.replace(Some(Box::new(live)));
+                (widget, claude.source, Side::Top)
+            }
         };
-        if widget.parent().is_none() {
-            widget.set_hexpand(true);
-            widget.set_vexpand(true);
-            widget.set_halign(align);
-            widget.set_valign(gtk::Align::Start);
-            if align == gtk::Align::End {
-                widget.set_margin_end(ARROW_RISE);
-            }
-            self.root.append(&widget);
+        self.put_beside(&widget, source, side);
+        Some(widget)
+    }
+
+    fn show(&self, menu: &Menu) {
+        self.live.take();
+        let placed = self.place(menu);
+        // Only one menu shows; another, if it was open, goes at once.
+        let last = self.shown.replace(placed.clone());
+        if let Some(other) = last.filter(|last| Some(last) != placed.as_ref()) {
+            other.shut();
+            other.set_visible(false);
         }
-        widget.set_visible(true);
-        widget.set_margin_top((self.panel_height)() + ARROW_RISE);
+        let Some(widget) = placed else {
+            self.services.menus.update(|menus| menus.close());
+            return;
+        };
         widget.present(&self.window);
+        match menu {
+            Menu::QuickSettings | Menu::DateMenu => {}
+            Menu::App(AppMenu { keyboard, .. })
+            | Menu::Search(SearchMenu { keyboard, .. })
+            | Menu::Claude(ClaudeMenu { keyboard, .. }) => self.focus(&widget, *keyboard),
+            Menu::Tray(_) => self.focus(&widget, false),
+        }
+    }
+
+    /// Puts the focus on the first item of a menu the keyboard opened, for
+    /// all to see, and on nothing in one the pointer opened: an arrow key
+    /// then starts at the first item.
+    fn focus(&self, menu: &Frosted, keyboard: bool) {
+        // A window that is shown gives the keyboard to the first thing that
+        // takes it, without showing so. The way down to that is cleared
+        // too, or the next arrow key would go on from there.
+        gtk::prelude::GtkWindowExt::set_focus(&self.window, None::<&gtk::Widget>);
+        let mut on_the_way = Some(self.window.clone().upcast::<gtk::Widget>());
+        while let Some(widget) = on_the_way {
+            on_the_way = widget.focus_child();
+            widget.set_focus_child(None::<&gtk::Widget>);
+        }
+        if keyboard {
+            menu.child_focus(gtk::DirectionType::TabForward);
+            self.window.set_focus_visible(true);
+        }
     }
 
     fn hide(&self) {
-        // The application hears its menu closed as it starts to fade.
-        self.tray_live.take();
-        self.claude_live.take();
+        self.live.take();
         let window = self.window.clone();
         // A mapped surface with nothing to draw is never repainted
         // (docs/DECISIONS.md, S3), so it goes away with its menu.
         let unmap = move || window.set_visible(false);
-        match self.shown.take().and_then(|menu| self.widget(menu)) {
+        let shown = self.shown.borrow().clone();
+        match shown {
             Some(menu) => menu.fade_out(Place::Fill, POPUP_ANIMATION, unmap),
             None => unmap(),
         }
@@ -337,12 +284,11 @@ pub fn build(
         services: Rc::clone(services),
         panel_height: Box::new(panel_height),
         monitor: monitor.clone(),
-        quick_settings: RefCell::new(None),
-        date_menu: RefCell::new(None),
-        beside: RefCell::new(None),
-        tray_live: RefCell::new(None),
-        claude_live: RefCell::new(None),
-        shown: Cell::new(None),
+        quick_settings: OnceCell::new(),
+        date_menu: OnceCell::new(),
+        beside: RefCell::default(),
+        shown: RefCell::default(),
+        live: RefCell::default(),
     });
 
     layer::take_input_in(&window, {
@@ -387,24 +333,9 @@ pub fn build(
 
     let output: Option<String> = monitor.connector().map(Into::into);
     let subscription = services.menus.select(
-        // Another application's menu is another menu.
-        move |menus| {
-            menus
-                .open
-                .as_ref()
-                .filter(|open| open.output == output)
-                .map(|open| {
-                    (
-                        open.menu,
-                        open.app.clone(),
-                        open.search.clone(),
-                        open.tray.clone(),
-                        open.claude,
-                    )
-                })
-        },
+        move |menus| menus.on(output.as_deref()).cloned(),
         move |menu| match menu {
-            Some((menu, ..)) => inner.show(*menu),
+            Some(menu) => inner.show(menu),
             None => inner.hide(),
         },
     );

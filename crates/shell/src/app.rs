@@ -17,7 +17,7 @@ use crate::dialogs;
 use crate::idle;
 use crate::ipc;
 use crate::keys;
-use crate::menus::Menu;
+use crate::menus::Menus;
 use crate::outputs::Outputs;
 use crate::ready::ReadyTracker;
 use crate::services::Services;
@@ -792,12 +792,7 @@ fn handle(
             Ok(Value::Null)
         }
         ipc::Request::OpenGroup(source) => {
-            if !services.menus.with(|menus| {
-                menus
-                    .open
-                    .as_ref()
-                    .is_some_and(|open| open.menu == Menu::DateMenu)
-            }) {
+            if !services.menus.with(Menus::date_menu) {
                 return Err("the date menu is not open".to_owned());
             }
             services.menus.update(|menus| menus.set_group(Some(source)));
