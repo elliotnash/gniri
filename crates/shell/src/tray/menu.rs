@@ -33,7 +33,7 @@
 //! (`panel::tray::preview`), the icon following the pointer. The stage
 //! covers the bar, so the whole drag is the stage's.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -89,17 +89,43 @@ struct RowDrag {
     ghost: Option<gtk::Box>,
 }
 
+/// What a menu shows but for the overflow's icons: those can change several
+/// times a second, and rows that are built anew lose the click they are in.
+#[derive(Debug, PartialEq)]
+enum Shown {
+    Own(tray::Menu),
+    Overflow(Vec<Row>),
+}
+
+#[derive(Debug, PartialEq)]
+struct Row {
+    key: String,
+    name: String,
+    activates: bool,
+    menu: Option<tray::Menu>,
+}
+
+impl Row {
+    fn of(item: &Item) -> Self {
+        Self {
+            key: item.key.clone(),
+            name: item.name().to_owned(),
+            activates: item.activates,
+            menu: item.menu.clone().filter(|menu| !menu.is_empty()),
+        }
+    }
+}
+
 struct View {
     services: Rc<Services>,
     /// The output whose stage shows it.
     output: Option<String>,
     /// The indicator whose menu it is, or `None` for the overflow's.
     item: Option<String>,
-    /// The indicators it shows: its own, or for the overflow's those the
-    /// bar has no room for.
-    listed: RefCell<Vec<String>>,
-    /// What those were when last shown, so that only a change rebuilds.
-    last: RefCell<Option<Vec<Option<Item>>>>,
+    /// What it shows now. Unset, the rows may not be in order.
+    shown: RefCell<Option<Shown>>,
+    /// The overflow's, by their indicators' keys.
+    icons: RefCell<HashMap<String, Icon>>,
     items: gtk::Box,
     /// What is unfolded, from the outermost in: at most one in each
     /// submenu, as in GNOME.
@@ -108,8 +134,6 @@ struct View {
     /// Every entry's row, to give the keyboard back to after a rebuild.
     rows: RefCell<HashMap<Place, gtk::Button>>,
     drag: RefCell<Option<RowDrag>>,
-    /// Something changed during a drag; the menu catches up at its end.
-    stale: Cell<bool>,
 }
 
 /// Keeps a tray menu up to date while it shows. Dropping it stops that,
@@ -192,55 +216,66 @@ impl View {
         self.services.menus.update(|menus| menus.close());
     }
 
-    /// Shows what the menu's indicators are now, if that changed, or
-    /// closes the menu if nothing is left to show.
+    /// Shows what there is to show now, or closes the menu if that is nothing.
+    /// Not while a row is dragged, which does this as it ends.
     fn refresh(self: &Rc<Self>) {
         if self.drag.borrow().as_ref().is_some_and(|drag| drag.started) {
-            self.stale.set(true);
             return;
         }
-        if self.item.is_none() {
-            let keys = super::place(&self.services)
-                .overflow
-                .into_iter()
-                .map(|(_, item)| item.key)
-                .collect();
-            self.listed.replace(keys);
-        }
-        let subjects = self
-            .services
-            .tray
-            .state
-            .with(|state| subjects(state, &self.listed.borrow()));
-        if self.last.borrow().as_ref() == Some(&subjects) {
-            return;
-        }
-        if is_empty(self.item.is_some(), &subjects) {
+        let now = match &self.item {
+            Some(key) => self
+                .services
+                .tray
+                .state
+                .with(|state| state.item(key)?.menu.clone())
+                .filter(|menu| !menu.is_empty())
+                .map(Shown::Own),
+            None => {
+                let overflow = super::place(&self.services).overflow;
+                let mut icons = self.icons.borrow_mut();
+                icons.retain(|key, _| overflow.iter().any(|(_, item)| item.key == *key));
+                for (_, item) in &overflow {
+                    icons
+                        .entry(item.key.clone())
+                        .or_insert_with(|| {
+                            let icon = Icon::new(&["popup-menu-icon", "tray-menu-icon"]);
+                            icon.image.set_valign(gtk::Align::Center);
+                            icon
+                        })
+                        .show(item);
+                }
+                let rows: Vec<Row> = overflow.iter().map(|(_, item)| Row::of(item)).collect();
+                (!rows.is_empty()).then_some(Shown::Overflow(rows))
+            }
+        };
+        let Some(now) = now else {
             self.services.menus.update(|menus| menus.close());
             return;
+        };
+        if self.shown.borrow().as_ref() != Some(&now) {
+            self.rebuild(&now);
+            self.shown.replace(Some(now));
         }
-        self.rebuild(&subjects);
-        self.last.replace(Some(subjects));
+    }
+
+    /// The indicators the overflow's menu has a row for.
+    fn listed(&self) -> Vec<String> {
+        match self.shown.borrow().as_ref() {
+            Some(Shown::Overflow(rows)) => rows.iter().map(|row| row.key.clone()).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The overflow's row of the indicator under `(x, y)` on the menu's
     /// box.
     fn row_at(&self, (x, y): (f64, f64)) -> Option<String> {
-        if self.item.is_some() {
-            return None;
-        }
         let point = gtk::graphene::Point::new(x as f32, y as f32);
         let rows = self.rows.borrow();
-        self.listed
-            .borrow()
-            .iter()
-            .find(|key| {
-                rows.get(&((*key).clone(), 0)).is_some_and(|row| {
-                    row.compute_bounds(&self.items)
-                        .is_some_and(|bounds| bounds.contains_point(&point))
-                })
-            })
-            .cloned()
+        self.listed().into_iter().find(|key| {
+            rows.get(&(key.clone(), 0))
+                .and_then(|row| row.compute_bounds(&self.items))
+                .is_some_and(|bounds| bounds.contains_point(&point))
+        })
     }
 
     /// The widgets of an indicator's row, the row and what unfolds under
@@ -341,7 +376,7 @@ impl View {
             panel::tray::preview(output, None);
             // Among the overflow's other rows: below each whose middle it
             // is past.
-            let listed = self.listed.borrow().clone();
+            let listed = self.listed();
             let others: Vec<&String> = listed.iter().filter(|other| **other != key).collect();
             let middle = |other: &str| {
                 self.rows
@@ -407,15 +442,13 @@ impl View {
             }
         }
         // The rows were moved about: shown again as they are now.
-        self.stale.set(false);
-        self.last.replace(None);
+        self.shown.take();
         self.refresh();
     }
 
-    /// Fills the menu in again from what its indicators are now, keeping
-    /// what was unfolded and the entry the keyboard was on. `None` for an
-    /// indicator that has gone.
-    fn rebuild(self: &Rc<Self>, items: &[Option<Item>]) {
+    /// Fills the menu in again, keeping what was unfolded and the entry the
+    /// keyboard was on.
+    fn rebuild(self: &Rc<Self>, shown: &Shown) {
         let focused = self
             .rows
             .borrow()
@@ -428,19 +461,14 @@ impl View {
         self.folds.borrow_mut().clear();
         self.rows.borrow_mut().clear();
 
-        match &self.item {
-            Some(key) => {
-                if let Some(menu) = items
-                    .first()
-                    .and_then(Option::as_ref)
-                    .and_then(|item| item.menu.as_ref())
-                {
-                    self.fill(&self.items, key, &menu.items, 0);
-                }
+        match shown {
+            Shown::Own(menu) => {
+                let key = self.item.as_deref().unwrap_or_default();
+                self.fill(&self.items, key, &menu.items, 0);
             }
-            None => {
-                for item in items.iter().flatten() {
-                    self.overflow_row(item);
+            Shown::Overflow(rows) => {
+                for row in rows {
+                    self.overflow_row(row);
                 }
             }
         }
@@ -500,28 +528,36 @@ impl View {
 
     /// An indicator's row in the overflow's menu: its menu unfolds under
     /// it, or where it has none it is activated.
-    fn overflow_row(self: &Rc<Self>, item: &Item) {
-        let icon = Icon::new(&["popup-menu-icon", "tray-menu-icon"]);
-        icon.image.set_valign(gtk::Align::Center);
-        icon.show(item);
-        let place = (item.key.clone(), 0);
-        let menu = item.menu.as_ref().filter(|_| item.has_menu());
-        if let Some(menu) = menu {
-            let fold = self.fold_row(&place, 0, Some(icon.image.upcast()), item.name(), &self.items);
-            self.fill(&fold.content, &item.key, &menu.items, 1);
+    fn overflow_row(self: &Rc<Self>, row: &Row) {
+        let Some(icon) = self
+            .icons
+            .borrow()
+            .get(&row.key)
+            .map(|icon| icon.image.clone())
+        else {
+            return;
+        };
+        // Still in the row that this one takes the place of.
+        if let Some(old) = icon.parent().and_downcast::<gtk::Box>() {
+            old.remove(&icon);
+        }
+        let place = (row.key.clone(), 0);
+        if let Some(menu) = &row.menu {
+            let fold = self.fold_row(&place, 0, Some(icon.upcast()), &row.name, &self.items);
+            self.fill(&fold.content, &row.key, &menu.items, 1);
             self.folds.borrow_mut().insert(place, fold);
             return;
         }
         let label = gtk::Label::builder()
-            .label(item.name())
+            .label(&row.name)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .xalign(0.0)
             .hexpand(true)
             .build();
-        let button = popup_menu::item(&[icon.image.upcast(), label.upcast()]);
-        button.set_sensitive(item.activates);
+        let button = popup_menu::item(&[icon.upcast(), label.upcast()]);
+        button.set_sensitive(row.activates);
         button.connect_clicked({
-            let (view, key) = (Rc::downgrade(self), item.key.clone());
+            let (view, key) = (Rc::downgrade(self), row.key.clone());
             move |button| {
                 if let Some(view) = view.upgrade() {
                     view.send(Command::Activate {
@@ -731,25 +767,6 @@ fn ornament(toggle: Toggle) -> gtk::Image {
     image
 }
 
-/// What the menu shows, for following it: its indicator, or the
-/// overflow's.
-fn subjects(state: &tray::State, keys: &[String]) -> Vec<Option<Item>> {
-    keys.iter().map(|key| state.item(key).cloned()).collect()
-}
-
-/// Whether a menu of these would have nothing in it: an indicator's that
-/// has no menu (or has gone), or an overflow's with nothing in it.
-fn is_empty(own: bool, subjects: &[Option<Item>]) -> bool {
-    if own {
-        !subjects
-            .first()
-            .and_then(Option::as_ref)
-            .is_some_and(Item::has_menu)
-    } else {
-        subjects.iter().all(Option::is_none)
-    }
-}
-
 /// Builds the menu `menu` says, under its button on `output`, and keeps
 /// it up to date for as long as the [`Live`] is kept. `None` if there
 /// would be nothing in it.
@@ -758,23 +775,6 @@ pub fn build(
     menu: &TrayMenu,
     output: Option<&str>,
 ) -> Option<(Frosted, Live)> {
-    let (item, listed) = match &menu.item {
-        Some(key) => (Some(key.clone()), vec![key.clone()]),
-        None => {
-            let placement = super::place(services);
-            let keys: Vec<String> = placement
-                .overflow
-                .iter()
-                .map(|(_, item)| item.key.clone())
-                .collect();
-            (None, keys)
-        }
-    };
-    let first = services.tray.state.with(|state| subjects(state, &listed));
-    if is_empty(item.is_some(), &first) {
-        return None;
-    }
-
     let items = gtk::Box::builder()
         .css_classes(["tray-menu-items"])
         .orientation(gtk::Orientation::Vertical)
@@ -782,23 +782,25 @@ pub fn build(
     let view = Rc::new(View {
         services: Rc::clone(services),
         output: output.map(str::to_owned),
-        item: item.clone(),
-        listed: RefCell::new(listed),
-        last: RefCell::default(),
+        item: menu.item.clone(),
+        shown: RefCell::default(),
+        icons: RefCell::default(),
         items: items.clone(),
         open: RefCell::default(),
         folds: RefCell::default(),
         rows: RefCell::default(),
         drag: RefCell::default(),
-        stale: Cell::new(false),
     });
-    if let Some(key) = &item {
+    view.refresh();
+    if view.shown.borrow().is_none() {
+        return None;
+    }
+    if let Some(key) = &menu.item {
         view.send(Command::MenuOpened {
             key: key.clone(),
             id: 0,
         });
     }
-    view.refresh();
     let refresh = {
         let view = Rc::downgrade(&view);
         move || {
@@ -813,7 +815,7 @@ pub fn build(
         move |_| refresh()
     })];
     // The overflow's indicators change as they are dragged about.
-    if item.is_none() {
+    if menu.item.is_none() {
         subscriptions.push(services.tray_arrangement.subscribe({
             let refresh = Rc::clone(&refresh);
             move |_| refresh()
@@ -912,4 +914,31 @@ fn row_drag(view: &Rc<View>) -> gtk::GestureDrag {
         }
     });
     gesture
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_is_not_built_anew_for_another_icon() {
+        let entries = |label: &str| tray::Menu {
+            items: vec![MenuItem {
+                label: label.to_owned(),
+                ..MenuItem::default()
+            }],
+        };
+        let item = |icon: &str, label: &str| Item {
+            id: "sync".to_owned(),
+            icon: tray::Icon {
+                name: Some(icon.to_owned()),
+                ..tray::Icon::default()
+            },
+            menu: Some(entries(label)),
+            ..Item::default()
+        };
+        let row = Row::of(&item("syncing-1", "Pause"));
+        assert_eq!(row, Row::of(&item("syncing-2", "Pause")));
+        assert_ne!(row, Row::of(&item("syncing-1", "Resume")));
+    }
 }
