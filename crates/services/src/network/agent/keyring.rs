@@ -395,20 +395,8 @@ impl Keyring {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::settings;
     use super::*;
-
-    fn settings(groups: &[(&str, Vec<(&str, Variant<'_>)>)]) -> Settings {
-        groups
-            .iter()
-            .map(|(group, entries)| {
-                let entries = entries
-                    .iter()
-                    .map(|(key, value)| ((*key).to_owned(), value.try_to_owned().unwrap()))
-                    .collect();
-                ((*group).to_owned(), entries)
-            })
-            .collect()
-    }
 
     #[test]
     fn only_what_is_left_to_the_agent_is_kept() {

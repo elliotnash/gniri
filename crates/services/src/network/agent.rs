@@ -462,7 +462,7 @@ pub fn secrets(setting_name: &str, fields: &[Field], values: &[String]) -> Setti
 mod tests {
     use super::*;
 
-    fn settings(groups: &[(&str, Vec<(&str, Variant<'_>)>)]) -> Settings {
+    pub(super) fn settings(groups: &[(&str, Vec<(&str, Variant<'_>)>)]) -> Settings {
         groups
             .iter()
             .map(|(group, entries)| {
