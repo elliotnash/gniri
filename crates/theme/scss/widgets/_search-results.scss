@@ -39,8 +39,6 @@ $search_section_radius: $modal_radius * 1.5;
 // Upstream: $base_border_radius * 1.65, which St shows as 13px.
 $search_item_radius: 13px;
 
-@mixin title_1 { font-weight: 800; @include fontsize(20pt); }
-
 // search overview container
 #searchResults {
     margin: 0 $base_margin;

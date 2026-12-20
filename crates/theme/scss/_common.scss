@@ -43,6 +43,7 @@ $ease_out_expo: cubic-bezier(0.19, 1, 0.22, 1);
 $st_transition_easing: cubic-bezier(0.455, 0.03, 0.515, 0.955);
 
 // Typography. Upstream: the "Text Styles" block of _common.scss.
+@mixin title_1 { font-weight: 800; @include fontsize(20pt); }
 @mixin title_2 { font-weight: 800; @include fontsize(15pt); }
 @mixin title_3 { font-weight: 700; @include fontsize(15pt); }
 @mixin title_4 { font-weight: 700; @include fontsize(13pt); }

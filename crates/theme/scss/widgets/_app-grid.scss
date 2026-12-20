@@ -101,15 +101,11 @@ $app_folder_animation_time: 200ms;
     .folder-name-container {
         padding: ($base_padding * 4) ($base_padding * 6) 0;
 
-        .folder-name-label,
-        .folder-name-entry {
-            // %title_1
-            font-weight: 800;
-            font-size: 20pt;
-        }
+        .folder-name-label { @include title_1; }
 
         .folder-name-entry {
             all: unset;
+            @include title_1;
             min-width: 12em;
             border-radius: $base_border_radius;
             padding: 9px;
