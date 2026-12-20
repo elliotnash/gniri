@@ -22,19 +22,18 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, SendError, Sender};
 use futures_lite::StreamExt;
 use futures_lite::future::or;
-use serde::Deserialize;
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
-use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
-use zbus::{OwnedObjectPath, OwnedVariant, Variant, as_variant};
+use zbus::{OwnedVariant, Variant};
 
-use super::{
-    Command, Event, Icon, Item, Menu, MenuItem, Pixmap, Point, Status, Toggle, Tooltip,
-    command_name, locate,
+use super::read::{
+    Layout, Properties, hints, item_of, locate, loose_properties, menu_item, menu_path, methods,
+    process_names,
 };
+use super::watcher::Watcher;
+use super::{Command, Event, Item, Menu, Point};
 use crate::bus::{self, Object, PATIENCE, PROPERTIES, Wakes};
-use crate::process_app;
-use crate::values::{boolean, bytes, integer, plain, text, texts};
+use crate::values::texts;
 
 const INTROSPECTABLE: &str = "org.freedesktop.DBus.Introspectable";
 pub const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -44,298 +43,6 @@ pub const MENU: &str = "com.canonical.dbusmenu";
 
 /// When an item that could not be read is tried once more.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
-
-/// What the watcher object passes on.
-enum Request {
-    /// `RegisterStatusNotifierItem`, and who called it.
-    Item {
-        service: String,
-        sender: Option<String>,
-    },
-}
-
-/// The object applications register their items with. It only passes
-/// calls on to [`run`]; what it lists is kept by the worker.
-struct Watcher {
-    requests: Sender<Request>,
-    registered: Arc<Mutex<Vec<String>>>,
-}
-
-#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
-impl Watcher {
-    async fn register_status_notifier_item(
-        &self,
-        #[zbus(header)] header: Header<'_>,
-        service: String,
-    ) {
-        let sender = header.sender().map(ToString::to_string);
-        let _ = self.requests.send(Request::Item { service, sender }).await;
-    }
-
-    /// gniri is the host; another may show the same items, and is told
-    /// of them by the signals.
-    async fn register_status_notifier_host(
-        &self,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-        _service: String,
-    ) {
-        let _ = Self::status_notifier_host_registered(&emitter).await;
-    }
-
-    #[zbus(property)]
-    fn registered_status_notifier_items(&self) -> Vec<String> {
-        self.registered
-            .lock()
-            .map(|registered| registered.clone())
-            .unwrap_or_default()
-    }
-
-    #[zbus(property)]
-    fn is_status_notifier_host_registered(&self) -> bool {
-        true
-    }
-
-    #[zbus(property)]
-    fn protocol_version(&self) -> i32 {
-        0
-    }
-
-    #[zbus(signal)]
-    async fn status_notifier_item_registered(
-        emitter: &SignalEmitter<'_>,
-        service: &str,
-    ) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn status_notifier_item_unregistered(
-        emitter: &SignalEmitter<'_>,
-        service: &str,
-    ) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn status_notifier_host_registered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
-}
-
-/// A picture in the protocol's form.
-type RawPixmap = (i32, i32, Vec<u8>);
-/// GetLayout's answer: a revision, and the root entry with its
-/// properties and its children (each an entry of the same form).
-type Layout = (u32, (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>));
-
-/// An item's properties, as far as gniri reads them, decoded straight
-/// from the reply (a pixmap would otherwise be a variant for each byte).
-/// One that sends a property of another type than the specification's is
-/// read through [`loose_properties`] instead.
-#[derive(Debug, Default, Deserialize, zbus::Type)]
-#[zbus(signature = "a{sv}")]
-#[serde(default, rename_all = "PascalCase")]
-struct Properties {
-    #[serde(with = "as_variant::optional")]
-    id: Option<String>,
-    #[serde(with = "as_variant::optional")]
-    title: Option<String>,
-    #[serde(with = "as_variant::optional")]
-    status: Option<String>,
-    #[serde(with = "as_variant::optional")]
-    icon_theme_path: Option<String>,
-    #[serde(with = "as_variant::optional")]
-    icon_name: Option<String>,
-    #[serde(with = "as_variant::optional")]
-    icon_pixmap: Option<Vec<RawPixmap>>,
-    #[serde(with = "as_variant::optional")]
-    attention_icon_name: Option<String>,
-    #[serde(with = "as_variant::optional")]
-    attention_icon_pixmap: Option<Vec<RawPixmap>>,
-    #[serde(with = "as_variant::optional")]
-    tool_tip: Option<(String, Vec<RawPixmap>, String, String)>,
-    #[serde(with = "as_variant::optional")]
-    item_is_menu: Option<bool>,
-    #[serde(with = "as_variant::optional")]
-    menu: Option<OwnedObjectPath>,
-    #[serde(rename = "XAyatanaLabel", with = "as_variant::optional")]
-    label: Option<String>,
-}
-
-/// `a(iiay)`, read loosely.
-fn loose_pixmaps(value: &Variant<'_>) -> Vec<RawPixmap> {
-    let Variant::Array(array) = plain(value) else {
-        return Vec::new();
-    };
-    array
-        .inner()
-        .iter()
-        .filter_map(|pixmap| match plain(pixmap) {
-            Variant::Structure(fields) => match fields.fields() {
-                [width, height, data] => Some((
-                    i32::try_from(integer(width)?).ok()?,
-                    i32::try_from(integer(height)?).ok()?,
-                    bytes(data)?,
-                )),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect()
-}
-
-/// The properties of an item that sends some of them in a type of its own
-/// choosing: what can be made sense of is kept.
-fn loose_properties(all: &HashMap<String, OwnedVariant>) -> Properties {
-    let get = |name: &str| all.get(name).map(|value| &**value);
-    let string = |name: &str| get(name).and_then(text);
-    let pixmaps = |name: &str| get(name).map(loose_pixmaps);
-    let tool_tip = get("ToolTip").and_then(|value| match plain(value) {
-        Variant::Structure(fields) => match fields.fields() {
-            [_icon, _pixmaps, title, text_] => {
-                Some((String::new(), Vec::new(), text(title)?, text(text_)?))
-            }
-            _ => None,
-        },
-        // Some send only a text.
-        other => text(other).map(|title| (String::new(), Vec::new(), title, String::new())),
-    });
-    Properties {
-        id: string("Id"),
-        title: string("Title"),
-        status: string("Status"),
-        icon_theme_path: string("IconThemePath"),
-        icon_name: string("IconName"),
-        icon_pixmap: pixmaps("IconPixmap"),
-        attention_icon_name: string("AttentionIconName"),
-        attention_icon_pixmap: pixmaps("AttentionIconPixmap"),
-        tool_tip,
-        item_is_menu: get("ItemIsMenu").and_then(boolean),
-        menu: string("Menu").and_then(|path| OwnedObjectPath::try_from(path).ok()),
-        label: string("XAyatanaLabel"),
-    }
-}
-
-fn icon(name: Option<String>, pixmaps: Option<Vec<RawPixmap>>) -> Icon {
-    Icon {
-        name: name.filter(|name| !name.trim().is_empty()),
-        pixmaps: pixmaps
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(width, height, data)| Pixmap::new(width, height, data))
-            .map(Arc::new)
-            .collect(),
-    }
-}
-
-/// The menu's object path, unless it says there is none.
-fn menu_path(properties: &Properties) -> Option<String> {
-    let path = properties.menu.as_ref()?.as_str();
-    (path != "/" && path != "/NO_DBUSMENU").then(|| path.to_owned())
-}
-
-/// The item that `properties` describe, without what is learned
-/// elsewhere (its methods, its process).
-fn item_of(key: &str, properties: Properties) -> Item {
-    let non_empty = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
-    let tooltip = properties
-        .tool_tip
-        .map(|(_icon, _pixmaps, title, text)| Tooltip { title, text })
-        .filter(|tooltip| !tooltip.is_empty());
-    Item {
-        key: key.to_owned(),
-        id: properties.id.unwrap_or_default(),
-        title: properties.title.unwrap_or_default(),
-        status: properties
-            .status
-            .as_deref()
-            .map_or(Status::Active, Status::from_property),
-        icon: icon(properties.icon_name, properties.icon_pixmap),
-        attention_icon: icon(
-            properties.attention_icon_name,
-            properties.attention_icon_pixmap,
-        ),
-        icon_theme_path: non_empty(properties.icon_theme_path),
-        tooltip,
-        label: non_empty(properties.label),
-        item_is_menu: properties.item_is_menu.unwrap_or(false),
-        ..Item::default()
-    }
-}
-
-/// One entry of a menu from GetLayout's `(ia{sv}av)`.
-fn menu_item(value: &Variant<'_>) -> Option<MenuItem> {
-    let Variant::Structure(fields) = plain(value) else {
-        return None;
-    };
-    let [id, properties, children] = fields.fields() else {
-        return None;
-    };
-    let mut item = MenuItem {
-        id: i32::try_from(integer(id)?).ok()?,
-        ..MenuItem::default()
-    };
-    let mut toggle_type = None;
-    let mut toggle_state = 0;
-    if let Variant::Dict(properties) = plain(properties) {
-        for (name, value) in properties.iter() {
-            let Some(name) = text(name) else { continue };
-            match name.as_str() {
-                "type" => item.separator = text(value).as_deref() == Some("separator"),
-                "label" => item.label = text(value).unwrap_or_default(),
-                "enabled" => item.enabled = boolean(value).unwrap_or(true),
-                "visible" => item.visible = boolean(value).unwrap_or(true),
-                "icon-name" => item.icon_name = text(value).filter(|name| !name.is_empty()),
-                "icon-data" => {
-                    item.icon_data = bytes(value).filter(|data| !data.is_empty()).map(Arc::new);
-                }
-                "toggle-type" => toggle_type = text(value),
-                "toggle-state" => toggle_state = integer(value).unwrap_or(0),
-                "children-display" => item.submenu = text(value).as_deref() == Some("submenu"),
-                _ => {}
-            }
-        }
-    }
-    item.toggle = match toggle_type.as_deref() {
-        Some("checkmark") => Toggle::Check(toggle_state == 1),
-        Some("radio") => Toggle::Radio(toggle_state == 1),
-        _ => Toggle::None,
-    };
-    if let Variant::Array(children) = plain(children) {
-        item.children = children.inner().iter().filter_map(menu_item).collect();
-    }
-    Some(item)
-}
-
-/// The names in an introspection's `interface` called `interface`.
-fn methods(xml: &str, interface: &str) -> Vec<String> {
-    // Introspection data has a DOCTYPE, which the parser refuses unless
-    // told otherwise.
-    let options = roxmltree::ParsingOptions {
-        allow_dtd: true,
-        ..roxmltree::ParsingOptions::default()
-    };
-    let Ok(document) = roxmltree::Document::parse_with_options(xml, options) else {
-        return Vec::new();
-    };
-    document
-        .descendants()
-        .filter(|node| node.has_tag_name("interface") && node.attribute("name") == Some(interface))
-        .flat_map(|node| node.children())
-        .filter(|node| node.has_tag_name("method"))
-        .filter_map(|node| node.attribute("name").map(str::to_owned))
-        .collect()
-}
-
-/// The names a process's application may go by: its sandbox's, its
-/// systemd unit's and its command's.
-fn process_names(pid: u32) -> Vec<String> {
-    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-    let arguments: Vec<String> = line
-        .split(|byte| *byte == 0)
-        .filter(|argument| !argument.is_empty())
-        .map(|argument| String::from_utf8_lossy(argument).into_owned())
-        .collect();
-    process_app::sandboxed(pid)
-        .into_iter()
-        .chain(process_app::of_unit(pid))
-        .chain(command_name(&arguments))
-        .collect()
-}
 
 /// What the host knows of one item besides what the shell is told.
 struct Tracked {
@@ -357,7 +64,7 @@ struct Tracked {
     menu: Option<Menu>,
 }
 
-enum Work {
+pub(super) enum Work {
     /// An item to follow: as registered with gniri's watcher (a name or
     /// a path, and the caller), or as listed by another (name and path).
     Register {
@@ -866,18 +573,6 @@ impl Worker {
     }
 }
 
-/// The names an item's application may go by: its process's, then what
-/// it calls itself.
-fn hints(process_names: &[String], item: &Item) -> Vec<String> {
-    let mut hints: Vec<String> = Vec::new();
-    for name in process_names.iter().chain([&item.id, &item.title]) {
-        if !name.trim().is_empty() && !hints.contains(name) {
-            hints.push(name.clone());
-        }
-    }
-    hints
-}
-
 /// Whose signal it is, and where it was sent from.
 fn origin(message: &zbus::Message) -> Option<(String, String)> {
     let header = message.header();
@@ -890,14 +585,14 @@ pub async fn run(
     events: Sender<Event>,
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
-    let (requests, incoming) = async_channel::unbounded();
+    let (registrations, registering) = async_channel::unbounded();
     let registered = Arc::new(Mutex::new(Vec::new()));
     connection
         .object_server()
         .at(
             WATCHER_PATH,
             Watcher {
-                requests,
+                work: registrations,
                 registered: Arc::clone(&registered),
             },
         )
@@ -949,9 +644,7 @@ pub async fn run(
         });
 
     let streams: Vec<Wakes<Work>> = vec![
-        Box::pin(incoming.map(|request| match request {
-            Request::Item { service, sender } => Work::Register { service, sender },
-        })),
+        Box::pin(registering),
         Box::pin(commands.map(Work::Command)),
         Box::pin(names.map(|(name, owner)| Work::Owner {
             name,
@@ -982,36 +675,6 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_introspection_lists_an_interfaces_methods() {
-        let xml = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
-          "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
-          <node>
-            <interface name="org.freedesktop.DBus.Properties">
-              <method name="Get"/>
-            </interface>
-            <interface name="org.kde.StatusNotifierItem">
-              <method name="Scroll"><arg type="i"/><arg type="s"/></method>
-              <method name="SecondaryActivate"/>
-              <property name="Id" type="s" access="read"/>
-            </interface>
-          </node>"#;
-        assert_eq!(methods(xml, ITEM), ["Scroll", "SecondaryActivate"]);
-        assert!(methods("not xml", ITEM).is_empty());
-    }
-
-    #[test]
-    fn a_menu_says_none_in_two_ways() {
-        let with = |path: &str| Properties {
-            menu: Some(OwnedObjectPath::try_from(path).unwrap()),
-            ..Properties::default()
-        };
-        assert_eq!(menu_path(&with("/MenuBar")).as_deref(), Some("/MenuBar"));
-        assert_eq!(menu_path(&with("/")), None);
-        assert_eq!(menu_path(&with("/NO_DBUSMENU")), None);
-        assert_eq!(menu_path(&Properties::default()), None);
-    }
 
     #[test]
     fn signals_for_the_same_thing_are_handled_once() {
