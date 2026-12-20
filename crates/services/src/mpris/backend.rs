@@ -73,6 +73,38 @@ fn as_expected(expected: Duration, found: Duration) -> bool {
     found <= expected + Duration::from_millis(100) && expected <= found + Duration::from_secs(1)
 }
 
+/// What browsers call themselves on the bus.
+const BROWSERS: [&str; 18] = [
+    "brave",
+    "chrome",
+    "chromium",
+    "edge",
+    "epiphany",
+    "falkon",
+    "firefox",
+    "floorp",
+    "google-chrome",
+    "librewolf",
+    "microsoft-edge",
+    "msedge",
+    "opera",
+    "plasma-browser-integration",
+    "qutebrowser",
+    "vivaldi",
+    "waterfox",
+    "zen",
+];
+
+fn is_browser(bus_name: &str, app: Option<&DesktopEntry>) -> bool {
+    let name = bus_name
+        .strip_prefix(PREFIX)
+        .and_then(|name| name.split('.').next())
+        .unwrap_or_default()
+        .to_lowercase();
+    BROWSERS.contains(&name.as_str())
+        || app.is_some_and(|app| app.categories.iter().any(|kind| kind == "WebBrowser"))
+}
+
 fn text(properties: &Properties, name: &str) -> Option<String> {
     let value: &str = properties.get(name)?.downcast_ref().ok()?;
     Some(value.to_owned())
@@ -145,6 +177,7 @@ pub fn player(
             .filter(|id| !id.is_empty())
             .and_then(|id| find_app(&id))
     });
+    let browser = is_browser(bus_name, app.as_ref());
     let (name, icon, app) = match app {
         Some(app) => (
             app.name,
@@ -166,6 +199,7 @@ pub fn player(
         status,
         title,
         artists,
+        album: text(&metadata, "xesam:album").filter(|album| !album.trim().is_empty()),
         cover,
         length: time(&metadata, "mpris:length").filter(|length| !length.is_zero()),
         position: position(playback, status),
@@ -173,6 +207,7 @@ pub fn player(
         can_go_next: flag(playback, "CanGoNext"),
         can_go_previous: flag(playback, "CanGoPrevious"),
         can_raise: flag(root, "CanRaise"),
+        browser,
     }
 }
 
@@ -465,6 +500,7 @@ mod tests {
             ("xesam:artist", Value::from(vec!["One", "Two"])),
             ("mpris:artUrl", Value::from("file:///tmp/cover%201.png")),
             ("mpris:length", Value::I64(200_000_000)),
+            ("xesam:album", Value::from("An Album")),
         ]);
         let root = properties(vec![
             ("Identity", Value::from("Example Player")),
@@ -492,6 +528,8 @@ mod tests {
         assert_eq!(plain.status, Status::Playing);
         assert_eq!(plain.title, "A Song");
         assert_eq!(plain.artists, ["One", "Two"]);
+        assert_eq!(plain.album.as_deref(), Some("An Album"));
+        assert!(!plain.browser);
         assert_eq!(plain.cover, Some(Image::File("/tmp/cover 1.png".into())));
         assert!(plain.can_play && plain.can_go_next && !plain.can_go_previous);
         assert!(plain.can_raise);
@@ -521,6 +559,26 @@ mod tests {
             installed.icon,
             Some(Image::Name("org.example.Player".to_owned()))
         );
+    }
+
+    #[test]
+    fn knows_a_browser() {
+        let installed = |kind: &str| DesktopEntry {
+            categories: vec!["Network".to_owned(), kind.to_owned()],
+            ..DesktopEntry::default()
+        };
+        assert!(is_browser(
+            "org.mpris.MediaPlayer2.firefox.instance_1_42",
+            None
+        ));
+        assert!(is_browser(
+            "org.mpris.MediaPlayer2.Chromium.instance42",
+            None
+        ));
+        assert!(!is_browser("org.mpris.MediaPlayer2.spotify", None));
+        let unheard_of = "org.mpris.MediaPlayer2.somebrowser";
+        assert!(is_browser(unheard_of, Some(&installed("WebBrowser"))));
+        assert!(!is_browser(unheard_of, Some(&installed("Audio"))));
     }
 
     #[test]

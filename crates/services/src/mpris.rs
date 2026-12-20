@@ -130,6 +130,7 @@ pub struct Player {
     pub status: Status,
     pub title: String,
     pub artists: Vec<String>,
+    pub album: Option<String>,
     /// The cover: a local file, or any other address GIO reads.
     pub cover: Option<Image>,
     /// Unset for what has no end, such as a radio station.
@@ -142,6 +143,8 @@ pub struct Player {
     pub can_go_previous: bool,
     /// The player can bring its own window up.
     pub can_raise: bool,
+    /// It is a web browser, and what it plays as likely a video as music.
+    pub browser: bool,
 }
 
 impl Player {
