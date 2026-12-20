@@ -28,7 +28,8 @@ $system_panel_fg_color: $system_fg_color; // always light for lockscreen, overvi
 // to 32px. GTK rounds a minimum size up, to 33px, so this is the largest
 // three-decimal em value that is not above 32px.
 $panel_height: 2.181em;
-$panel_transition_duration: 250ms; // same as the overview transition duration
+$panel_tint: bms-pick(rgba(30, 30, 33, 0.5), rgba(255, 255, 255, 0.58));
+$panel_transition_duration: 500ms;
 
 // St's `border` on a panel button is part of its 12px natural padding.
 $panel_button_border: 3px;
@@ -46,7 +47,7 @@ $panel_button_hpadding: $base_padding * 2;
 }
 
 .gniri-panel {
-    background-color: $panel_bg_color;
+    background-color: bms-fold($panel_tint);
     color: $panel_fg_color;
     font-weight: bold;
     min-height: $panel_height;
@@ -199,7 +200,7 @@ $panel_button_hpadding: $base_padding * 2;
         }
     }
 
-    // transparent panel on overview
+    // Clear over the overview, which gniri does not blur again behind it.
     &.overview {
         background-color: transparent;
 
@@ -240,6 +241,9 @@ $panel_button_hpadding: $base_padding * 2;
 
 :root {
     --gniri-panel-height: #{$panel_height};
+    --gniri-bms-surface-color: #{bms-fold($panel_tint)};
+    --gniri-bms-panel-tint: #{$panel_tint};
+    --gniri-bms-panel-transition-duration: #{$panel_transition_duration};
     --gniri-panel-button-border: #{$panel_button_border};
     --gniri-panel-button-hpadding: #{$panel_button_hpadding};
     --gniri-panel-overview-fg-color: #{$system_panel_fg_color};

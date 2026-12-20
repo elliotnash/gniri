@@ -1,51 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// blur-my-shell's popup component: what the extension changes about menus,
-// the OSD and (later) dialogs and notifications. Ported from its
-// `src/styles/popup/base.css`, `dark.css`, `light.css` and `menu-items.css`
-// (v78) for the default settings: popups blurred, in the shell's style.
-//
-// The extension replaces every background colour of the widgets on a popup
-// with a translucent white (on the light style mostly a translucent black:
-// `bms-ink()`), so upstream's own button colours for these widgets are
-// never seen and are not ported. Where the two styles differ in more than
-// that, the dark value is given first and the light one second
-// (`bms-pick()`).
-
-// base.css: `.bms-popup-background-dark .popup-menu-content, .quick-settings,
-// .osd-window { background: rgba(30,30,33,0.5); border-color: rgba(255,255,255,0.06) }`
-//
-// and for the light style `background: rgba(255,255,255,0.65);
-// border-color: rgba(0,0,0,0.1)`.
-$bms_popup_tint: bms-pick(rgba(30, 30, 33, 0.5), rgba(255, 255, 255, 0.65));
-$bms_popup_border_color: bms-pick(rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.1));
-$bms_popup_fg_color: bms-pick(rgba(255, 255, 255, 0.9), rgba(0, 0, 0, 0.85));
-// What is said more quietly, what cannot be used, and a hint.
-$bms_dim_fg_color: bms-pick(rgba(255, 255, 255, 0.68), rgba(0, 0, 0, 0.62));
-$bms_disabled_fg_color: bms-ink(bms-pick(0.5, 0.4));
-
-// St paints a menu's box-shadow under the menu as well as around it, so the
-// blurred backdrop of a menu is darkened once more by the shadow's alpha.
-// Measured: the quick settings menu over flat #808080 reads (46,46,48),
-// which is the tint over 128 * 0.6 * 0.8. The OSD has no shadow and reads
-// the same as the panel.
-$bms_menu_backdrop: $bms_brightness * (1 - alpha($shadow_color));
-
-.popup-menu-content,
-.quick-settings {
-    color: $bms_popup_fg_color;
-    background-color: bms-fold($bms_popup_tint, $bms_menu_backdrop);
-    border-color: $bms_popup_border_color;
-}
-
-.osd-window {
-    color: $bms_popup_fg_color;
-    background-color: bms-fold($bms_popup_tint);
-    border-color: $bms_popup_border_color;
-    // The extension's "volume and brightness OSD corner radius".
-    border-radius: 48px;
-}
-
 // While a submenu is open GNOME dims the menu's own pixels to 60%, and not
 // the blurred backdrop behind them. For the tint that is the same alpha
 // over a darker colour.
@@ -69,37 +23,6 @@ $bms_menu_backdrop: $bms_brightness * (1 - alpha($shadow_color));
             blue($bms_popup_border_color) * $quick_settings_dim_brightness,
             alpha($bms_popup_border_color)
         );
-    }
-}
-
-// A button on a popup: translucent ink, stronger when pointed at or
-// pressed. dark.css and light.css.
-@mixin bms-button($normal, $hover, $active) {
-    color: $bms_popup_fg_color;
-    background-color: bms-ink($normal);
-
-    &:hover, &:focus-visible { background-color: bms-ink($hover); }
-    &:active { background-color: bms-ink($active); }
-}
-
-// dark.css: `box-shadow: inset 0 0 0 2px st-transparentize(st-mix(
-// -st-accent-color, rgba(255,255,255,0.9), 60%), 0.2)`.
-//
-// St mixes the two colours channel by channel and the result is opaque:
-// the ring of a focused entry reads (133,181,238) at alpha 0.8 in the
-// reference. CSS `color-mix` would weigh the white by its alpha and carry
-// the alpha over, which comes out darker and fainter, so the white is
-// given here as the opaque colour St in effect uses.
-//
-// light.css has the accent itself there.
-$bms_focus_ring_color: bms-pick(
-    st-transparentize(st-mix(-st-accent-color, #ffffff, 60%), 0.2),
-    st-transparentize(-st-accent-color, 0.2)
-);
-
-@mixin bms-focus-ring {
-    &:focus-visible {
-        box-shadow: inset 0 0 0 2px $bms_focus_ring_color;
     }
 }
 
@@ -156,18 +79,9 @@ $bms_menu_button_checked: bms-pick(
     background-color: bms-ink(0.1);
 }
 
-.popup-menu-item {
-    color: $bms_popup_fg_color;
-
-    &:hover, &:focus-visible, &.tray-dragging { background-color: bms-ink(0.13); }
-    &:active, &:checked, &.popup-submenu-menu-item.open { background-color: bms-ink(0.19); }
-    &:disabled { color: $bms_disabled_fg_color; }
-}
-
 // base.css: a submenu that unfolds in a menu is clear, and its box is a
 // little whiter (darker on the light style) than the menu, with its own
 // rounded corners at the bottom.
-$bms_sub_menu_box_color: bms-pick(rgba(255, 255, 255, 0.11), rgba(0, 0, 0, 0.11));
 
 .popup-sub-menu {
     background: transparent;
@@ -231,10 +145,6 @@ $bms_submenu_white: bms-pick(0.08, alpha($bms_popup_tint));
 }
 
 // In the list a message is a sheet of white on the menu.
-$bms_card_color: rgba(255, 255, 255, bms-pick(0.07, 0.58));
-$bms_card_border_color: bms-pick(rgba(255, 255, 255, 0.05), rgba(0, 0, 0, 0.1));
-$bms_card_hover_color: rgba(255, 255, 255, bms-pick(0.12, 0.4));
-$bms_card_active_color: rgba(255, 255, 255, bms-pick(0.15, 0.7));
 $bms_second_in_stack_color: rgba(255, 255, 255, bms-pick(0.05, 0.54));
 $bms_lower_in_stack_color: rgba(255, 255, 255, bms-pick(0.02, 0.44));
 
@@ -423,7 +333,6 @@ $bms_lower_in_stack_color: rgba(255, 255, 255, bms-pick(0.02, 0.44));
 $bms_dialog_backdrop: $bms_brightness * (1 - 0.03);
 // The extension's "dialog corner radius".
 $bms_dialog_radius: 18px;
-$bms_dialog_border_color: bms-ink(0.1);
 
 .modal-dialog {
     color: $bms_popup_fg_color;
@@ -577,17 +486,9 @@ $tooltip_backdrop: 0.75;
 :root {
     --gniri-bms-menu-color: #{bms-fold($bms_popup_tint, $bms_menu_backdrop)};
     --gniri-bms-submenu-color: #{bms-submenu-colour()};
-    --gniri-bms-popup-tint: #{$bms_popup_tint};
-    --gniri-bms-popup-border-color: #{$bms_popup_border_color};
-    --gniri-bms-popup-fg-color: #{$bms_popup_fg_color};
-    --gniri-bms-popup-button-color: #{bms-ink(0.1)};
     --gniri-bms-submenu-white: #{rgba(255, 255, 255, $bms_submenu_white)};
-    --gniri-bms-osd-radius: 48px;
-    --gniri-bms-card-color: #{$bms_card_color};
-    --gniri-bms-card-border-color: #{$bms_card_border_color};
     --gniri-bms-second-in-stack-color: #{$bms_second_in_stack_color};
     --gniri-bms-lower-in-stack-color: #{$bms_lower_in_stack_color};
-    --gniri-bms-dim-fg-color: #{$bms_dim_fg_color};
     --gniri-bms-banner-radius: #{$modal_radius + 2px};
 }
 

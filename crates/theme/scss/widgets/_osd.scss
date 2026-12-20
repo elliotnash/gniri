@@ -12,14 +12,13 @@
 
 // osdWindow.js FADE_TIME
 $osd_fade_time: 100ms;
-$osd_levelbar_height: 6px;
+$osd_radius: 48px;
 
 .osd-window {
-    // %osd_panel
-    color: $osd_fg_color;
-    background-color: $osd_bg_color;
-    border: 1px solid $osd_outer_borders_color;
-    border-radius: $forced_circular_radius;
+    color: $bms_popup_fg_color;
+    background-color: bms-fold($bms_popup_tint);
+    border: 1px solid $bms_popup_border_color;
+    border-radius: $osd_radius;
 
     @include heading;
     font-weight: bold;
@@ -43,7 +42,7 @@ $osd_levelbar_height: 6px;
 
     .level {
         min-width: 160px;
-        min-height: $osd_levelbar_height;
+        min-height: 6px;
         margin-right: $base_padding;
     }
 }
@@ -51,5 +50,5 @@ $osd_levelbar_height: 6px;
 :root {
     --gniri-osd-padding: #{$base_padding * 2} #{$base_padding * 3};
     --gniri-osd-level-width: 160px;
-    --gniri-osd-level-height: #{$osd_levelbar_height};
+    --gniri-bms-osd-radius: #{$osd_radius};
 }

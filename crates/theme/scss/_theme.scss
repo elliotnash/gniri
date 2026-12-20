@@ -14,6 +14,7 @@
 }
 @import 'drawing';
 @import 'common';
+@import 'bms';
 @import 'tokens';
 @import 'base';
 @import 'widgets/buttons';
@@ -41,6 +42,5 @@
 @import 'widgets/tooltip';
 
 // Last, so it overrides the stock look above.
-@import 'bms';
 @import 'bms-popup';
 @import 'bms-overview';

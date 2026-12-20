@@ -25,9 +25,10 @@ $popup_menu_radius: $modal_radius * 1.25;
 // popover content
 .popup-menu-content {
     padding: $base_padding;
-    background-color: $bg_color;
+    color: $bms_popup_fg_color;
+    background-color: bms-fold($bms_popup_tint, $bms_menu_backdrop);
     border-radius: $popup_menu_radius;
-    border: 1px solid $outer_borders_color;
+    border: 1px solid $bms_popup_border_color;
     box-shadow: st-shadow(0, 2px, 4px, $shadow_color);
 
     // `BoxPointer.open`: a menu fades in while it slides down from the
@@ -54,6 +55,7 @@ $popup_menu_radius: $modal_radius * 1.25;
 .popup-menu-item {
     all: unset;
     // %menuitem
+    color: $bms_popup_fg_color;
     font-weight: normal;
     transition: background-color 100ms $st_transition_easing;
     padding: ($base_padding * 1.5) ($base_padding * 2);
@@ -62,6 +64,10 @@ $popup_menu_radius: $modal_radius * 1.25;
     > .popup-menu-box { border-spacing: $base_padding; }
 
     label { @include st_line_height; }
+
+    &:hover, &:focus-visible, &.tray-dragging { background-color: bms-ink(0.13); }
+    &:active, &:checked, &.popup-submenu-menu-item.open { background-color: bms-ink(0.19); }
+    &:disabled { color: $bms_disabled_fg_color; }
 }
 
 // symbolic icons in popover
@@ -110,8 +116,7 @@ $popup_menu_radius: $modal_radius * 1.25;
     }
 
     &:checked {
-        background-color: st-transparentize(-st-accent-color, 0);
-        color: st-transparentize(-st-accent-fg-color, 0);
+        @include bms-accent;
 
         &:hover {
             background-color: st-lighten(-st-accent-color, 5%);
