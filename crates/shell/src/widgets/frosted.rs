@@ -23,6 +23,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene};
 
+use super::isolation::isolated;
+
 /// How long a picture may take to come before the box closes without one.
 /// One of a menu takes about 5 ms and one of a whole output about 30 ms.
 const PATIENCE: Duration = Duration::from_millis(100);
@@ -98,7 +100,7 @@ mod imp {
                 // to the box's rounded corners (its overflow is hidden
                 // meanwhile).
                 Some(shot) => snapshot.append_texture(&shot.texture, &shot.bounds),
-                None => self.parent_snapshot(snapshot),
+                None => isolated(snapshot, |snapshot| self.parent_snapshot(snapshot)),
             }
         }
     }

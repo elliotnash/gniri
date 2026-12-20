@@ -5,6 +5,7 @@
 pub mod avatar;
 pub mod boxpointer;
 pub mod frosted;
+pub mod isolation;
 pub mod level;
 pub mod motion;
 pub mod password_entry;

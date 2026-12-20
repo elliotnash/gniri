@@ -3,10 +3,10 @@
 //! One of the three parts of the bar: what is at its start, in its middle
 //! and at its end.
 
-use gtk::prelude::*;
+use gtk::glib;
 use gtk::subclass::prelude::*;
-use gtk::{glib, gsk};
 
+use crate::widgets::isolation::isolated;
 use crate::widgets::sliding;
 
 mod imp {
@@ -25,16 +25,8 @@ mod imp {
     impl ObjectImpl for Section {}
 
     impl WidgetImpl for Section {
-        /// Says that nothing in it copies what is behind it. Without that,
-        /// GTK traces every icon on the CPU for each frame, to find out
-        /// where the compositor has to blur behind the bar.
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            let content = gtk::Snapshot::new();
-            self.parent_snapshot(&content);
-            if let Some(content) = content.to_node() {
-                let alone = gsk::IsolationNode::new(content, gsk::Isolation::COPY_PASTE);
-                snapshot.append_node(alone);
-            }
+            isolated(snapshot, |snapshot| self.parent_snapshot(snapshot));
         }
     }
 
