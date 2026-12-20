@@ -3,7 +3,7 @@
 //! One set of surfaces per output, kept in step with outputs coming and
 //! going and with the settings changing.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -443,34 +443,34 @@ impl Outputs {
         }
     }
 
-    /// The banner surface of the output the user is looking at: the one
-    /// with niri's focused workspace, or else the first with a panel. GNOME
-    /// shows banners on its primary monitor, which niri does not have.
-    fn banner(&self) -> Option<Banner> {
+    /// The output the user is looking at, of those that `fit`: the one with
+    /// niri's focused workspace, else the first with a panel. niri has no
+    /// primary output.
+    fn focused(&self, fit: impl Fn(&Output) -> bool) -> Option<Ref<'_, Output>> {
         let focused = self.services.niri.with(|niri| niri.focused_output.clone());
-        let outputs = self.outputs.borrow();
-        let output = outputs
-            .iter()
-            .find(|output| {
-                focused.is_some() && output.monitor.connector().as_deref() == focused.as_deref()
-            })
-            .or_else(|| outputs.iter().find(|output| output.panel.is_some()))
-            .or(outputs.first())?;
-        Some(output.banner.clone())
+        let focused = focused.as_deref();
+        Ref::filter_map(self.outputs.borrow(), |outputs| {
+            let fitting = || outputs.iter().filter(|output| fit(output));
+            fitting()
+                .find(|output| focused.is_some() && output.name().as_deref() == focused)
+                .or_else(|| fitting().find(|output| output.panel.is_some()))
+                .or_else(|| fitting().next())
+        })
+        .ok()
     }
 
-    /// The Claude indicator of the output the user is looking at that has
-    /// a panel: what the Claude menu and its cards open under. The output
-    /// with niri's focused workspace, else the first with a panel.
+    /// Connector name of the output the user is looking at.
+    pub fn focused_output(&self) -> Option<String> {
+        self.focused(|_| true)?.name()
+    }
+
+    fn banner(&self) -> Option<Banner> {
+        Some(self.focused(|_| true)?.banner.clone())
+    }
+
+    /// The Claude indicator the Claude menu and its cards open under.
     pub fn claude_indicator(&self) -> Option<ClaudeSpot> {
-        let focused = self.services.niri.with(|niri| niri.focused_output.clone());
-        let outputs = self.outputs.borrow();
-        let with_panel = |output: &&Output| output.panel.is_some();
-        let output = outputs
-            .iter()
-            .filter(with_panel)
-            .find(|output| focused.is_some() && output.name() == focused)
-            .or_else(|| outputs.iter().find(with_panel))?;
+        let output = self.focused(|output| output.panel.is_some())?;
         let panel = output.panel.as_ref()?;
         Some(ClaudeSpot {
             output: output.name(),

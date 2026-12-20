@@ -728,8 +728,7 @@ fn open_quick_search(
 ) -> ipc::Reply {
     let output = output
         .or_else(|| services.quick_search.with(|state| state.output.clone()))
-        .or_else(|| services.niri.with(|niri| niri.focused_output.clone()))
-        .or_else(|| outputs.default_output())
+        .or_else(|| outputs.focused_output())
         .ok_or("there is no output")?;
     if services.session.state.with(|session| session.locked) {
         return Err("the screen is locked".to_owned());
