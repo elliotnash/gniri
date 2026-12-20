@@ -501,9 +501,10 @@ impl Worker {
                 if !owned {
                     self.take_name().await;
                 }
-                match self.watching {
-                    true => Ok(()),
-                    false => self.adopt().await,
+                if self.watching {
+                    Ok(())
+                } else {
+                    self.adopt().await
                 }
             }
             Work::Owner { owned: true, .. } => Ok(()),
