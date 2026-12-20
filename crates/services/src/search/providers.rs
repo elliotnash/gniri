@@ -7,7 +7,7 @@
 //! it answers `org.gnome.Shell.SearchProvider2`.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::{Options, ProviderInfo};
 use crate::desktop_entry::{self, DesktopEntry, bare_id};
@@ -112,7 +112,8 @@ pub fn load_providers(
         // depend on it.
         files.sort();
         for file in files {
-            let Some(provider) = read_provider(&file, &find, desktops) else {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let Some(provider) = provider(&text, &find, desktops) else {
                 continue;
             };
             let known = providers.iter().any(|other| {
@@ -144,16 +145,10 @@ pub fn load_providers(
     providers
 }
 
-fn read_provider(
-    file: &Path,
-    find: &impl Fn(&str) -> Option<DesktopEntry>,
-    desktops: &[String],
-) -> Option<ProviderSpec> {
-    provider(&std::fs::read_to_string(file).ok()?, find, desktops)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     const FILES: &str = "\

@@ -7,7 +7,6 @@
 //! indicator gets it too.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 const REGISTRY: &str = "/usr/share/X11/xkb/rules/evdev.xml";
 
@@ -22,11 +21,10 @@ impl LayoutNames {
     /// result is empty and [`LayoutNames::short_names`] falls back to
     /// guessing.
     pub fn load_system() -> Self {
-        Self::load(Path::new(REGISTRY)).unwrap_or_default()
-    }
-
-    fn load(path: &Path) -> Option<Self> {
-        Self::parse(&std::fs::read_to_string(path).ok()?)
+        std::fs::read_to_string(REGISTRY)
+            .ok()
+            .and_then(|xml| Self::parse(&xml))
+            .unwrap_or_default()
     }
 
     fn parse(xml: &str) -> Option<Self> {
@@ -126,6 +124,8 @@ fn subscript(number: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     const SAMPLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

@@ -52,7 +52,7 @@ fn info_app_id(info: &str) -> Option<String> {
 /// specification has applications' units named:
 /// `app[-<launcher>]-<id>[@<random>].service` or
 /// `app[-<launcher>]-<id>-<random>.scope`.
-pub fn unit_app_id(unit: &str) -> Option<String> {
+fn unit_app_id(unit: &str) -> Option<String> {
     let (stem, scope) = match unit.strip_suffix(".scope") {
         Some(stem) => (stem, true),
         None => (unit.strip_suffix(".service")?, false),
