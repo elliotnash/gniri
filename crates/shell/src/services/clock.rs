@@ -112,7 +112,12 @@ impl Ticker {
 
 impl Drop for Ticker {
     fn drop(&mut self) {
-        if let Some(source) = self.source.take() {
+        // Gone already where the alarm could not be set.
+        if let Some(source) = self.source.take()
+            && glib::MainContext::default()
+                .find_source_by_id(&source)
+                .is_some()
+        {
             source.remove();
         }
     }
