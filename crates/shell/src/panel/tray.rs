@@ -19,7 +19,6 @@ use gniri_core::Subscription;
 use gniri_services::notifications::markup;
 use gniri_services::tray::{Command, Item};
 use gtk::{gdk, glib};
-use gtk4_layer_shell::Layer;
 
 use super::{button, set_checked};
 use crate::menus::{Menu, TrayMenu};
@@ -544,6 +543,7 @@ fn show(indicator: &Indicator, item: &Item) {
 pub fn build(
     services: &Rc<Services>,
     output: Option<&str>,
+    tips: &Rc<Tips>,
     subscriptions: &mut Vec<Subscription>,
 ) -> gtk::Box {
     let row = sliding::row(0);
@@ -565,7 +565,7 @@ pub fn build(
         row: row.clone(),
         indicators: RefCell::default(),
         overflow: overflow.clone(),
-        tips: Tips::new(Layer::Top),
+        tips: Rc::clone(tips),
         activating: RefCell::default(),
         drag: Cell::new(None),
         stand_in: RefCell::default(),

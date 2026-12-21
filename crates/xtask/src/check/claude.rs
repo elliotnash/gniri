@@ -7,9 +7,9 @@ use niri_ipc::{Action, Request, Response};
 use serde_json::Value;
 
 use super::{
-    Checker, Tally, WINDOW, area, click_on, commands, has_keyboard, has_state, key, key_until,
-    key_with, on_stage, on_surface, panel, sent, spot, surface, text_of, text_on, texts,
-    texts_with_class, type_text,
+    Checker, TOOLTIP, Tally, WINDOW, area, click_on, commands, has_keyboard, has_state, key,
+    key_until, key_with, on_stage, on_surface, panel, sent, spot, surface, text_of, text_on, texts,
+    texts_on, texts_with_class, type_text,
 };
 use crate::scene::Scene;
 use crate::session::Session;
@@ -695,7 +695,16 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         Ok(on_surface(session, "gniri-panel", PILL)?
             .is_some_and(|pill| texts(&pill) == ["type text"]))
     });
+    let pill = spot(&checker.session, "gniri-panel", PILL)?;
+    checker.session.pointer()?.glide_to(pill)?;
+    checker.expect("resting on it says so in the bar's tooltip", |session| {
+        Ok(texts_on(session, TOOLTIP, ".gniri-tooltip")? == ["Claude Is Using the Desktop"])
+    });
+    checker.picture("desktop-tooltip")?;
     click_on(&checker.session, "gniri-panel", PILL)?;
+    checker.expect("a click takes the tooltip away", |session| {
+        Ok(surface(session, TOOLTIP)?.is_none())
+    });
     checker.expect(
         "it opens the Claude menu under it, naming the session that drives",
         |session| {

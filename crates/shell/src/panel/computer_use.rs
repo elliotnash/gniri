@@ -13,6 +13,7 @@ use gtk::prelude::*;
 use super::button;
 use super::claude::open_menu_on_click;
 use crate::services::Services;
+use crate::surfaces::tips::Tips;
 use crate::widgets::set_class;
 use crate::widgets::sliding;
 
@@ -21,9 +22,18 @@ pub fn tool_name(tool: &str) -> String {
     tool.replace('_', " ")
 }
 
+fn says(pending: bool) -> &'static str {
+    if pending {
+        "Claude Asks to Use the Desktop"
+    } else {
+        "Claude Is Using the Desktop"
+    }
+}
+
 pub fn build(
     services: &Rc<Services>,
     output: Option<&str>,
+    tips: &Rc<Tips>,
     subscriptions: &mut Vec<Subscription>,
 ) -> gtk::Button {
     let icon = gtk::Image::from_icon_name("input-mouse-symbolic");
@@ -37,6 +47,17 @@ pub fn build(
     let button = button(&content);
     button.add_css_class("computer-use-indicator");
     subscriptions.push(open_menu_on_click(&button, services, output));
+    tips.explain(&button, {
+        let services = Rc::downgrade(services);
+        move || {
+            let services = services.upgrade()?;
+            let lease = services
+                .claude
+                .state
+                .with(|state| state.computer_use.clone())?;
+            Some(says(lease.pending).to_owned())
+        }
+    });
 
     let show = {
         let (button, services) = (button.clone(), Rc::downgrade(services));
@@ -60,13 +81,7 @@ pub fn build(
             if let Some(name) = name {
                 tool.set_label(&name);
             }
-            let says = if lease.pending {
-                "Claude Asks to Use the Desktop"
-            } else {
-                "Claude Is Using the Desktop"
-            };
-            button.set_tooltip_text(Some(says));
-            button.update_property(&[gtk::accessible::Property::Label(says)]);
+            button.update_property(&[gtk::accessible::Property::Label(says(lease.pending))]);
         }
     };
     subscriptions.push(

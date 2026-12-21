@@ -17,9 +17,11 @@ use std::rc::Rc;
 use gniri_core::Subscription;
 use gniri_services::claude::Attention;
 use gtk::prelude::*;
+use gtk4_layer_shell::Layer;
 
 use crate::menus::PanelMenu;
 use crate::services::Services;
+use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
 use crate::widgets::set_class;
 use crate::widgets::sliding;
@@ -32,12 +34,14 @@ pub struct Bar {
     pub widget: gtk::CenterBox,
     /// What Claude Code's menu and cards open under.
     pub claude: gtk::Button,
+    _tips: Rc<Tips>,
     _subscriptions: Vec<Subscription>,
 }
 
 /// Builds the bar for the output called `output` (its connector name).
 pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     let mut subscriptions = Vec::new();
+    let tips = Tips::new(Layer::Top);
 
     let side = |name: &str| {
         let side = sliding::row(0);
@@ -57,9 +61,14 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     });
     centre.append(&clock::build(services, output, &mut subscriptions));
     centre.append(&media::build(services, &centre, &mut subscriptions));
-    right.append(&tray::build(services, output, &mut subscriptions));
+    right.append(&tray::build(services, output, &tips, &mut subscriptions));
     right.append(&screencast::build(services, &mut subscriptions));
-    right.append(&computer_use::build(services, output, &mut subscriptions));
+    right.append(&computer_use::build(
+        services,
+        output,
+        &tips,
+        &mut subscriptions,
+    ));
     right.append(&keyboard::build(services, &mut subscriptions));
     right.append(&status::build(services, output, &mut subscriptions));
 
@@ -81,6 +90,7 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     Bar {
         widget: bar,
         claude,
+        _tips: tips,
         _subscriptions: subscriptions,
     }
 }
