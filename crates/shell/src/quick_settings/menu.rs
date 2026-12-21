@@ -298,6 +298,13 @@ impl ToggleMenu {
         }
     }
 
+    /// Folds away at once.
+    pub fn shut(&self) {
+        self.opacity.jump(0.0);
+        self.root.set_visible(false);
+        self.revealer.set_reveal_child(false);
+    }
+
     /// The header icon is drawn on the accent colour while the menu's item
     /// is switched on (`_syncChecked`).
     pub fn set_active(&self, active: bool) {
