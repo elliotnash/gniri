@@ -125,14 +125,14 @@ impl Helper {
     }
 
     /// Starts a helper that authenticates `user` for the request polkit
-    /// calls `cookie`. Every line it writes arrives on `lines`, tagged
-    /// with `tag`, and [`Line::Closed`] after the last.
-    pub fn start<T: Clone + Send + 'static>(
+    /// calls `cookie`. Every line it writes arrives on `lines` with `number`,
+    /// and [`Line::Closed`] after the last.
+    pub fn start(
         &self,
         user: &str,
         cookie: &str,
-        lines: Sender<(T, Line)>,
-        tag: T,
+        lines: Sender<(u64, Line)>,
+        number: u64,
     ) -> std::io::Result<Session> {
         let connected = self
             .socket
@@ -170,12 +170,12 @@ impl Helper {
                 for line in BufReader::new(output).lines() {
                     let Ok(line) = line else { break };
                     if let Some(line) = parse(&line)
-                        && lines.send_blocking((tag.clone(), line)).is_err()
+                        && lines.send_blocking((number, line)).is_err()
                     {
                         return;
                     }
                 }
-                let _ = lines.send_blocking((tag, Line::Closed));
+                let _ = lines.send_blocking((number, Line::Closed));
             })?;
         Ok(session)
     }
