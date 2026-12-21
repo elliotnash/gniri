@@ -155,6 +155,16 @@ fn allowed(answer: zbus::Result<String>) -> bool {
     matches!(answer.as_deref(), Ok("yes" | "challenge"))
 }
 
+/// Calls the `methods` of logind that may first have the user authenticate,
+/// which takes as long as they like: the lock must not wait for that.
+async fn call_interactive(manager: &ManagerProxy<'_>, methods: Receiver<&str>) {
+    while let Ok(method) = methods.recv().await {
+        if let Err(error) = manager.inner().call_method(method, &true).await {
+            eprintln!("gniri: session: {method} failed: {error}");
+        }
+    }
+}
+
 pub async fn run(
     connection: zbus::Connection,
     events: Sender<Event>,
@@ -219,69 +229,67 @@ pub async fn run(
     };
     lock.hold_sleep().await;
 
-    loop {
-        let retry = async {
-            bus::until(lock.retry_at).await;
-            Some(Wake::Retry)
-        };
-        let Some(wake) = or(retry, wakes.next()).await else {
-            break;
-        };
-        match wake {
-            Wake::Command(command) => {
-                let result = match command {
-                    Command::Suspend => manager.suspend(true).await,
-                    Command::Restart => manager.reboot(true).await,
-                    Command::PowerOff => manager.power_off(true).await,
-                    Command::Lock => match &session {
-                        Some(session) => session.lock().await,
-                        None => {
+    let (calls, called) = async_channel::unbounded();
+    let call = |method| {
+        let _ = calls.try_send(method);
+    };
+    let follow = async {
+        loop {
+            let retry = async {
+                bus::until(lock.retry_at).await;
+                Some(Wake::Retry)
+            };
+            let Some(wake) = or(retry, wakes.next()).await else {
+                break;
+            };
+            match wake {
+                Wake::Command(Command::Suspend) => call("Suspend"),
+                Wake::Command(Command::Restart) => call("Reboot"),
+                Wake::Command(Command::PowerOff) => call("PowerOff"),
+                Wake::Command(Command::Lock) => match &session {
+                    Some(session) => {
+                        if let Err(error) = session.lock().await {
+                            eprintln!("gniri: session: Lock failed: {error}");
+                            // Without logind's signal, lock all the same.
                             lock.start();
-                            Ok(())
                         }
-                    },
-                    Command::SetLockOnSuspend(wanted) => {
-                        lock.lock_on_suspend = wanted;
-                        if wanted {
-                            lock.hold_sleep().await;
-                        } else {
-                            lock.inhibitor = None;
-                        }
-                        Ok(())
                     }
-                };
-                if let Err(error) = result {
-                    eprintln!("gniri: session: {command:?} failed: {error}");
-                    // Without logind's signal, lock all the same.
-                    if command == Command::Lock {
-                        lock.start();
+                    None => lock.start(),
+                },
+                Wake::Command(Command::SetLockOnSuspend(wanted)) => {
+                    lock.lock_on_suspend = wanted;
+                    if wanted {
+                        lock.hold_sleep().await;
+                    } else {
+                        lock.inhibitor = None;
                     }
                 }
-            }
-            Wake::LockRequested => lock.start(),
-            Wake::Retry => {
-                lock.retry_at = None;
-                lock.start();
-            }
-            Wake::Sleep(true) => {
-                lock.sleeping = true;
-                if lock.lock_on_suspend && !lock.locked {
-                    // The inhibitor goes once the locker says "locked".
+                Wake::LockRequested => lock.start(),
+                Wake::Retry => {
+                    lock.retry_at = None;
                     lock.start();
-                } else {
-                    lock.let_sleep();
                 }
-            }
-            Wake::Sleep(false) => {
-                lock.sleeping = false;
-                lock.hold_sleep().await;
-            }
-            Wake::Locker(report) => {
-                if !lock.handle(report).await {
-                    break; // The shell went away.
+                Wake::Sleep(true) => {
+                    lock.sleeping = true;
+                    if lock.lock_on_suspend && !lock.locked {
+                        // The inhibitor goes once the locker says "locked".
+                        lock.start();
+                    } else {
+                        lock.let_sleep();
+                    }
+                }
+                Wake::Sleep(false) => {
+                    lock.sleeping = false;
+                    lock.hold_sleep().await;
+                }
+                Wake::Locker(report) => {
+                    if !lock.handle(report).await {
+                        break; // The shell went away.
+                    }
                 }
             }
         }
-    }
+    };
+    or(follow, call_interactive(&manager, called)).await;
     Ok(())
 }

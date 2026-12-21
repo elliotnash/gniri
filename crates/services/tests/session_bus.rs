@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 use common::{Follower, MockBus, TIMEOUT};
+use futures_lite::future::block_on;
+use gniri_services::bus::within;
 use gniri_services::session::backend::{self, Options};
 use gniri_services::session::locker::{Exit, Locker, Report};
 use gniri_services::session::{self, Command};
@@ -39,6 +41,30 @@ struct Setup {
     starts: Receiver<Sender<Report>>,
 }
 
+/// The backend on `bus`, with the test for a locker.
+fn start(bus: MockBus, lock_on_suspend: bool) -> Setup {
+    let (starts_sender, starts) = async_channel::unbounded();
+    let link = bus.run(move |connection, events, commands| {
+        backend::run(
+            connection,
+            events,
+            commands,
+            Box::new(StandIn {
+                starts: starts_sender,
+            }),
+            Options {
+                session_id: Some("c1".to_owned()),
+                lock_on_suspend,
+            },
+        )
+    });
+    Setup {
+        bus,
+        session: Follower::new(link),
+        starts,
+    }
+}
+
 fn setup(lock_on_suspend: bool) -> Option<Setup> {
     let mut bus = MockBus::start()?;
     bus.template(
@@ -62,26 +88,7 @@ fn setup(lock_on_suspend: bool) -> Option<Setup> {
         &("c1", "seat0", 1000u32, "ada", true),
     );
 
-    let (starts_sender, starts) = async_channel::unbounded();
-    let link = bus.run(move |connection, events, commands| {
-        backend::run(
-            connection,
-            events,
-            commands,
-            Box::new(StandIn {
-                starts: starts_sender,
-            }),
-            Options {
-                session_id: Some("c1".to_owned()),
-                lock_on_suspend,
-            },
-        )
-    });
-    Some(Setup {
-        bus,
-        session: Follower::new(link),
-        starts,
-    })
+    Some(start(bus, lock_on_suspend))
 }
 
 impl Setup {
@@ -310,5 +317,39 @@ fn a_locker_given_up_on_gets_as_many_tries_the_next_time() {
     setup.session.send(Command::Lock);
     let locker = setup.started();
     locker.send_blocking(Report::Gone(Exit::Failed)).unwrap();
+    setup.started();
+}
+
+/// A logind that waits for the user to authenticate, and knows no session.
+struct Authenticating {
+    asked: Sender<()>,
+}
+
+#[zbus::interface(name = "org.freedesktop.login1.Manager")]
+impl Authenticating {
+    async fn power_off(&self, _interactive: bool) {
+        let _ = self.asked.send(()).await;
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn the_screen_locks_while_logind_waits_for_a_password() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let (asked, asks) = async_channel::unbounded();
+    let logind = bus.connection();
+    block_on(async {
+        let server = logind.object_server();
+        let manager = Authenticating { asked };
+        server.at(MANAGER_PATH, manager).await.unwrap();
+        logind.request_name(LOGIND).await.unwrap();
+    });
+    let setup = start(bus, true);
+    setup.session.send(Command::PowerOff);
+    let asked = block_on(within(TIMEOUT, asks.recv()));
+    asked.expect("logind is asked in time").unwrap();
+    setup.session.send(Command::Lock);
     setup.started();
 }

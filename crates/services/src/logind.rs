@@ -28,9 +28,6 @@ pub trait Manager {
     fn can_suspend(&self) -> zbus::Result<String>;
     fn can_reboot(&self) -> zbus::Result<String>;
     fn can_power_off(&self) -> zbus::Result<String>;
-    fn suspend(&self, interactive: bool) -> zbus::Result<()>;
-    fn reboot(&self, interactive: bool) -> zbus::Result<()>;
-    fn power_off(&self, interactive: bool) -> zbus::Result<()>;
 
     /// Takes an inhibitor lock: `what` is a colon-separated list such as
     /// "sleep", `mode` is "block" or "delay". The lock is held until the
