@@ -34,6 +34,7 @@ pub mod picture;
 pub mod polkit;
 pub mod power;
 pub mod process_app;
+pub mod program;
 pub mod rfkill;
 pub mod search;
 pub mod session;

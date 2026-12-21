@@ -12,7 +12,7 @@ use std::time::Duration;
 use gniri_core::Subscription;
 use gniri_services::polkit::{self, Command, Event, Prompt, State};
 use gniri_services::user::User;
-use gniri_services::{Bus, Fixture, Link, niri, thread};
+use gniri_services::{Bus, Fixture, Link, niri, program, thread};
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
@@ -55,13 +55,11 @@ impl Drop for Process {
 }
 
 async fn supervise(arguments: Vec<String>, running: Weak<RefCell<Option<gio::Subprocess>>>) {
-    let Ok(program) = std::env::current_exe() else {
-        return;
-    };
-    let mut command = vec![program.as_os_str()];
-    command.extend(arguments.iter().map(OsStr::new));
-    command.extend(["polkit", "--with-shell"].map(OsStr::new));
+    let path = program::path();
     for _ in 0..=RESTARTS {
+        let mut command = vec![program::file(&path).as_os_str()];
+        command.extend(arguments.iter().map(OsStr::new));
+        command.extend(["polkit", "--with-shell"].map(OsStr::new));
         let agent = match gio::Subprocess::newv(&command, gio::SubprocessFlags::STDIN_PIPE) {
             Ok(agent) => agent,
             Err(error) => {

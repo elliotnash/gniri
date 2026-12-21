@@ -6,12 +6,13 @@
 //! status says how it ended.
 
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use async_channel::Sender;
 
-use crate::thread;
+use crate::{program, thread};
 
 pub const LOCKED_LINE: &str = "locked";
 /// Exit status of a locker the compositor would not give the lock: another
@@ -43,6 +44,7 @@ pub trait Locker: Send + 'static {
 }
 
 pub struct Process {
+    /// This program's path at startup ([`program::file`]).
     pub program: PathBuf,
     pub arguments: Vec<String>,
 }
@@ -53,8 +55,7 @@ impl Process {
     pub fn this_program(mut arguments: Vec<String>) -> Self {
         arguments.push("lock".to_owned());
         Self {
-            // If the kernel will not say, whatever `gniri` is on PATH.
-            program: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("gniri")),
+            program: program::path(),
             arguments,
         }
     }
@@ -71,8 +72,10 @@ pub fn exit(status: Option<i32>) -> Exit {
 
 impl Locker for Process {
     fn start(&self, reports: Sender<Report>) {
-        let mut command = Command::new(&self.program);
+        let mut command = Command::new(program::file(&self.program));
         command
+            // What `ps` shows, the running copy's too.
+            .arg0(&self.program)
             .args(&self.arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
@@ -112,7 +115,7 @@ mod tests {
 
     fn run(script: &str) -> Vec<Report> {
         reports_of(Process {
-            program: "sh".into(),
+            program: "/bin/sh".into(),
             arguments: vec!["-c".to_owned(), script.to_owned()],
         })
     }
@@ -143,10 +146,20 @@ mod tests {
 
     #[test]
     fn a_locker_that_cannot_start_has_failed() {
-        let missing = Process {
-            program: "/gniri-no-such-locker".into(),
+        let not_a_program = Process {
+            program: "/dev/null".into(),
             arguments: Vec::new(),
         };
-        assert_eq!(reports_of(missing), [Report::Gone(Exit::Failed)]);
+        assert_eq!(reports_of(not_a_program), [Report::Gone(Exit::Failed)]);
+    }
+
+    #[test]
+    fn a_locker_whose_file_is_gone_is_the_copy_that_runs() {
+        // Here that is the test binary, which lists its tests and ends.
+        let moved = Process {
+            program: "/gniri-moved-away".into(),
+            arguments: vec!["--list".to_owned()],
+        };
+        assert_eq!(reports_of(moved), [Report::Gone(Exit::Unlocked)]);
     }
 }
