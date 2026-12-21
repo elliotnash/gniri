@@ -96,6 +96,9 @@ struct Worker {
 }
 
 const WRITE_PATIENCE: Duration = Duration::from_secs(1);
+/// What keeps the socket from taking a connection, such as too many open
+/// files, mostly keeps it from taking the next.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 /// A process that ends or stops changes no file.
 const LIVENESS: Duration = Duration::from_secs(5);
 const HISTORY: Duration = Duration::from_secs(60);
@@ -177,7 +180,10 @@ fn listen(path: &PathBuf) -> std::io::Result<UnixListener> {
 fn accept(listener: UnixListener, work: mpsc::Sender<Work>) {
     let mut next = 0;
     for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
+        let Ok(stream) = stream else {
+            std::thread::sleep(ACCEPT_PAUSE);
+            continue;
+        };
         next += 1;
         let connection = next;
         let work = work.clone();
