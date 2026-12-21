@@ -801,10 +801,8 @@ impl Session {
     }
 
     pub fn gniri_msg(&self, arguments: &[&str]) -> Result<String> {
-        let output = Command::new(&self.gniri)
-            .arg("msg")
-            .args(arguments)
-            .env("GNIRI_SOCKET", &self.gniri_socket)
+        let output = self
+            .gniri_msg_command(arguments)
             .output()
             .context("running gniri msg")?;
         if !output.status.success() {
@@ -815,6 +813,15 @@ impl Session {
             );
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    pub fn gniri_msg_command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(&self.gniri);
+        command
+            .arg("msg")
+            .args(arguments)
+            .env("GNIRI_SOCKET", &self.gniri_socket);
+        command
     }
 
     /// Waits until the shell has drawn what it was told so far.

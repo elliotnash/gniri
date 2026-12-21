@@ -137,6 +137,19 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     checker.expect("(and the display is gone)", |session| {
         Ok(display(session)?.is_none())
     });
+    // The pipe `2>&1 | head` leaves once head has quit.
+    let (unread, closed) = std::io::pipe()?;
+    drop(unread);
+    let unanswered = checker
+        .session
+        .gniri_msg_command(&["caffeine"])
+        .env("GNIRI_SOCKET", checker.session.runtime_dir().join("nobody"))
+        .stderr(closed)
+        .status()?;
+    checker.expect(
+        "with stderr closed, a request nobody answers still fails cleanly",
+        move |_| Ok(unanswered.code() == Some(1)),
+    );
 
     println!("caffeine and fullscreen windows");
     checker.session.spawn_window(WINDOW)?;
