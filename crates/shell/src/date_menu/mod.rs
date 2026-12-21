@@ -4,6 +4,7 @@
 
 mod calendar;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gniri_core::{Date, Subscription, tr};
@@ -134,11 +135,8 @@ fn fill_world_clocks(services: &Services, grid: &gtk::Grid) {
     }
 }
 
-/// Lists `day`'s events in `list`.
-fn fill_events(services: &Services, list: &gtk::Box, day: Date) {
-    while let Some(child) = list.first_child() {
-        list.remove(&child);
-    }
+/// `day`'s events: what each is and when.
+fn events_of(services: &Services, day: Date) -> Vec<(String, String)> {
     let (begin, end) = (
         calendar::day_start(day),
         calendar::day_start(day.plus_days(1)),
@@ -147,7 +145,7 @@ fn fill_events(services: &Services, list: &gtk::Box, day: Date) {
         .config
         .with(|config| config.clock.format == gniri_config::HourFormat::H12);
     let this_year = services.time.with(|time| time.year);
-    let shown = services.events.state.with(|state| {
+    services.events.state.with(|state| {
         state
             .between(begin, end)
             .into_iter()
@@ -161,9 +159,15 @@ fn fill_events(services: &Services, list: &gtk::Box, day: Date) {
                     gniri_core::event_time_text(&start, &end, day, this_year, hour12),
                 )
             })
-            .collect::<Vec<_>>()
-    });
-    for (summary, time) in &shown {
+            .collect()
+    })
+}
+
+fn fill_events(list: &gtk::Box, events: &[(String, String)]) {
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
+    }
+    for (summary, time) in events {
         let row = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["event-box"])
@@ -175,7 +179,7 @@ fn fill_events(services: &Services, list: &gtk::Box, day: Date) {
         row.append(&header_label(&["event-time"], time));
         list.append(&row);
     }
-    if shown.is_empty() {
+    if events.is_empty() {
         list.append(&header_label(&["event-placeholder"], &tr("No Events")));
     }
 }
@@ -243,11 +247,16 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
             events_list.downgrade(),
             Rc::clone(&selected_day),
         );
+        let listed = Rc::new(RefCell::new(None));
         move || {
             let Some(list) = list.upgrade() else {
                 return;
             };
-            fill_events(&services, &list, selected_day.get());
+            let events = events_of(&services, selected_day.get());
+            if listed.borrow().as_ref() != Some(&events) {
+                fill_events(&list, &events);
+                listed.replace(Some(events));
+            }
         }
     };
     let events_box = gtk::Box::builder()
