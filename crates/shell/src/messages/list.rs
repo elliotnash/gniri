@@ -275,13 +275,13 @@ impl Inner {
             .with(|menus| menus.group().map(str::to_owned));
         for (key, group) in self.groups.borrow().iter() {
             let open = expanded.as_deref() == Some(key.as_str());
-            if !open {
-                // `NotificationMessageGroup.collapse`
+            group.widget.set_expanded(open);
+            // A card on its own stays as the user left it.
+            if group.widget.is_stacked() {
                 for card in group.cards.values() {
                     card.message.unexpand();
                 }
             }
-            group.widget.set_expanded(open);
             set_class(&group.widget, "shaded", expanded.is_some() && !open);
         }
         // The cards of the players fade back with the other groups.

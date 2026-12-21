@@ -212,6 +212,41 @@ pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
             && count_on_stage(session, "message")? == 0
             && on_stage(session, ".message-list-placeholder")?.is_some())
     });
+    let long_open = |session: &Session| -> Result<bool> {
+        let Some(stage) = surface(session, "gniri-stage")? else {
+            return Ok(false);
+        };
+        Ok(
+            tree::with_class(&stage["tree"], "message-notification-group")
+                .into_iter()
+                .filter(|group| {
+                    text_of(group, ".message:0 .message-title").as_deref() == Some("Long")
+                })
+                .any(|group| {
+                    tree::select(group, ".message-expand-button")
+                        .is_ok_and(|button| tree::classes(button).contains(&"expanded"))
+                }),
+        )
+    };
+    notify(
+        &checker.session,
+        &["--app", "Writer", "Long", &"Long text. ".repeat(30)],
+    )?;
+    checker.expect("(listed)", |session| {
+        Ok(group_titles(session)?.first().map(String::as_str) == Some("Long"))
+    });
+    click(
+        &checker.session,
+        ".message-notification-group:0 .message-expand-button",
+    )?;
+    checker.expect("a card on its own opens to show all of it", long_open);
+    notify(&checker.session, &["--app", "Pinger", "Ping", "Pong"])?;
+    checker.expect("and stays open as others arrive", |session| {
+        Ok(
+            group_titles(session)?.first().map(String::as_str) == Some("Ping")
+                && long_open(session)?,
+        )
+    });
 
     click(&checker.session, ".world-clocks-button")?;
     checker.expect(
