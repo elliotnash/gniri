@@ -187,7 +187,8 @@ fn main() {
         }
         _ => eprintln!(
             "usage: watch power|network|bluetooth|brightness|audio|rfkill|mpris|session|idle|\
-             apps|events|tray|caffeine|search <words>"
+             apps|events|tray|caffeine|claude|search <words>|\
+             lyrics <artist> <title> <seconds> [<album>]"
         ),
     }
 }
