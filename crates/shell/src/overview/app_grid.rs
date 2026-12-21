@@ -1,29 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The app grid: every installed application and folder, a page at a time,
-//! and the same for the inside of a folder. Port of `AppDisplay`,
-//! `FolderView`, `BaseAppView` and `AppGrid` (appDisplay.js), `IconGrid`
-//! (iconGrid.js) and `PageIndicators` (pageIndicators.js), without the
-//! icons' menus.
-//!
-//! Widget tree, with the actors it stands for:
-//!
-//! ```text
-//! box.app-display                       AppDisplay, or a FolderView
-//!   GniriIconGrid.icon-grid             the scroll view and its AppGrid
-//!     button.overview-tile ...            AppIcon, FolderIcon (overview/icon.rs)
-//!     button.page-navigation-arrow        the arrow to the page before
-//!     button.page-navigation-arrow        and to the page after
-//!   box.page-indicators                 PageIndicators
-//!     button.page-indicator
-//!       box.page-indicator-icon
-//! ```
-//!
-//! What is shown comes from the applications' arrangement
-//! (`gniri_services::apps::layout`); dragging an icon changes it
-//! (`overview/drag.rs`), and while a drag is under way the grid shows the
-//! icons where they would be after it ([`AppView::preview`]).
-
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -54,17 +30,12 @@ const STYLE: GridStyle = GridStyle {
     page_padding_left: 18.0,
     page_padding_right: 18.0,
 };
-/// iconGrid.js `PAGE_SWITCH_TIME`.
 const PAGE_SWITCH_TIME_MS: u32 = 300;
-/// appDisplay.js `SCROLL_TIMEOUT_TIME`: at most one page per this long.
+/// At most one page per this long.
 const SCROLL_INTERVAL: Duration = Duration::from_millis(150);
-/// The largest of iconGrid.js `IconSize`, which the grid starts from.
 const LARGEST_ICON: i32 = layout::GRID_ICON_SIZES[0];
-/// How long an icon takes to move to another place: Clutter's default
-/// easing time, which `animateIconPosition` keeps.
 const ICON_MOVE_TIME_MS: f64 = 250.0;
-/// iconGrid.js `ICON_POSITION_DELAY`: each icon that moves starts this
-/// much after the one before.
+/// Each icon that moves starts this much after the one before.
 const ICON_POSITION_DELAY_MS: f64 = 10.0;
 
 /// Where an icon that is moving set out from, and how many milliseconds
@@ -212,8 +183,8 @@ mod imp {
             let icon = self.icon_size.get();
             let child = self.child_size().unwrap_or(icon);
 
-            // `IconGridLayout._findBestIconSize`: the largest icons whose
-            // items fit. An item is this much larger than its icon.
+            // The largest icons whose items fit. An item is this much larger
+            // than its icon.
             let extra = child - icon;
             let best = layout::grid_icon_size(size, &STYLE, f64::from(arrow), kind, |icon| {
                 f64::from(icon + extra)
@@ -276,8 +247,7 @@ mod imp {
             }
             self.placed.replace(placed);
 
-            // The arrows are centred in the bands at the sides
-            // (`BaseAppViewGridLayout.vfunc_allocate`).
+            // The arrows are centred in the bands at the sides.
             if let Some([previous, next]) = self.arrows.borrow().as_ref() {
                 let band = grid.indicators_width;
                 let inset = ((band - f64::from(arrow)) / 2.0).max(0.0);
@@ -351,7 +321,7 @@ impl IconGrid {
     }
 
     /// Lays the icons out in `order` (`None`: their own), moving each that
-    /// changes place to its new one (`animateIconPosition`).
+    /// changes place to its new one.
     fn set_order(&self, order: Option<Vec<Slot>>) {
         let imp = self.imp();
         if *imp.order.borrow() == order {
@@ -423,7 +393,6 @@ impl IconGrid {
             .map_or(1, |grid| grid.pages(count))
     }
 
-    /// Turns to `page` (`IconGrid.goToPage`).
     fn set_page(&self, page: usize) {
         let imp = self.imp();
         let target = page as f64;
@@ -445,13 +414,11 @@ impl IconGrid {
         }
     }
 
-    /// Whether a page is being turned.
     fn turning(&self) -> bool {
         self.imp().position() != self.imp().page.get() as f64
     }
 }
 
-/// Which grid a view is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     /// Every application and folder.
@@ -688,8 +655,7 @@ impl Inner {
         }
     }
 
-    /// A folder's icon is not there while its dialog is open
-    /// (`FolderIcon._ensureFolderDialog`).
+    /// A folder's icon is not there while its dialog is open.
     fn hide_open_folder(&self) {
         if self.view != View::Apps {
             return;
@@ -802,7 +768,7 @@ impl Inner {
             self.indicators.append(&indicator);
             count += 1;
         }
-        // `PageIndicators.setNPages`: one page needs no dots.
+        // One page needs no dots.
         self.indicators
             .set_opacity(if pages > 1 { 1.0 } else { 0.0 });
         self.show_page(page.min(pages - 1));
@@ -874,7 +840,6 @@ impl AppView {
         )
     }
 
-    /// The item at `index`.
     pub fn item_at(&self, index: usize) -> Option<Shown> {
         self.inner.shown.borrow().get(index).cloned()
     }
@@ -884,7 +849,6 @@ impl AppView {
         self.inner.grid.clone().upcast()
     }
 
-    /// The tile at `index`.
     pub fn tile(&self, index: usize) -> Option<Tile> {
         self.inner.grid.imp().tiles.borrow().get(index).cloned()
     }
@@ -956,7 +920,6 @@ impl AppView {
         }
     }
 
-    /// The columns of a page.
     pub fn columns(&self) -> usize {
         self.inner.grid.shape().map_or(1, |(columns, _)| columns)
     }
@@ -1061,7 +1024,7 @@ pub fn build(services: &Rc<Services>, view: View) -> AppView {
         move |_| turn()
     });
 
-    // Scrolling turns the page (`BaseAppView._onScroll`).
+    // Scrolling turns the page.
     let scroll = gtk::EventControllerScroll::new(
         gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
     );
@@ -1185,8 +1148,7 @@ mod tests {
     use super::*;
 
     /// The grid's lengths are in the code because GTK has no style
-    /// properties for them; the theme lists the same ones, from the same
-    /// variables as the rest of GNOME's stylesheet.
+    /// properties for them; the theme lists the same ones.
     #[test]
     fn the_grid_lengths_are_the_themes() {
         let lengths = |name: &str| -> Vec<f64> {

@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Whether what is behind the search entry is light.
-//!
-//! The entry's fill is 7% of white, with white text on it: over the
-//! overview's dimmed background that is GNOME's entry, and over a white
-//! window of the workspace above it is white on white. So the shell looks
-//! at the screen where the entry is, takes the entry's own fill out of
-//! what it sees there, and the theme darkens the fill while a good part
-//! of the rest is light (`.light-behind`, _search-entry.scss).
-//!
-//! niri does not say what is behind the entry. It names the active
-//! workspace, but only once a scroll to another has ended, and not what
-//! colour a window is. A picture is the one thing that follows the
-//! screen.
+//! Whether what is behind the search entry is light, where its white text on
+//! 7% of white would be white on white and the theme darkens the fill
+//! (`.light-behind`). niri does not say what is behind, so a picture of the
+//! screen there is looked at, with the entry's own fill taken out.
 
 use gniri_services::capture::{Format, Picture};
 use gtk::gdk;

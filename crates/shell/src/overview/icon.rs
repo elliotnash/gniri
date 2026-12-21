@@ -1,36 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The icons the overview is made of. Port of `BaseIcon` (iconGrid.js),
-//! and of `AppIcon`, `FolderIcon` and `AppViewItem` (appDisplay.js).
-//! Dragging them is `overview/drag.rs`, and an application's menu
-//! `app_menu.rs`.
-//!
-//! Widget trees, with the actors they stand for:
-//!
-//! ```text
-//! button.overview-tile                AppIcon in the grid, GridSearchResult
-//!   overlay
-//!     GniriSquareBin.overview-icon.overview-icon-with-label   BaseIcon
-//!       box
-//!         image                         its StIcon
-//!         label
-//!     box.app-grid-running-dot
-//!
-//! button.overview-tile.app-folder     FolderIcon
-//!   overlay
-//!     GniriSquareBin.overview-icon.overview-icon-with-label
-//!       box
-//!         grid.folder-icon              FolderView.createFolderIcon
-//!           image ...                     up to four of its applications
-//!         label
-//!
-//! button.overview-tile | button.show-apps     DashIcon, ShowAppsIcon's button
-//!   overlay
-//!     box.overview-icon                 BaseIcon without a label
-//!       image
-//!     box.app-grid-running-dot
-//! ```
-
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 
@@ -80,7 +49,6 @@ fn show_same(copy: &gtk::Image, image: &gtk::Image) {
     }
 }
 
-/// The dot under the icon of an application that runs.
 fn running_dot() -> gtk::Box {
     gtk::Box::builder()
         .css_classes(["app-grid-running-dot"])
@@ -90,8 +58,7 @@ fn running_dot() -> gtk::Box {
         .build()
 }
 
-/// appDisplay.js `FOLDER_SUBICON_FRACTION`: how large the icons in a
-/// folder's icon are, of the folder's.
+/// How large the icons in a folder's icon are, of the folder's.
 const FOLDER_SUBICON_FRACTION: f64 = 0.4;
 
 /// A folder's icon: four of its applications' icons, two by two, in a
@@ -178,7 +145,6 @@ impl Tile {
         Self::with_icon(TileIcon::App(image))
     }
 
-    /// A folder's tile.
     pub fn new_folder(icon_size: i32) -> Self {
         let tile = Self::with_icon(TileIcon::Folder(FolderIcon::new(icon_size)));
         tile.button.add_css_class("app-folder");
@@ -223,7 +189,6 @@ impl Tile {
         }
     }
 
-    /// Puts `widget` over the tile.
     pub fn add_overlay(&self, widget: &impl IsA<gtk::Widget>) {
         self.overlay.add_overlay(widget);
     }
@@ -267,7 +232,7 @@ impl Tile {
 
     /// The icon is drawn small and the name hidden: what another
     /// application looks like when something dragged onto it would make a
-    /// folder of the two (`AppIcon._showFolderPreview`).
+    /// folder of the two.
     pub fn set_folder_preview(&self, on: bool) {
         self.label.set_opacity(if on { 0.0 } else { 1.0 });
         if let TileIcon::App(image) = &self.icon {
@@ -275,7 +240,7 @@ impl Tile {
         }
     }
 
-    /// Something dragged would be dropped onto this tile (`:drop`).
+    /// Something dragged would be dropped onto this tile.
     pub fn set_drop(&self, on: bool) {
         set_class(&self.button, "drop", on);
     }
@@ -284,7 +249,7 @@ impl Tile {
         self.dot.set_visible(running);
     }
 
-    /// The look of the item the keyboard is on (`:selected` in St).
+    /// The look of the item the keyboard is on.
     pub fn set_selected(&self, selected: bool) {
         set_class(&self.button, "selected", selected);
     }

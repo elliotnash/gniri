@@ -3,13 +3,11 @@
 //! The keys the quick search and the overview's search share: the arrows
 //! along the row of applications, and Ctrl with a number to open one.
 //!
-//! The entry has the focus all along, so Left and Right are wanted twice:
-//! by the text, and by the row under it. The row goes on where the text
-//! ends, as in GNOME Shell (`SearchController._onKeyPress`): from the end
-//! of the text Right goes to the application after the first, which is
-//! what Enter takes anyway, and Left from the first is the text's again.
-//! Whatever else moves the cursor is the text's alone, and takes the
-//! selection back to the first result.
+//! The entry has the focus all along, so Left and Right are wanted twice: by
+//! the text, and by the row under it. From the end of the text Right goes to
+//! the application after the first, which is what Enter takes anyway, and
+//! Left from the first is the text's again. Whatever else moves the cursor is
+//! the text's alone, and takes the selection back to the first result.
 
 use std::cell::{Cell, RefCell};
 

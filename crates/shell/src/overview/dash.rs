@@ -1,38 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The dash: the favourite and the running applications in a row at the
-//! bottom of the overview, and the button that opens the app grid. Port of
-//! `Dash` and `ShowAppsIcon` in `js/ui/dash.js`. Dragging an item, or an
-//! application to the dash, is `overview/drag.rs`; this module only shows
-//! where it would go. An item's menu is `app_menu.rs`, opened by the
-//! overview's surface.
-//!
-//! Widget tree, with the actors it stands for:
-//!
-//! ```text
-//! box#dash                              Dash
-//!   overlay
-//!     box.dash-background               its background, behind the items
-//!     box.dash-container                the St.BoxLayout of both parts
-//!       box.dash-apps                   the box of application items
-//!         box.dash-item-container         DashItemContainer
-//!           button.overview-tile            DashIcon (overview/icon.rs)
-//!         box.dash-item-container         DragPlaceholderItem, during a drag
-//!           box.placeholder
-//!         box.dash-separator
-//!       box.dash-item-container         ShowAppsIcon
-//!         button.show-apps
-//! label.dash-label                      an item's name, while pointed at
-//! ```
-//!
-//! The label is not in the dash: it floats above it, and whoever lays the
-//! overview out places it ([`Dash::label_anchor`]).
-//!
-//! An item reaches from the top of the dash to the bottom of the screen,
-//! so that it is hit by a pointer pushed against the edge; the background
-//! ends above the edge. St sizes the background from the container with a
-//! constraint; here the two share a `GtkOverlay` that is measured by the
-//! container.
+//! An item reaches from the top of the dash to the bottom of the screen, so
+//! that a pointer pushed against the edge hits it. The background ends above
+//! the edge: the two share a `GtkOverlay` that the items' row measures.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -51,8 +21,7 @@ use crate::widgets::motion::{Eased, animated};
 use crate::widgets::picture;
 use crate::widgets::scale_bin::ScaleBin;
 
-/// The dash's own lengths in the theme (crates/theme/scss/widgets/_dash.scss),
-/// which `Dash._adjustIconSize` reads from the theme nodes.
+/// The dash's own lengths in the theme (crates/theme/scss/widgets/_dash.scss).
 const METRICS: DashMetrics = DashMetrics {
     // `#dash { padding: 0 6px }`
     horizontal_padding: 12,
@@ -70,25 +39,20 @@ const DEFAULT_ICON_SIZE: i32 = 64;
 /// the icon on every side.
 const ICON_PADDING: i32 = 6;
 
-/// dash.js `DASH_ITEM_HOVER_TIMEOUT`: how long the pointer rests on an
-/// item before its name shows, and how long after leaving one the next
-/// item's name still shows at once.
+/// How long the pointer rests on an item before its name shows, and how long
+/// after leaving one the next item's name still shows at once.
 const HOVER_TIMEOUT: Duration = Duration::from_millis(300);
-/// dash.js `DASH_ITEM_LABEL_HIDE_TIME`; the theme's transition lasts as
-/// long.
+/// The theme's transition lasts as long.
 const LABEL_HIDE_TIME: Duration = Duration::from_millis(100);
 
-/// dash.js `DASH_ANIMATION_TIME`: an item grows in and shrinks away this
-/// fast.
+/// An item grows in and shrinks away this fast.
 const DASH_ANIMATION_TIME: u32 = 200;
 
-/// One application's item.
 struct Item {
     shown: DashItem,
     container: gtk::Box,
     button: DashButton,
-    /// What the row holds: the container, scaled as it comes and goes
-    /// (`DashItemContainer`'s scale).
+    /// What the row holds: the container, scaled as it comes and goes.
     bin: ScaleBin,
     scale: Rc<Eased>,
 }
@@ -117,8 +81,7 @@ struct Inner {
     separator: gtk::Box,
     /// Makes the separator as tall as an icon.
     separator_sizer: gtk::Box,
-    /// Makes the background as tall as an icon's box (the actor GNOME
-    /// binds to the height of the show-apps icon).
+    /// Makes the background as tall as an icon's box.
     sizer: gtk::Box,
     show_apps: DashButton,
     items: RefCell<Vec<Item>>,
@@ -132,8 +95,7 @@ struct Inner {
     labelled: RefCell<Option<gtk::Box>>,
     /// Runs out when the name of the item under the pointer is to show.
     label_timer: Timer,
-    /// A name showed a moment ago: the next shows without waiting
-    /// (`Dash._labelShowing`).
+    /// A name showed a moment ago: the next shows without waiting.
     label_showing: Cell<bool>,
     label_rest: Timer,
     /// Runs while a name fades out.
@@ -292,7 +254,7 @@ impl Inner {
     }
 
     /// Makes room for something dragged at `position` among the items of
-    /// the dash, or takes the room away (`DragPlaceholderItem`).
+    /// the dash, or takes the room away.
     fn set_placeholder(&self, position: Option<usize>) {
         if self.placeholder.borrow().as_ref().map(|(at, _)| *at) == position {
             return;
@@ -321,9 +283,8 @@ impl Inner {
         self.placeholder.replace(Some((position, holder)));
     }
 
-    /// Makes the row show `dash` (`Dash._redisplay`). The items of
-    /// applications that stay are kept, so a pointer over one stays over
-    /// it.
+    /// Makes the row show `dash`. The items of applications that stay are
+    /// kept, so a pointer over one stays over it.
     fn sync(self: &Rc<Self>, dash: &apps::Dash) {
         let wanted: Vec<&DashItem> = dash.favorites.iter().chain(&dash.running).collect();
         let mut items = self.items.borrow_mut();
@@ -364,7 +325,7 @@ impl Inner {
                 row.push(item.bin.clone().upcast());
                 items.push(item);
             }
-            // `animateOutAndDestroy`: what went shrinks away where it was.
+            // What went shrinks away where it was.
             for (index, widget) in children.iter().enumerate() {
                 let separator = widget == self.separator.upcast_ref::<gtk::Widget>();
                 if !separator && !row.contains(widget) {
@@ -466,8 +427,7 @@ impl Inner {
         built
     }
 
-    /// Sizes the icons for a dash that may be `max_width` by `max_height`
-    /// (`Dash.setMaxSize` and `_adjustIconSize`).
+    /// Sizes the icons for a dash that may be `max_width` by `max_height`.
     fn set_max_size(self: &Rc<Self>, max_width: i32, max_height: i32) {
         self.sized_for.set((max_width, max_height));
         let size = match self.services.config.with(|config| config.dash.icon_size) {
@@ -512,7 +472,7 @@ impl Dash {
     }
 
     /// Takes the name of the item under the pointer away: its menu is
-    /// opening (`AppIcon.shouldShowTooltip`).
+    /// opening.
     pub fn hide_label(&self) {
         self.inner.hide_label();
     }
@@ -524,8 +484,7 @@ impl Dash {
     }
 
     /// Where the item is whose name the label shows, in `relative_to`'s
-    /// coordinates: its left edge, its width and its top
-    /// (`DashItemContainer.showLabel` centres the label over these).
+    /// coordinates: its left edge, its width and its top.
     pub fn label_anchor(&self, relative_to: &impl IsA<gtk::Widget>) -> Option<(i32, i32, i32)> {
         let labelled = self.inner.labelled.borrow();
         let bounds = labelled.as_ref()?.compute_bounds(relative_to)?;
@@ -564,17 +523,15 @@ impl Dash {
             .map(|item| item.button.button.clone())
     }
 
-    /// The size of the dash's icons.
     pub fn icon_size(&self) -> i32 {
         self.inner.icon_size.get()
     }
 
     /// Where among the favourites something dragged to `(x, y)` of
-    /// `relative_to` would go, if it is over the dash's items
-    /// (`Dash.handleDragOver`): a place in the row as it shows, at most
-    /// after the last favourite. `own` is where the dragged application is
-    /// among the favourites, if it is one: just before or after it is
-    /// where it already is, and no place.
+    /// `relative_to` would go, if it is over the dash's items: a place in the
+    /// row as it shows, at most after the last favourite. `own` is where the
+    /// dragged application is among the favourites, if it is one: just before
+    /// or after it is where it already is, and no place.
     pub fn place_at(
         &self,
         relative_to: &impl IsA<gtk::Widget>,
@@ -635,8 +592,7 @@ impl Dash {
     }
 
     /// A favourite dragged over the show-apps button would be unpinned
-    /// there: the button is drawn hovered and named "Unpin"
-    /// (`ShowAppsIcon.setDragApp`).
+    /// there: the button is drawn hovered and named "Unpin".
     pub fn set_unpin(&self, unpin: bool) {
         let inner = &self.inner;
         if inner.unpin.replace(unpin) == unpin {

@@ -1,27 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What gniri shows on top of niri's overview: one surface on each output,
-//! mapped while the overview is open.
-//!
-//! The surface is on the top layer and fills the output under the panel.
-//! While the windows show, it only takes the pointer where the search
-//! entry and the dash are: everywhere else niri's overview is underneath,
-//! with its windows to click and drag. With the app grid or the search
-//! results in front, it takes the pointer everywhere.
-//!
-//! What covers niri's workspaces behind the grid and the results goes on
-//! behind the panel too: the part of it that is above this surface is
-//! drawn on the panel's (surfaces/panel.rs), faded with the rest.
-//!
-//! It holds the keyboard for as long as it is mapped, so that typing
-//! starts a search (docs/DECISIONS.md, S9). niri's own keys for the
-//! overview therefore arrive here: Escape, Enter and the arrows are
-//! handed on as the actions niri would have run.
-//!
-//! An application's icon opens its menu on a right click, on a long press
-//! and on the Menu key (`AppIcon`'s gestures and its `popup-menu`). The
-//! menu itself is on the stage, in front of this surface
-//! (`surfaces/stage.rs`).
+//! One surface on each output, mapped while niri's overview is open. It holds
+//! the keyboard so that typing starts a search (docs/DECISIONS.md, S9), and
+//! hands niri's own keys for the overview on as the actions niri would run.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -52,11 +33,9 @@ use crate::widgets::motion::{Eased, animated};
 use crate::widgets::set_class;
 
 /// The class of the icon whose menu is open: it is drawn as if the pointer
-/// were on it (`AppIcon.setForcedHighlight`), which it cannot be while
-/// the stage is in front.
+/// were on it, which it cannot be while the stage is in front.
 const MENU_OPEN: &str = "menu-open";
 
-/// An opacity, eased.
 fn opacity_of(widget: &impl IsA<gtk::Widget>) -> Eased {
     let target = widget.clone().upcast::<gtk::Widget>().downgrade();
     Eased::new(widget, 1.0, move |opacity| {
@@ -66,9 +45,8 @@ fn opacity_of(widget: &impl IsA<gtk::Widget>) -> Eased {
     })
 }
 
-/// overviewControls.js `SIDE_CONTROLS_ANIMATION_TIME`: how long the dash
-/// and the entry take to come and go. The theme's transitions last as
-/// long.
+/// How long the dash and the entry take to come and go. The theme's
+/// transitions last as long.
 const CONTROLS_ANIMATION: Duration = Duration::from_millis(250);
 
 /// How often the shell looks at what is behind the entry while the
@@ -96,8 +74,8 @@ struct Inner {
     generation: Cell<u64>,
     /// The entry and the dash sliding in and out.
     sliding: Eased,
-    /// The grid rising (`_stateAdjustment`), and the opacities of the
-    /// cover, the grid and the search results (`_onSearchChanged`).
+    /// The grid rising; then the opacities of the cover, the grid and the
+    /// search results.
     rising: Eased,
     covering: Eased,
     grid_fade: Eased,
@@ -225,10 +203,8 @@ impl Inner {
     }
 
     /// Shows what the state says: the windows, the app grid or the search
-    /// results. The grid rises from below and goes back down
-    /// (`_onShowAppsButtonToggled`), the results and the grid cross-fade
-    /// (`_onSearchChanged`), and the cover over niri's workspaces fades in
-    /// and out where GNOME's workspaces shrink and grow.
+    /// results. The grid rises from below and goes back down, the results
+    /// and the grid cross-fade, and the cover over niri's workspaces fades.
     fn show_view(self: &Rc<Self>) {
         let (apps, searching) = self
             .services
@@ -319,7 +295,6 @@ impl Inner {
         self.generation.set(generation);
         self.dash.refresh();
         self.app_display.refresh();
-        // The output's height less the surface's is what the panel takes.
         self.window.present();
         self.entry.grab_focus();
         self.show_view();
@@ -428,8 +403,8 @@ impl Inner {
     }
 
     /// Opens the menu of the application whose icon `button` is, with the
-    /// icon on its `side` (`AppIcon.popupMenu`). False if the application
-    /// has nothing to put in one.
+    /// icon on its `side`. False if the application has nothing to put in
+    /// one.
     fn popup_menu(&self, app: &str, button: &gtk::Widget, side: Side, keyboard: bool) -> bool {
         if !app_menu::has_rows(&self.services, app) {
             return false;
@@ -464,8 +439,7 @@ impl Inner {
     /// application in the app grid or in the open folder, or one a search
     /// found.
     fn popup_menu_at(&self, point: (f64, f64)) -> bool {
-        // A dash item's menu is above the dash, an icon's beside it
-        // (`popupMenuSide`).
+        // A dash item's menu is above the dash, an icon's beside it.
         let icon = match self.dragging.source_at(point) {
             Some((drag::Source::Dash { app, .. }, button)) => Some((app, button, Side::Bottom)),
             Some((
@@ -636,7 +610,7 @@ impl Inner {
                 self.activate();
                 true
             }
-            // The keys of St's `popup-menu` signal.
+            // The keys that open a context menu.
             gdk::Key::Menu => self.popup_menu_selected(),
             gdk::Key::F10 if modifiers.contains(gdk::ModifierType::SHIFT_MASK) && plain => {
                 self.popup_menu_selected()
@@ -847,9 +821,8 @@ pub fn build(
     });
 
     // A right click on an application's icon opens its menu, and so does
-    // holding the icon down (`AppIcon`'s two gestures). Both are on the
-    // whole surface, as the drags' gesture is and for the same reason:
-    // icons are rebuilt under them.
+    // holding the icon down. Both are on the whole surface, as the drags'
+    // gesture is and for the same reason: icons are rebuilt under them.
     let secondary = gtk::GestureClick::builder()
         .button(gdk::BUTTON_SECONDARY)
         .propagation_phase(gtk::PropagationPhase::Capture)

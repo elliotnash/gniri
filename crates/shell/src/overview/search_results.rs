@@ -1,43 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What a search found. Port of `SearchResultsView`, `GridSearchResults`,
-//! `ListSearchResults` and `ProviderInfo` in `js/ui/search.js`.
-//!
-//! Widget tree, with the actors it stands for:
-//!
-//! ```text
-//! box#searchResults                     SearchResultsView
-//!   scrolledwindow.search-display       its scroll view
-//!     clamp                             MaxWidthBox's limit
-//!       box#searchResultsContent        MaxWidthBox
-//!       box.search-section              GridSearchResults (applications)
-//!         box.grid-search-results
-//!           button.overview-tile.grid-search-result   (overview/icon.rs)
-//!             label.search-number       gniri's own, while Ctrl is held
-//!         box.search-section-separator
-//!       box.search-section              ListSearchResults, one a provider
-//!         box.search-section-content
-//!           button.search-provider-icon   ProviderInfo
-//!             box.list-search-provider-content
-//!               image
-//!               box.list-search-provider-details
-//!                 label                     the application's name
-//!                 label                     "3 more"
-//!           box.list-search-results
-//!             button.list-search-result     ListSearchResult
-//!               box.list-search-result-content
-//!                 box.list-search-result-title
-//!                   image
-//!                   label
-//!                 label.list-search-result-description
-//!         box.search-section-separator
-//!   box.search-statusbox                "Searching" or "No results"
-//!     label.search-statustext
-//! ```
-//!
-//! The applications are found by the shell itself; everything else by the
-//! applications that answer searches over D-Bus.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -60,15 +22,13 @@ use crate::widgets::set_class;
 const MAX_WIDTH: i32 = 1044;
 /// `.grid-search-results { spacing }`
 const GRID_SPACING: i32 = 30;
-/// iconGrid.js `ICON_SIZE`: a result's icon is never made smaller.
+/// A result's icon is never made smaller.
 const GRID_ICON_SIZE: i32 = 96;
-/// `ListSearchResult.ICON_SIZE`
 const LIST_ICON_SIZE: i32 = 24;
-/// `ProviderInfo.PROVIDER_ICON_SIZE`
 const PROVIDER_ICON_SIZE: i32 = 32;
 
-/// `Highlighter.highlight` (js/misc/util.js): `text` as Pango markup with
-/// every occurrence of a search term in bold, whatever its case.
+/// `text` as Pango markup with every occurrence of a search term in bold,
+/// whatever its case.
 pub fn highlight(text: &str, terms: &[String]) -> String {
     let escape = |text: &str| glib::markup_escape_text(text).to_string();
     let lower = text.to_lowercase();
@@ -175,9 +135,7 @@ struct Inner {
     /// Every result that is shown, in the order the arrow keys take, with
     /// the widget that shows it.
     shown: RefCell<Vec<(Found, gtk::Widget)>>,
-    /// The terms the results were last shown for.
     shown_for: RefCell<Vec<String>>,
-    /// The applications' numbers.
     numbers: Numbers,
 }
 
@@ -203,8 +161,7 @@ fn section(child: &impl IsA<gtk::Widget>) -> gtk::Box {
 }
 
 impl Inner {
-    /// How many applications fit the row (`GridSearchResults.
-    /// _getMaxDisplayedResults`).
+    /// How many applications fit the row.
     fn app_columns(&self) -> usize {
         let width = match self.content.width() {
             0 => MAX_WIDTH,
@@ -257,7 +214,6 @@ impl Inner {
         parts
     }
 
-    /// Opens `found` on a click on `button`.
     fn on_click(&self, button: &gtk::Button, found: Found) {
         let services = Rc::clone(&self.services);
         button.connect_clicked(move |_| {
@@ -384,7 +340,7 @@ impl Inner {
             .css_classes(["list-search-result-title"])
             .valign(gtk::Align::Center)
             .build();
-        // Without a picture GNOME shows none at all.
+        // Without a picture there is none, not one that stands in for it.
         if line.icon.is_some() {
             let image = icon::image(LIST_ICON_SIZE);
             picture::show(&image, line.icon.as_ref(), picture::UNKNOWN_APP);
@@ -435,7 +391,6 @@ impl Inner {
             .flat_map(|part| part.found.to_vec())
             .collect();
 
-        // `SearchResultsView._updateSearchProgress`.
         let have_results = !shown.is_empty();
         self.scroll.set_visible(have_results);
         self.status.set_visible(!have_results);
@@ -490,8 +445,7 @@ impl Inner {
         ))
     }
 
-    /// Marks what Enter would take now, and scrolls it into sight
-    /// (`SearchResultsView._maybeSetInitialSelection`).
+    /// Marks what Enter would take now, and scrolls it into sight.
     fn select(&self) {
         if let Some((widget, _)) = self.mark() {
             self.fade.reveal(&widget, true);
@@ -538,8 +492,7 @@ pub fn build(services: &Rc<Services>) -> SearchResults {
         .orientation(gtk::Orientation::Vertical)
         .valign(gtk::Align::Start)
         .build();
-    // `MaxWidthBox`: as wide as there is room, up to the theme's limit,
-    // in the middle.
+    // As wide as there is room, up to the theme's limit, in the middle.
     let clamp = adw::Clamp::builder()
         .maximum_size(MAX_WIDTH)
         .tightening_threshold(MAX_WIDTH)

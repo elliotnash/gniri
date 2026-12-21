@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What gniri adds to niri's overview: the search entry, the dash, the app
-//! grid and the search results. Port of `ControlsManager`
-//! (overviewControls.js) and `SearchController` (searchController.js).
-//!
-//! niri owns the overview: it zooms the workspaces out, and says when it
-//! has done so. This module only keeps what is shown on top of that.
+//! The search entry, the dash, the app grid and the search results that gniri
+//! shows on niri's overview. niri zooms the workspaces out itself.
 
 pub mod app_grid;
 pub mod behind;
@@ -26,19 +22,15 @@ use gtk::prelude::*;
 
 use crate::services::Services;
 
-/// What the overview shows beside the dash and the search entry. One piece
-/// of state for every output: niri opens its overview on all of them.
+/// One piece of state for every output: niri opens its overview on all of
+/// them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Overview {
     /// The app grid shows in place of the windows.
     pub apps: bool,
-    /// What is typed in the search entry.
     pub query: String,
-    /// The page of the app grid that shows.
     pub page: usize,
-    /// The folder whose dialog is open over the app grid.
     pub folder: Option<String>,
-    /// The page of its applications that shows.
     pub folder_page: usize,
     /// The icon the arrow keys have moved to in the app grid or the open
     /// folder.
@@ -47,14 +39,12 @@ pub struct Overview {
     /// chosen as answers come in and move it.
     pub selected_result: Option<Found>,
     /// The search was set by a script and nobody is typing: the entry looks
-    /// as it does without the keyboard focus and no result is highlighted,
-    /// which is how GNOME Shell shows a search that its own scripting
-    /// interface started. The reference captures were taken that way.
+    /// unfocused and no result is highlighted, as in GNOME's reference
+    /// captures.
     pub quiet: bool,
 }
 
 impl Overview {
-    /// The terms of the search, as `getTermsForSearchString` splits them.
     pub fn terms(&self) -> Vec<String> {
         self.query.split_whitespace().map(str::to_owned).collect()
     }
@@ -96,7 +86,6 @@ impl Overview {
         }
     }
 
-    /// Opens a folder's dialog (`FolderIcon.open`), on its first page.
     pub fn open_folder(&mut self, id: &str) {
         self.folder = Some(id.to_owned());
         self.folder_page = 0;
@@ -110,9 +99,9 @@ impl Overview {
         }
     }
 
-    /// What Escape does (`SearchController._onStageKeyPress`): closes a
-    /// folder, or ends the search, or else leaves the app grid. False if
-    /// there was none of them, which is when Escape closes the overview.
+    /// What Escape does: closes a folder, or ends the search, or else leaves
+    /// the app grid. False if there was none of them, which is when Escape
+    /// closes the overview.
     pub fn back(&mut self) -> bool {
         if self.folder.is_some() {
             self.close_folder();
@@ -129,14 +118,12 @@ impl Overview {
     }
 }
 
-/// One thing a search found, in the order the arrow keys go through them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
     App(String),
     Result { provider: String, result: String },
 }
 
-/// Which arrow key was pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Left,
@@ -189,10 +176,8 @@ pub fn move_among_results(
         Direction::Left if current < apps => current.saturating_sub(1),
         Direction::Right if current < apps => (current + 1).min(apps.saturating_sub(1)),
         Direction::Left | Direction::Right => current,
-        // Down from the row of applications: the first of the others.
         Direction::Down if current < apps => apps.min(last),
         Direction::Down => (current + 1).min(last),
-        // Up from the first of the others: back to the row.
         Direction::Up if current <= apps => 0,
         Direction::Up => current - 1,
     })
@@ -235,8 +220,7 @@ pub fn move_in_grid(
     Some(if target < count { target } else { current })
 }
 
-/// Starts an application, or shows it if it is running, and leaves the
-/// overview (`AppIcon.activate`).
+/// [`open_app`], and leaves the overview.
 pub fn activate_app(services: &Services, id: &str) {
     open_app(services, id);
     services.close_overview();
@@ -266,8 +250,8 @@ pub fn open_app(services: &Services, id: &str) {
     }
 }
 
-/// Opens a provider's result (`SearchResult.activate`): the provider is
-/// told, and what the result says to copy goes to the clipboard.
+/// Opens a provider's result: the provider is told, and what the result says
+/// to copy goes to the clipboard.
 pub fn activate_result(services: &Services, provider: &str, result: &str, terms: &[String]) {
     services.search.send(search::Command::Activate {
         provider: provider.to_owned(),

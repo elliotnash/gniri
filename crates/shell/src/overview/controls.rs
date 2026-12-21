@@ -1,30 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Lays the overview's parts out on its surface. Port of
-//! `ControlsManagerLayout` in `js/ui/overviewControls.js`.
-//!
-//! ```text
-//! GniriControls.controls-manager        ControlsManager
-//!   picture | box .overview-cover       (no actor: see below)
-//!   box.search-entry                    SearchEntry
-//!   box.app-display                     AppDisplay
-//!   box#searchResults                   SearchResultsView
-//!   box#dash                            Dash
-//!   label.dash-label                    the name of a dash item
-//!   box.app-folder-dialog-container     AppFolderDialog (overview/folder.rs)
-//!   fixed.drag-layer                    what a drag's icon moves on
-//! ```
-//!
-//! The cover is gniri's own. GNOME shrinks the workspaces to a strip when
-//! the app grid or a search shows; niri's stay where they are. So the
-//! blurred wallpaper that is behind niri's workspaces is drawn once more
-//! in front of them, in exactly the same place, and the grid goes on
-//! that.
-//!
-//! What is behind the entry and the dash is blurred: by the compositor, or
-//! by GTK while the cover is there. GTK would blur the same part of the same
-//! cover again for every frame, so once nothing moves there a picture of it
-//! is drawn instead.
+//! The cover is gniri's own: niri's workspaces stay where they are when the
+//! app grid or a search shows, so the blurred wallpaper behind them is drawn
+//! again in front of them, in the same place, and the grid goes on that.
+//! Once nothing moves behind the entry and the dash, a picture of the cover
+//! blurred there is drawn instead of blurring it again for every frame.
 
 use std::cell::{Cell, RefCell};
 
@@ -167,8 +147,7 @@ mod imp {
         pub(super) on_folder_room: RefCell<Option<Room>>,
         pub(super) label_anchor: RefCell<Option<LabelAnchor>>,
         /// 0 with the windows, 1 with the app grid, between while it
-        /// comes or goes: the grid rises from below the screen
-        /// (`_getAppDisplayBoxForState`, interpolated).
+        /// comes or goes: the grid rises from below the screen.
         pub(super) grid: Cell<f64>,
         /// 1 with the entry and the dash in place, 0 with them away.
         pub(super) shown: Cell<f64>,
@@ -229,8 +208,7 @@ mod imp {
             let boxes = layout::controls(height, search_height, dash_height);
             let dash = boxes.dash;
             place_away(&parts.dash, dash.y, dash.height, hidden * DASH_AWAY);
-            // `ControlsState.WINDOW_PICKER` has the grid's top at the
-            // bottom of the box.
+            // With the windows, the grid's top is at the bottom of the box.
             let grid = boxes.app_display;
             let below = (1.0 - self.grid.get()) * f64::from(height - grid.y);
             place_away(&parts.app_display, grid.y, grid.height, below);
@@ -250,8 +228,7 @@ mod imp {
             place(&parts.folder, 0, height);
             place(&parts.drag_layer, 0, height);
 
-            // `DashItemContainer.showLabel`: centred over its item, kept
-            // on the screen.
+            // Centred over its item, kept on the screen.
             let label = &parts.dash_label;
             let anchor = self.label_anchor.borrow();
             if label.should_layout()
@@ -416,17 +393,15 @@ impl Controls {
         }
     }
 
-    /// How much of the way the entry and the dash have slid in
-    /// (`ControlsManager.animateToOverview`). GNOME fades the entry in; a
-    /// blurred widget is blurred at full strength however faint it is drawn
-    /// (docs/DECISIONS.md, S3), so here it comes out from under the panel.
+    /// How much of the way the entry and the dash have slid in. They are not
+    /// faded in: a blurred widget is blurred at full strength however faint
+    /// it is drawn (docs/DECISIONS.md, S3).
     pub fn set_shown(&self, shown: f64) {
         if self.imp().shown.replace(shown) != shown {
             self.queue_allocate();
         }
     }
 
-    /// Says how much of the output is above the surface.
     pub fn set_above(&self, above: i32) {
         if self.imp().above.replace(above) != above {
             self.queue_allocate();

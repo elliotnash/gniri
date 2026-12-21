@@ -1,35 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The dialog an app folder opens in: its name, which can be changed, and
-//! its applications, three by three. Port of `AppFolderDialog`
-//! (appDisplay.js), with blur-my-shell's blur behind it.
-//!
-//! Widget tree, with the actors it stands for:
-//!
-//! ```text
-//! box.app-folder-dialog-container       AppFolderDialog, and its shade
-//!   GniriZoom                           what grows out of the folder's icon,
-//!                                       and blur-my-shell's blur of it
-//!   GniriZoomed                         what is zoomed
-//!     box.app-folder-dialog             _viewBox
-//!       box.folder-name-container         _entryBox
-//!         box                               the empty actor that centres the name
-//!         stack                             Shell.Stack
-//!           label.folder-name-label
-//!           entry.folder-name-entry
-//!         togglebutton.icon-button          _editButton
-//!       box.app-display                   the FolderView (overview/app_grid.rs)
-//! ```
-//!
-//! blur-my-shell blurs whatever is behind the dialog, the app grid
-//! included. The grid is on gniri's own surface, which the compositor
-//! cannot blur under another part of the same surface, so
-//! `GniriZoom` draws the overview's parts again behind the dialog,
-//! blurred and dimmed as the extension's blur would have them.
-//!
-//! The blur is of a picture of the overview while nothing there changes, and
-//! the dialog is a picture of itself while it zooms: GTK would draw each
-//! letter and icon anew for every size on the way.
+//! The compositor cannot blur under another part of the same surface, so
+//! `GniriZoom` draws the overview's parts again behind the dialog, blurred.
+//! Both are pictures while they would otherwise be drawn anew every frame.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -48,8 +21,7 @@ use crate::widgets::set_class;
 use crate::widgets::snap;
 use crate::widgets::still::{Picture, Still};
 
-/// appDisplay.js `FOLDER_DIALOG_ANIMATION_TIME`; the theme's transitions
-/// last as long.
+/// The theme's transitions last as long.
 const ANIMATION_TIME_MS: u32 = 200;
 /// blur-my-shell's default blur as a GSK blur radius (twice the Gaussian
 /// sigma of 7.5: docs/DECISIONS.md, S14), and its brightness.
@@ -149,8 +121,8 @@ mod imp {
                 && obj.height() > 0
         }
 
-        /// `_zoomAndFadeIn`: the translation and the scale that put the
-        /// dialog on the icon, eased away (pivot at its top left).
+        /// The translation and the scale that put the dialog on the icon,
+        /// eased away (pivot at its top left).
         fn place(&self) -> (graphene::Point, (f32, f32)) {
             let Some(from) = self.from.get().filter(|_| self.zooms()) else {
                 return (graphene::Point::zero(), (1.0, 1.0));
@@ -423,8 +395,7 @@ impl Inner {
         self.show_label(false);
         self.container.set_visible(true);
         self.container.set_can_target(true);
-        // `popup` focuses the edit button: the keyboard is the dialog's,
-        // and typing starts no search under it.
+        // The keyboard is the dialog's, and typing starts no search under it.
         self.edit.grab_focus();
         self.opened.replace(
             self.services
@@ -434,8 +405,7 @@ impl Inner {
         self.sync_name();
         self.zooming.jump(0.0);
         self.fading.jump(0.0);
-        // Laid out first, so that where the icon is can be known; then
-        // `_zoomAndFadeIn`.
+        // Laid out first, so that where the icon is can be known.
         self.zoom.add_tick_callback({
             let inner = Rc::clone(self);
             move |zoom, _| {
@@ -473,7 +443,7 @@ impl Inner {
         if let Some(give_back) = self.give_back_focus.borrow().as_ref() {
             give_back();
         }
-        // `_zoomAndFadeOut`: back into the icon, if it is still there.
+        // Back into the icon, if it is still there.
         self.zoom.set_from(self.source_rect());
         self.fading
             .ease(0.0, ANIMATION_TIME_MS, adw::Easing::EaseOutQuad, || {});
@@ -499,14 +469,13 @@ impl Inner {
         }
     }
 
-    /// `_showFolderEntry`: the name can be changed.
     fn show_entry(&self) {
         self.stack.set_visible_child(&self.entry);
         self.entry.grab_focus();
         self.entry.select_region(0, -1);
     }
 
-    /// `_showFolderLabel`, which takes a changed name into use.
+    /// Takes a changed name into use if `apply`.
     fn show_label(&self, apply: bool) {
         if self.edit.is_active() {
             // Comes back here through the toggle's signal.
@@ -531,7 +500,7 @@ impl Inner {
     }
 
     /// The shade is lighter while something dragged out of the dialog is
-    /// outside it (`_setLighterBackground`).
+    /// outside it.
     fn set_lighter(&self, lighter: bool) {
         if self.zoom.imp().lighter.replace(lighter) != lighter {
             set_class(&self.container, "lighter", lighter);
@@ -546,7 +515,6 @@ impl FolderDialog {
         super::over(&self.inner.dialog, relative_to, point)
     }
 
-    /// Whether the dialog shows.
     pub fn is_open(&self) -> bool {
         self.inner.container.is_visible() && self.inner.container.has_css_class("open")
     }
@@ -589,8 +557,8 @@ impl FolderDialog {
             .replace(Some(Box::new(give_back)));
     }
 
-    /// Fits the dialog in `(width, height)`: 720 by 720 where there is
-    /// room.
+    /// Fits the dialog in `(width, height)`: as large as the theme has it
+    /// where there is room.
     pub fn fit(&self, width: i32, height: i32) {
         let side = |room: i32| pixels("app-folder-size").min(room).max(0);
         let (width, height) = (side(width), side(height));
@@ -627,7 +595,7 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
         .valign(gtk::Align::Center)
         .build();
     edit.update_property(&[gtk::accessible::Property::Label(&tr("Edit folder name"))]);
-    // `ghostButton`: as large as the edit button, so the name is centred.
+    // As large as the edit button, so the name is centred.
     let ghost = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let ghost_size = gtk::SizeGroup::new(gtk::SizeGroupMode::Both);
     ghost_size.add_widget(&ghost);
@@ -716,7 +684,7 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
         }
     });
 
-    // A click beside the dialog closes it (`clickGesture`).
+    // A click beside the dialog closes it.
     let click = gtk::GestureClick::new();
     click.connect_released({
         let (inner, dialog) = (Rc::downgrade(&inner), dialog.clone());

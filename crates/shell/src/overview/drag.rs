@@ -1,18 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Dragging icons in the overview: to another place in the app grid, onto
-//! another application to make a folder of the two, into a folder, out of
-//! one, and to and from the dash. Port of what `AppDisplay`, `FolderIcon`,
-//! `AppIcon`, `AppFolderDialog` and `Dash` do with drags (appDisplay.js,
-//! dash.js), and of the parts of dnd.js they rely on.
-//!
-//! GNOME's drags never leave GNOME Shell, and neither do these: nothing
-//! goes through the compositor. One gesture on the whole overview surface
-//! finds the icon under the press, and once the pointer has moved far
-//! enough takes it over from the icon's own click. An icon follows the
-//! pointer; the grid, the folder and the dash show where it would go. On
-//! letting go the applications' arrangement changes
-//! ([`layout_after`]), and everything shows the new one.
+//! Nothing goes through the compositor: one gesture on the overview's surface
+//! finds the icon under a press and, once the pointer has moved far enough,
+//! takes it over from the icon's own click.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,23 +21,19 @@ use crate::timer::Timer;
 use crate::widgets::motion::Eased;
 use crate::widgets::picture;
 
-/// appDisplay.js `DELAYED_MOVE_TIMEOUT`: how long the pointer rests at a
-/// place before the icons make room there.
+/// How long the pointer rests at a place before the icons make room there.
 const DELAYED_MOVE: Duration = Duration::from_millis(200);
 /// How long it rests on another application before that one shows it
-/// would become a folder (`AppIcon._setHoveringByDnd`).
+/// would become a folder.
 const FOLDER_PREVIEW: Duration = Duration::from_millis(500);
-/// `DRAG_PAGE_SWITCH_INITIAL_TIMEOUT` and `_REPEAT_TIMEOUT`: resting at
-/// the side of the grid turns the page, and keeps turning it.
+/// Resting at the side of the grid turns the page, and keeps turning it.
 const PAGE_SWITCH: Duration = Duration::from_millis(1000);
-/// `DRAG_PAGE_SWITCH_IMMEDIATELY_THRESHOLD_PX`: pushed against the edge of
-/// the grid, the page turns at once.
+/// Pushed this close to the edge of the grid, the page turns at once.
 const PAGE_SWITCH_EDGE: f64 = 20.0;
-/// appDisplay.js `POPDOWN_DIALOG_TIMEOUT`: an application dragged out of
-/// its folder's dialog closes it after this long outside.
+/// An application dragged out of its folder's dialog closes it after this
+/// long outside.
 const POPDOWN_DIALOG: Duration = Duration::from_millis(500);
-/// dnd.js `SNAP_BACK_ANIMATION_TIME`: a drag let go of where nothing takes
-/// it goes back.
+/// A drag let go of where nothing takes it goes back this fast.
 const SNAP_BACK_MS: u32 = 250;
 
 /// Where a dragged icon came from.
@@ -151,7 +137,6 @@ pub fn layout_after(
 /// where it is in its grid.
 type Press = (Source, (f64, f64), gtk::Widget, Option<usize>);
 
-/// One drag under way.
 struct Drag {
     source: Source,
     /// The icon that follows the pointer, and where in it the pointer is.
@@ -190,7 +175,6 @@ struct Inner {
     drag: RefCell<Option<Drag>>,
     /// An icon that nothing took is on its way back.
     going_back: Cell<bool>,
-    /// Where the pointer is.
     pointer: Cell<(f64, f64)>,
 }
 
@@ -284,7 +268,7 @@ impl Inner {
                 )
             });
         self.layer.put(&icon, start.0 - grab.0, start.1 - grab.1);
-        // `AppViewItem.scaleAndFade`: the icon leaves its place.
+        // The icon leaves its place.
         widget.set_opacity(0.0);
         let in_folder = matches!(source, Source::Folder { .. });
         let from_dash = matches!(source, Source::Dash { favorite: true, .. });
@@ -348,8 +332,8 @@ impl Inner {
                     let columns = self.folder.view.columns();
                     drag.drop = self.place_in(drag, &self.folder.view, local, columns, true);
                 } else {
-                    // `handleDragOver` outside the dialog: lighter, and
-                    // closing unless it comes back in time.
+                    // Outside the dialog: lighter, and closing unless it
+                    // comes back in time.
                     self.folder.set_lighter(true);
                     drag.drop = Some(Drop::GridPlace(usize::MAX));
                     if !drag.popdown.is_set() {
@@ -449,10 +433,9 @@ impl Inner {
     }
 
     /// What letting go at `local` of `view` would do, and the grid's room
-    /// for it (`BaseAppView._onDragMotion` and `_maybeMoveItem`, and the
-    /// icons' `handleDragOver`). Places are those of the grid as it shows,
-    /// with the dragged icon where it was last moved to, as in GNOME,
-    /// which moves the icon itself while it is dragged.
+    /// for it. Places are those of the grid as it shows, with the dragged
+    /// icon where it was last moved to, as in GNOME, which moves the icon
+    /// itself while it is dragged.
     fn place_in(
         self: &Rc<Self>,
         drag: &mut Drag,
@@ -579,8 +562,7 @@ impl Inner {
     }
 
     /// Makes room in the app grid for an application from elsewhere: at
-    /// the end of the page that shows, where GNOME puts its placeholder
-    /// (`AppDisplay._ensurePlaceholder`).
+    /// the end of the page that shows.
     fn make_room(&self, drag: &mut Drag) {
         let (count, (columns, rows)) = self.apps.shape();
         let page = self.services.overview.with(|overview| overview.page);
@@ -601,7 +583,8 @@ impl Inner {
         );
     }
 
-    /// `_dragMaybeSwitchPageImmediately` and the page indicators' timeout.
+    /// Turns the page while the pointer is pushed against the side of the
+    /// grid, or rests there.
     fn maybe_switch_page(self: &Rc<Self>, drag: &mut Drag, under: Under, local: (f64, f64)) {
         let width = f64::from(self.apps.grid().width());
         let direction = if local.0 < PAGE_SWITCH_EDGE {
@@ -656,7 +639,7 @@ impl Inner {
         drag.overshoot = None;
     }
 
-    /// The folder's dialog closes under the drag (`popdown`).
+    /// The folder's dialog closes under the drag.
     fn popdown(self: &Rc<Self>) {
         {
             let mut guard = self.drag.borrow_mut();
@@ -679,7 +662,6 @@ impl Inner {
         });
     }
 
-    /// Lets go.
     fn end(self: &Rc<Self>, dropped: bool) {
         let Some(mut drag) = self.drag.take() else {
             return;
@@ -703,7 +685,7 @@ impl Inner {
         });
         let accepted = dropped && drag.drop.is_some();
         // Dropped outside its folder's dialog: the dialog closes as the
-        // application goes into the grid (`AppFolderDialog.acceptDrop`).
+        // application goes into the grid.
         if accepted
             && matches!(drag.drop, Some(Drop::GridPlace(_)))
             && matches!(drag.source, Source::Folder { .. })
@@ -727,7 +709,7 @@ impl Inner {
             return;
         }
         // Not taken: the icon goes back to where it came from, if that
-        // still shows (`_cancelDrag`).
+        // still shows.
         let home = hidden
             .as_ref()
             .filter(|widget| widget.is_mapped())
@@ -818,8 +800,8 @@ impl Dragging {
                     return;
                 };
                 if inner.drag.borrow().is_none() {
-                    // dnd.js: a pointer starts the drag once it has moved
-                    // further than the drag threshold either way.
+                    // A pointer starts the drag once it has moved further
+                    // than the drag threshold either way.
                     let threshold = gtk::Settings::default()
                         .map_or(8, |settings| settings.gtk_dnd_drag_threshold());
                     if dx.abs() <= f64::from(threshold) && dy.abs() <= f64::from(threshold) {
@@ -866,12 +848,11 @@ impl Dragging {
             .map(|(source, button, _)| (source, button))
     }
 
-    /// Whether something is being dragged.
     pub fn active(&self) -> bool {
         self.inner.drag.borrow().is_some()
     }
 
-    /// Escape: the drag ends where it started (dnd.js `_onKeyPress`).
+    /// Escape: the drag ends where it started.
     pub fn cancel(&self) {
         self.inner.end(false);
     }
