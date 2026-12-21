@@ -5,8 +5,8 @@ use std::fs;
 use anyhow::Result;
 
 use super::{
-    BAR, Checker, Tally, click_on, key, key_until, near, on_surface, pixel, surface, text_of,
-    texts, type_text,
+    BAR, Checker, Tally, click_on, hover_on, key, key_until, near, on_surface, pixel, surface,
+    text_of, texts, type_text,
 };
 use crate::session::Session;
 
@@ -154,6 +154,7 @@ pub(super) fn lock_screen(tally: &mut Tally) -> Result<()> {
 /// The password is taken whatever was pressed or sent before it.
 fn whatever_is_pressed(tally: &mut Tally) -> Result<()> {
     const LOCK: &str = "gniri-lock";
+    const ENTRY: &str = ".login-dialog-prompt-entry";
     const PROMPT: &str = ".login-dialog-prompt-layout";
 
     let mut checker = Checker::with_fixture(
@@ -180,11 +181,16 @@ fn whatever_is_pressed(tally: &mut Tally) -> Result<()> {
 
     let prompt_is_up = |session: &Session| Ok(on_surface(session, LOCK, PROMPT)?.is_some());
     type Act = fn(&Session) -> Result<()>;
-    let acts: [(&str, Act); 3] = [
+    let acts: [(&str, Act); 5] = [
         ("a click on a player's button", |session| {
             click_on(session, LOCK, ".message-media-control:1")
         }),
         ("Tab", |session| key(session, "Tab")),
+        ("the menu key", |session| key(session, "Menu")),
+        ("a right click on the entry", |session| {
+            let at = hover_on(session, LOCK, ENTRY)?;
+            session.pointer()?.right_click(at)
+        }),
         ("a click on the arrow with nothing typed", |session| {
             click_on(session, LOCK, ".next-button")
         }),
