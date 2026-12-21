@@ -182,6 +182,8 @@ struct Worker {
     commanded: HashSet<String>,
     /// When to look at the three above again.
     check_at: Option<Instant>,
+    /// A second after the last change, when a check is due too.
+    settles_at: Option<Instant>,
 }
 
 impl Worker {
@@ -228,19 +230,25 @@ impl Worker {
     }
 
     fn check_after_change(&mut self) {
-        self.check_at = Some(Instant::now() + CHECK_AFTER_CHANGE);
+        let at = Instant::now() + CHECK_AFTER_CHANGE;
+        self.settles_at = Some(at);
+        self.check_by(at);
     }
 
-    /// Unless a check is due sooner.
     fn check_while_playing(&mut self) {
-        let at = Instant::now() + CHECK_WHILE_PLAYING;
+        self.check_by(Instant::now() + CHECK_WHILE_PLAYING);
+    }
+
+    /// Unless a check is due sooner: a player that keeps changing must not
+    /// keep putting the others' off.
+    fn check_by(&mut self, at: Instant) {
         self.check_at = Some(self.check_at.map_or(at, |due| due.min(at)));
     }
 
     /// Reads the late and the commanded players once more, and reports those
     /// that play and are not where they were thought to be.
     async fn check(&mut self) -> bool {
-        self.check_at = None;
+        self.check_at = self.settles_at.take().filter(|at| *at > Instant::now());
         let mut again = std::mem::take(&mut self.commanded);
         again.extend(self.late.iter().cloned());
         for bus_name in again {
@@ -385,6 +393,7 @@ pub async fn run(
         late: HashSet::new(),
         commanded: HashSet::new(),
         check_at: None,
+        settles_at: None,
     };
     bus::queued(streams, async |queue| {
         loop {

@@ -175,14 +175,36 @@ impl Jumpy {
     }
 
     fn start(&self, bus: &MockBus) -> zbus::Connection {
+        self.start_as(bus, BUS_NAME)
+    }
+
+    fn start_as(&self, bus: &MockBus, bus_name: &str) -> zbus::Connection {
         let connection = bus.connection();
         block_on(async {
             let player = self.clone();
             connection.object_server().at(PATH, Root).await.unwrap();
             connection.object_server().at(PATH, player).await.unwrap();
-            connection.request_name(BUS_NAME).await.unwrap();
+            connection.request_name(bus_name).await.unwrap();
         });
         connection
+    }
+
+    /// Says that its playback status changed.
+    fn announce(connection: &zbus::Connection) {
+        block_on(async {
+            let player = connection
+                .object_server()
+                .interface::<_, Jumpy>(PATH)
+                .await
+                .unwrap();
+            let emitter = player.signal_emitter().clone();
+            player
+                .get()
+                .await
+                .playback_status_changed(&emitter)
+                .await
+                .unwrap();
+        });
     }
 
     fn jump(&self, connection: &zbus::Connection, micros: i64) {
@@ -255,25 +277,50 @@ fn a_player_that_jumps() {
     });
 
     *jumpy.status.lock().unwrap() = "Paused";
-    block_on(async {
-        let player = connection
-            .object_server()
-            .interface::<_, Jumpy>(PATH)
-            .await
-            .unwrap();
-        let emitter = player.signal_emitter().clone();
-        player
-            .get()
-            .await
-            .playback_status_changed(&emitter)
-            .await
-            .unwrap();
-    });
+    Jumpy::announce(&connection);
     players.wait("the pause", |state| {
         state
             .current()
             .is_some_and(|player| !player.position.runs())
     });
+}
+
+#[test]
+fn a_player_that_keeps_changing_does_not_put_off_the_others() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let jumpy = Jumpy::playing();
+    let _connection = jumpy.start(&bus);
+    let busy = Jumpy::playing().start_as(&bus, "org.mpris.MediaPlayer2.busy");
+    let at = |state: &mpris::State| {
+        let player = state
+            .players
+            .iter()
+            .find(|player| player.bus_name == BUS_NAME);
+        player.map(|player| player.position.at(Instant::now()).as_secs())
+    };
+    let mut players: Follower<mpris::State> = Follower::new(bus.run(mpris::backend::run));
+    players.wait("both players", |state| {
+        state.players.len() == 2 && at(state) == Some(60)
+    });
+
+    let done = Arc::new(AtomicBool::new(false));
+    let changes = std::thread::spawn({
+        let done = done.clone();
+        move || {
+            while !done.load(Ordering::Relaxed) {
+                Jumpy::announce(&busy);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
+    });
+    jumpy.micros.store(30_000_000, Ordering::Relaxed);
+    players.wait("the jump it did not mention", |state| {
+        at(state).is_some_and(|at| at < 60)
+    });
+    done.store(true, Ordering::Relaxed);
+    changes.join().unwrap();
 }
 
 #[test]
