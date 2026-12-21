@@ -127,6 +127,10 @@ enum Command {
         /// terminal does that Claude Code works in.
         #[arg(long, value_name = "MILLISECONDS")]
         busy: Option<u64>,
+        /// Hold idleness off over D-Bus while it is open, as a browser
+        /// playing a video does.
+        #[arg(long)]
+        inhibit_idle: bool,
     },
 }
 
@@ -158,9 +162,10 @@ fn main() -> glib::ExitCode {
             app_id,
             title,
             busy,
+            inhibit_idle,
         }) => {
             let busy = busy.map(std::time::Duration::from_millis);
-            debug::window::run(color, app_id.as_deref(), title, busy)
+            debug::window::run(color, app_id.as_deref(), title, busy, *inhibit_idle)
         }
         Some(Command::Claude(command)) => {
             run_for_claude(command);

@@ -22,6 +22,7 @@ pub fn run(
     app_id: Option<&str>,
     title: &str,
     busy: Option<Duration>,
+    inhibit_idle: bool,
 ) -> glib::ExitCode {
     let Ok(colour) = gdk::RGBA::parse(colour) else {
         eprintln!("gniri: {colour:?} is not a colour");
@@ -49,6 +50,9 @@ pub fn run(
             .decorated(false)
             .build();
         window.present();
+        if inhibit_idle {
+            hold_idleness_off();
+        }
         if let Some(busy) = busy {
             let (window, title) = (window.downgrade(), title.clone());
             let mut signs = ["⠂", "⠐"].into_iter().cycle();
@@ -62,4 +66,25 @@ pub fn run(
         }
     });
     app.run_with_args::<&str>(&[])
+}
+
+/// The compositor gives it back when the process leaves the bus, and the
+/// connection is shared, so it lasts as long as the window.
+fn hold_idleness_off() {
+    let held = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).and_then(|bus| {
+        bus.call_sync(
+            Some("org.freedesktop.ScreenSaver"),
+            "/org/freedesktop/ScreenSaver",
+            "org.freedesktop.ScreenSaver",
+            "Inhibit",
+            Some(&("gniri debug window", "a test").to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+            gio::Cancellable::NONE,
+        )
+    });
+    if let Err(error) = held {
+        eprintln!("gniri: debug-window: cannot hold idleness off: {error}");
+    }
 }

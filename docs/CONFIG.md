@@ -146,7 +146,8 @@ caffeine` does the same, for a key: `gniri msg caffeine on`, `off`, and
 ### `[idle]`
 
 What happens when nobody touches the machine. A video or a call that asks
-the compositor to stay awake holds all of it off.
+the compositor to stay awake holds all of it off, except that a locked
+screen still turns off 15 seconds after the last input.
 
 | Key | Default | |
 |---|---|---|

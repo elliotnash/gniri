@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use wayland_client::protocol::{wl_registry, wl_seat::WlSeat};
-use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::ext::idle_notify::v1::client::{
     ext_idle_notification_v1::{self, ExtIdleNotificationV1},
     ext_idle_notifier_v1::ExtIdleNotifierV1,
@@ -39,12 +39,13 @@ impl Shared {
         }
         for (timer, after) in &self.timers {
             let milliseconds = u32::try_from(after.as_millis()).unwrap_or(u32::MAX);
-            self.notifications.push(notifier.get_idle_notification(
-                milliseconds,
-                seat,
-                queue,
-                *timer,
-            ));
+            // Version 1 has only timers that programs can hold off.
+            let notification = if timer.ignores_inhibitors() && notifier.version() >= 2 {
+                notifier.get_input_idle_notification(milliseconds, seat, queue, *timer)
+            } else {
+                notifier.get_idle_notification(milliseconds, seat, queue, *timer)
+            };
+            self.notifications.push(notification);
         }
         let _ = self.events.try_send(Event::Available(true));
     }
@@ -78,7 +79,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
         queue: &QueueHandle<Self>,
     ) {
         let wl_registry::Event::Global {
-            name, interface, ..
+            name,
+            interface,
+            version,
         } = event
         else {
             return;
@@ -92,7 +95,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 shared.subscribe(queue);
             }
             "ext_idle_notifier_v1" => {
-                let notifier = registry.bind(name, 1, queue, ());
+                let notifier = registry.bind(name, version.min(2), queue, ());
                 let mut shared = client.shared();
                 shared.notifier = Some(notifier);
                 shared.subscribe(queue);

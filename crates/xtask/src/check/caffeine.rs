@@ -196,6 +196,8 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
 /// time still.
 fn caffeine_for_real(tally: &mut Tally) -> Result<()> {
     const IDLE: Duration = Duration::from_secs(2);
+    /// `BLANK_LOCKED_AFTER`: counted from the last input.
+    const LOCKED_BLANK: Duration = Duration::from_secs(15);
 
     let mut checker = Checker::start(
         tally,
@@ -253,11 +255,13 @@ fn caffeine_for_real(tally: &mut Tally) -> Result<()> {
         Ok(!fading(session)?)
     });
 
-    // Last, as nothing here turns the nested screen on again.
+    // Last, as nothing here turns the nested screen on again. Another
+    // program holds the idle time too, and does not give it back.
+    checker.session.spawn_debug_window(&["--inhibit-idle"])?;
     checker.session.gniri_msg(&["debug", "locked"])?;
     checker.expect_within(
-        "behind the lock screen it turns off all the same",
-        IDLE * 3,
+        "behind the lock screen it turns off all the same, whatever holds the idle time",
+        LOCKED_BLANK + IDLE * 3,
         |session| sent(session, "niri: PowerOffMonitors"),
     );
     checker.expect("and the timer goes on", |session| {

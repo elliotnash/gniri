@@ -22,6 +22,14 @@ pub enum Timer {
     BlankLocked,
 }
 
+impl Timer {
+    /// Counts only input: nobody watches a locked screen, whatever a
+    /// program asks for.
+    pub fn ignores_inhibitors(self) -> bool {
+        matches!(self, Self::BlankLocked)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct State {
@@ -204,6 +212,13 @@ mod tests {
             ..settings(0)
         };
         assert_eq!(seconds(&timers(&never)), [(Timer::BlankLocked, 15)]);
+    }
+
+    #[test]
+    fn only_a_locked_screen_turns_off_whatever_holds_idleness_off() {
+        let held = [Timer::Dim, Timer::Blank, Timer::Lock];
+        assert!(held.iter().all(|timer| !timer.ignores_inhibitors()));
+        assert!(Timer::BlankLocked.ignores_inhibitors());
     }
 
     #[test]

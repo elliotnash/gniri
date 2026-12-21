@@ -674,8 +674,10 @@ protocols leave a choice.
   players, Firefox) or over D-Bus (`org.freedesktop.ScreenSaver`, whose
   name niri owns). Programs that only ask GNOME's session manager are not
   heard. While something holds it off the screen neither dims, turns off
-  nor locks by itself, and a locked screen stays on. The Caffeine toggle
-  is such a request of gniri's own, given back while the screen is locked.
+  nor locks by itself. A locked screen still turns off 15 seconds after
+  the last input: gniri asks niri for that timer in a form that counts
+  only input (`ext-idle-notify` version 2). The Caffeine toggle is such a
+  request of gniri's own, given back while the screen is locked.
 - **Settings** are in gniri's config file (`[idle]`, `[lock]`), not in
   GNOME Settings.
 
