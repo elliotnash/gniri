@@ -20,7 +20,6 @@ pub mod search_results;
 
 use std::rc::Rc;
 
-use gniri_services::apps::{App, DashItem};
 use gniri_services::search;
 use gtk::graphene;
 use gtk::prelude::*;
@@ -236,23 +235,10 @@ pub fn move_in_grid(
     Some(if target < count { target } else { current })
 }
 
-/// Opens the application's window that was used last, or starts it, and
-/// leaves the overview (`AppIcon.activate`).
-pub fn activate_dash_item(services: &Rc<Services>, item: &DashItem) {
-    services.note_used(&item.id);
-    match item.windows.first() {
-        Some(&window) => services.focus_window(window),
-        None => {
-            services.launch_app(&item.id);
-        }
-    }
-    services.close_overview();
-}
-
 /// Starts an application, or shows it if it is running, and leaves the
-/// overview.
-pub fn activate_app(services: &Rc<Services>, app: &App) {
-    open_app(services, &app.id);
+/// overview (`AppIcon.activate`).
+pub fn activate_app(services: &Services, id: &str) {
+    open_app(services, id);
     services.close_overview();
 }
 
@@ -308,10 +294,9 @@ pub fn activate_result(services: &Services, provider: &str, result: &str, terms:
 pub fn activate_found(services: &Rc<Services>, found: &Found, terms: &[String]) {
     match found {
         Found::App(id) => {
-            let app = services.apps.state.with(|apps| apps.app(id).cloned());
-            if let Some(app) = app {
+            if services.apps.state.with(|apps| apps.app(id).is_some()) {
                 services.note_chosen(&terms.join(" "), id);
-                activate_app(services, &app);
+                activate_app(services, id);
             }
         }
         Found::Result { provider, result } => {

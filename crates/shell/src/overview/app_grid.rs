@@ -718,9 +718,8 @@ impl Inner {
                 tile.button.connect_clicked({
                     let (services, id) = (Rc::clone(&self.services), id.clone());
                     move |_| {
-                        let app = services.apps.state.with(|apps| apps.app(&id).cloned());
-                        if let Some(app) = app {
-                            super::activate_app(&services, &app);
+                        if services.apps.state.with(|apps| apps.app(&id).is_some()) {
+                            super::activate_app(&services, &id);
                         }
                     }
                 });

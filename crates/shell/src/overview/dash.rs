@@ -282,13 +282,13 @@ impl Inner {
         })
     }
 
-    /// The item called `id`, as it is now.
-    fn item(&self, id: &str) -> Option<DashItem> {
+    /// Whether the dash has an item called `id` now.
+    fn has(&self, id: &str) -> bool {
         let dash = self.dash();
         dash.favorites
-            .into_iter()
-            .chain(dash.running)
-            .find(|item| item.id == id)
+            .iter()
+            .chain(&dash.running)
+            .any(|item| item.id == id)
     }
 
     /// Makes room for something dragged at `position` among the items of
@@ -436,10 +436,8 @@ impl Inner {
                 let Some(inner) = inner.upgrade() else {
                     return;
                 };
-                // What the item stands for now: its windows may have
-                // changed since it was built.
-                if let Some(item) = inner.item(&id) {
-                    super::activate_dash_item(&inner.services, &item);
+                if inner.has(&id) {
+                    super::activate_app(&inner.services, &id);
                 }
             }
         });

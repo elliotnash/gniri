@@ -530,9 +530,13 @@ impl Inner {
             };
             match state.selected.and_then(|selected| view.item_at(selected)) {
                 Some(Shown::App { id, .. }) => {
-                    let app = self.services.apps.state.with(|apps| apps.app(&id).cloned());
-                    if let Some(app) = app {
-                        overview::activate_app(&self.services, &app);
+                    if self
+                        .services
+                        .apps
+                        .state
+                        .with(|apps| apps.app(&id).is_some())
+                    {
+                        overview::activate_app(&self.services, &id);
                     }
                 }
                 Some(Shown::Folder { id, .. }) => self
