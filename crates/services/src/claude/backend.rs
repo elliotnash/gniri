@@ -429,8 +429,7 @@ impl Worker {
     /// Lets go of the asks the terminal answered, or whose session ended.
     fn close_answered(&mut self) {
         let records = &self.records;
-        let mut closed = Vec::new();
-        for pending in &mut self.pending {
+        self.pending.retain_mut(|pending| {
             let record = records.iter().find(|record| record.id == pending.session);
             let answered = match record {
                 None => now_ms() - pending.since > 5_000,
@@ -441,15 +440,10 @@ impl Worker {
                 Some(record) => pending.seen_waiting || record.since > pending.since + 500,
             };
             if answered {
-                closed.push(pending.id);
-            }
-        }
-        for id in closed {
-            if let Some(at) = self.pending.iter().position(|pending| pending.id == id) {
-                let pending = self.pending.remove(at);
                 let _ = pending.writer.shutdown(Shutdown::Both);
             }
-        }
+            !answered
+        });
     }
 
     fn publish(&mut self) {
