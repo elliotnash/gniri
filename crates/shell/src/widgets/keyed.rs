@@ -6,6 +6,7 @@ use gtk::prelude::*;
 
 /// The children of a box, each known by a key. A child that stays as the others
 /// change is kept, and with it the focus and a press that is not let go yet.
+/// Nothing else goes in the box: it would be moved after them.
 pub struct Keyed<K, W> {
     parent: gtk::Box,
     children: RefCell<Vec<(K, W)>>,
