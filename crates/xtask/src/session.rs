@@ -899,9 +899,11 @@ impl Session {
         fs::rename(&written, path).with_context(|| format!("writing {}", path.display()))
     }
 
+    /// Blocks until the session ends, or quits it once a signal asks this
+    /// process to stop.
     pub fn wait(mut self) -> Result<()> {
-        self.process.leader().wait()?;
-        Ok(())
+        self.process.wait_or_stop()?;
+        self.quit()
     }
 
     pub fn quit(mut self) -> Result<()> {

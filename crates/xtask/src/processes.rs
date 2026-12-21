@@ -5,7 +5,9 @@
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 
@@ -23,6 +25,12 @@ enum Signal {
 }
 
 static RUNNING: Mutex<Vec<Running>> = Mutex::new(Vec::new());
+
+/// What a signal does: end everything, or only a [`Group::wait_or_stop`].
+static ON_SIGNAL: AtomicU8 = AtomicU8::new(END);
+const END: u8 = 0;
+const STOP_WAITING: u8 = 1;
+const STOPPED: u8 = 2;
 
 fn running() -> MutexGuard<'static, Vec<Running>> {
     RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
@@ -63,6 +71,23 @@ impl Group {
     pub fn ended(&mut self) -> io::Result<Option<ExitStatus>> {
         self.leader.try_wait()
     }
+
+    /// Waits until it ends, or until a signal asks this process to stop and
+    /// leaves the rest to the caller. A second signal ends everything.
+    pub fn wait_or_stop(&mut self) -> io::Result<()> {
+        ON_SIGNAL.store(STOP_WAITING, Ordering::SeqCst);
+        let ended = loop {
+            match self.ended() {
+                Ok(None) if ON_SIGNAL.load(Ordering::SeqCst) != STOPPED => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(_) => break Ok(()),
+                Err(error) => break Err(error),
+            }
+        };
+        ON_SIGNAL.store(END, Ordering::SeqCst);
+        ended
+    }
 }
 
 impl Drop for Group {
@@ -88,6 +113,12 @@ fn end((signal, leader): Running) {
 /// hear of a Ctrl-C: the terminal only tells the group in front.
 pub fn end_on_signals() -> Result<()> {
     ctrlc::set_handler(|| {
+        if ON_SIGNAL
+            .compare_exchange(STOP_WAITING, STOPPED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return;
+        }
         // Locked for good, so nothing more is started.
         for group in running().iter() {
             end(*group);
