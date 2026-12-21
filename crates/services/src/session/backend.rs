@@ -11,7 +11,7 @@ use zbus::OwnedFd;
 
 use super::locker::{Exit, Locker, Report};
 use super::{Command, Event};
-use crate::bus::{self, Wakes, merge};
+use crate::bus::{self, PATIENCE, Wakes, merge};
 use crate::logind::{self, ManagerProxy, SessionProxy};
 
 /// A locker that keeps crashing is started again this often, then given
@@ -74,11 +74,9 @@ impl Lock<'_> {
         if !self.lock_on_suspend || self.inhibitor.is_some() {
             return;
         }
-        let taken = self
-            .manager
-            .inhibit("sleep", "gniri", "gniri needs to lock the screen", "delay")
-            .await;
-        match taken {
+        let reason = "gniri needs to lock the screen";
+        let inhibitor = self.manager.inhibit("sleep", "gniri", reason, "delay");
+        match bus::limited(PATIENCE, inhibitor).await {
             Ok(inhibitor) => self.inhibitor = Some(inhibitor),
             Err(error) => {
                 eprintln!("gniri: session: cannot delay sleep to lock the screen first: {error}");
@@ -99,7 +97,7 @@ impl Lock<'_> {
         self.locked = locked;
         // Other programs read the hint (`loginctl show-session`).
         if let Some(session) = &self.session
-            && let Err(error) = session.set_locked_hint(locked).await
+            && let Err(error) = bus::limited(PATIENCE, session.set_locked_hint(locked)).await
         {
             eprintln!("gniri: session: cannot set the locked hint: {error}");
         }
@@ -248,7 +246,7 @@ pub async fn run(
                 Wake::Command(Command::PowerOff) => call("PowerOff"),
                 Wake::Command(Command::Lock) => match &session {
                     Some(session) => {
-                        if let Err(error) = session.lock().await {
+                        if let Err(error) = bus::limited(PATIENCE, session.lock()).await {
                             eprintln!("gniri: session: Lock failed: {error}");
                             // Without logind's signal, lock all the same.
                             lock.start();

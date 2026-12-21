@@ -353,3 +353,49 @@ fn the_screen_locks_while_logind_waits_for_a_password() {
     setup.session.send(Command::Lock);
     setup.started();
 }
+
+/// A logind that never answers what the lock asks of it.
+struct Silent;
+
+#[zbus::interface(name = "org.freedesktop.login1.Manager")]
+impl Silent {
+    fn get_session(&self, _id: &str) -> zbus::OwnedObjectPath {
+        SESSION_PATH.try_into().unwrap()
+    }
+
+    async fn inhibit(&self, _what: &str, _who: &str, _why: &str, _mode: &str) -> zbus::OwnedFd {
+        std::future::pending().await
+    }
+}
+
+struct SilentSession;
+
+#[zbus::interface(name = "org.freedesktop.login1.Session")]
+impl SilentSession {
+    async fn lock(&self) {
+        std::future::pending().await
+    }
+
+    async fn set_locked_hint(&self, _locked: bool) {
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn the_screen_locks_while_logind_does_not_answer() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let logind = bus.connection();
+    block_on(async {
+        let server = logind.object_server();
+        server.at(MANAGER_PATH, Silent).await.unwrap();
+        server.at(SESSION_PATH, SilentSession).await.unwrap();
+        logind.request_name(LOGIND).await.unwrap();
+    });
+    let mut setup = start(bus, true);
+    setup.session.send(Command::Lock);
+    let locker = setup.started();
+    locker.send_blocking(Report::Locked).unwrap();
+    setup.session.wait("the lock", |state| state.locked);
+}

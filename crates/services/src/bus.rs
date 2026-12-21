@@ -160,6 +160,16 @@ pub async fn within<T>(limit: Duration, future: impl Future<Output = T>) -> Opti
     or(async { Some(future.await) }, late).await
 }
 
+/// Waits for `answer`, but no longer than `limit`.
+pub async fn limited<T>(
+    limit: Duration,
+    answer: impl Future<Output = zbus::Result<T>>,
+) -> zbus::Result<T> {
+    within(limit, answer)
+        .await
+        .unwrap_or_else(|| Err(fdo::Error::TimedOut(format!("no answer in {limit:?}")).into()))
+}
+
 /// Calls a method and waits for the answer, but no longer than `limit`.
 pub async fn call<B>(
     connection: &zbus::Connection,
@@ -172,9 +182,7 @@ where
     B: serde::Serialize + zbus::DynamicType,
 {
     let answer = connection.call_method(Some(name), path, Some(interface), method, body);
-    within(limit, answer)
-        .await
-        .unwrap_or_else(|| Err(fdo::Error::TimedOut(format!("no answer in {limit:?}")).into()))
+    limited(limit, answer).await
 }
 
 /// Whether an error of [`call`] only says that its time was up.
