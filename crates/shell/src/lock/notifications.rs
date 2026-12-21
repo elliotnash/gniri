@@ -97,43 +97,15 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// not `known`.
 pub async fn answer(services: Rc<Services>, known: Option<Vec<Listed>>) -> ipc::Reply {
     let now = || services.notifications.state.with(listed);
-    if known.as_ref() != Some(&now()) {
-        return serde_json::to_value(now()).map_err(|error| error.to_string());
-    }
-    let (changed, change) = async_channel::unbounded::<()>();
-    let subscription = services.notifications.state.subscribe(move |_| {
+    let (changed, change) = async_channel::bounded::<()>(1);
+    let _subscription = services.notifications.state.subscribe(move |_| {
         let _ = changed.try_send(());
     });
-    let timeout = glib::timeout_future(LONGEST_WAIT);
-    let mut timeout = std::pin::pin!(timeout);
-    loop {
-        let changed = futures_or(change.recv(), &mut timeout).await;
-        if !changed || known.as_ref() != Some(&now()) {
-            break;
-        }
-    }
-    drop(subscription);
-    serde_json::to_value(now()).map_err(|error| error.to_string())
-}
-
-/// Waits for `first`, true, or `second`, false.
-async fn futures_or<A, B>(first: A, second: &mut std::pin::Pin<&mut B>) -> bool
-where
-    A: std::future::Future,
-    B: std::future::Future,
-{
-    use std::task::Poll;
-    let mut first = std::pin::pin!(first);
-    std::future::poll_fn(|context| {
-        if first.as_mut().poll(context).is_ready() {
-            Poll::Ready(true)
-        } else if second.as_mut().poll(context).is_ready() {
-            Poll::Ready(false)
-        } else {
-            Poll::Pending
-        }
+    let _ = glib::future_with_timeout(LONGEST_WAIT, async {
+        while known.as_ref() == Some(&now()) && change.recv().await.is_ok() {}
     })
-    .await
+    .await;
+    serde_json::to_value(now()).map_err(|error| error.to_string())
 }
 
 /// Keeps asking the shell for what to list, on a thread of its own, and
