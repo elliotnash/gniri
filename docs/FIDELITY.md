@@ -395,6 +395,9 @@ bar, and `[panel] media = false` leaves it out.
 - **Messages.** A wrong password gets GNOME's sentence; anything else is
   PAM's own text. The hint under the clock always says "Click or press a
   key".
+- **No paste.** Nothing can be pasted into the password entry, by keys,
+  its menu or the middle button: the eye would show whoever sits down what
+  was copied before the screen locked. GNOME pastes there.
 - **Not there:** "Switch User…", the on-screen keyboard, the
   screen-time-limit shield.
 - **Compared over the real wallpaper only.** GNOME's lock screen was
