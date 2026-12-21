@@ -122,34 +122,34 @@ impl Lock<'_> {
             }
             Report::Gone(exit) => {
                 self.running = false;
+                if exit == Exit::Failed && self.failures < MAX_FAILURES {
+                    // A locker that dies after locking leaves the compositor
+                    // showing nothing until another takes over; one that
+                    // dies before was still asked for.
+                    eprintln!("gniri: session: the screen locker failed; starting it again");
+                    self.failures += 1;
+                    self.retry_at = Some(Instant::now() + RETRY_DELAY);
+                    return true;
+                }
+                self.failures = 0;
                 match exit {
-                    Exit::Unlocked => self.set_locked(false).await,
+                    Exit::Unlocked => {}
                     Exit::Refused => {
                         eprintln!(
                             "gniri: session: the compositor would not lock the screen for gniri \
                              (another screen locker has it, or it has no session lock)"
                         );
                         self.let_sleep();
-                        self.set_locked(false).await
                     }
                     Exit::Failed => {
-                        self.failures += 1;
-                        if self.failures > MAX_FAILURES {
-                            eprintln!(
-                                "gniri: session: the screen locker keeps failing; giving up. If \
-                                 the screen stays locked, run `gniri lock` from another terminal."
-                            );
-                            self.let_sleep();
-                            return self.set_locked(false).await;
-                        }
-                        // A locker that dies after locking leaves the
-                        // compositor showing nothing until another takes
-                        // over; one that dies before was still asked for.
-                        eprintln!("gniri: session: the screen locker failed; starting it again");
-                        self.retry_at = Some(Instant::now() + RETRY_DELAY);
-                        true
+                        eprintln!(
+                            "gniri: session: the screen locker keeps failing; giving up. If the \
+                             screen stays locked, run `gniri lock` from another terminal."
+                        );
+                        self.let_sleep();
                     }
                 }
+                self.set_locked(false).await
             }
         }
     }

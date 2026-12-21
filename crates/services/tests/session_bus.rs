@@ -293,3 +293,24 @@ fn a_locker_that_dies_is_started_again_and_one_refused_is_not() {
     setup.not_started();
     assert!(!setup.session.state.locked);
 }
+
+#[test]
+fn a_locker_given_up_on_gets_as_many_tries_the_next_time() {
+    let Some(mut setup) = setup(true) else {
+        return;
+    };
+    setup.session.wait("logind", |state| state.can_suspend);
+
+    setup.session.send(Command::Lock);
+    for _ in 0..6 {
+        let locker = setup.started();
+        locker.send_blocking(Report::Gone(Exit::Failed)).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    setup.not_started();
+
+    setup.session.send(Command::Lock);
+    let locker = setup.started();
+    locker.send_blocking(Report::Gone(Exit::Failed)).unwrap();
+    setup.started();
+}
