@@ -75,9 +75,9 @@ impl Model for State {
         match event {
             Event::Available(available) => {
                 self.available = available;
-                if !available {
-                    self.passed.clear();
-                }
+                // New timers count from nothing, and the old ones that
+                // passed will never say that they resumed.
+                self.passed.clear();
             }
             Event::Idle(timer) => {
                 if !self.has_passed(timer) {
@@ -249,6 +249,10 @@ mod tests {
         state.apply(Event::Idle(Timer::Dim));
         state.predict(&Command::SetTimers(timers(&settings(60))));
         assert!(state.available);
+        assert!(state.passed.is_empty());
+        // An old timer passed just before the new ones replaced it.
+        state.apply(Event::Idle(Timer::Dim));
+        state.apply(Event::Available(true));
         assert!(state.passed.is_empty());
     }
 }
