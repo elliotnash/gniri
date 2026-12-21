@@ -413,7 +413,9 @@ impl Inner {
         if into_grid && overview.apps && !overview.searching() && overview.folder.is_none() {
             let grid = self.apps.grid();
             let local = self.local(&grid, point);
-            if self.apps.under(local) == Under::Nothing && !self.over(&self.apps.widget, point) {
+            if self.apps.under(local) == Under::Nothing
+                && !super::over(&self.apps.widget, &self.controls, point)
+            {
                 drag.drop = None;
                 self.leave_grid(drag);
                 return;
@@ -433,13 +435,6 @@ impl Inner {
             .map_or((-1.0, -1.0), |point| {
                 (f64::from(point.x()), f64::from(point.y()))
             })
-    }
-
-    /// Whether `(x, y)` of the controls is on `widget`.
-    fn over(&self, widget: &impl IsA<gtk::Widget>, point: (f64, f64)) -> bool {
-        let (x, y) = self.local(widget, point);
-        let widget = widget.as_ref();
-        x >= 0.0 && y >= 0.0 && x <= f64::from(widget.width()) && y <= f64::from(widget.height())
     }
 
     /// The favourites as the dash shows them.

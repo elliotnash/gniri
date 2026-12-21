@@ -22,6 +22,8 @@ use std::rc::Rc;
 
 use gniri_services::apps::{App, DashItem};
 use gniri_services::search;
+use gtk::graphene;
+use gtk::prelude::*;
 
 use crate::services::Services;
 
@@ -142,6 +144,24 @@ pub enum Direction {
     Right,
     Up,
     Down,
+}
+
+/// Whether `(x, y)` of `relative_to` is on `widget`, its edges included.
+pub fn over(
+    widget: &impl IsA<gtk::Widget>,
+    relative_to: &impl IsA<gtk::Widget>,
+    (x, y): (f64, f64),
+) -> bool {
+    let widget = widget.as_ref();
+    relative_to
+        .as_ref()
+        .compute_point(widget, &graphene::Point::new(x as f32, y as f32))
+        .is_some_and(|point| {
+            point.x() >= 0.0
+                && point.y() >= 0.0
+                && point.x() <= widget.width() as f32
+                && point.y() <= widget.height() as f32
+        })
 }
 
 /// What Enter takes among `found`: `selected` while it is there, else the

@@ -542,18 +542,8 @@ impl Inner {
 
 impl FolderDialog {
     /// Whether the dialog's box is at `(x, y)` of `relative_to`.
-    pub fn contains(&self, relative_to: &impl IsA<gtk::Widget>, (x, y): (f64, f64)) -> bool {
-        let Some(point) = relative_to.as_ref().compute_point(
-            &self.inner.dialog,
-            &graphene::Point::new(x as f32, y as f32),
-        ) else {
-            return false;
-        };
-        let (x, y) = (f64::from(point.x()), f64::from(point.y()));
-        x >= 0.0
-            && y >= 0.0
-            && x <= f64::from(self.inner.dialog.width())
-            && y <= f64::from(self.inner.dialog.height())
+    pub fn contains(&self, relative_to: &impl IsA<gtk::Widget>, point: (f64, f64)) -> bool {
+        super::over(&self.inner.dialog, relative_to, point)
     }
 
     /// Whether the dialog shows.
@@ -734,16 +724,7 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
             let Some(inner) = inner.upgrade() else {
                 return;
             };
-            let container = &inner.container;
-            let inside = container
-                .compute_point(&dialog, &graphene::Point::new(x as f32, y as f32))
-                .is_some_and(|point| {
-                    point.x() >= 0.0
-                        && point.y() >= 0.0
-                        && point.x() <= dialog.width() as f32
-                        && point.y() <= dialog.height() as f32
-                });
-            if !inside {
+            if !super::over(&dialog, &inner.container, (x, y)) {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 inner
                     .services

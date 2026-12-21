@@ -584,15 +584,7 @@ impl Dash {
         own: Option<usize>,
     ) -> Option<Option<usize>> {
         let inner = &self.inner;
-        let background = self.background();
-        let point = relative_to
-            .as_ref()
-            .compute_point(&background, &graphene::Point::new(x as f32, y as f32))?;
-        let inside = point.x() >= 0.0
-            && point.y() >= 0.0
-            && point.x() <= background.width() as f32
-            && point.y() <= background.height() as f32;
-        if !inside {
+        if !super::over(&self.background(), relative_to, (x, y)) {
             return None;
         }
         // Over the show-apps button: that is no place in the row.
@@ -640,17 +632,8 @@ impl Dash {
     }
 
     /// Whether `(x, y)` of `relative_to` is on the show-apps button.
-    pub fn over_show_apps(&self, relative_to: &impl IsA<gtk::Widget>, (x, y): (f64, f64)) -> bool {
-        let button = &self.inner.show_apps.button;
-        relative_to
-            .as_ref()
-            .compute_point(button, &graphene::Point::new(x as f32, y as f32))
-            .is_some_and(|point| {
-                point.x() >= 0.0
-                    && point.y() >= 0.0
-                    && point.x() <= button.width() as f32
-                    && point.y() <= button.height() as f32
-            })
+    pub fn over_show_apps(&self, relative_to: &impl IsA<gtk::Widget>, point: (f64, f64)) -> bool {
+        super::over(&self.inner.show_apps.button, relative_to, point)
     }
 
     /// A favourite dragged over the show-apps button would be unpinned
