@@ -136,10 +136,9 @@ pub fn shorten(text: &str, limit: usize) -> String {
     kept
 }
 
-/// At most `limit` characters of `text`, on one line.
-fn one_line(text: &str, limit: usize) -> String {
-    text.chars()
-        .take(limit)
+/// `text` on one line.
+fn one_line(text: impl Iterator<Item = char>) -> String {
+    text
         // Pango starts a new line at each of these.
         .map(|character| match character {
             '\n' | '\r' | '\u{2028}' | '\u{2029}' => ' ',
@@ -150,12 +149,12 @@ fn one_line(text: &str, limit: usize) -> String {
 
 /// A notification's title as markup.
 pub fn title(text: &str) -> String {
-    escape(&one_line(text, MAX_TITLE_LENGTH))
+    escape(&one_line(text.chars().take(MAX_TITLE_LENGTH)))
 }
 
 /// A notification's body as markup.
 pub fn body(text: &str) -> String {
-    fix(&one_line(text, MAX_BODY_LENGTH), true)
+    fix(&one_line(shorten(text, MAX_BODY_LENGTH).chars()), true)
 }
 
 #[cfg(test)]
@@ -206,6 +205,13 @@ mod tests {
         // What the list shows is the same as before.
         let text = format!("<b>Hi</b> {}", "x".repeat(1000));
         assert_eq!(body(&shorten(&text, MAX_BODY_LENGTH)), body(&text));
+    }
+
+    #[test]
+    fn a_body_too_long_to_show_keeps_its_markup() {
+        let text = format!("{}<b>bold</b>", "x".repeat(MAX_BODY_LENGTH - 10));
+        let kept = format!("{}<b>bol</b>", "x".repeat(MAX_BODY_LENGTH - 10));
+        assert_eq!(body(&text), kept);
     }
 
     #[test]
