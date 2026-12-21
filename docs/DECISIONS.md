@@ -398,8 +398,10 @@ texts like any other.
 
 - GNOME's layout is arithmetic, and `overview/layout.rs` is the same arithmetic:
   each of the thirty icons of the captured grid has its captured place.
-- Which result is chosen is a number in the overview's state, shown with a
-  class. The text field keeps the focus.
+- The overview's state keeps the result the keys chose, not its place, so it
+  stays chosen as answers come in. It is shown with a class; the text field
+  keeps the focus. Rows that show the same are kept, and a press on one with
+  them.
 - The search never waits for one provider. Each question is a task, and a new
   search drops the old one's. A provider may be a program the bus has to start
   first.

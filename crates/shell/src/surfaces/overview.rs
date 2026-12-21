@@ -384,10 +384,11 @@ impl Inner {
         let state = self.services.overview.get();
         if state.searching() {
             let found = self.search_results.found();
-            let selected = overview::move_among_results(&found, state.selected, direction);
-            self.services
-                .overview
-                .update(|overview| overview.selected = selected);
+            let next =
+                overview::move_among_results(&found, state.selected_result.as_ref(), direction);
+            self.services.overview.update(|overview| {
+                overview.selected_result = next.map(|index| found[index].clone());
+            });
         } else if state.folder.is_some() {
             let (count, shape) = self.folder.view.shape();
             let selected = overview::move_in_grid(count, shape, state.selected, direction);
@@ -496,7 +497,9 @@ impl Inner {
             if state.quiet {
                 return false;
             }
-            self.search_results.app_at(state.selected.unwrap_or(0))
+            let found = self.search_results.found();
+            overview::chosen(&found, state.selected_result.as_ref())
+                .and_then(|index| self.search_results.app_at(index))
         } else if state.folder.is_some() || state.apps {
             let view = if state.folder.is_some() {
                 &self.folder.view
@@ -520,8 +523,8 @@ impl Inner {
         let state = self.services.overview.get();
         if state.searching() {
             let found = self.search_results.found();
-            if let Some(found) = found.get(state.selected.unwrap_or(0)) {
-                overview::activate_found(&self.services, found, &state.terms());
+            if let Some(index) = overview::chosen(&found, state.selected_result.as_ref()) {
+                overview::activate_found(&self.services, &found[index], &state.terms());
             }
         } else if state.folder.is_some() || state.apps {
             let view = if state.folder.is_some() {
@@ -555,8 +558,10 @@ impl Inner {
         if !state.searching() {
             return None;
         }
-        let current = state.selected.unwrap_or(0);
-        let app = self.search_results.app_at(current).map(|_| current);
+        let found = self.search_results.found();
+        let selected = state.selected_result.as_ref();
+        let app = overview::chosen(&found, selected)
+            .filter(|index| matches!(found[*index], Found::App(_)));
         let rtl = self.controls.direction() == gtk::TextDirection::Rtl;
         match search_keys::taker(key, modifiers, app, self.entry.at_end(), rtl) {
             Some(Taker::Apps(along)) => {
@@ -569,12 +574,14 @@ impl Inner {
             Some(Taker::Text) => {
                 self.services
                     .overview
-                    .update(|overview| overview.selected = None);
+                    .update(|overview| overview.selected_result = None);
                 Some(glib::Propagation::Proceed)
             }
             // Nothing chosen and no applications: the text's, until the
             // selection has been moved into the results.
-            None if state.selected.is_none() && matches!(key, gdk::Key::Left | gdk::Key::Right) => {
+            None if !selected.is_some_and(|selected| found.contains(selected))
+                && matches!(key, gdk::Key::Left | gdk::Key::Right) =>
+            {
                 Some(glib::Propagation::Proceed)
             }
             None => None,

@@ -20,7 +20,7 @@ pub mod search_results;
 
 use std::rc::Rc;
 
-use gniri_services::apps::{self, App, DashItem};
+use gniri_services::apps::{App, DashItem};
 use gniri_services::search;
 
 use crate::services::Services;
@@ -39,9 +39,12 @@ pub struct Overview {
     pub folder: Option<String>,
     /// The page of its applications that shows.
     pub folder_page: usize,
-    /// The item the arrow keys have moved to: an index into the search
-    /// results, or into the app grid when nothing is searched for.
+    /// The icon the arrow keys have moved to in the app grid or the open
+    /// folder.
     pub selected: Option<usize>,
+    /// What the arrow keys have moved to among what a search found. It stays
+    /// chosen as answers come in and move it.
+    pub selected_result: Option<Found>,
     /// The search was set by a script and nobody is typing: the entry looks
     /// as it does without the keyboard focus and no result is highlighted,
     /// which is how GNOME Shell shows a search that its own scripting
@@ -69,6 +72,7 @@ impl Overview {
         if self.query != query {
             query.clone_into(&mut self.query);
             self.selected = None;
+            self.selected_result = None;
             self.quiet = false;
         }
     }
@@ -83,6 +87,7 @@ impl Overview {
         self.query.clear();
         self.quiet = false;
         self.selected = None;
+        self.selected_result = None;
         self.close_folder();
         if self.apps != apps {
             self.apps = apps;
@@ -139,50 +144,28 @@ pub enum Direction {
     Down,
 }
 
-/// Everything a search found that is on screen: the applications, at most
-/// `app_columns` of them, those chosen for it before and then the best
-/// matches first, then each provider's results.
-pub fn found(
-    apps: &apps::State,
-    habits: apps::Habits<'_>,
-    search: &search::State,
-    terms: &[String],
-    app_columns: usize,
-) -> Vec<Found> {
-    let app_terms = apps::terms(&terms.join(" "));
-    let mut found: Vec<Found> = apps
-        .search(&app_terms, habits)
-        .into_iter()
-        .take(app_columns)
-        .map(|app| Found::App(app.id.clone()))
-        .collect();
-    for provider in search.shown() {
-        found.extend(provider.results.iter().map(|result| Found::Result {
-            provider: provider.id.clone(),
-            result: result.id.clone(),
-        }));
-    }
+/// What Enter takes among `found`: `selected` while it is there, else the
+/// first.
+pub fn chosen(found: &[Found], selected: Option<&Found>) -> Option<usize> {
     found
+        .iter()
+        .position(|found| Some(found) == selected)
+        .or_else(|| (!found.is_empty()).then_some(0))
 }
 
 /// Where an arrow key takes the selection among what a search found. The
 /// applications are one row; under it the other results are one column.
 pub fn move_among_results(
     found: &[Found],
-    selected: Option<usize>,
+    selected: Option<&Found>,
     direction: Direction,
 ) -> Option<usize> {
-    if found.is_empty() {
-        return None;
-    }
+    let current = chosen(found, selected)?;
     let apps = found
         .iter()
         .take_while(|found| matches!(found, Found::App(_)))
         .count();
     let last = found.len() - 1;
-    // Nothing chosen yet: the first result is the one Enter would take,
-    // and an arrow moves on from it.
-    let current = selected.unwrap_or(0).min(last);
     Some(match direction {
         Direction::Left if current < apps => current.saturating_sub(1),
         Direction::Right if current < apps => (current + 1).min(apps.saturating_sub(1)),
@@ -381,13 +364,17 @@ mod tests {
         let mut overview = Overview {
             query: "cal".to_owned(),
             selected: Some(3),
+            selected_result: Some(Found::App("a".to_owned())),
             quiet: true,
             ..Overview::default()
         };
         overview.set_query("cal");
         assert!(overview.quiet, "nothing changed");
         overview.set_query("calc");
-        assert_eq!((overview.selected, overview.quiet), (None, false));
+        assert_eq!(
+            (overview.selected, overview.selected_result, overview.quiet),
+            (None, None, false)
+        );
     }
 
     fn sample() -> Vec<Found> {
@@ -402,7 +389,9 @@ mod tests {
     #[test]
     fn arrows_go_along_the_applications_and_down_the_list() {
         let found = sample();
-        let step = |selected, direction| move_among_results(&found, selected, direction);
+        let step = |selected: Option<usize>, direction| {
+            move_among_results(&found, selected.map(|index| &found[index]), direction)
+        };
         assert_eq!(step(None, Direction::Right), Some(1));
         assert_eq!(step(Some(2), Direction::Right), Some(2), "end of the row");
         assert_eq!(step(Some(0), Direction::Left), Some(0));
@@ -418,6 +407,23 @@ mod tests {
             move_among_results(&found[3..], None, Direction::Down),
             Some(1)
         );
+    }
+
+    #[test]
+    fn what_the_keys_chose_stays_chosen_wherever_it_moves() {
+        let mut found = sample();
+        let chose = found[4].clone();
+        assert_eq!(chosen(&found, Some(&chose)), Some(4));
+        found.insert(3, Found::App("d".to_owned()));
+        assert_eq!(chosen(&found, Some(&chose)), Some(5));
+        assert_eq!(
+            move_among_results(&found, Some(&chose), Direction::Up),
+            Some(4)
+        );
+        found.retain(|found| *found != chose);
+        assert_eq!(chosen(&found, Some(&chose)), Some(0), "then the first");
+        assert_eq!(chosen(&found, None), Some(0));
+        assert_eq!(chosen(&[], Some(&chose)), None);
     }
 
     #[test]

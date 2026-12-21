@@ -43,7 +43,7 @@ use std::rc::Rc;
 
 use gniri_core::{Subscription, fill, tr, tr_n};
 use gniri_services::apps;
-use gniri_services::search::{self, Provider, ResultItem};
+use gniri_services::search::{self, Image, Provider, ResultItem};
 use gtk::prelude::*;
 use gtk::{glib, pango};
 
@@ -51,6 +51,7 @@ use super::icon::{self, Tile};
 use super::{Found, layout};
 use crate::search_keys::Numbers;
 use crate::services::Services;
+use crate::widgets::keyed::Keyed;
 use crate::widgets::picture;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
 use crate::widgets::set_class;
@@ -110,16 +111,72 @@ pub fn highlight(text: &str, terms: &[String]) -> String {
     markup
 }
 
+/// What a part of the results shows. A part that goes on showing the same is
+/// kept, and with it a press on it that is not let go yet.
+#[derive(Clone, Debug, PartialEq)]
+enum Part {
+    /// Each application's id, name and icon.
+    Apps(Vec<(String, String, Option<String>)>),
+    Provider {
+        id: String,
+        name: String,
+        icon: Option<String>,
+        more: usize,
+        results: Vec<Line>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Line {
+    id: String,
+    name: String,
+    icon: Option<Image>,
+    /// The first line of its description, with the terms in bold.
+    description: Option<String>,
+}
+
+impl Line {
+    fn of(result: &ResultItem, terms: &[String]) -> Self {
+        Self {
+            id: result.id.clone(),
+            name: result.name.clone(),
+            icon: result.icon.clone(),
+            description: result
+                .description
+                .as_deref()
+                .and_then(|description| description.lines().next())
+                .filter(|line| !line.is_empty())
+                .map(|line| highlight(line, terms)),
+        }
+    }
+}
+
+/// A part on screen, and what the arrow keys go through in it.
+#[derive(Clone)]
+struct Shown {
+    section: gtk::Box,
+    found: Rc<[(Found, gtk::Widget)]>,
+}
+
+impl AsRef<gtk::Widget> for Shown {
+    fn as_ref(&self) -> &gtk::Widget {
+        self.section.upcast_ref()
+    }
+}
+
 struct Inner {
     services: Rc<Services>,
     scroll: gtk::ScrolledWindow,
     fade: ScrollFade,
     content: gtk::Box,
+    parts: Keyed<Part, Shown>,
     status: gtk::Box,
     status_text: gtk::Label,
     /// Every result that is shown, in the order the arrow keys take, with
     /// the widget that shows it.
     shown: RefCell<Vec<(Found, gtk::Widget)>>,
+    /// The terms the results were last shown for.
+    shown_for: RefCell<Vec<String>>,
     /// The applications' numbers.
     numbers: Numbers,
 }
@@ -161,36 +218,117 @@ impl Inner {
         layout::search_columns(width, item, GRID_SPACING)
     }
 
-    fn found(&self) -> Vec<Found> {
-        let terms = self.services.overview.with(super::Overview::terms);
+    /// What a search for `terms` found: the applications, as many as fit the
+    /// row, those chosen for it before and then the best matches first; then
+    /// each provider that found something for the overview, not for the quick
+    /// search.
+    fn parts(&self, terms: &[String]) -> Vec<Part> {
         let columns = self.app_columns();
-        self.services.apps.state.with(|apps| {
+        let apps: Vec<_> = self.services.apps.state.with(|apps| {
             self.services.with_habits(|habits| {
-                self.services
-                    .search
-                    .state
-                    .with(|search| super::found(apps, habits, search, &terms, columns))
+                apps.search(&apps::terms(&terms.join(" ")), habits)
+                    .into_iter()
+                    .take(columns)
+                    .map(|app| (app.id.clone(), app.name.clone(), app.icon.clone()))
+                    .collect()
             })
-        })
-    }
-
-    fn app_tile(self: &Rc<Self>, app: &apps::App) -> Tile {
-        let tile = Tile::new(GRID_ICON_SIZE);
-        tile.button.add_css_class("grid-search-result");
-        tile.set(&app.name, app.icon.as_deref());
-        tile.button.connect_clicked({
-            let (services, found) = (Rc::clone(&self.services), Found::App(app.id.clone()));
-            move |_| {
-                let terms = services.overview.with(super::Overview::terms);
-                super::activate_found(&services, &found, &terms);
-            }
         });
-        tile
+        let mut parts = Vec::new();
+        if !apps.is_empty() {
+            parts.push(Part::Apps(apps));
+        }
+        if !terms.is_empty() {
+            self.services.search.state.with(|search| {
+                parts.extend(search.shown().map(|provider: &Provider| {
+                    Part::Provider {
+                        id: provider.id.clone(),
+                        name: provider.name.clone(),
+                        icon: provider.icon.clone(),
+                        more: provider.more(),
+                        results: provider
+                            .results
+                            .iter()
+                            .map(|result| Line::of(result, terms))
+                            .collect(),
+                    }
+                }));
+            });
+        }
+        parts
     }
 
-    fn provider_info(self: &Rc<Self>, provider: &Provider) -> gtk::Button {
+    /// Opens `found` on a click on `button`.
+    fn on_click(&self, button: &gtk::Button, found: Found) {
+        let services = Rc::clone(&self.services);
+        button.connect_clicked(move |_| {
+            let terms = services.overview.with(super::Overview::terms);
+            super::activate_found(&services, &found, &terms);
+        });
+    }
+
+    fn build(&self, part: &Part) -> Shown {
+        let mut found = Vec::new();
+        let child: gtk::Widget = match part {
+            Part::Apps(apps) => {
+                self.numbers.clear();
+                let row = gtk::Box::builder()
+                    .css_classes(["grid-search-results"])
+                    .halign(gtk::Align::Center)
+                    .spacing(GRID_SPACING)
+                    .build();
+                for (id, name, icon) in apps {
+                    let tile = Tile::new(GRID_ICON_SIZE);
+                    tile.button.add_css_class("grid-search-result");
+                    tile.set(name, icon.as_deref());
+                    let app = Found::App(id.clone());
+                    self.on_click(&tile.button, app.clone());
+                    if let Some(number) = self.numbers.next() {
+                        tile.add_overlay(&number);
+                    }
+                    row.append(&tile.button);
+                    found.push((app, tile.button.upcast()));
+                }
+                row.upcast()
+            }
+            Part::Provider {
+                id,
+                name,
+                icon,
+                more,
+                results,
+            } => {
+                let list = gtk::Box::builder()
+                    .css_classes(["list-search-results"])
+                    .orientation(gtk::Orientation::Vertical)
+                    .hexpand(true)
+                    .build();
+                for line in results {
+                    let button = self.list_result(line);
+                    let result = Found::Result {
+                        provider: id.clone(),
+                        result: line.id.clone(),
+                    };
+                    self.on_click(&button, result.clone());
+                    list.append(&button);
+                    found.push((result, button.upcast()));
+                }
+                let content = gtk::Box::builder()
+                    .css_classes(["search-section-content"])
+                    .build();
+                content.append(&self.provider_info(id, name, icon.as_deref(), *more));
+                content.append(&list);
+                content.upcast()
+            }
+        };
+        Shown {
+            section: section(&child),
+            found: found.into(),
+        }
+    }
+
+    fn provider_info(&self, id: &str, name: &str, icon: Option<&str>, more: usize) -> gtk::Button {
         let image = icon::image(PROVIDER_ICON_SIZE);
-        picture::show_app(&image, provider.icon.as_deref());
+        picture::show_app(&image, icon);
         // The details are as tall as the icon; the name is in the middle
         // of what the line under it leaves.
         let details = gtk::Box::builder()
@@ -204,12 +342,11 @@ impl Inner {
                 .ellipsize(pango::EllipsizeMode::End)
                 .build()
         };
-        let name = label(&provider.name);
-        name.set_vexpand(true);
-        name.set_valign(gtk::Align::Center);
-        details.append(&name);
-        if provider.more() > 0 {
-            let more = provider.more();
+        let title = label(name);
+        title.set_vexpand(true);
+        title.set_valign(gtk::Align::Center);
+        details.append(&title);
+        if more > 0 {
             details.append(&label(&fill(
                 &tr_n("%d more", "%d more", more as u64),
                 &[&more],
@@ -226,10 +363,10 @@ impl Inner {
             .valign(gtk::Align::Start)
             .focusable(false)
             .build();
-        button.update_property(&[gtk::accessible::Property::Label(&provider.name)]);
+        button.update_property(&[gtk::accessible::Property::Label(name)]);
         // A click opens the application on the search.
         button.connect_clicked({
-            let (services, provider) = (Rc::clone(&self.services), provider.id.clone());
+            let (services, provider) = (Rc::clone(&self.services), id.to_owned());
             move |_| {
                 let terms = services.overview.with(super::Overview::terms);
                 services.search.send(search::Command::LaunchSearch {
@@ -242,25 +379,20 @@ impl Inner {
         button
     }
 
-    fn list_result(
-        self: &Rc<Self>,
-        provider: &Provider,
-        result: &ResultItem,
-        terms: &[String],
-    ) -> gtk::Button {
+    fn list_result(&self, line: &Line) -> gtk::Button {
         let title = gtk::Box::builder()
             .css_classes(["list-search-result-title"])
             .valign(gtk::Align::Center)
             .build();
         // Without a picture GNOME shows none at all.
-        if result.icon.is_some() {
+        if line.icon.is_some() {
             let image = icon::image(LIST_ICON_SIZE);
-            picture::show(&image, result.icon.as_ref(), picture::UNKNOWN_APP);
+            picture::show(&image, line.icon.as_ref(), picture::UNKNOWN_APP);
             title.append(&image);
         }
         title.append(
             &gtk::Label::builder()
-                .label(&result.name)
+                .label(&line.name)
                 .valign(gtk::Align::Center)
                 .ellipsize(pango::EllipsizeMode::End)
                 .build(),
@@ -270,107 +402,38 @@ impl Inner {
             .halign(gtk::Align::Start)
             .build();
         content.append(&title);
-        // Only the first line of a description, with the terms in bold.
-        let description = result
-            .description
-            .as_deref()
-            .and_then(|description| description.lines().next())
-            .filter(|line| !line.is_empty());
-        if let Some(description) = description {
+        if let Some(description) = &line.description {
             content.append(
                 &gtk::Label::builder()
                     .css_classes(["list-search-result-description"])
-                    .label(highlight(description, terms))
+                    .label(description)
                     .use_markup(true)
                     .valign(gtk::Align::Center)
                     .ellipsize(pango::EllipsizeMode::End)
                     .build(),
             );
         }
-        let button = gtk::Button::builder()
+        gtk::Button::builder()
             .css_classes(["list-search-result"])
             .child(&content)
             .focusable(false)
-            .build();
-        button.connect_clicked({
-            let services = Rc::clone(&self.services);
-            let found = Found::Result {
-                provider: provider.id.clone(),
-                result: result.id.clone(),
-            };
-            move |_| {
-                let terms = services.overview.with(super::Overview::terms);
-                super::activate_found(&services, &found, &terms);
-            }
-        });
-        button
+            .build()
     }
 
-    /// Builds the lists again for what was found.
-    fn rebuild(self: &Rc<Self>) {
-        while let Some(child) = self.content.first_child() {
-            self.content.remove(&child);
-        }
-        self.numbers.clear();
-        let mut shown: Vec<(Found, gtk::Widget)> = Vec::new();
+    /// Shows what was found, keeping the parts that show the same.
+    fn rebuild(&self) {
         let terms = self.services.overview.with(super::Overview::terms);
-        let found = self.found();
-
-        // The applications, in one row in the middle.
-        let apps: Vec<apps::App> = self.services.apps.state.with(|apps| {
-            found
-                .iter()
-                .filter_map(|found| match found {
-                    Found::App(id) => apps.app(id).cloned(),
-                    Found::Result { .. } => None,
-                })
-                .collect()
-        });
-        if !apps.is_empty() {
-            let row = gtk::Box::builder()
-                .css_classes(["grid-search-results"])
-                .halign(gtk::Align::Center)
-                .spacing(GRID_SPACING)
-                .build();
-            for app in &apps {
-                let tile = self.app_tile(app);
-                if let Some(number) = self.numbers.next() {
-                    tile.add_overlay(&number);
-                }
-                row.append(&tile.button);
-                shown.push((Found::App(app.id.clone()), tile.button.upcast()));
-            }
-            self.content.append(&section(&row));
+        let parts = self.parts(&terms);
+        self.parts
+            .show(&parts, Part::clone, |part| self.build(part), |_, _| {});
+        if !matches!(parts.first(), Some(Part::Apps(_))) {
+            self.numbers.clear();
         }
-
-        // Then each provider that found something for the overview, not for
-        // the quick search.
-        self.services.search.state.with(|search| {
-            for provider in search.shown().filter(|_| !terms.is_empty()) {
-                let results = gtk::Box::builder()
-                    .css_classes(["list-search-results"])
-                    .orientation(gtk::Orientation::Vertical)
-                    .hexpand(true)
-                    .build();
-                for result in &provider.results {
-                    let button = self.list_result(provider, result, &terms);
-                    results.append(&button);
-                    shown.push((
-                        Found::Result {
-                            provider: provider.id.clone(),
-                            result: result.id.clone(),
-                        },
-                        button.upcast(),
-                    ));
-                }
-                let content = gtk::Box::builder()
-                    .css_classes(["search-section-content"])
-                    .build();
-                content.append(&self.provider_info(provider));
-                content.append(&results);
-                self.content.append(&section(&content));
-            }
-        });
+        let shown: Vec<_> = parts
+            .iter()
+            .filter_map(|part| self.parts.get(part))
+            .flat_map(|part| part.found.to_vec())
+            .collect();
 
         // `SearchResultsView._updateSearchProgress`.
         let have_results = !shown.is_empty();
@@ -378,7 +441,16 @@ impl Inner {
         self.status.set_visible(!have_results);
         self.shown.replace(shown);
         self.show_status();
-        self.select();
+        // Answers that come for the same search leave the scroll alone, but
+        // for what the keys are on.
+        let fresh = *self.shown_for.borrow() != terms;
+        self.shown_for.replace(terms);
+        let chosen = self.mark();
+        if fresh {
+            self.scroll.vadjustment().set_value(0.0);
+        } else if let Some((widget, true)) = chosen {
+            self.fade.reveal(&widget, false);
+        }
     }
 
     fn show_status(&self) {
@@ -390,23 +462,39 @@ impl Inner {
         });
     }
 
-    /// Shows which result Enter would take: the one the arrow keys are on,
-    /// or the first (`SearchResultsView._maybeSetInitialSelection`).
-    fn select(&self) {
+    fn found(&self) -> Vec<Found> {
+        self.shown
+            .borrow()
+            .iter()
+            .map(|(found, _)| found.clone())
+            .collect()
+    }
+
+    /// Marks the result Enter would take, unless a script typed the search,
+    /// and says which it is and whether the arrow keys chose it.
+    fn mark(&self) -> Option<(gtk::Widget, bool)> {
         let (selected, quiet) = self
             .services
             .overview
-            .with(|overview| (overview.selected, overview.quiet));
-        let selected = if quiet {
-            None
-        } else {
-            Some(selected.unwrap_or(0))
-        };
-        for (index, (_, widget)) in self.shown.borrow().iter().enumerate() {
-            set_class(widget, "selected", selected == Some(index));
-            if selected == Some(index) {
-                self.fade.reveal(widget, true);
-            }
+            .with(|overview| (overview.selected_result.clone(), overview.quiet));
+        let found = self.found();
+        let chosen = super::chosen(&found, selected.as_ref()).filter(|_| !quiet);
+        let shown = self.shown.borrow();
+        for (index, (_, widget)) in shown.iter().enumerate() {
+            set_class(widget, "selected", chosen == Some(index));
+        }
+        let index = chosen?;
+        Some((
+            shown[index].1.clone(),
+            selected.as_ref() == Some(&found[index]),
+        ))
+    }
+
+    /// Marks what Enter would take now, and scrolls it into sight
+    /// (`SearchResultsView._maybeSetInitialSelection`).
+    fn select(&self) {
+        if let Some((widget, _)) = self.mark() {
+            self.fade.reveal(&widget, true);
         }
     }
 }
@@ -440,12 +528,7 @@ impl SearchResults {
 
     /// Everything that is shown, in the order the arrow keys take.
     pub fn found(&self) -> Vec<Found> {
-        self.inner
-            .shown
-            .borrow()
-            .iter()
-            .map(|(found, _)| found.clone())
-            .collect()
+        self.inner.found()
     }
 }
 
@@ -494,10 +577,12 @@ pub fn build(services: &Rc<Services>) -> SearchResults {
         services: Rc::clone(services),
         scroll,
         fade,
+        parts: Keyed::new(&content),
         content,
         status,
         status_text,
         shown: RefCell::new(Vec::new()),
+        shown_for: RefCell::new(Vec::new()),
         numbers: Numbers::default(),
     });
 
@@ -538,16 +623,17 @@ pub fn build(services: &Rc<Services>) -> SearchResults {
                 }
             }
         }),
-        services
-            .overview
-            .select(|overview| (overview.selected, overview.quiet), {
+        services.overview.select(
+            |overview| (overview.selected_result.clone(), overview.quiet),
+            {
                 let inner = Rc::downgrade(&inner);
                 move |_| {
                     if let Some(inner) = inner.upgrade() {
                         inner.select();
                     }
                 }
-            }),
+            },
+        ),
     ];
 
     SearchResults {
