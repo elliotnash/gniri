@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use gniri_core::{FixedClock, LocalTime};
+use gniri_core::LocalTime;
 use serde::Deserialize;
 
 use crate::{
@@ -104,11 +104,11 @@ impl Fixture {
         Self::from_toml(&text).map_err(|error| format!("{}: {error}", path.display()))
     }
 
-    /// The frozen clock, if the scene sets a time.
-    pub fn clock(&self) -> Result<Option<FixedClock>, String> {
+    /// The time the clock stands still at, if the scene sets one.
+    pub fn clock(&self) -> Result<Option<LocalTime>, String> {
         match &self.time {
             Some(time) => LocalTime::parse(time)
-                .map(|time| Some(FixedClock(time)))
+                .map(Some)
                 .map_err(|error| format!("time: {error}")),
             None => Ok(None),
         }
@@ -147,7 +147,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(fixture.clock().unwrap().unwrap().0.hour, 8);
+        assert_eq!(fixture.clock().unwrap().unwrap().hour, 8);
         assert_eq!(
             fixture.power.battery.as_ref().unwrap().icon_name(),
             "battery-level-90-symbolic"

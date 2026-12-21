@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
-use gniri_core::{FixedClock, LocalTime, Store};
+use gniri_core::{LocalTime, Store};
 use gniri_services::auth::{self, Authenticator, Message, Outcome};
 use gniri_services::session::locker::{LOCKED_LINE, REFUSED_STATUS};
 use gniri_services::user::User;
@@ -266,10 +266,11 @@ pub fn run(cli: Cli) -> glib::ExitCode {
         let authenticator: Arc<dyn Authenticator>;
         let (user, time, ticker) = match fixture {
             Some(fixture) => {
-                let now = fixture.clock().ok().flatten().map_or_else(
-                    || gniri_core::Clock::now(&SystemClock),
-                    |FixedClock(now)| now,
-                );
+                let now = fixture
+                    .clock()
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(SystemClock::now);
                 authenticator = Arc::new(auth::Fake {
                     password: fixture.lock.password.clone(),
                 });
@@ -282,7 +283,7 @@ pub fn run(cli: Cli) -> glib::ExitCode {
             None => {
                 let user = User::current();
                 authenticator = Arc::new(auth::Pam::password(&user.name));
-                let time = Store::new(gniri_core::Clock::now(&SystemClock), Rc::clone(&scheduler));
+                let time = Store::new(SystemClock::now(), Rc::clone(&scheduler));
                 let ticker = services::Ticker::start(time.clone(), false);
                 (user, time, Some(ticker))
             }

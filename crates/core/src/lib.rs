@@ -9,8 +9,6 @@ pub mod store;
 pub use calendar::{
     Date, GridDay, Weekday, event_time_text, month_grid, offset_text, time_span_text,
 };
-pub use clock::{
-    Clock, ClockFormat, FixedClock, LocalTime, lock_clock_date, lock_clock_time, panel_clock_text,
-};
+pub use clock::{ClockFormat, LocalTime, lock_clock_date, lock_clock_time, panel_clock_text};
 pub use i18n::{fill, tr, tr_in, tr_n};
 pub use store::{ManualScheduler, Scheduler, Store, Subscription};

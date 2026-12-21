@@ -5,7 +5,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gniri_core::{Clock, LocalTime, Store};
+use gniri_core::{LocalTime, Store};
 use gtk::glib;
 use rustix::io::Errno;
 use rustix::time::{
@@ -17,6 +17,10 @@ use rustix::time::{
 pub struct SystemClock;
 
 impl SystemClock {
+    pub fn now() -> LocalTime {
+        local_time(&glib::DateTime::now_local().expect("the local time is representable"))
+    }
+
     /// Seconds since the epoch of a local time.
     pub fn unix_of(time: &LocalTime) -> i64 {
         glib::DateTime::from_local(
@@ -53,12 +57,6 @@ fn local_time(time: &glib::DateTime) -> LocalTime {
         hour: time.hour() as u8,
         minute: time.minute() as u8,
         second: time.second() as u8,
-    }
-}
-
-impl Clock for SystemClock {
-    fn now(&self) -> LocalTime {
-        local_time(&glib::DateTime::now_local().expect("the local time is representable"))
     }
 }
 

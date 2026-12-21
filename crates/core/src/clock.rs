@@ -85,21 +85,6 @@ impl LocalTime {
     }
 }
 
-/// A source of the current local time.
-pub trait Clock {
-    fn now(&self) -> LocalTime;
-}
-
-/// A clock stopped at one moment.
-#[derive(Clone, Copy, Debug)]
-pub struct FixedClock(pub LocalTime);
-
-impl Clock for FixedClock {
-    fn now(&self) -> LocalTime {
-        self.0
-    }
-}
-
 /// What the panel clock shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockFormat {

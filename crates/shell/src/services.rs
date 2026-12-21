@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gniri_config::Config;
-use gniri_core::{Clock, LocalTime, Scheduler, Store, Subscription};
+use gniri_core::{LocalTime, Scheduler, Store, Subscription};
 use gniri_services::keyboard::LayoutNames;
 use gniri_services::user::User;
 use gniri_services::{
@@ -167,7 +167,7 @@ impl Services {
                 None
             })
         });
-        let time = make.store(frozen.map_or_else(|| SystemClock.now(), |clock| clock.now()));
+        let time = make.store(frozen.unwrap_or_else(SystemClock::now));
         let ticker = frozen
             .is_none()
             .then(|| Ticker::start(time.clone(), config.clock.show_seconds));
@@ -321,9 +321,7 @@ impl Services {
                 |fixture| fixture.notifications.clone(),
                 || {
                     session_bus.add("notifications", |connection, events, commands| {
-                        notifications::backend::run(connection, events, commands, || {
-                            SystemClock.now()
-                        })
+                        notifications::backend::run(connection, events, commands, SystemClock::now)
                     })
                 },
             ),
