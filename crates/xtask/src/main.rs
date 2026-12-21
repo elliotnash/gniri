@@ -153,7 +153,7 @@ fn run() -> Result<bool> {
         && cli.headless
         && parts.len() != 1
     {
-        return check::run_side_by_side(parts);
+        return check::run_side_by_side(parts, cli.refresh);
     }
     // Stopped when it goes out of scope, after the sessions in it.
     let _host = match cli.command {

@@ -555,16 +555,17 @@ pub fn run(only: &[String]) -> Result<bool> {
 
 /// Runs a few parts at once, each in an xtask with a headless host of its
 /// own, whose output is printed when it ends.
-pub fn run_side_by_side(only: &[String]) -> Result<bool> {
+pub fn run_side_by_side(only: &[String], refresh: u32) -> Result<bool> {
     const AT_ONCE: usize = 4;
 
     session::build_gniri()?;
     let xtask = std::env::current_exe()?;
+    let refresh = format!("--refresh={refresh}");
     let run = |part: &str| -> Result<(bool, String)> {
         let (mut reader, writer) = std::io::pipe()?;
         let mut process = Group::spawn_xtask(
             Command::new(&xtask)
-                .args(["--headless", "check", part])
+                .args(["--headless", &refresh, "check", part])
                 .stdin(Stdio::null())
                 .stdout(writer.try_clone()?)
                 .stderr(writer),
