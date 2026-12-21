@@ -399,3 +399,32 @@ fn the_screen_locks_while_logind_does_not_answer() {
     locker.send_blocking(Report::Locked).unwrap();
     setup.session.wait("the lock", |state| state.locked);
 }
+
+/// A logind that never answers what gniri asks it at login.
+struct Slow;
+
+#[zbus::interface(name = "org.freedesktop.login1.Manager")]
+impl Slow {
+    async fn get_session(&self, _id: &str) -> zbus::OwnedObjectPath {
+        std::future::pending().await
+    }
+
+    async fn can_suspend(&self) -> String {
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn the_screen_locks_while_logind_is_still_asked_about_the_session() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let logind = bus.connection();
+    block_on(async {
+        logind.object_server().at(MANAGER_PATH, Slow).await.unwrap();
+        logind.request_name(LOGIND).await.unwrap();
+    });
+    let setup = start(bus, true);
+    setup.session.send(Command::Lock);
+    setup.started();
+}

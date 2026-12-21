@@ -3,14 +3,16 @@
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
-use futures_lite::StreamExt;
 use futures_lite::future::or;
+use futures_lite::{Stream, StreamExt};
 use zbus::OwnedFd;
 
 use super::locker::{Exit, Locker, Report};
 use super::{Command, Event};
 use crate::bus::{self, PATIENCE, Wakes, merge};
 use crate::logind::{self, ManagerProxy, SessionProxy};
+
+type Session = SessionProxy<'static>;
 
 /// A locker that keeps crashing is started again this often, then given
 /// up on.
@@ -31,6 +33,8 @@ enum Wake {
     Sleep(bool),
     Locker(Report),
     Retry,
+    /// logind has found this session.
+    Session(Session),
 }
 
 struct Lock<'a> {
@@ -39,7 +43,7 @@ struct Lock<'a> {
     retry_at: Option<Instant>,
     events: Sender<Event>,
     manager: ManagerProxy<'a>,
-    session: Option<SessionProxy<'a>>,
+    session: Option<Session>,
     lock_on_suspend: bool,
     /// A locker process exists.
     running: bool,
@@ -147,6 +151,42 @@ fn allowed(answer: zbus::Result<String>) -> bool {
     matches!(answer.as_deref(), Ok("yes" | "challenge"))
 }
 
+/// What logind lets the user do, which it may first ask polkit about.
+async fn abilities(manager: &ManagerProxy<'_>) -> Event {
+    Event::Abilities {
+        suspend: allowed(manager.can_suspend().await),
+        restart: allowed(manager.can_reboot().await),
+        power_off: allowed(manager.can_power_off().await),
+    }
+}
+
+/// This session in logind, handed to the loop, and logind's requests to
+/// lock it.
+async fn find_session(
+    connection: &zbus::Connection,
+    id: Option<&str>,
+    found: &Sender<Session>,
+) -> Option<impl Stream<Item = ()> + use<>> {
+    // Without a session (logind missing, or gniri started outside of one)
+    // suspending and locking on request still work.
+    let session = match logind::session(connection, id).await {
+        Ok(session) => session,
+        Err(error) => {
+            eprintln!("gniri: session: cannot find this session in logind: {error}");
+            return None;
+        }
+    };
+    let requests = session.receive_lock_requested().await;
+    found.send(session).await.ok()?;
+    match requests {
+        Ok(requests) => Some(requests.map(drop)),
+        Err(error) => {
+            eprintln!("gniri: session: not listening for logind's Lock: {error}");
+            None
+        }
+    }
+}
+
 /// Calls the `methods` of logind that may first have the user authenticate,
 /// which takes as long as they like: the lock must not wait for that.
 async fn call_interactive(manager: &ManagerProxy<'_>, methods: Receiver<&str>) {
@@ -165,28 +205,11 @@ pub async fn run(
     options: Options,
 ) -> zbus::Result<()> {
     let manager = ManagerProxy::new(&connection).await?;
-    // Without a session (logind missing, or gniri started outside of one)
-    // suspending and locking on request still work.
-    let session = match logind::session(&connection, options.session_id.as_deref()).await {
-        Ok(session) => Some(session),
-        Err(error) => {
-            eprintln!("gniri: session: cannot find this session in logind: {error}");
-            None
-        }
-    };
-
-    let abilities = Event::Abilities {
-        suspend: allowed(manager.can_suspend().await),
-        restart: allowed(manager.can_reboot().await),
-        power_off: allowed(manager.can_power_off().await),
-    };
-    if events.send(abilities).await.is_err() {
-        return Ok(());
-    }
-
     let (reports, locker_reports) = async_channel::unbounded();
-    let mut streams: Vec<Wakes<Wake>> = vec![
-        Box::pin(commands.map(Wake::Command)),
+    let (found, sessions) = async_channel::unbounded();
+    let (lock_requests, requested) = async_channel::unbounded();
+    let mut wakes = merge(vec![
+        Box::pin(commands.map(Wake::Command)) as Wakes<Wake>,
         Box::pin(locker_reports.map(Wake::Locker)),
         Box::pin(
             manager
@@ -194,16 +217,22 @@ pub async fn run(
                 .await?
                 .filter_map(|signal| signal.args().ok().map(|args| Wake::Sleep(args.start))),
         ),
-    ];
-    if let Some(session) = &session {
-        streams.push(Box::pin(
-            session
-                .receive_lock_requested()
-                .await?
-                .map(|_| Wake::LockRequested),
-        ));
-    }
-    let mut wakes = merge(streams);
+        Box::pin(sessions.map(Wake::Session)),
+        Box::pin(requested.map(|()| Wake::LockRequested)),
+    ]);
+    // Beside the loop: a logind slow to answer at login must not hold up a
+    // lock.
+    let told = events.clone();
+    let ask_logind = async {
+        let requests = find_session(&connection, options.session_id.as_deref(), &found).await;
+        let _ = told.send(abilities(&manager).await).await;
+        if let Some(mut requests) = requests {
+            while requests.next().await.is_some() {
+                let _ = lock_requests.send(()).await;
+            }
+        }
+        std::future::pending::<()>().await;
+    };
 
     let mut lock = Lock {
         locker,
@@ -211,7 +240,7 @@ pub async fn run(
         retry_at: None,
         events,
         manager: manager.clone(),
-        session: session.clone(),
+        session: None,
         lock_on_suspend: options.lock_on_suspend,
         running: false,
         locked: false,
@@ -238,7 +267,7 @@ pub async fn run(
                 Wake::Command(Command::Suspend) => call("Suspend"),
                 Wake::Command(Command::Restart) => call("Reboot"),
                 Wake::Command(Command::PowerOff) => call("PowerOff"),
-                Wake::Command(Command::Lock) => match &session {
+                Wake::Command(Command::Lock) => match &lock.session {
                     Some(session) => {
                         if let Err(error) = bus::limited(PATIENCE, session.lock()).await {
                             eprintln!("gniri: session: Lock failed: {error}");
@@ -279,9 +308,10 @@ pub async fn run(
                         break; // The shell went away.
                     }
                 }
+                Wake::Session(session) => lock.session = Some(session),
             }
         }
     };
-    or(follow, call_interactive(&manager, called)).await;
+    or(follow, or(call_interactive(&manager, called), ask_logind)).await;
     Ok(())
 }
