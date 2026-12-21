@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The quick settings grid. Port of `QuickSettingsLayout` in
-//! `js/ui/quickSettings.js`.
+//! The quick settings grid.
 //!
 //! Items flow left to right into rows of equal-width columns; an item can
 //! span several columns. An item may own a menu, which is laid out under
@@ -16,15 +15,11 @@ use gtk::{glib, graphene};
 
 use crate::widgets::motion::Eased;
 
-/// GNOME Shell places an open menu one pixel left of and above where the
-/// grid makes room for it: the menus live in an overlay bound to the menu's
-/// outer box plus an offset, and the offset leaves out the box's 1px border.
-/// Measured on GNOME Shell 51.1 (tests/visual/reference: the grid is at x
-/// 1403 and the row above the menu ends at y 295; the menu is at 1402, 294).
+/// An open menu sits a pixel left of and above the room the grid makes for
+/// it, over the menu's 1px border, as GNOME's does.
 const MENU_OFFSET: (i32, i32) = (-1, -1);
 
-/// How long `QuickSettingsMenu._setDimmed` takes: as the transition of
-/// `.popup-menu-content.shaded` in the theme.
+/// As long as the theme's transition of `.popup-menu-content.shaded`.
 const DIM_TIME: u32 = 400;
 
 struct Item {
@@ -65,7 +60,7 @@ mod imp {
     }
 
     impl QuickGrid {
-        /// The visible items, row by row (`_getRows`).
+        /// The visible items, row by row.
         fn rows<'a>(&self, items: &'a [Item]) -> Vec<Vec<&'a Item>> {
             let columns = self.columns.get().max(1);
             let mut rows: Vec<Vec<&Item>> = Vec::new();
@@ -149,11 +144,9 @@ mod imp {
             let items = self.items.borrow();
             let columns = self.columns.get().max(1) as i32;
             if orientation == gtk::Orientation::Horizontal {
-                // `_getMaxChildWidth`: every column is as wide as the widest
-                // item per column it spans. St caps a toggle's natural
-                // width with `max-width`; GTK has no such property, so the
-                // minimum widths decide alone and a long label is cut
-                // short rather than widening the menu.
+                // Every column is as wide as the widest item per column it
+                // spans. The minimum widths decide alone, so that a long
+                // label is cut short rather than widening the menu.
                 let min =
                     items
                         .iter()
@@ -234,9 +227,7 @@ glib::wrapper! {
 }
 
 impl QuickGrid {
-    /// `row_spacing` and `column_spacing` are `.quick-settings-grid`'s
-    /// `spacing-rows` and `spacing-columns`, St properties GTK has no CSS
-    /// for.
+    /// The spacings are given here: GTK has no CSS for them.
     pub fn new(columns: usize, row_spacing: i32, column_spacing: i32) -> Self {
         let grid: Self = glib::Object::new();
         grid.add_css_class("quick-settings-grid");
@@ -269,9 +260,7 @@ impl QuickGrid {
         self.queue_resize();
     }
 
-    /// Dims every item, leaving the menus as they are. GNOME dims the whole
-    /// menu under the open submenu (`QuickSettingsMenu._setDimmed`), which is
-    /// a child of this grid here.
+    /// Dims every item, leaving the menus as they are.
     pub fn set_dimmed(&self, dimmed: bool) {
         let brightness = if dimmed {
             crate::style::token("quick-settings-dim-brightness")

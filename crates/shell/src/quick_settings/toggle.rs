@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Quick toggles. Port of `QuickToggle` and `QuickMenuToggle` in
-//! `js/ui/quickSettings.js`.
+//! Quick toggles.
 
 use gtk::prelude::*;
 
-/// Sets or clears the `:checked` state St gives a toggled button.
+/// Sets or clears the `:checked` state of a toggled button.
 pub fn set_checked(widget: &impl IsA<gtk::Widget>, checked: bool) {
     if checked {
         widget.set_state_flags(gtk::StateFlags::CHECKED, false);
@@ -54,10 +53,9 @@ fn contents(title: &str) -> (gtk::Button, gtk::Image, gtk::Label) {
     titles.append(&title);
     titles.append(&subtitle);
 
-    // St centres the row, as tall as its text, in the button and the icon
-    // in the row. For one line of text both leave half a pixel over, so the
-    // icon ends up a pixel above the button's centre; centring the row here
-    // too reproduces that.
+    // The row, as tall as its text, is centred in the button and the icon
+    // in the row. For one line of text both leave half a pixel over, which
+    // puts the icon a pixel above the button's centre.
     let row = gtk::Box::builder()
         .css_classes(["quick-toggle-box"])
         .valign(gtk::Align::Center)
@@ -85,7 +83,7 @@ impl Toggle {
         }
     }
 
-    /// A toggle with a menu button. `QuickMenuToggle`.
+    /// A toggle with a menu button.
     pub fn with_menu(title: &str, icon_name: &str) -> Self {
         let (button, icon, subtitle) = contents(title);
         icon.set_icon_name(Some(icon_name));
@@ -143,7 +141,7 @@ impl Toggle {
         self.root.set_visible(visible);
     }
 
-    /// Shows or hides the menu button (`menu-enabled`).
+    /// Shows or hides the menu button.
     pub fn set_menu_enabled(&self, enabled: bool) {
         if let Some((separator, arrow)) = &self.menu {
             separator.set_visible(enabled);

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The quick settings menu. Port of `QuickSettings` in `js/ui/panel.js`
-//! and the items under `js/ui/status/`.
+//! The quick settings menu.
 
 mod grid;
 mod menu;
@@ -28,15 +27,12 @@ use crate::timer::Timer;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::set_class;
 
-/// `.quick-settings-grid`: `spacing-rows` and `spacing-columns`,
-/// `$base_padding * 2`.
+/// The theme's `$base_padding * 2`, between rows and between columns.
 const GRID_SPACING: i32 = 12;
-/// `QuickSettings`: two columns.
 const COLUMNS: usize = 2;
 
 /// The menu and what keeps it up to date. Dropping it stops the updates.
 pub struct QuickSettings {
-    /// `.popup-menu-content.quick-settings`
     pub widget: Frosted,
     _subscriptions: Vec<Subscription>,
 }
@@ -111,8 +107,7 @@ fn close_submenu(services: &Rc<Services>) {
 }
 
 /// An entry that opens a panel of the settings application and closes the
-/// whole menu (`addSettingsAction`). Nothing is added without a settings
-/// program.
+/// whole menu. Nothing is added without a settings program.
 fn add_settings_action(
     services: &Rc<Services>,
     menu: &ToggleMenu,
@@ -126,7 +121,7 @@ fn add_settings_action(
     }
 }
 
-/// A toggle for one on/off setting (`status/darkMode.js` and the like).
+/// A toggle for one on/off setting.
 fn simple_toggle(
     title: &str,
     icon: &str,
@@ -204,11 +199,9 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
     grid.add(&do_not_disturb.root, 1, None);
 
     airplane_toggle(services, &grid, &mut subscriptions);
-    // Where an extension's toggle goes (`addExternalIndicator`).
     caffeine_toggle(services, &grid, &mut subscriptions);
 
-    // While a submenu is open everything else in the menu is dimmed
-    // (`QuickSettingsMenu._setDimmed`).
+    // While a submenu is open everything else in the menu is dimmed.
     let widget = Frosted::new(
         &["popup-menu-content", "quick-settings"],
         pixels("quick-settings-radius"),
@@ -228,8 +221,7 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
     }
 }
 
-/// One of the two volume sliders of `status/volume.js`, with its device
-/// menu.
+/// One of the two volume sliders, with its device menu.
 struct VolumeSlider {
     icon: &'static str,
     submenu: Submenu,
@@ -309,7 +301,6 @@ fn volume_slider(
     grid.add(&row.root, COLUMNS, Some(menu.root.upcast_ref()));
 }
 
-/// `OutputStreamSlider` in `status/volume.js`.
 fn output_slider(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let slider = VolumeSlider {
         icon: "audio-volume-muted-symbolic",
@@ -328,7 +319,7 @@ fn output_slider(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut 
     volume_slider(slider, services, grid, subscriptions);
 }
 
-/// `InputStreamSlider` in `status/volume.js`: only while something records.
+/// The microphone's slider, there only while something records.
 fn input_slider(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let slider = VolumeSlider {
         icon: "microphone-sensitivity-muted-symbolic",
@@ -347,7 +338,6 @@ fn input_slider(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut V
     volume_slider(slider, services, grid, subscriptions);
 }
 
-/// `BrightnessItem` in `status/brightness.js`.
 fn brightness_slider(
     services: &Rc<Services>,
     grid: &QuickGrid,
@@ -370,7 +360,6 @@ fn brightness_slider(
     grid.add(&row.root, COLUMNS, None);
 }
 
-/// `NMWiredToggle` in `status/network.js`.
 fn wired_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let toggle = Toggle::new(&tr("Wired"), "network-wired-symbolic");
     toggle.connect_clicked({
@@ -398,8 +387,7 @@ fn wired_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut V
     grid.add(&toggle.root, 1, None);
 }
 
-/// One row of the Wi-Fi menu. `NMWirelessNetworkItem` in
-/// `status/network.js`.
+/// One row of the Wi-Fi menu.
 fn network_entry(services: &Rc<Services>, network: &network::Network) -> Entry {
     let mut entry = Entry::new(&network.ssid, {
         let (services, network) = (Rc::clone(services), network.clone());
@@ -413,7 +401,7 @@ fn network_entry(services: &Rc<Services>, network: &network::Network) -> Entry {
             } else {
                 // It wants more than a password (a user name, a
                 // certificate): only the settings application can set
-                // that up, and GNOME opens it too.
+                // that up.
                 services.open_settings("wifi");
                 return;
             }
@@ -431,7 +419,6 @@ fn network_entry(services: &Rc<Services>, network: &network::Network) -> Entry {
     entry
 }
 
-/// `NMWirelessToggle` in `status/network.js`.
 fn wifi_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let toggle = Toggle::with_menu(&tr("Wi-Fi"), "network-wireless-disabled-symbolic");
     toggle.connect_clicked({
@@ -473,7 +460,6 @@ fn wifi_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Ve
     grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }
 
-/// `NMVpnToggle` in `status/network.js`.
 fn vpn_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let toggle = Toggle::with_menu(&tr("VPN"), "network-vpn-disabled-symbolic");
     toggle.connect_clicked({
@@ -531,9 +517,8 @@ fn vpn_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec
     grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }
 
-/// One row of the Bluetooth menu. `BluetoothDeviceItem` in
-/// `status/bluetooth.js`: a click connects or disconnects, and the menu
-/// stays open to show it happen.
+/// One row of the Bluetooth menu: a click connects or disconnects, and the
+/// menu stays open to show it happen.
 fn device_entry(services: &Rc<Services>, device: &bluetooth::Device) -> Entry {
     let mut entry = Entry::new(&device.name, {
         let (services, activated) = (Rc::clone(services), device.activated());
@@ -544,7 +529,6 @@ fn device_entry(services: &Rc<Services>, device: &bluetooth::Device) -> Entry {
         }
     })
     .icon(&device.icon_name());
-    // GNOME shows a spinner while a request is under way.
     entry.detail = Some(match device.status {
         bluetooth::Status::Connecting => tr("Connecting…"),
         bluetooth::Status::Disconnecting => tr("Disconnecting…"),
@@ -555,7 +539,6 @@ fn device_entry(services: &Rc<Services>, device: &bluetooth::Device) -> Entry {
     entry
 }
 
-/// `BluetoothToggle` in `status/bluetooth.js`.
 fn bluetooth_toggle(
     services: &Rc<Services>,
     grid: &QuickGrid,
@@ -581,9 +564,9 @@ fn bluetooth_toggle(
         subscriptions,
     );
 
-    // GNOME shows the toggle by the Bluetooth kill switch, not by the
-    // adapter: on some laptops the adapter goes away while it is switched
-    // off, and the toggle is what switches it back on.
+    // The toggle shows by the Bluetooth kill switch, not by the adapter: on
+    // some laptops the adapter goes away while it is switched off, and the
+    // toggle is what switches it back on.
     let update_visible = {
         let (toggle, services) = (toggle.clone(), Rc::clone(services));
         move || {
@@ -621,7 +604,6 @@ fn bluetooth_toggle(
     grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }
 
-/// `PowerProfilesToggle` in `status/powerProfiles.js`.
 fn power_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let toggle = Toggle::with_menu(
         &tr_in("Quick settings button title", "Power Mode"),
@@ -681,7 +663,6 @@ fn power_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut V
     grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }
 
-/// `RfkillToggle` in `status/rfkill.js`.
 fn airplane_toggle(
     services: &Rc<Services>,
     grid: &QuickGrid,
@@ -705,8 +686,8 @@ fn airplane_toggle(
     grid.add(&toggle.root, 1, None);
 }
 
-/// `CaffeineToggle` in the Caffeine extension's `extension.js`. A click
-/// switches it on until it is switched off; the menu has the times.
+/// A click switches Caffeine on until it is switched off; the menu has the
+/// times.
 fn caffeine_toggle(
     services: &Rc<Services>,
     grid: &QuickGrid,
