@@ -83,6 +83,19 @@ pub(super) fn end_session_and_idle(tally: &mut Tally) -> Result<()> {
     checker.expect("confirming asks niri to quit", |session| {
         sent(session, "niri: Quit")
     });
+    checker.session.gniri_msg(&["power-off"])?;
+    checker.expect("(asked again)", |session| {
+        Ok(dialog_text(session, TITLE)?.as_deref() == Some("Power Off"))
+    });
+    checker.session.gniri_msg(&["debug", "locked"])?;
+    checker.expect("the session locking closes the dialog", |session| {
+        Ok(surface(session, "gniri-dialog")?.is_none())
+    });
+    checker.session.gniri_msg(&["debug", "locked", "--off"])?;
+    checker.expect("and no minute counts down behind the lock", |session| {
+        Ok(surface(session, "gniri-dialog")?.is_none() && !sent(session, "session: PowerOff")?)
+    });
+
     println!("idle");
     checker.session.gniri_msg(&["debug", "idle", "dim"])?;
     checker.expect("four fifths of the way the screen dims", |session| {

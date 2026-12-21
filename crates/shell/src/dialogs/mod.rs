@@ -413,6 +413,13 @@ impl Dialogs {
         }
     }
 
+    /// Closes what is open, as the lock screen has the screen now.
+    fn session_locked(&self) {
+        self.show_end_session(self.services.end_session.get());
+        self.show_network(self.services.network_agent.state.get().request.as_ref());
+        self.show_pairing(self.services.bluetooth_agent.state.get().request.as_ref());
+    }
+
     /// The outputs there are have changed. A dialog whose output is gone
     /// opens again where the user is now, and a question that had no
     /// output to be asked on is asked.
@@ -457,6 +464,14 @@ pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
         pairing: RefCell::new(None),
     });
     let subscriptions = vec![
+        services.session.state.select(|session| session.locked, {
+            let dialogs = Rc::clone(&dialogs);
+            move |locked| {
+                if *locked {
+                    dialogs.session_locked();
+                }
+            }
+        }),
         services.end_session.select(|kind| *kind, {
             let dialogs = Rc::clone(&dialogs);
             move |kind| dialogs.show_end_session(*kind)
