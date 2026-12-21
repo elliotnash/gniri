@@ -259,9 +259,6 @@ impl View {
         filter: Option<&Section>,
         fresh: bool,
     ) {
-        while let Some(child) = self.filters.first_child() {
-            self.filters.remove(&child);
-        }
         if let Some(filter) = filter
             && !sections.contains(filter)
         {
@@ -269,28 +266,34 @@ impl View {
         }
         self.filters_scroll
             .set_visible(sections.len() > 1 || filter.is_some());
-        for section in sections {
-            let button = gtk::Button::builder()
-                .css_classes(["quick-search-filter"])
-                .label(section_name(&self.services, &section))
-                .focusable(false)
-                .build();
-            let selected = filter == Some(&section);
-            set_class(&button, "selected", selected);
-            if fresh && selected {
-                self.filters_fade.reveal(&button, true);
-            }
-            button.connect_clicked({
-                let services = Rc::clone(&self.services);
-                move |_| {
-                    services.quick_search.update(|state| {
-                        let chosen = state.filter.as_ref() == Some(&section);
-                        state.set_filter((!chosen).then(|| section.clone()));
-                    });
+        self.filters.show(
+            &sections,
+            Section::clone,
+            |section| {
+                let button = gtk::Button::builder()
+                    .css_classes(["quick-search-filter"])
+                    .focusable(false)
+                    .build();
+                button.connect_clicked({
+                    let (services, section) = (Rc::clone(&self.services), section.clone());
+                    move |_| {
+                        services.quick_search.update(|state| {
+                            let chosen = state.filter.as_ref() == Some(&section);
+                            state.set_filter((!chosen).then(|| section.clone()));
+                        });
+                    }
+                });
+                button
+            },
+            |button, section| {
+                button.set_label(&section_name(&self.services, section));
+                let selected = filter == Some(section);
+                set_class(button, "selected", selected);
+                if fresh && selected {
+                    self.filters_fade.reveal(button, true);
                 }
-            });
-            self.filters.append(&button);
-        }
+            },
+        );
         if fresh && filter.is_none() {
             self.filters_fade.to_start();
         }
