@@ -16,8 +16,10 @@
 use std::io::{Seek, Write};
 use std::os::fd::AsFd;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_channel::Sender;
+use futures_lite::future::block_on;
 use wayland_client::protocol::{wl_output::WlOutput, wl_registry};
 use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
 use wayland_protocols_wlr::gamma_control::v1::client::{
@@ -27,9 +29,12 @@ use wayland_protocols_wlr::gamma_control::v1::client::{
 
 use super::{gamma_table, white_point};
 use crate::model::Link;
-use crate::thread;
 use crate::toggles::{Command, Event, State};
-use crate::wayland;
+use crate::{bus, thread, wayland};
+
+/// How often the outputs whose control failed are asked for again: the
+/// program that had their gamma may have let go of it.
+const RETRY: Duration = Duration::from_secs(60);
 
 struct Output {
     /// The registry's name for it.
@@ -43,11 +48,25 @@ struct Output {
 struct Shared {
     on: bool,
     white: [f64; 3],
+    manager: Option<ZwlrGammaControlManagerV1>,
     outputs: Vec<Output>,
     events: Sender<Event>,
 }
 
 impl Shared {
+    /// Asks for the gamma control of every output that has none.
+    fn take_controls(&mut self, queue: &QueueHandle<Client>) {
+        let Some(manager) = &self.manager else {
+            return;
+        };
+        for output in &mut self.outputs {
+            if output.control.is_none() {
+                output.control =
+                    Some(manager.get_gamma_control(&output.output, queue, output.name));
+            }
+        }
+    }
+
     /// Sends `output`'s table for the current setting.
     fn apply(&self, output: &Output) {
         let (Some(control), Some(size)) = (&output.control, output.size) else {
@@ -84,23 +103,6 @@ fn table_file(table: &[u16]) -> std::io::Result<std::fs::File> {
 /// What the event thread dispatches into.
 struct Client {
     shared: Arc<Mutex<Shared>>,
-    manager: Option<ZwlrGammaControlManagerV1>,
-}
-
-impl Client {
-    /// Asks for the gamma control of every output that has none yet.
-    fn take_controls(&self, queue: &QueueHandle<Self>) {
-        let Some(manager) = &self.manager else {
-            return;
-        };
-        let mut shared = self.shared.lock().expect("no thread panics holding it");
-        for output in &mut shared.outputs {
-            if output.control.is_none() {
-                output.control =
-                    Some(manager.get_gamma_control(&output.output, queue, output.name));
-            }
-        }
-    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -120,22 +122,19 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
             } => match interface.as_str() {
                 "wl_output" => {
                     let output = registry.bind::<WlOutput, _, _>(name, version.min(4), queue, ());
-                    client
-                        .shared
-                        .lock()
-                        .expect("no thread panics holding it")
-                        .outputs
-                        .push(Output {
-                            name,
-                            output,
-                            control: None,
-                            size: None,
-                        });
-                    client.take_controls(queue);
+                    let mut shared = client.shared.lock().expect("no thread panics holding it");
+                    shared.outputs.push(Output {
+                        name,
+                        output,
+                        control: None,
+                        size: None,
+                    });
+                    shared.take_controls(queue);
                 }
                 "zwlr_gamma_control_manager_v1" => {
-                    client.manager = Some(registry.bind(name, 1, queue, ()));
-                    client.take_controls(queue);
+                    let mut shared = client.shared.lock().expect("no thread panics holding it");
+                    shared.manager = Some(registry.bind(name, 1, queue, ()));
+                    shared.take_controls(queue);
                 }
                 _ => {}
             },
@@ -233,6 +232,7 @@ pub fn spawn(temperature: u32) -> (Link<State>, Tuner) {
     let shared = Arc::new(Mutex::new(Shared {
         on: false,
         white: white_point(temperature),
+        manager: None,
         outputs: Vec::new(),
         events,
     }));
@@ -241,23 +241,30 @@ pub fn spawn(temperature: u32) -> (Link<State>, Tuner) {
     };
 
     let queue = connection.new_event_queue();
-    connection.display().get_registry(&queue.handle(), ());
+    let handle = queue.handle();
+    connection.display().get_registry(&handle, ());
     let client = Client {
         shared: Arc::clone(&shared),
-        manager: None,
     };
     if !wayland::dispatch("night-light", queue, client) {
         return (link, Tuner::default());
     }
 
     thread::spawn("night-light-commands", move || {
-        while let Ok(Command::Set(on)) = commands.recv_blocking() {
+        loop {
+            let command = block_on(bus::within(RETRY, commands.recv()));
             let mut shared = shared.lock().expect("no thread panics holding it");
-            shared.on = on;
-            for output in &shared.outputs {
-                shared.apply(output);
+            match command {
+                Some(Ok(Command::Set(on))) => {
+                    shared.on = on;
+                    for output in &shared.outputs {
+                        shared.apply(output);
+                    }
+                    shared.report();
+                }
+                Some(Err(_)) => break,
+                None => shared.take_controls(&handle),
             }
-            shared.report();
             drop(shared);
             if connection.flush().is_err() {
                 break;
