@@ -37,13 +37,10 @@ pub enum Hello {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Report {
-    /// A turn ended: what Claude said last, and why it ended (`answer`,
-    /// `aborted`, `refusal`, `error`).
+    /// A turn ended: what Claude said last.
     Turn {
         #[serde(default)]
         answer: Option<String>,
-        #[serde(default)]
-        reason: Option<String>,
     },
     Measure {
         #[serde(default, rename = "rateLimits")]

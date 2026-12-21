@@ -292,7 +292,7 @@ impl Worker {
                     return;
                 };
                 match report {
-                    Report::Turn { answer, .. } => {
+                    Report::Turn { answer } => {
                         if let Some(answer) = answer.filter(|answer| !answer.trim().is_empty()) {
                             self.answers.insert(pid, answer);
                             self.publish();
