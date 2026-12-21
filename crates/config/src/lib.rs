@@ -743,7 +743,49 @@ mod tests {
                 settings: "my-settings".to_owned(),
             },
         };
-        assert_eq!(parse(EVERY_KEY).unwrap(), expected);
+        let config = parse(EVERY_KEY).unwrap();
+        assert_eq!(config, expected);
+        assert_eq!(
+            config.clock.format(),
+            ClockFormat {
+                hour12: true,
+                show_date: false,
+                show_weekday: true,
+                show_seconds: true,
+            }
+        );
+        assert_eq!(
+            config.date_menu.week_start.map(WeekStart::weekday),
+            Some(gniri_core::Weekday::Monday)
+        );
+    }
+
+    /// The settings the schema knows, as `section.key`, from what it says
+    /// of an unknown one.
+    fn known_keys() -> BTreeSet<String> {
+        let expected = |text: &str| -> Vec<String> {
+            let error = parse(text).unwrap_err().to_string();
+            let (_, names) = error.split_once("expected").unwrap();
+            names
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect()
+        };
+        expected("[no_such_section]")
+            .into_iter()
+            .flat_map(|section| {
+                expected(&format!("[{section}]\nno_such_key = 0"))
+                    .into_iter()
+                    .map(move |key| format!("{section}.{key}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_key_is_every_setting() {
+        assert_eq!(keys(EVERY_KEY), known_keys());
     }
 
     #[test]
