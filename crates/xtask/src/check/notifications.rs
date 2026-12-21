@@ -5,8 +5,8 @@ use std::time::Duration;
 use anyhow::Result;
 
 use super::{
-    BANNER_TIME, Checker, Tally, click, click_on, click_status_button, count_on_stage, has_state,
-    key, on_stage, on_surface, panel, sent, sent_to, surface, text_of, text_on,
+    BANNER_TIME, Checker, Tally, area, click, click_on, click_status_button, count_on_stage,
+    has_state, key, on_stage, on_surface, panel, sent, sent_to, surface, text_of, text_on,
 };
 use crate::session::Session;
 use crate::tree;
@@ -245,6 +245,20 @@ pub(super) fn notifications(tally: &mut Tally) -> Result<()> {
         Ok(
             group_titles(session)?.first().map(String::as_str) == Some("Ping")
                 && long_open(session)?,
+        )
+    });
+    let width = |session: &Session| -> Result<f64> {
+        Ok(area(session, "gniri-stage", ".datemenu-popover")?[2])
+    };
+    let before = width(&checker.session)?;
+    notify(
+        &checker.session,
+        &["--app", &"Endless".repeat(100), "Named", "At length"],
+    )?;
+    checker.expect("a long name keeps to the menu's width", |session| {
+        Ok(
+            group_titles(session)?.first().map(String::as_str) == Some("Named")
+                && width(session)? == before,
         )
     });
 

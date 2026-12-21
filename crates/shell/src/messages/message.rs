@@ -311,7 +311,7 @@ impl Message {
 
     /// The application's name and icon in the header.
     pub fn set_source(&self, title: &str, icon: Option<&Image>) {
-        self.source_title.set_label(title);
+        self.source_title.set_markup(&markup::title(title));
         picture::show(&self.source_icon, icon, "application-x-executable-symbolic");
     }
 
@@ -357,7 +357,8 @@ impl Message {
                 .hexpand(true)
                 .child(
                     &gtk::Label::builder()
-                        .label(&action.label)
+                        .label(markup::title(&action.label))
+                        .use_markup(true)
                         .ellipsize(pango::EllipsizeMode::End)
                         .build(),
                 )

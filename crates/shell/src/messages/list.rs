@@ -11,9 +11,9 @@ use std::rc::{Rc, Weak};
 
 use gniri_core::Subscription;
 use gniri_services::mpris::{self, Player};
-use gniri_services::notifications::{self, Command, Image, Notification};
-use gtk::glib;
+use gniri_services::notifications::{self, Command, Image, Notification, markup};
 use gtk::prelude::*;
+use gtk::{glib, pango};
 
 use super::group::MessageGroup;
 use super::media::MediaCard;
@@ -222,6 +222,7 @@ impl Inner {
         let title = gtk::Label::builder()
             .css_classes(["message-group-title"])
             .valign(gtk::Align::Center)
+            .ellipsize(pango::EllipsizeMode::End)
             .build();
         let collapse = gtk::Button::builder()
             .css_classes(["message-collapse-button", "icon-button"])
@@ -336,7 +337,7 @@ impl Inner {
                     .entry(source.key.clone())
                     .or_insert_with(|| self.build_group(&source.key));
                 let title = source.display_title();
-                group.title.set_label(&title);
+                group.title.set_markup(&markup::title(&title));
                 group.cards.retain(|id, _| {
                     source
                         .notifications
