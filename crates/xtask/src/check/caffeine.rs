@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -120,6 +122,15 @@ pub(super) fn caffeine(tally: &mut Tally) -> Result<()> {
     checker.session.gniri_msg(&["caffeine", "--for", "90"])?;
     checker.expect("and on, for a time if it is given one", |session| {
         Ok(indicator(session)? == Some(Some("01:30:00".to_owned())))
+    });
+    let longest = r#"{"Caffeine":{"switch":"On","minutes":4294967295}}"#;
+    let mut socket = UnixStream::connect(checker.session.gniri_socket())?;
+    writeln!(socket, "{longest}")?;
+    let mut answer = String::new();
+    BufReader::new(socket).read_line(&mut answer)?;
+    checker.expect("a request over the socket may ask for longer", |session| {
+        Ok(answer.starts_with("{\"Ok\"")
+            && indicator(session)?.is_some_and(|left| left.is_some_and(|left| left.len() > 8)))
     });
     checker.session.gniri_msg(&["caffeine", "off"])?;
     checker.expect("(it is off)", |session| Ok(indicator(session)?.is_none()));

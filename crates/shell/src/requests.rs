@@ -31,7 +31,8 @@ pub fn answer(
         Request::Volume { key } => change_volume(services, outputs, key),
         Request::Brightness { step } => change_brightness(services, outputs, step),
         Request::Caffeine { switch, minutes } => {
-            let length = minutes.map(|minutes| minutes * 60);
+            // Only `gniri msg` holds the minutes to its range.
+            let length = minutes.map(|minutes| minutes.saturating_mul(60));
             caffeine::request(services, switch, length).map(|()| Value::Null)
         }
         Request::Lock => {
