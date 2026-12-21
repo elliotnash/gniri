@@ -30,6 +30,7 @@ pub fn read_file(path: &Path) -> Option<gdk::Texture> {
             return Some(texture);
         }
         let texture = gdk::Texture::from_filename(path).ok()?;
+        files.retain(|_, (_, texture)| texture.upgrade().is_some());
         files.insert(path.to_owned(), (written, texture.downgrade()));
         Some(texture)
     })
@@ -253,6 +254,31 @@ pub fn show_app(image: &gtk::Image, icon: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_forgotten_once_nothing_shows_it() {
+        let directory = std::env::temp_dir().join(format!("gniri-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let pixel = gdk::MemoryTexture::new(
+            1,
+            1,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_static(&[0, 0, 0, 255]),
+            4,
+        );
+        let [first, second] = ["first.png", "second.png"].map(|name| directory.join(name));
+        for path in [&first, &second] {
+            pixel.save_to_png(path).unwrap();
+        }
+
+        let shown = read_file(&first).unwrap();
+        assert_eq!(read_file(&first), Some(shown.clone()), "shared while shown");
+        drop(shown);
+        let _shown = read_file(&second).unwrap();
+        let kept: Vec<PathBuf> = FILES.with_borrow(|files| files.keys().cloned().collect());
+        assert_eq!(kept, [second]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn an_address_that_fails_is_left_alone_for_longer_each_time() {
