@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The dialog that asks before logging out, restarting or powering off,
-//! and does it by itself after a minute. Port of
-//! `js/ui/endSessionDialog.js`.
-//!
-//! In GNOME the dialog belongs to gnome-session, which also lists the
-//! applications that object. Here the shell asks, then tells logind (or,
-//! to log out, niri) itself.
+//! and does it by itself after a minute. The shell asks, then tells logind
+//! (or, to log out, niri) itself.
 
 use gniri_core::{fill, tr, tr_in, tr_n};
 use std::rc::Rc;
@@ -20,7 +16,7 @@ use super::{Modal, Stack, message_content};
 use crate::services::Services;
 use crate::timer::Timer;
 
-/// gnome-session opens the dialog with this many seconds to decide.
+/// The seconds there are to decide.
 pub const SECONDS: u32 = 60;
 
 /// What the dialog asks about.
@@ -93,16 +89,13 @@ impl Kind {
 }
 
 /// The seconds the dialog shows with `left` of `total` remaining: it
-/// counts in tens until the last ten. Port of `_roundSecondsToInterval`.
+/// counts in tens until the last ten.
 pub fn display_seconds(total: u32, left: f64, interval: u32) -> u32 {
     let mut time = left.ceil().max(0.0) as u32;
-    // Final count down is in decrements of 1
     if time <= interval {
         return time;
     }
-    // Round up higher than last displayable time interval
     time += interval - 1;
-    // Then round down to that time interval
     if time > total {
         total
     } else {
@@ -158,8 +151,7 @@ pub fn open(
         let services = Rc::clone(services);
         move || services.end_session.update(|open| *open = None)
     };
-    // `_updateButtons`: Cancel first, which also makes it the button the
-    // keyboard starts on.
+    // Cancel first, which also makes it the button the keyboard starts on.
     let cancel_button = modal.add_button(&tr("Cancel"), cancel.clone());
     modal.add_button(&kind.confirm_label(), {
         let services = Rc::clone(services);
@@ -167,7 +159,7 @@ pub fn open(
     });
     modal.on_escape(cancel);
 
-    // `_startTimer`. A fixture's clock stands still, and so does this.
+    // A fixture's clock stands still, and so does this.
     let countdown = Timer::default();
     if !services.sandboxed {
         let started = Instant::now();

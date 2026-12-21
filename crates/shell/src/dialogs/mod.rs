@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Modal dialogs: a shade over the whole output with a dialog in its
-//! middle. Port of `js/ui/modalDialog.js` and `js/ui/dialog.js`.
+//! middle.
 //!
 //! A dialog has a surface of its own, on the overlay layer, mapped only
 //! while the dialog is open. The shade and the dialog are both blurred
-//! (docs/DECISIONS.md, M4), and the surface takes the keyboard, as GNOME's
-//! modal grab does. A dialog fades out as a picture of the screen, which
-//! takes the blur along ([`Frosted`]).
+//! (docs/DECISIONS.md, M4), and the surface takes the keyboard. A dialog
+//! fades out as a picture of the screen, which takes the blur along
+//! ([`Frosted`]).
 //!
 //! The menus' stage and the quick search take the keyboard on that layer
 //! too, and of two such surfaces niri gives it to the older, whichever is
-//! in front. So the open dialogs are kept in a stack ([`Modals`]), as
-//! GNOME keeps its modal grabs, and while one is open everything under it
-//! lets go of the keyboard (docs/DECISIONS.md, "A dialog over a menu").
+//! in front. So the open dialogs are kept in a stack ([`Modals`]), and
+//! while one is open everything under it lets go of the keyboard
+//! (docs/DECISIONS.md, "A dialog over a menu").
 
 pub mod auth;
 pub mod end_session;
@@ -37,19 +37,12 @@ use crate::services::Services;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::widgets::frosted::{self, Frosted};
 
-/// modalDialog.js `OPEN_AND_CLOSE_TIME`. The theme's transition on
-/// `.modal-dialog-lightbox` lasts as long.
+/// The theme's transition on `.modal-dialog-lightbox` lasts as long.
 const OPEN_AND_CLOSE_TIME: Duration = Duration::from_millis(100);
 
-/// The dialogs that are open, oldest first: `Main.pushModal`'s stack, for
-/// the keyboard. The newest has it; the stage, the quick search and every
-/// older dialog let go of it while any is open, and take it back as the
-/// last closes.
-///
-/// niri gives the keyboard to the older of two surfaces that take it
-/// exclusively on one layer, though the newer is drawn in front: a dialog
-/// that opened over an open menu was shown, and the keys went to the menu
-/// (docs/DECISIONS.md, "A dialog over a menu").
+/// The dialogs that are open, oldest first. The newest has the keyboard;
+/// the stage, the quick search and every older dialog let go of it while
+/// any is open, and take it back as the last closes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Modals {
     open: Vec<u64>,
@@ -75,7 +68,7 @@ pub struct ModalGrab {
 }
 
 impl ModalGrab {
-    /// Puts a dialog on top of the stack. `Main.pushModal`.
+    /// Puts a dialog on top of the stack.
     pub fn push(modals: &Store<Modals>) -> Self {
         let mut id = 0;
         modals.update(|modals| {
@@ -91,7 +84,6 @@ impl ModalGrab {
 }
 
 impl Drop for ModalGrab {
-    /// `Main.popModal`
     fn drop(&mut self) {
         let id = self.id;
         self.modals
@@ -130,9 +122,7 @@ pub struct Modal {
     pub window: gtk::ApplicationWindow,
     /// The shade, which fades in and out with the dialog on it.
     lightbox: Frosted,
-    /// `Dialog.contentLayout`
     pub content: gtk::Box,
-    /// `Dialog.buttonLayout`
     buttons: gtk::Box,
     closed: Rc<Cell<bool>>,
     stack: Stack,
@@ -153,11 +143,10 @@ impl Modal {
             Zone::Ignore,
         );
         window.set_keyboard_mode(KeyboardMode::Exclusive);
-        // St shows where the keyboard focus is from the start; GTK would
-        // wait for the first key.
+        // Where the keyboard is shows from the start, not after a first
+        // key.
         window.set_focus_visible(true);
 
-        // `Dialog._createDialog`
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["modal-dialog-content-box"])
@@ -194,7 +183,6 @@ impl Modal {
         }
     }
 
-    /// `Dialog.addButton`
     pub fn add_button(&self, label: &str, action: impl Fn() + 'static) -> gtk::Button {
         let button = gtk::Button::builder()
             .css_classes(["modal-dialog-button"])
@@ -223,7 +211,6 @@ impl Modal {
     }
 
     /// Maps the surface and fades the dialog in, on top of its stack.
-    /// `ModalDialog.open`.
     pub fn open(&self) {
         // Closed already, it would hold its place on the stack for ever.
         if self.closed.get() {
@@ -259,10 +246,9 @@ impl Modal {
         self.lightbox.present(&self.window);
     }
 
-    /// Fades the dialog out and takes its surface away. `ModalDialog.close`.
-    /// It lets go of the keyboard at once, as `ModalDialog.close` pops its
-    /// grab before the fade: what is typed while it fades is for what is
-    /// under it.
+    /// Fades the dialog out and takes its surface away. It lets go of the
+    /// keyboard at once: what is typed while it fades is for what is under
+    /// it.
     pub fn close(&self) {
         if self.closed.replace(true) {
             return;
@@ -281,8 +267,8 @@ impl Modal {
     }
 }
 
-/// `Dialog.MessageDialogContent`: a title over a description, both
-/// centred and wrapped to the dialog's width.
+/// A title over a description, both centred and wrapped to the dialog's
+/// width.
 pub struct MessageContent {
     pub root: gtk::Box,
     pub title: gtk::Label,
@@ -385,8 +371,8 @@ impl Dialogs {
                 let dialog = network::open(&self.app, &monitor, &self.services, request);
                 self.network.replace(Some(Shown { monitor, dialog }));
             }
-            // GNOME has no agent while its screen is locked: the answer
-            // is that nobody answered.
+            // Nothing is asked while the screen is locked: the answer is
+            // that nobody answered.
             Place::Locked => self
                 .services
                 .network_agent

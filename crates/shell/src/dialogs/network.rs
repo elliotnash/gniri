@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The dialog that asks for a network's password on NetworkManager's
-//! behalf. Port of `NetworkSecretDialog` in
-//! `js/ui/components/networkAgent.js`.
+//! behalf.
 //!
 //! It shows one request of the secret agent's state and sends what the
 //! user types back (crates/services/src/network/agent.rs).
@@ -44,7 +43,6 @@ pub fn open(
 
     let content = message_content();
     content.title.set_label(&request.title);
-    // `MessageDialogContent._updateLabelVisibility`
     match &request.message {
         Some(message) => content.description.set_label(message),
         None => content.description.set_visible(false),
@@ -96,7 +94,6 @@ pub fn open(
             texts.map(|text| text.text().to_string()).collect()
         }
     };
-    // `_onOk`: "do nothing if not valid".
     let connect = {
         let (services, request, values) = (Rc::clone(services), request.clone(), values.clone());
         move || {
@@ -108,7 +105,6 @@ pub fn open(
     };
     let connect_button = modal.add_button(&tr("Connect"), connect.clone());
 
-    // `_updateOkButton`
     let update_button = {
         let (request, connect_button) = (request.clone(), connect_button.clone());
         move || connect_button.set_sensitive(request.accepts(&values()))
@@ -126,7 +122,7 @@ pub fn open(
     update_button();
 
     modal.open();
-    // `setInitialKeyFocus`: the first entry there is something to type in.
+    // The keyboard starts on the first entry there is something to type in.
     let first = request.fields.iter().position(|field| field.key.is_some());
     if let Some(entry) = first.and_then(|index| entries.get(index)) {
         entry.grab_focus();

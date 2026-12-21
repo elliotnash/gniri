@@ -3,10 +3,7 @@
 //! The dialog that asks what BlueZ wants to know while a Bluetooth device
 //! is paired: a PIN to type, a number to compare, a yes or no.
 //!
-//! GNOME Shell has no such dialog; GNOME Settings shows one of its own
-//! (gnome-bluetooth's `BluetoothPairingDialog`) while its Bluetooth panel
-//! is open. This is that dialog's content in the shell's dialog: one
-//! request of the pairing agent's state
+//! It shows one request of the pairing agent's state
 //! (crates/services/src/bluetooth/agent.rs).
 
 use std::rc::Rc;
@@ -54,8 +51,8 @@ pub fn open(
                 .build(),
         );
     }
-    // A PIN is typed in the open, as gnome-bluetooth has it: it is read
-    // off the device, or made up for it.
+    // A PIN is typed in the open: it is read off the device, or made up
+    // for it.
     let entry = request.asks_for_text().then(|| {
         let entry = PasswordEntry::plain("prompt-dialog-password-entry");
         entry.set_hint("PIN");
