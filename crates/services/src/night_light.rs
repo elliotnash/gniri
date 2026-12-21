@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Night light: a warmer screen in the evening, set through the
-//! compositor's gamma tables.
-//!
-//! The state is a plain on/off toggle ([`crate::toggles`]). GNOME's night
-//! light also follows a schedule (sunset to sunrise by default); gniri's is
-//! on while the toggle is, at the colour temperature from the config file.
+//! Night light: a warmer screen, through the compositor's gamma tables. A
+//! plain toggle ([`crate::toggles`]) without GNOME's schedule.
 
 pub mod backend;
 

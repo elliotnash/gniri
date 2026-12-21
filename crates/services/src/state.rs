@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the shell itself changes and has to find again when it next
-//! starts: how the applications are arranged, how much each is used and
-//! what it was searched for with, the search categories that were hidden, and the switches GNOME keeps in
-//! settings of its own.
-//!
-//! One TOML file, `$XDG_STATE_HOME/gniri/state.toml`. It is the shell's to
-//! write, where the config file is the user's: nothing in it is meant to
-//! be edited by hand, though nothing breaks if it is, or if it is deleted.
+//! What the shell itself changes and finds again when it next starts. The
+//! file is the shell's to write, where the config file is the user's.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -23,28 +17,21 @@ use crate::tray::Arrangement;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Saved {
-    /// Do Not Disturb is on (GNOME: `show-banners`, the other way round).
     pub do_not_disturb: bool,
-    /// Night Light is on (GNOME: `night-light-enabled`).
     pub night_light: bool,
-    /// Caffeine is on, where the config file has it come back on.
+    /// Only where the config file has it come back on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caffeine: Option<caffeine::On>,
-    /// The arrangement of the app grid and the dash, once anything in it
-    /// has been dragged. Absent, it is GNOME's own.
+    /// Absent until something in the app grid or the dash is dragged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub apps: Option<Layout>,
-    /// Search providers that "Hide Search Category" took out of the
-    /// searches, by desktop entry id.
+    /// Desktop entry ids of the search providers hidden from searches.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub search_hidden: Vec<String>,
-    /// How much each application has been used lately.
     #[serde(skip_serializing_if = "is_unused")]
     pub usage: Usage,
-    /// Which applications were opened from a search, by what was typed.
     #[serde(skip_serializing_if = "Choices::is_empty")]
     pub choices: Choices,
-    /// Where the applications' indicators were dragged to.
     #[serde(skip_serializing_if = "Arrangement::is_empty")]
     pub tray: Arrangement,
 }

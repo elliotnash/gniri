@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Calendar events: what the date menu lists under the calendar, and which
-//! days the calendar marks. Port of `DBusEventSource` (calendar.js).
-//!
-//! The events come from GNOME Shell's own calendar server
-//! (`gnome-shell-calendar-server`), which reads the calendars Evolution
-//! Data Server has: those set up in GNOME Calendar, Evolution or GNOME
-//! Online Accounts. gniri talks to it as GNOME Shell does.
-//!
-//! Times are seconds since the epoch, as the server sends them. Which day
-//! a time falls on is the shell's to say, where the time zone is known.
+//! Calendar events, from GNOME Shell's calendar server, which reads Evolution
+//! Data Server's calendars. Times are seconds since the epoch; which day one
+//! falls on is the shell's to say, where the time zone is known.
 
 pub mod backend;
 
@@ -17,7 +10,7 @@ use serde::Deserialize;
 
 use crate::model::Model;
 
-/// One event, or one occurrence of a recurring one.
+/// An event, or one occurrence of a recurring one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CalendarEvent {
@@ -32,10 +25,8 @@ pub struct CalendarEvent {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
-    /// There are calendars to show events of (`HasCalendars`). GNOME hides
-    /// the events card while there are none.
+    /// The events card is hidden while there are none (`HasCalendars`).
     pub has_calendars: bool,
-    /// Every event known in the range asked for, by id.
     pub events: Vec<CalendarEvent>,
     /// The span asked for: the days the calendar shows.
     pub range: Option<(i64, i64)>,
@@ -46,7 +37,7 @@ pub enum Event {
     /// The server went away: nothing is known.
     Vanished,
     /// The events of a new span are on their way; those known so far are
-    /// forgotten (`_loadEvents` with `forceReload`).
+    /// forgotten.
     Reloading,
     HasCalendars(bool),
     /// Events that are new or changed (`EventsAddedOrUpdated`).
@@ -72,10 +63,9 @@ impl State {
         self.events.len() != before
     }
 
-    /// The events that overlap `[begin, end)`, in the order the menu lists
-    /// them: by start, or by end for one that started before (`getEvents`
-    /// and `_eventOverlapsInterval`, where an event of no length at the
-    /// start counts).
+    /// The events that overlap `[begin, end)`, where one of no length at the
+    /// start counts, in the order the menu lists them: by start, or by end
+    /// for one that started before.
     pub fn between(&self, begin: i64, end: i64) -> Vec<&CalendarEvent> {
         let overlaps = |event: &&CalendarEvent| {
             (event.start >= begin && event.end < end) || (event.end > begin && event.start < end)
@@ -92,7 +82,7 @@ impl State {
         found
     }
 
-    /// Whether anything happens in `[begin, end)` (`hasEvents`).
+    /// Whether anything happens in `[begin, end)`.
     pub fn any_between(&self, begin: i64, end: i64) -> bool {
         !self.between(begin, end).is_empty()
     }
@@ -111,8 +101,8 @@ impl Model for State {
             Event::Reloading => self.events.clear(),
             Event::HasCalendars(has) => self.has_calendars = has,
             Event::Added(events) => {
-                // An occurrence replaces every other of the same event that
-                // came before it in this batch, once.
+                // The first occurrence of an event in a batch takes the place
+                // of all of its occurrences known before.
                 let mut handled = Vec::new();
                 for event in events {
                     if !event.id.ends_with('\n')

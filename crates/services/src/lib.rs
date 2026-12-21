@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! gniri's backends: one module per system service.
-//!
-//! Each module owns a plain state struct that the shell keeps in a
-//! `gniri_core::Store`, the pure logic that derives what widgets show from
-//! it, and the backend that talks to the system. No GTK here: backends hand
-//! events to the main loop over a channel.
+//! gniri's backends, a module per system service: its state, the logic on it
+//! and the backend that talks to the system. No GTK here.
 
 pub mod activation;
 pub mod app_actions;

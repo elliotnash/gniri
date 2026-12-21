@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Caffeine: keeping the screen awake for as long as the user wants, or for
-//! a set time. After the GNOME extension of that name
-//! (<https://github.com/eonpatapon/gnome-shell-extension-caffeine>).
-//!
-//! niri counts the idle time, and stops while a program asks it to; the
-//! backend is such a program. While niri holds the idle time still the
-//! screen neither dims, turns off nor locks by itself ([`crate::idle`]).
-//!
-//! There are two reasons to stay awake: the user said so ([`State::on`]),
-//! or a window covers a whole screen ([`State::fullscreen`]). Neither counts
-//! behind the lock screen ([`State::locked`]). The backend knows nothing of
-//! time, windows or locks: the shell tells it when a timer has run out, when
-//! a window covers a screen and when the session is locked.
+//! Caffeine: keeping the screen awake while the user wants or a window covers
+//! a whole screen, but not behind the lock screen. The shell tells the model
+//! of timers, windows and the lock; the backend asks niri to hold the idle
+//! time still.
 
 pub mod backend;
 
@@ -20,7 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Model;
 
-/// A set time to stay awake for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Timer {
@@ -59,14 +49,12 @@ pub struct On {
 pub struct State {
     /// There is something that can be asked to hold the idle time still.
     pub available: bool,
-    /// The user switched it on.
     pub on: Option<On>,
     /// A window covers a whole screen.
     pub fullscreen: bool,
     /// The user switched it off while one did: that is no reason to stay
-    /// awake until no window does (the extension's `_ignoredReasons`).
+    /// awake until no window does.
     pub fullscreen_ignored: bool,
-    /// The lock screen shows.
     pub locked: bool,
 }
 
@@ -82,7 +70,6 @@ impl State {
         self.active() && !self.locked
     }
 
-    /// The timer that is running.
     pub fn timer(&self) -> Option<Timer> {
         self.on.and_then(|on| on.timer)
     }
@@ -103,11 +90,9 @@ pub enum Event {
 pub enum Command {
     /// The user switches it on, or off with `None`.
     Switch(Option<On>),
-    /// The timer has run out.
     TimerEnded,
     /// A window covers a whole screen, or none does any more.
     Fullscreen(bool),
-    /// The session was locked or unlocked.
     Locked(bool),
 }
 
@@ -160,8 +145,7 @@ pub fn length_label(seconds: u32) -> String {
     .join(" ")
 }
 
-/// What is left of a timer: "14:32", or "01:14:32" from an hour up
-/// (`_printTimer`).
+/// What is left of a timer: "14:32", or "01:14:32" from an hour up.
 pub fn left_label(seconds: u32) -> String {
     let (hours, minutes, seconds) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
     if hours > 0 {

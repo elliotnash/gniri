@@ -1,17 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! How long the user has been away, and what follows from it: the screen
-//! dims, then turns off, and the session locks.
-//!
-//! The compositor does the watching (`ext-idle-notify`): the backend asks it
-//! to say when there has been no input for each of a few durations, and
-//! when input came back. A video player or a call holds the timers off by
-//! inhibiting idleness, which the compositor accounts for.
-//!
-//! The durations follow GNOME: gnome-settings-daemon's power plugin dims at
-//! four fifths of the "Blank Screen" delay and turns the screens off at the
-//! delay itself, and GNOME Shell locks when they turn off, or some time
-//! after. While the screen is locked the screens turn off much sooner.
+//! How long the user has been away, as the compositor says
+//! (`ext-idle-notify`), and what follows from it: the screen dims, then turns
+//! off, and the session locks.
 
 pub mod backend;
 
@@ -21,15 +12,11 @@ use serde::Deserialize;
 
 use crate::model::Model;
 
-/// One point in the idle time at which something happens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Timer {
-    /// The screen dims.
     Dim,
-    /// The screens turn off.
     Blank,
-    /// The session locks.
     Lock,
     /// The screens turn off while the lock screen shows.
     BlankLocked,
@@ -38,7 +25,6 @@ pub enum Timer {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct State {
-    /// The compositor can say when the user is idle.
     pub available: bool,
     /// The timers the idle time has passed, in order. Empty while the user
     /// is there.
@@ -62,8 +48,7 @@ pub enum Event {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    /// Watch for these idle times from now on instead: the user changed
-    /// the settings ([`timers`]).
+    /// From [`timers`].
     SetTimers(Vec<(Timer, Duration)>),
 }
 
@@ -98,37 +83,32 @@ impl Model for State {
     }
 }
 
-/// What the user chose (the config file's `[idle]` and `[lock]`).
+/// The config file's `[idle]` and `[lock]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Idle time after which the screens turn off. `None` for never.
     pub blank_after: Option<Duration>,
     /// Dim the screen for the last part of that time.
     pub dim: bool,
-    /// Lock when the screens turn off for idleness.
     pub lock: bool,
-    /// How long after that.
+    /// After the screens turned off.
     pub lock_delay: Duration,
 }
 
-/// gsd-power.c `SCREENSAVER_TIMEOUT_BLANK`: the screens turn off this long
-/// after the last input while the screen is locked.
+/// After the last input, while the screen is locked.
 pub const BLANK_LOCKED_AFTER: Duration = Duration::from_secs(15);
-/// gsd-power.c `IDLE_DELAY_TO_IDLE_DIM_MULTIPLIER`.
+/// Of the time until the screens turn off.
 const DIM_SHARE: (u32, u32) = (4, 5);
-/// gsd-power.c `MINIMUM_IDLE_DIM_DELAY`: with a shorter delay the screen
-/// is not dimmed first.
+/// With a shorter delay the screen is not dimmed first.
 const MINIMUM_DIM_DELAY: Duration = Duration::from_secs(10);
-/// screenShield.js `STANDARD_FADE_TIME`: when the session goes idle the
-/// screens fade to black for this long before they turn off, and the
-/// session locks no sooner.
+/// When the session goes idle the screens fade to black for this long before
+/// they turn off, and the session locks no sooner.
 pub const FADE_TIME: Duration = Duration::from_secs(10);
 /// The `idle-brightness` setting's default: the share of full brightness
 /// a dimmed screen has. A screen that is darker already is left alone.
 pub const DIM_BRIGHTNESS: f64 = 0.3;
 
-/// The timers to ask the compositor for. Port of `idle_configure` in
-/// gnome-settings-daemon's `plugins/power/gsd-power-manager.c`.
+/// The timers to ask the compositor for, as gnome-settings-daemon has them.
 pub fn timers(settings: &Settings) -> Vec<(Timer, Duration)> {
     let mut timers = vec![(Timer::BlankLocked, BLANK_LOCKED_AFTER)];
     let Some(blank_after) = settings.blank_after else {
@@ -140,7 +120,6 @@ pub fn timers(settings: &Settings) -> Vec<(Timer, Duration)> {
     }
     timers.push((Timer::Blank, blank_after));
     if settings.lock {
-        // `_onStatusChanged`: "Math.max(STANDARD_FADE_TIME, lock-delay)".
         timers.push((
             Timer::Lock,
             blank_after + settings.lock_delay.max(FADE_TIME),

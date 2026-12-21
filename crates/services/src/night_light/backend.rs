@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Night light through `wlr-gamma-control`, on a Wayland connection of its
-//! own.
-//!
-//! Two threads share the connection. One reads the compositor's events:
-//! outputs coming and going, the size of each output's gamma table, and a
-//! control failing (another client owns the output's gamma, or the
-//! compositor cannot set it, as when niri runs nested in a window). The
-//! other waits for commands. Either may send a table, so what they share is
-//! behind a lock.
-//!
-//! The compositor puts an output's own table back when the control that
-//! changed it is destroyed, which is what happens when gniri exits.
+//! `wlr-gamma-control` on a Wayland connection of its own. One thread reads
+//! the compositor's events, another takes commands and asks again for controls
+//! that failed. The compositor puts an output's own table back when gniri
+//! exits.
 
 use std::io::{Seek, Write};
 use std::os::fd::AsFd;
@@ -67,7 +59,6 @@ impl Shared {
         }
     }
 
-    /// Sends `output`'s table for the current setting.
     fn apply(&self, output: &Output) {
         let (Some(control), Some(size)) = (&output.control, output.size) else {
             return;
@@ -100,7 +91,6 @@ fn table_file(table: &[u16]) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
-/// What the event thread dispatches into.
 struct Client {
     shared: Arc<Mutex<Shared>>,
 }
@@ -192,8 +182,7 @@ impl Dispatch<ZwlrGammaControlV1, u32> for Client {
 delegate_noop!(Client: ignore WlOutput);
 delegate_noop!(Client: ignore ZwlrGammaControlManagerV1);
 
-/// Changes the colour temperature while the backend runs: the setting is
-/// in the config file, which can change.
+/// Changes the colour temperature while the backend runs.
 #[derive(Clone, Default)]
 pub struct Tuner {
     /// Absent where there is no compositor to tell.
@@ -201,8 +190,7 @@ pub struct Tuner {
 }
 
 impl Tuner {
-    /// Sets the colour temperature, in kelvin, the screen has while night
-    /// light is on, and shows it at once if it is.
+    /// In kelvin, shown at once if night light is on.
     pub fn set_temperature(&self, temperature: u32) {
         let Some((shared, connection)) = &self.target else {
             return;
@@ -219,11 +207,8 @@ impl Tuner {
     }
 }
 
-/// Starts the backend. `temperature` is the colour temperature, in kelvin,
-/// the screen has while night light is on; the [`Tuner`] changes it later.
-///
-/// Without a Wayland display, or on a compositor without gamma control,
-/// the state stays "not available" and the shell hides the toggle.
+/// Starts the backend, with `temperature` in kelvin. Without a compositor
+/// that has gamma control the state stays "not available".
 pub fn spawn(temperature: u32) -> (Link<State>, Tuner) {
     let (link, events, commands) = Link::<State>::new();
     let Some(connection) = wayland::connect("night light") else {

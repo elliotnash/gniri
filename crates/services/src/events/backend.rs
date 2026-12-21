@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Talks to `org.gnome.Shell.CalendarServer` on the session bus, as
-//! GNOME Shell's `DBusEventSource` does. The server is started by the bus
-//! the first time it is asked something, which is how GNOME starts it
-//! too; where it is not installed nothing is shown.
+//! The bus starts the calendar server the first time it is asked something;
+//! where it is not installed nothing is shown.
 
 use std::collections::HashMap;
 
@@ -18,7 +16,6 @@ const NAME: &str = "org.gnome.Shell.CalendarServer";
 const PATH: &str = "/org/gnome/Shell/CalendarServer";
 const INTERFACE: &str = "org.gnome.Shell.CalendarServer";
 
-/// What the backend has to do next.
 enum Work {
     Signal(zbus::Message),
     /// The server came (true) or went.
@@ -107,7 +104,7 @@ pub async fn run(
                 Work::Owner(false) => Some(Event::Vanished),
                 Work::Owner(true) => {
                     // A server that came back is asked again for what it
-                    // was asked before (`_onNameAppeared`).
+                    // was asked before.
                     if let Ok(has) = has_calendars(&connection).await {
                         let _ = events.send(Event::HasCalendars(has)).await;
                     }

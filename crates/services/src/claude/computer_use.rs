@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! niri-computer-use, the MCP server that lets agents drive the desktop.
-//!
-//! One agent at a time holds its lease. The server names the holder in
-//! `lease.json` (`{pid, label, since, pending}`, empty while nobody holds
-//! it) and the action under way in `live.json`, both in
-//! `$XDG_RUNTIME_DIR/niri-computer-use/<niri's socket's name>/`. The label
-//! ends with the pid of the server the session started, whose parent is the
-//! session; the lease's own pid is that server's, or the engine's when the
-//! servers share one.
+//! Who holds niri-computer-use's lease on the desktop: `lease.json` (empty
+//! while nobody does) and `live.json` in `$XDG_RUNTIME_DIR/niri-computer-use/
+//! <niri's socket's name>/`. The label ends with the pid of the server the
+//! session started; the lease's own pid is that server's or a shared engine's.
 
 use std::path::{Path, PathBuf};
 

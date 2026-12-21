@@ -1,21 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! World clocks: the places GNOME Clocks keeps clocks for, which the date
-//! menu shows the time of. Port of the data side of `WorldClocksSection`
-//! (dateMenu.js).
-//!
-//! GNOME Clocks keeps its places as libgweather serializes them: a name
-//! and coordinates. GNOME Shell asks libgweather's database for each
-//! place's time zone; gniri has no libgweather, and takes the zone whose
-//! principal city is nearest, from the time zone database's own table
-//! (`zone1970.tab`). For the cities clocks are kept for that is their own
-//! zone.
+//! The places GNOME Clocks keeps clocks for, which the date menu shows. It
+//! keeps a name and coordinates; without libgweather, a place's time zone is
+//! the one whose principal city is nearest (`zone1970.tab`).
 
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-/// A place there is a clock for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Clock {
@@ -75,7 +67,6 @@ pub fn parse_zone_table(text: &str) -> Vec<Zone> {
         .collect()
 }
 
-/// The zone table of the system's time zone database.
 pub fn zone_table() -> Vec<Zone> {
     let directory = std::env::var_os("TZDIR")
         .map(PathBuf::from)

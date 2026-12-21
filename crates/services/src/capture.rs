@@ -1,18 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Pictures of what is on screen, through `wlr-screencopy`, on a Wayland
-//! connection of its own.
-//!
-//! The shell takes one of a menu as it starts to close. The compositor
-//! blurs what is behind a menu at full strength for as long as the menu's
-//! surface says where, whatever the menu's own opacity, so a menu that
-//! fades out would keep its blur to the last frame. A picture of the
-//! screen where the menu is has the blur in it, and fades as one
+//! Pictures of what is on screen, through `wlr-screencopy` on a Wayland
+//! connection of its own: a closing menu fades as a picture, blur and all
 //! (docs/DECISIONS.md, "Closing what is blurred").
-//!
-//! A picture is asked for from the main loop and made by a thread that
-//! reads the compositor's events. Nothing here waits: the answer comes
-//! over a channel, and is `None` when there is no picture to be had.
 
 use std::fs::File;
 use std::io::Read;
@@ -30,7 +20,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 
 use crate::wayland;
 
-/// How a picture's pixels lie in memory, four bytes each.
+/// Four bytes a pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     /// Blue, green, red, and a byte that says nothing.
@@ -104,7 +94,6 @@ pub fn centred(room: i32, size: i32) -> i32 {
 }
 
 struct Output {
-    /// The registry's name for it.
     global: u32,
     output: wl_output::WlOutput,
     /// Its connector, such as `eDP-1`, once the compositor said.
@@ -119,7 +108,6 @@ struct Shared {
     outputs: Vec<Output>,
 }
 
-/// One picture on its way.
 struct Pending {
     reply: Sender<Option<Picture>>,
     /// The buffer the compositor copies into, and the file behind it.
@@ -130,7 +118,6 @@ struct Pending {
     transform: Transform,
 }
 
-/// What the event thread dispatches into.
 struct Client {
     shared: Arc<Mutex<Shared>>,
 }
@@ -279,7 +266,6 @@ impl Dispatch<wl_output::WlOutput, u32> for Client {
     }
 }
 
-/// The rows of `pixels` in the opposite order.
 fn flipped(pixels: &[u8], stride: usize) -> Vec<u8> {
     pixels
         .chunks_exact(stride)

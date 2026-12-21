@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The login session: suspending, restarting, powering off and locking,
-//! through logind.
-//!
-//! Locking has three parts. Asking for it is a call to logind
-//! ([`Command::Lock`]), which answers with a signal to whoever locks this
-//! session's screen. That is the backend here: it starts the screen locker,
-//! a process of its own ([`locker`]), and follows it. And before the machine
-//! sleeps the backend holds logind back until the locker has covered the
-//! screen, so that waking up never shows the desktop.
+//! Suspending, restarting, powering off and locking, through logind. The
+//! backend answers logind's `Lock` signal by starting the screen [`locker`],
+//! and holds sleep back until it has covered the screen.
 
 pub mod backend;
 pub mod locker;
@@ -20,7 +14,6 @@ use crate::model::Model;
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct State {
-    /// logind would let this session suspend the machine.
     pub can_suspend: bool,
     pub can_restart: bool,
     pub can_power_off: bool,
@@ -28,10 +21,8 @@ pub struct State {
     pub locked: bool,
 }
 
-/// What the backend reports.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// What logind would let this session do.
     Abilities {
         suspend: bool,
         restart: bool,
@@ -45,11 +36,9 @@ pub enum Command {
     Suspend,
     Restart,
     PowerOff,
-    /// Ask logind to lock this session. The backend hears logind's `Lock`
+    /// Asks logind to lock this session. The backend hears logind's `Lock`
     /// signal like any other screen locker would and starts the locker.
     Lock,
-    /// Lock before the machine sleeps, or stop doing so: the user changed
-    /// the setting.
     SetLockOnSuspend(bool),
 }
 

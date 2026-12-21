@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Reads the session records when the shell says they changed, serves the
-//! plugin's socket, and keeps what neither the records nor the plugin keep:
-//! which finished turns nobody looked at.
-//!
-//! One worker thread owns all of it. The socket's threads only read: each
-//! connection's lines go to the worker as [`Work`], and the worker writes
-//! the answers.
+//! One worker thread owns everything. The socket's threads only read: each
+//! connection's lines go to the worker as `Work`, and the worker writes the
+//! answers.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};

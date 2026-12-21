@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The agent on the system bus: registered with polkit for this session,
-//! and serving `org.freedesktop.PolicyKit1.AuthenticationAgent`.
-//!
-//! polkit calls `BeginAuthentication` and waits for the call to return:
-//! normally once the helper has reported success, with an error if the user
-//! gave up. Requests are answered one at a time, in the order they came.
+//! polkit calls `BeginAuthentication` and waits for it to return, with an
+//! error if the user gave up. Requests are answered one at a time, in the
+//! order they came.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -26,7 +23,6 @@ pub const PATH: &str = "/org/freedesktop/PolicyKit1/AuthenticationAgent";
 pub struct Options {
     /// This session's id (`XDG_SESSION_ID`); asked of logind if unset.
     pub session_id: Option<String>,
-    /// Login name of the user gniri runs as.
     pub user: String,
     /// The language polkit words its messages in, such as `en_US.UTF-8`.
     pub locale: String,
@@ -99,7 +95,6 @@ enum Call {
     Cancel(String),
 }
 
-/// The object polkit talks to. It only passes calls on to [`run`].
 struct Agent {
     calls: Sender<Call>,
 }
@@ -203,7 +198,6 @@ impl Runner {
         }
     }
 
-    /// Makes `begin` the active request.
     async fn begin(&mut self, begin: Begin) {
         let Some(user) = choose_identity(&self.options.user, &begin.identities) else {
             let _ = begin.reply.send(failed("no user to authenticate as")).await;
@@ -225,7 +219,6 @@ impl Runner {
         self.start_helper().await;
     }
 
-    /// Ends the active request with `result`.
     async fn end(&mut self, result: Result<(), AgentError>) {
         // Dropping its session stops a helper that is still waiting.
         if let Some(active) = self.active.take() {

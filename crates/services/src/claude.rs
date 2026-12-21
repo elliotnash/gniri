@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Claude Code sessions: which run, what each is doing, what each asks.
-//!
-//! Every running session keeps a record in `~/.claude/sessions/<pid>.json`
-//! with its name, folder and status ([`registry`]). gniri's plugin for
-//! Claude Code adds what the record lacks: a hook hands over each question,
-//! plan and permission prompt as it is shown, and a small program the
-//! plugin keeps running in each session reports finished turns and plan
-//! limits, and takes replies back ([`protocol`]). Both talk to the backend
-//! over a socket of its own. Without the plugin the records alone still say
-//! which session waits and which finished.
-//!
-//! niri-computer-use, when installed, says which session drives the desktop
-//! ([`computer_use`]); transcripts give the past sessions to resume
-//! ([`history`]).
+//! Claude Code sessions: which run, what each is doing and asks. Each keeps
+//! a record ([`registry`]); gniri's plugin adds its asks, finished turns and
+//! limits over a socket ([`protocol`]). Without the plugin the records alone
+//! still say which session waits and which finished.
 
 pub mod backend;
 pub mod client;
@@ -275,7 +265,6 @@ pub enum Event {
     },
 }
 
-/// What a refresh reads again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Sessions,

@@ -1,17 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! D-Bus: one connection and one thread for every backend that lives on the
-//! same bus. UPower, NetworkManager, BlueZ and logind are on the system bus;
-//! notifications and media players on the session bus.
-//!
-//! Each backend is an `async fn run(connection, events, commands)` that only
-//! returns when its channels close or the bus goes away. They all run on the
-//! same thread, interleaved; none of them blocks. A backend that panics
-//! stops alone ([`contain`]): the others on its thread go on.
-//!
-//! `DBUS_SYSTEM_BUS_ADDRESS` and `DBUS_SESSION_BUS_ADDRESS` point the
-//! connections somewhere else, which is how tests put stand-ins in place of
-//! the real services.
+//! D-Bus: one connection and one thread a bus, shared by its backends, each
+//! an `async fn run(connection, events, commands)` that must never block.
+//! Tests put stand-ins on the buses `DBUS_SYSTEM_BUS_ADDRESS` and
+//! `DBUS_SESSION_BUS_ADDRESS` name.
 
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -54,7 +46,6 @@ enum Kind {
     Session,
 }
 
-/// Collects the backends of one bus, then starts them together.
 pub struct Bus {
     kind: Kind,
     tasks: Vec<Task>,
@@ -190,7 +181,6 @@ pub fn timed_out(error: &zbus::Error) -> bool {
     matches!(error, zbus::Error::FDO(error) if matches!(**error, fdo::Error::TimedOut(_)))
 }
 
-/// All the properties an object has of its interface.
 pub async fn properties(
     connection: &zbus::Connection,
     (name, path, interface): Object<'_>,
@@ -222,7 +212,6 @@ pub async fn process_id(connection: &zbus::Connection, name: &str) -> Option<u32
     reply.ok()?.body().deserialize().ok()
 }
 
-/// Every name that is on the bus.
 pub async fn names(connection: &zbus::Connection) -> zbus::Result<Vec<String>> {
     call(connection, BUS, "ListNames", &(), PATIENCE)
         .await?

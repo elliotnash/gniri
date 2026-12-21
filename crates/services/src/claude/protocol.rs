@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What goes over the socket between gniri and its plugin for Claude Code:
-//! one JSON object a line, both ways.
-//!
-//! A connection opens with a [`Hello`]:
-//!
-//! - **The hook** (`gniri claude hook`) runs as Claude Code's
-//!   `PermissionRequest` hook while a question, plan or permission prompt
-//!   shows, and sends what Claude Code gave it. gniri answers, at most
-//!   once, with the line the hook is to print: the hook's decision. Closing
-//!   without one leaves the decision to the terminal, which asks at the
-//!   same time; whichever answers first wins.
-//! - **The bridge** (`gniri claude bridge`) runs in each session for as
-//!   long as it does, started by the plugin's mod. It sends what the
-//!   session reports ([`Report`]) and receives what to do ([`Order`]).
+//! The socket between gniri and its plugin for Claude Code: a JSON object a
+//! line, opening with a [`Hello`]. The hook (`gniri claude hook`) gets at most
+//! one line, its decision; without one the terminal's own prompt decides. The
+//! bridge (`gniri claude bridge`) sends [`Report`]s and gets [`Order`]s.
 
 use std::path::Path;
 

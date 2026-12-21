@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Past sessions, from the transcripts in `<claude dir>/projects/*/*.jsonl`.
-//!
-//! A transcript can run to many megabytes; its title is a line of its own,
-//! written again as it changes, and the folder is on every message. So only
-//! the start and the end of each file are read, and only files that changed
-//! since the last look.
+//! Those run to megabytes, so only their start and end are read, where the
+//! title and the folder are, and only of files that changed.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};

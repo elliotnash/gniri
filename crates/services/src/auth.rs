@@ -1,20 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Checking that the person at the keyboard is the user: PAM.
-//!
-//! PAM blocks while it works (a wrong password costs two seconds on a
-//! stock Fedora), so everything here is called from a thread of its own.
-//!
-//! The lock screen runs two checks side by side, as GDM does: the password
-//! through the `gniri` service, and, where it is set up, a fingerprint
-//! through `gniri-fingerprint`. Whichever succeeds first unlocks.
-//! `data/pam/` holds both service files.
-//!
-//! Side by side, and so through two services: a system's ordinary login
-//! stack may ask for a finger first and only look at the password once the
-//! reader has given up waiting. Until gniri's own files are installed, the
-//! services the distribution has for exactly this split are used where
-//! they exist.
+//! PAM, which blocks (a wrong password costs two seconds), so everything here
+//! runs on a thread of its own. The password and a fingerprint are checked
+//! side by side through two services (`data/pam/`): an ordinary login stack
+//! may only look at the password once the reader has given up waiting.
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
@@ -29,7 +18,6 @@ const PASSWORD_SERVICES: [&str; 3] = ["gniri", "password-auth", "login"];
 /// without one of these no finger is asked for.
 const FINGERPRINT_SERVICES: [&str; 2] = ["gniri-fingerprint", "fingerprint-auth"];
 
-/// Something a PAM module wants the user to read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
     Info(String),
@@ -46,14 +34,12 @@ pub enum Outcome {
     Unavailable(String),
 }
 
-/// Checks a password. The lock screen's only way to unlock by typing.
 pub trait Authenticator: Send + Sync + 'static {
     /// Blocks until PAM has decided. `tell` receives what the modules
     /// say meanwhile.
     fn check(&self, password: &str, tell: &dyn Fn(Message)) -> Outcome;
 }
 
-/// True if `service` has a file in one of the directories PAM reads.
 fn service_exists(service: &str) -> bool {
     ["/etc/pam.d", "/usr/lib/pam.d", "/usr/share/pam.d"]
         .iter()
@@ -69,14 +55,12 @@ fn installed(services: &[&'static str]) -> Option<&'static str> {
         .find(|service| service_exists(service))
 }
 
-/// The real thing.
 pub struct Pam {
     service: &'static str,
     user: String,
 }
 
 impl Pam {
-    /// The password check for `user`.
     pub fn password(user: &str) -> Self {
         let service = installed(&PASSWORD_SERVICES).unwrap_or(PASSWORD_SERVICES[0]);
         if service != PASSWORD_SERVICES[0] {

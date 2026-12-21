@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Asks niri to hold the idle time still, over D-Bus: niri owns
-//! `org.freedesktop.ScreenSaver` on the session bus, and while a client has
-//! an `Inhibit` there nobody is idle.
-//!
-//! The Wayland protocol for the same (`idle-inhibit`) belongs to a surface
-//! and counts only while that is on a screen; this needs none. niri drops
-//! what a client asked for when it leaves the bus, so nothing stays behind
-//! when gniri ends, however it does.
+//! Through niri's `org.freedesktop.ScreenSaver` and not `idle-inhibit`, which
+//! needs a surface on a screen. niri drops a client's `Inhibit` when it leaves
+//! the bus, so nothing stays behind when gniri ends.
 
 use async_channel::{Receiver, Sender};
 use futures_lite::stream::StreamExt;
@@ -20,7 +15,6 @@ const NAME: &str = "org.freedesktop.ScreenSaver";
 const PATH: &str = "/org/freedesktop/ScreenSaver";
 const INTERFACE: &str = "org.freedesktop.ScreenSaver";
 
-/// What the backend has to do next.
 enum Work {
     /// Who has the name now: a connection, or nobody.
     Owner(Option<String>),

@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The screen locker as the session backend sees it: something that can be
-//! started and then says when it has locked the screen and when it is gone.
-//!
-//! The real one is `gniri lock`, a process of its own, so that nothing that
-//! goes wrong in the shell can take the lock screen down with it. It prints
-//! `locked` on its standard output once the compositor has confirmed the
-//! lock, and its exit status says how it ended.
+//! The screen locker: `gniri lock`, a process of its own, so that nothing
+//! that goes wrong in the shell can take the lock screen down with it. It
+//! prints `locked` once the compositor has confirmed the lock, and its exit
+//! status says how it ended.
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -16,13 +13,11 @@ use async_channel::Sender;
 
 use crate::thread;
 
-/// The line the locker prints once the screen is covered.
 pub const LOCKED_LINE: &str = "locked";
 /// Exit status of a locker the compositor would not give the lock: another
 /// locker has it, or the compositor has no session lock.
 pub const REFUSED_STATUS: i32 = 3;
 
-/// How a locker ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
     /// The user unlocked.
@@ -47,7 +42,6 @@ pub trait Locker: Send + 'static {
     fn start(&self, reports: Sender<Report>);
 }
 
-/// A locker that is a program.
 pub struct Process {
     pub program: PathBuf,
     pub arguments: Vec<String>,

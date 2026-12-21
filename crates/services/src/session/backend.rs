@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! logind, over the system bus, and the screen locker.
-
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
@@ -17,13 +15,11 @@ use crate::logind::{self, ManagerProxy, SessionProxy};
 /// A locker that keeps crashing is started again this often, then given
 /// up on.
 const MAX_FAILURES: u32 = 5;
-/// The pause before a crashed locker is started again.
 const RETRY_DELAY: Duration = Duration::from_millis(500);
 
 pub struct Options {
     /// This session's id (`XDG_SESSION_ID`), if known.
     pub session_id: Option<String>,
-    /// Lock the screen before the machine sleeps.
     pub lock_on_suspend: bool,
 }
 
@@ -34,14 +30,12 @@ enum Wake {
     /// logind's `PrepareForSleep`: true before sleeping, false after.
     Sleep(bool),
     Locker(Report),
-    /// Time to start a crashed locker again.
     Retry,
 }
 
 struct Lock<'a> {
     locker: Box<dyn Locker>,
     reports: Sender<Report>,
-    /// When to start a crashed locker again.
     retry_at: Option<Instant>,
     events: Sender<Event>,
     manager: ManagerProxy<'a>,

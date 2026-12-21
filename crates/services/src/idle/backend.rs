@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Idle notifications through `ext-idle-notify`, on a Wayland connection
-//! of its own (never GTK's: docs/DECISIONS.md).
-//!
-//! One thread reads the compositor's events. Each timer is one notification
-//! object, which says `idled` when its time has passed without input and
-//! `resumed` at the next input. A second thread waits for the shell's
-//! commands and asks for other timers when the settings change; what the
-//! two share is behind a lock.
+//! On a Wayland connection of its own (docs/DECISIONS.md). One thread reads
+//! the compositor's events, a notification per timer; another asks for other
+//! timers when the settings change.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -34,8 +29,7 @@ struct Shared {
 }
 
 impl Shared {
-    /// Asks for the notifications once both the notifier and a seat are
-    /// known.
+    /// Once both the notifier and a seat are known.
     fn subscribe(&mut self, queue: &QueueHandle<Client>) {
         let (Some(notifier), Some(seat)) = (&self.notifier, &self.seat) else {
             return;
@@ -55,7 +49,6 @@ impl Shared {
         let _ = self.events.try_send(Event::Available(true));
     }
 
-    /// Drops the notifications there are and asks for `timers` instead.
     fn replace(&mut self, timers: Vec<(Timer, Duration)>, queue: &QueueHandle<Client>) {
         for notification in self.notifications.drain(..) {
             notification.destroy();
@@ -65,7 +58,6 @@ impl Shared {
     }
 }
 
-/// What the event thread dispatches into.
 struct Client {
     shared: Arc<Mutex<Shared>>,
 }
@@ -131,10 +123,8 @@ impl Dispatch<ExtIdleNotificationV1, Timer> for Client {
 delegate_noop!(Client: ignore WlSeat);
 delegate_noop!(Client: ignore ExtIdleNotifierV1);
 
-/// Starts the backend with the timers from [`super::timers`].
-///
-/// Without a Wayland display, or on a compositor without idle
-/// notifications, the state stays "not available" and nothing ever passes.
+/// Starts the backend with the timers from [`super::timers`]. Without a
+/// compositor that has idle notifications nothing ever passes.
 pub fn spawn(timers: Vec<(Timer, Duration)>) -> Link<State> {
     let (link, events, commands) = Link::<State>::new();
     let Some(connection) = wayland::connect("idle") else {

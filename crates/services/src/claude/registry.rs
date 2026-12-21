@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The records Claude Code keeps of its running sessions,
-//! `<claude dir>/sessions/<pid>.json`, and what `/proc` adds to them.
-//!
-//! A record outlives a session that was killed, and its pid may belong to
-//! another program by then: a record counts while its process runs and
-//! started when the record says (`procStart`, the clock ticks after boot
-//! that `/proc/<pid>/stat` has).
+//! Claude Code's records of its running sessions,
+//! `<claude dir>/sessions/<pid>.json`, and what `/proc` adds. A record counts
+//! only while its process runs and started when the record says (`procStart`):
+//! one outlives a killed session, whose pid may be another program's by then.
 
 use std::path::{Path, PathBuf};
 
@@ -29,7 +26,6 @@ struct Record {
     started_at: i64,
 }
 
-/// What `/proc` says of a process.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Process {
     pub parent: u32,
