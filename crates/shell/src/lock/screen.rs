@@ -227,6 +227,22 @@ impl Inner {
     }
 }
 
+/// Whether `key` types something, which then goes on to the entry. A space
+/// only brings the prompt up.
+fn types(key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
+    if modifiers.intersects(
+        gdk::ModifierType::CONTROL_MASK
+            | gdk::ModifierType::ALT_MASK
+            | gdk::ModifierType::SUPER_MASK,
+    ) {
+        return false;
+    }
+    match key.to_unicode() {
+        Some(character) => !character.is_control() && !character.is_whitespace(),
+        None => key.name().is_some_and(|name| name.starts_with("dead_")),
+    }
+}
+
 fn clock(lock: &Rc<Lock>, subscriptions: &mut Vec<Subscription>) -> (gtk::Box, gtk::Label) {
     let time = gtk::Label::builder()
         .css_classes(["unlock-dialog-clock-time"])
@@ -437,7 +453,13 @@ pub fn build(lock: &Rc<Lock>, monitor: &gdk::Monitor) -> Screen {
                     return glib::Propagation::Stop;
                 }
                 inner.touch();
-                return glib::Propagation::Proceed;
+                // A password being checked takes no more keys.
+                let checking = !inner.prompt.entry.text.is_sensitive();
+                return if checking && types(key, modifiers) {
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                };
             }
             // Shift on its own is the start of a capital, not a key press
             // to answer.
@@ -457,25 +479,26 @@ pub fn build(lock: &Rc<Lock>, monitor: &gdk::Monitor) -> Screen {
                 return glib::Propagation::Proceed;
             }
             inner.show_prompt();
-            let typed = key.to_unicode().filter(|character| {
-                !character.is_control()
-                    && !character.is_whitespace()
-                    && !modifiers.intersects(
-                        gdk::ModifierType::CONTROL_MASK
-                            | gdk::ModifierType::ALT_MASK
-                            | gdk::ModifierType::SUPER_MASK,
-                    )
-            });
-            if let Some(character) = typed {
-                let text = &inner.prompt.entry.text;
-                let mut position = -1;
-                text.insert_text(&character.to_string(), &mut position);
-                text.set_position(-1);
+            if types(key, modifiers) {
+                glib::Propagation::Proceed
+            } else {
+                glib::Propagation::Stop
             }
-            glib::Propagation::Stop
         }
     });
     window.add_controller(keys);
+    // What is typed goes to the entry even where a click or Tab has left the
+    // keyboard on a button.
+    let text = &inner.prompt.entry.text;
+    text.set_input_interceptor(Some(&window));
+    text.connect_input_intercepted({
+        let inner = Rc::downgrade(&inner);
+        move |_| {
+            if let Some(inner) = inner.upgrade() {
+                inner.prompt.entry.grab_focus();
+            }
+        }
+    });
 
     // A click anywhere on the clock does the same.
     let click = gtk::GestureClick::new();

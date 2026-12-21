@@ -5,8 +5,8 @@ use std::fs;
 use anyhow::Result;
 
 use super::{
-    BAR, Checker, Tally, key, key_until, near, on_surface, pixel, surface, text_of, texts,
-    type_text,
+    BAR, Checker, Tally, click_on, key, key_until, near, on_surface, pixel, surface, text_of,
+    texts, type_text,
 };
 use crate::session::Session;
 
@@ -146,6 +146,63 @@ pub(super) fn lock_screen(tally: &mut Tally) -> Result<()> {
     checker.expect("ending with the status that says \"unlocked\"", |_| {
         Ok(status.code() == Some(0))
     });
+    checker.session.quit()?;
+
+    whatever_is_pressed(tally)
+}
+
+/// The password is taken whatever was pressed or sent before it.
+fn whatever_is_pressed(tally: &mut Tally) -> Result<()> {
+    const LOCK: &str = "gniri-lock";
+    const PROMPT: &str = ".login-dialog-prompt-layout";
+
+    let mut checker = Checker::with_fixture(
+        tally,
+        r#"
+        time = "2026-11-13T22:08:00"
+        user = { name = "user", real_name = "Example User" }
+        lock = { password = "sesame" }
+
+        [[mpris.players]]
+        bus_name = "org.mpris.MediaPlayer2.example"
+        name = "Music"
+        status = "playing"
+        title = "A Song"
+        artists = ["An Artist"]
+        can_play = true
+        can_go_next = true
+        can_go_previous = true
+        "#,
+    )?;
+    println!("a password after anything else");
+
+    checker.session.gniri_msg(&["debug", "locked"])?;
+
+    let prompt_is_up = |session: &Session| Ok(on_surface(session, LOCK, PROMPT)?.is_some());
+    type Act = fn(&Session) -> Result<()>;
+    let acts: [(&str, Act); 3] = [
+        ("a click on a player's button", |session| {
+            click_on(session, LOCK, ".message-media-control:1")
+        }),
+        ("Tab", |session| key(session, "Tab")),
+        ("a click on the arrow with nothing typed", |session| {
+            click_on(session, LOCK, ".next-button")
+        }),
+    ];
+    for (what, act) in acts {
+        let mut locker = checker.session.start_helper("lock")?;
+        key_until(&checker.session, "Return", prompt_is_up)?;
+        act(&checker.session)?;
+        checker.session.sync()?;
+        type_text(&checker.session, "sesame")?;
+        key(&checker.session, "Return")?;
+        checker.expect(&format!("after {what}"), |session| {
+            Ok(!session.helper_runs("lock"))
+        });
+        // Another takes over from one that still has the session.
+        let _ = locker.kill();
+        locker.wait()?;
+    }
 
     checker.session.quit()
 }
