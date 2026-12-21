@@ -28,6 +28,7 @@ use crate::style::pixels;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
+use crate::widgets::fit_width::FitWidth;
 use crate::widgets::frosted::{self, Frosted, Place};
 use crate::widgets::keyed::Keyed;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
@@ -223,7 +224,7 @@ impl View {
         card.set_halign(gtk::Align::Center);
         card.set_valign(gtk::Align::Start);
         card.set_size_request(width, -1);
-        card.append(&content);
+        card.append(&FitWidth::new(&content));
         let stage = gtk::Box::builder()
             .css_classes(["quick-search-stage"])
             .orientation(gtk::Orientation::Vertical)

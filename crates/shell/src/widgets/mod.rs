@@ -4,6 +4,7 @@ pub mod avatar;
 pub mod backdrop;
 pub mod boxpointer;
 pub mod canvas;
+pub mod fit_width;
 pub mod frosted;
 pub mod keyed;
 pub mod level;
