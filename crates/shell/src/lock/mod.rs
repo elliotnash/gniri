@@ -104,7 +104,9 @@ pub struct Lock {
     pub notifications: Store<Vec<notifications::Listed>>,
     /// The media players, whose cards come first in that list.
     pub mpris: Service<mpris::State>,
-    unlocking: Cell<bool>,
+    /// An unlock was asked for. One asked for before the compositor has
+    /// locked does nothing, so it is asked for again then.
+    unlock_wanted: Cell<bool>,
     _ticker: Option<services::Ticker>,
 }
 
@@ -149,9 +151,7 @@ impl Lock {
     }
 
     fn unlock(&self) {
-        if self.unlocking.replace(true) {
-            return;
-        }
+        self.unlock_wanted.set(true);
         match &self.mode {
             // Its `unlocked` signal ends the process.
             Mode::Session(instance) => instance.unlock(),
@@ -349,7 +349,7 @@ pub fn run(cli: Cli) -> glib::ExitCode {
             fingerprint_wanted,
             fingerprint_wake,
             screens: RefCell::new(Vec::new()),
-            unlocking: Cell::new(false),
+            unlock_wanted: Cell::new(false),
             _ticker: ticker,
         });
 
@@ -390,7 +390,16 @@ pub fn run(cli: Cli) -> glib::ExitCode {
             return Some(Box::new(lock));
         };
 
-        instance.connect_locked(|_| announce_locked());
+        instance.connect_locked({
+            let lock = Rc::downgrade(&lock);
+            move |_| {
+                announce_locked();
+                // From the main loop: this is inside the compositor's event.
+                if let Some(lock) = lock.upgrade().filter(|lock| lock.unlock_wanted.get()) {
+                    let _ = lock.reports.try_send(Report::Unlock);
+                }
+            }
+        });
         // Another locker has the session, or the compositor will not lock.
         instance.connect_failed({
             let app = app.clone();
