@@ -58,24 +58,36 @@ pub(super) fn quick_settings(tally: &mut Tally) -> Result<()> {
     checker.session.action(Action::CloseOverview {})?;
 
     println!("volume and brightness keys");
+    let display_shows = |session: &Session, icon: &str| -> Result<bool> {
+        Ok(surface(session, "gniri-osd")?.is_some_and(|osd| {
+            tree::select(&osd["tree"], "GtkImage").is_ok_and(|image| image["icon"] == icon)
+        }))
+    };
     checker.session.gniri_msg(&["volume", "up"])?;
     checker.expect("volume up asks for one step more", |session| {
         // The scene starts at 0.2545; one step is 0.06.
         sent(session, "audio: SetOutputVolume(0.31")
     });
     checker.expect("and shows the level on the display", |session| {
-        Ok(surface(session, "gniri-osd")?.is_some_and(|osd| {
-            tree::select(&osd["tree"], "GtkImage")
-                .is_ok_and(|icon| icon["icon"] == "audio-volume-low-symbolic")
-        }))
+        display_shows(session, "audio-volume-low-symbolic")
     });
     checker.session.gniri_msg(&["volume", "mute"])?;
     checker.expect("mute asks to mute and shows the muted icon", |session| {
         Ok(sent(session, "audio: SetOutputMuted(true)")?
-            && surface(session, "gniri-osd")?.is_some_and(|osd| {
-                tree::select(&osd["tree"], "GtkImage")
-                    .is_ok_and(|icon| icon["icon"] == "audio-volume-muted-symbolic")
-            }))
+            && display_shows(session, "audio-volume-muted-symbolic")?)
+    });
+    checker.session.gniri_msg(&["volume", "up"])?;
+    checker.expect("muted, volume up only unmutes", |session| {
+        Ok(times_sent(session, "audio: SetOutputMuted(false)")? == 1
+            && times_sent(session, "audio: SetOutputVolume")? == 1
+            && display_shows(session, "audio-volume-low-symbolic")?)
+    });
+    checker.session.gniri_msg(&["volume", "mute"])?;
+    checker.session.gniri_msg(&["volume", "down"])?;
+    checker.expect("and so does volume down", |session| {
+        Ok(times_sent(session, "audio: SetOutputMuted(false)")? == 2
+            && times_sent(session, "audio: SetOutputVolume")? == 1
+            && display_shows(session, "audio-volume-low-symbolic")?)
     });
     checker.session.gniri_msg(&["brightness", "down"])?;
     checker.expect("brightness down asks for one step less", |session| {

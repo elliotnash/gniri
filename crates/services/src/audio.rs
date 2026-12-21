@@ -186,22 +186,38 @@ impl Input {
 
 impl State {
     /// What Volume Up sends: one step up, to 100% at most. A volume above
-    /// that, which another mixer can set, stays. `None` without an output.
+    /// that, which another mixer can set, stays. Muted, it unmutes, and
+    /// steps up only from silence. `None` without an output.
     pub fn raise_output(&self) -> Option<Vec<Command>> {
         let output = self.output.as_ref()?;
         let mut commands = Vec::new();
-        if output.volume < 1.0 {
+        let silent = output.volume < VOLUME_UNIT;
+        if output.volume < 1.0 && (!output.muted || silent) {
             let volume = (output.volume + VOLUME_STEP).min(1.0);
             commands.push(Command::SetOutputVolume(volume));
+        }
+        if output.muted {
+            commands.push(Command::SetOutputMuted(false));
         }
         Some(commands)
     }
 
-    /// What Volume Down sends: one step down. `None` without an output.
+    /// What Volume Down sends: one step down, muting at 0. Muted, it only
+    /// unmutes, and leaves silence muted. `None` without an output.
     pub fn lower_output(&self) -> Option<Vec<Command>> {
         let output = self.output.as_ref()?;
-        let volume = (output.volume - VOLUME_STEP).max(0.0);
-        Some(vec![Command::SetOutputVolume(volume)])
+        let volume = output.volume - VOLUME_STEP;
+        Some(if output.muted {
+            if output.volume < VOLUME_UNIT {
+                Vec::new()
+            } else {
+                vec![Command::SetOutputMuted(false)]
+            }
+        } else if volume < VOLUME_UNIT {
+            vec![Command::SetOutputVolume(0.0), Command::SetOutputMuted(true)]
+        } else {
+            vec![Command::SetOutputVolume(volume)]
+        })
     }
 
     /// What the mute key sends.
@@ -486,10 +502,10 @@ mod tests {
         );
         state.predict(&Command::SetOutputVolume(1.0));
         assert_eq!(state.raise_output(), Some(vec![]));
-        state.predict(&Command::SetOutputVolume(0.03));
+        state.predict(&Command::SetOutputVolume(0.5));
         assert_eq!(
             state.lower_output(),
-            Some(vec![Command::SetOutputVolume(0.0)])
+            Some(vec![Command::SetOutputVolume(0.5 - VOLUME_STEP)])
         );
         assert_eq!(
             state.toggle_output_mute(),
@@ -497,6 +513,76 @@ mod tests {
         );
         assert_eq!(State::default().raise_output(), None);
         assert_eq!(State::default().lower_output(), None);
+    }
+
+    #[test]
+    fn volume_down_mutes_on_reaching_silence() {
+        // Within a step of 0, and less than one of the server's steps above it.
+        for volume in [VOLUME_STEP, 0.03, 0.0, VOLUME_STEP + VOLUME_UNIT / 2.0] {
+            let state = State {
+                output: Some(output(volume, false)),
+                ..State::default()
+            };
+            assert_eq!(
+                state.lower_output(),
+                Some(vec![
+                    Command::SetOutputVolume(0.0),
+                    Command::SetOutputMuted(true)
+                ]),
+                "from {volume}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_volume_key_first_unmutes() {
+        let mut state = State {
+            output: Some(output(0.4, true)),
+            ..State::default()
+        };
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![Command::SetOutputMuted(false)])
+        );
+        assert_eq!(
+            state.lower_output(),
+            Some(vec![Command::SetOutputMuted(false)])
+        );
+        for command in state.raise_output().unwrap() {
+            state.predict(&command);
+        }
+        assert_eq!(state.output, Some(output(0.4, false)));
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![Command::SetOutputVolume(0.4 + VOLUME_STEP)])
+        );
+
+        // Above 100% too.
+        state.output = Some(output(1.3, true));
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![Command::SetOutputMuted(false)])
+        );
+    }
+
+    #[test]
+    fn muted_silence_takes_volume_up_to_be_heard() {
+        let mut state = State {
+            output: Some(output(0.0, true)),
+            ..State::default()
+        };
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![
+                Command::SetOutputVolume(VOLUME_STEP),
+                Command::SetOutputMuted(false)
+            ])
+        );
+        assert_eq!(state.lower_output(), Some(vec![]));
+        for command in state.raise_output().unwrap() {
+            state.predict(&command);
+        }
+        assert_eq!(state.output, Some(output(VOLUME_STEP, false)));
     }
 
     #[test]
