@@ -47,9 +47,13 @@ pub struct Card {
 /// Gives the card the keyboard, if it shows and has not got it: what
 /// Super+G does first.
 pub fn engage(services: &Services) -> bool {
-    let showing = services
-        .claude_card
-        .with(|card| card.shown.is_some() && !card.engaged);
+    let on = services
+        .config
+        .with(|config| config.claude.enabled && config.claude.cards);
+    let showing = on
+        && services
+            .claude_card
+            .with(|card| card.shown.is_some() && !card.engaged);
     if showing {
         services.claude_card.update(|card| card.engaged = true);
     }

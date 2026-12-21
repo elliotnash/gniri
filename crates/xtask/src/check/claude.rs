@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::fs;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
@@ -7,12 +8,12 @@ use niri_ipc::{Action, Request, Response};
 use serde_json::Value;
 
 use super::{
-    Checker, TOOLTIP, Tally, WINDOW, area, click_on, commands, has_keyboard, has_state, key,
-    key_until, key_with, on_stage, on_surface, panel, sent, spot, surface, text_of, text_on, texts,
-    texts_on, texts_with_class, type_text,
+    Checker, TOOLTIP, Tally, WALLPAPER, WINDOW, area, click_on, commands, has_keyboard, has_state,
+    key, key_until, key_with, on_stage, on_surface, panel, sent, spot, surface, text_of, text_on,
+    texts, texts_on, texts_with_class, type_text,
 };
 use crate::scene::Scene;
-use crate::session::Session;
+use crate::session::{self, Session, SessionOptions};
 use crate::tree;
 
 pub(super) fn claude(tally: &mut Tally) -> Result<()> {
@@ -727,6 +728,30 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
                 && on_stage(session, MENU)?.is_none(),
         )
     });
+    checker.session.quit()?;
+
+    println!("claude: without cards");
+    const LONGEST: &str = "11111111-0000-0000-0000-000000000001";
+    let config = fs::read_to_string(session::shared_config())?
+        .replace("[claude]", "[claude]\ncards = false");
+    let mut checker = Checker::start(
+        tally,
+        SessionOptions {
+            config: Some(config),
+            fixture: Some(Scene::load("claude")?.fixture(None)?),
+            wallpaper: Some(WALLPAPER.to_owned()),
+            ..Default::default()
+        },
+    )?;
+    checker.session.gniri_msg(&["claude", "jump"])?;
+    checker.expect(
+        "Super+G goes at once to the session that has waited longest",
+        |session| sent(session, &format!("claude: Seen(\"{LONGEST}\")")),
+    );
+    checker.expect(
+        "and no card pops up",
+        |session| Ok(card(session)?.is_none()),
+    );
 
     checker.session.quit()
 }
