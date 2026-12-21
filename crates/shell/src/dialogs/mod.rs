@@ -268,6 +268,8 @@ impl Modal {
             return;
         }
         self.window.set_keyboard_mode(KeyboardMode::None);
+        // A second click while it fades would answer again.
+        self.lightbox.set_can_target(false);
         self.held.take();
         // The shade covers its output, and so does the picture: the
         // whole screen as it was, blurred where the shade blurred it.
