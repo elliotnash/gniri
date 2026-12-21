@@ -78,6 +78,7 @@ struct Pending {
 struct Worker {
     places: Places,
     events: Sender<Event>,
+    following: bool,
     records: Vec<Session>,
     unread: HashSet<String>,
     answers: HashMap<u32, String>,
@@ -106,11 +107,13 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-pub fn spawn() -> Link<State> {
-    spawn_with(Places::of_this_session())
+/// `following`: whether to read the sessions from the start
+/// ([`Command::Follow`]).
+pub fn spawn(following: bool) -> Link<State> {
+    spawn_with(Places::of_this_session(), following)
 }
 
-pub fn spawn_with(places: Places) -> Link<State> {
+pub fn spawn_with(places: Places, following: bool) -> Link<State> {
     let (link, events, commands) = Link::new();
     let (work, queue) = mpsc::channel();
 
@@ -139,6 +142,7 @@ pub fn spawn_with(places: Places) -> Link<State> {
         let mut worker = Worker {
             places,
             events,
+            following: false,
             records: Vec::new(),
             unread: HashSet::new(),
             answers: HashMap::new(),
@@ -150,9 +154,7 @@ pub fn spawn_with(places: Places) -> Link<State> {
             usage: Vec::new(),
             lease: None,
         };
-        worker.refresh(Part::Sessions);
-        worker.refresh(Part::ComputerUse);
-        worker.read_history();
+        worker.follow(following);
         worker.run(&queue);
     });
     link
@@ -227,7 +229,7 @@ impl Worker {
         let mut read = Instant::now() + HISTORY;
         loop {
             // Without a session nothing can end, and nothing writes history.
-            let work = if self.records.is_empty() && self.pending.is_empty() {
+            let work = if !self.following || (self.records.is_empty() && self.pending.is_empty()) {
                 queue.recv().map_err(mpsc::RecvTimeoutError::from)
             } else {
                 let now = Instant::now();
@@ -252,6 +254,9 @@ impl Worker {
     fn work(&mut self, work: Work) {
         match work {
             Work::Command(command) => self.command(command),
+            Work::Ask { writer, .. } if !self.following => {
+                let _ = writer.shutdown(Shutdown::Both);
+            }
             Work::Ask {
                 connection,
                 input,
@@ -317,7 +322,9 @@ impl Worker {
 
     fn command(&mut self, command: Command) {
         match command {
-            Command::Refresh(part) => self.refresh(part),
+            Command::Follow(following) => self.follow(following),
+            Command::Refresh(part) if self.following => self.refresh(part),
+            Command::Refresh(_) => {}
             Command::Seen(id) => {
                 if self.unread.remove(&id) {
                     self.publish();
@@ -338,6 +345,23 @@ impl Worker {
                 self.publish();
             }
             Command::Fill { session, text } => self.order(&session, &Order::Fill(text)),
+        }
+    }
+
+    fn follow(&mut self, following: bool) {
+        if following == self.following {
+            return;
+        }
+        self.following = following;
+        if following {
+            self.refresh(Part::Sessions);
+            self.refresh(Part::ComputerUse);
+            self.read_history();
+        } else {
+            for pending in self.pending.drain(..) {
+                let _ = pending.writer.shutdown(Shutdown::Both);
+            }
+            self.publish();
         }
     }
 
@@ -482,11 +506,14 @@ mod tests {
     fn a_turn_that_ends_is_unread_until_seen() {
         let fake = Fake::new("unread");
         fake.claude(100, "a", "busy");
-        let link = spawn_with(Places {
-            claude_dir: Some(fake.root.clone()),
-            proc: fake.proc(),
-            ..Places::default()
-        });
+        let link = spawn_with(
+            Places {
+                claude_dir: Some(fake.root.clone()),
+                proc: fake.proc(),
+                ..Places::default()
+            },
+            true,
+        );
         let sessions = |link: &Link<State>| loop {
             if let Event::Sessions(sessions) = link.events.recv_blocking().unwrap() {
                 return sessions;
@@ -514,11 +541,14 @@ mod tests {
         fake.claude(100, "a", "idle");
         fake.claude(200, "stopped", "idle");
         fake.process(200, "claude", 'T', 101);
-        let link = spawn_with(Places {
-            claude_dir: Some(fake.root.clone()),
-            proc: fake.proc(),
-            ..Places::default()
-        });
+        let link = spawn_with(
+            Places {
+                claude_dir: Some(fake.root.clone()),
+                proc: fake.proc(),
+                ..Places::default()
+            },
+            true,
+        );
         let sessions = loop {
             if let Event::Sessions(sessions) = link.events.recv_blocking().unwrap() {
                 break sessions;
@@ -536,16 +566,30 @@ mod tests {
 
     impl Bench {
         fn new(name: &str) -> Self {
+            Self::following(name, true)
+        }
+
+        fn following(name: &str, following: bool) -> Self {
             let fake = Fake::new(name);
             fake.claude(100, "s1", "waiting");
             let socket = fake.root.join("claude.sock");
-            let link = spawn_with(Places {
-                claude_dir: Some(fake.root.clone()),
-                socket: Some(socket.clone()),
-                proc: fake.proc(),
-                ..Places::default()
-            });
+            let link = spawn_with(
+                Places {
+                    claude_dir: Some(fake.root.clone()),
+                    socket: Some(socket.clone()),
+                    proc: fake.proc(),
+                    ..Places::default()
+                },
+                following,
+            );
             Self { fake, link, socket }
+        }
+
+        fn follow(&self, following: bool) {
+            self.link
+                .commands
+                .send_blocking(Command::Follow(following))
+                .unwrap();
         }
 
         fn connect(&self, hello: &Hello) -> UnixStream {
@@ -629,6 +673,27 @@ mod tests {
         bench.refresh();
         bench.wait(|state| state.sessions[0].asks.is_empty());
         assert_eq!(line(&hook), None);
+    }
+
+    #[test]
+    fn nothing_is_read_unless_followed_and_questions_are_left_to_the_terminal() {
+        let bench = Bench::following("follow", false);
+        let hook = bench.connect(&question());
+        let asked = Instant::now();
+        assert_eq!(line(&hook), None);
+        assert!(asked.elapsed() < Duration::from_secs(2), "let go at once");
+        bench.refresh();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(bench.link.events.try_recv(), Ok(Event::Available(true)));
+        assert!(bench.link.events.is_empty(), "nothing is read");
+
+        bench.follow(true);
+        bench.wait(|state| !state.sessions.is_empty());
+        let hook = bench.connect(&question());
+        bench.wait(|state| state.sessions.first().is_some_and(|s| !s.asks.is_empty()));
+        bench.follow(false);
+        assert_eq!(line(&hook), None);
+        bench.wait(|state| state.sessions[0].asks.is_empty());
     }
 
     #[test]

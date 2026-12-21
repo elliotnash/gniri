@@ -50,10 +50,8 @@ pub fn start(services: &Rc<Services>) -> Watch {
     subscriptions.push(services.config.select(|config| config.claude.enabled, {
         let services = Rc::downgrade(services);
         move |enabled| {
-            if let Some(services) = services.upgrade().filter(|_| *enabled) {
-                for part in [Part::Sessions, Part::ComputerUse] {
-                    services.claude.send(Command::Refresh(part));
-                }
+            if let Some(services) = services.upgrade() {
+                services.claude.send(Command::Follow(*enabled));
             }
         }
     }));

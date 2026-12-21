@@ -273,6 +273,9 @@ pub enum Part {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    /// Reads the sessions and goes on reading them while true. While false
+    /// nothing is read, and a question is left to the terminal.
+    Follow(bool),
     Refresh(Part),
     /// The user looked at the session (by its id): its turn is read.
     Seen(String),
@@ -311,7 +314,7 @@ impl Model for State {
 
     fn predict(&mut self, command: &Command) {
         match command {
-            Command::Refresh(_) | Command::Fill { .. } => {}
+            Command::Follow(_) | Command::Refresh(_) | Command::Fill { .. } => {}
             Command::Seen(id) => {
                 if let Some(session) = self.sessions.iter_mut().find(|session| &session.id == id) {
                     session.unread = false;

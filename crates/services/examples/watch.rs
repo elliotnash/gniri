@@ -119,7 +119,7 @@ fn main() {
                 socket: None,
                 ..claude::backend::Places::of_this_session()
             };
-            print(claude::backend::spawn_with(places));
+            print(claude::backend::spawn_with(places, true));
         }
         "events" => {
             let mut bus = Bus::session();

@@ -361,7 +361,7 @@ impl Services {
             claude: make.service(
                 "claude",
                 |fixture| fixture.claude.clone(),
-                claude::backend::spawn,
+                || claude::backend::spawn(config.claude.enabled),
             ),
             claude_windows: make.store(Default::default()),
             claude_card: make.store(Default::default()),

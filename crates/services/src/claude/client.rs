@@ -133,12 +133,15 @@ mod tests {
         assert_eq!(hook("{}", &socket), None);
 
         fake.claude(100, "s1", "waiting");
-        let link = spawn_with(Places {
-            claude_dir: Some(fake.root.clone()),
-            socket: Some(socket.clone()),
-            proc: fake.proc(),
-            ..Places::default()
-        });
+        let link = spawn_with(
+            Places {
+                claude_dir: Some(fake.root.clone()),
+                socket: Some(socket.clone()),
+                proc: fake.proc(),
+                ..Places::default()
+            },
+            true,
+        );
         let asked = std::thread::spawn({
             let socket = socket.clone();
             move || {
@@ -169,12 +172,15 @@ mod tests {
         let fake = Fake::new("bridge-client");
         fake.claude(100, "s1", "idle");
         let socket = fake.root.join("claude.sock");
-        let link = spawn_with(Places {
-            claude_dir: Some(fake.root.clone()),
-            socket: Some(socket.clone()),
-            proc: fake.proc(),
-            ..Places::default()
-        });
+        let link = spawn_with(
+            Places {
+                claude_dir: Some(fake.root.clone()),
+                socket: Some(socket.clone()),
+                proc: fake.proc(),
+                ..Places::default()
+            },
+            true,
+        );
         let (mut to_bridge, input) = UnixStream::pair().unwrap();
         let (output, mut from_bridge) = UnixStream::pair().unwrap();
         let relay = std::thread::spawn(move || {
