@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use gniri_services::notifications::{Action, Image, markup};
 use gtk::prelude::*;
+use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, pango};
 
 use crate::widgets::frosted::Frosted;
@@ -49,7 +50,7 @@ pub struct Inner {
     close_button: gtk::Button,
     icon: gtk::Image,
     title: gtk::Label,
-    body: gtk::Label,
+    body: Body,
     media_controls: gtk::Box,
     action_bin: gtk::Box,
     expanded: Cell<bool>,
@@ -145,10 +146,11 @@ impl Message {
 
         let title = text_label("message-title");
         title.set_valign(gtk::Align::End);
-        let body = text_label("message-body");
-        body.set_wrap(true);
-        body.set_wrap_mode(pango::WrapMode::WordChar);
-        body.set_lines(1);
+        let body_label = text_label("message-body");
+        body_label.set_wrap(true);
+        body_label.set_wrap_mode(pango::WrapMode::WordChar);
+        body_label.set_lines(1);
+        let body = Body::new(&body_label);
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["message-content"])
@@ -272,12 +274,11 @@ impl Message {
                 }
             }
         });
-        // Whether the body is cut off is only known once it is laid out.
-        self.body.connect_map({
+        self.body.connect_laid_out({
             let inner = Rc::downgrade(&self.0);
-            move |_| {
+            move || {
                 if let Some(message) = inner.upgrade().map(Message) {
-                    message.update_expand_button_later();
+                    message.update_expand_button();
                 }
             }
         });
@@ -326,9 +327,9 @@ impl Message {
     }
 
     pub fn set_body(&self, text: &str) {
-        self.body.set_markup(&markup::body(text));
+        self.body.label().set_markup(&markup::body(text));
         self.body.set_visible(!text.is_empty());
-        self.update_expand_button_later();
+        self.update_expand_button();
     }
 
     /// The picture beside the text, if any, or the icon called `fallback`
@@ -407,7 +408,7 @@ impl Message {
         if self.expanded.replace(true) {
             return;
         }
-        self.body.set_lines(EXPAND_LINES);
+        self.body.label().set_lines(EXPAND_LINES);
         self.action_bin
             .set_visible(!self.actions.borrow().is_empty());
         self.expand_button.add_css_class("expanded");
@@ -418,31 +419,94 @@ impl Message {
         if !self.expanded.replace(false) {
             return;
         }
-        self.body.set_lines(1);
+        self.body.label().set_lines(1);
         self.action_bin.set_visible(false);
         self.expand_button.remove_css_class("expanded");
-        self.update_expand_button_later();
+        self.update_expand_button();
     }
 
-    /// `Message._updateExpandButton`: the button shows only when there is
-    /// more to see. It keeps its place either way.
+    /// The button shows only when there is more to see, and keeps its place
+    /// either way. Whether the body is cut off is known for sure only once it
+    /// is laid out, so this runs again after each of its allocations.
     fn update_expand_button(&self) {
         let can_expand = self.expanded.get()
             || !self.actions.borrow().is_empty()
-            || self.body.layout().is_ellipsized();
+            || self.body.label().layout().is_ellipsized();
         self.expand_button
             .set_opacity(if can_expand { 1.0 } else { 0.0 });
         self.expand_button.set_can_target(can_expand);
     }
+}
 
-    fn update_expand_button_later(&self) {
-        let inner = Rc::downgrade(&self.0);
-        // After the layout pass that follows the change.
-        glib::idle_add_local_full(glib::Priority::LOW, move || {
-            if let Some(message) = inner.upgrade().map(Message) {
-                message.update_expand_button();
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Body {
+        pub(super) label: std::cell::OnceCell<gtk::Label>,
+        pub(super) laid_out: RefCell<Option<Box<dyn Fn()>>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Body {
+        const NAME: &'static str = "GniriMessageBody";
+        type Type = super::Body;
+        type ParentType = gtk::Widget;
+    }
+
+    impl Body {
+        pub(super) fn label(&self) -> &gtk::Label {
+            self.label.get().expect("set in `Body::new`")
+        }
+    }
+
+    impl ObjectImpl for Body {
+        fn dispose(&self) {
+            if let Some(label) = self.label.get() {
+                label.unparent();
             }
-            glib::ControlFlow::Break
-        });
+        }
+    }
+
+    impl WidgetImpl for Body {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            self.label().request_mode()
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            self.label().measure(orientation, for_size)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.label().allocate(width, height, baseline, None);
+            if let Some(laid_out) = &*self.laid_out.borrow() {
+                laid_out();
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// The body's label, in a bin that says when it has been laid out.
+    pub struct Body(ObjectSubclass<imp::Body>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Body {
+    fn new(label: &gtk::Label) -> Self {
+        let body: Self = glib::Object::new();
+        label.set_parent(&body);
+        let _ = body.imp().label.set(label.clone());
+        body
+    }
+
+    fn label(&self) -> &gtk::Label {
+        self.imp().label()
+    }
+
+    /// Runs `laid_out` after each allocation of the label.
+    fn connect_laid_out(&self, laid_out: impl Fn() + 'static) {
+        self.imp().laid_out.replace(Some(Box::new(laid_out)));
     }
 }
