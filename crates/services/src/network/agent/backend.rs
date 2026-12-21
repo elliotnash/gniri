@@ -23,7 +23,7 @@ use super::keyring::{self, Keyring};
 use super::{
     ALLOW_INTERACTION, Command, Event, REQUEST_NEW, Request, Settings, request, secrets, text,
 };
-use crate::bus::{self, Wakes, merge};
+use crate::bus::{self, PATIENCE, Wakes, merge};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 /// Where NetworkManager looks for an agent: the path is not negotiable.
@@ -250,8 +250,8 @@ impl Runner {
         if self.owner.is_none() {
             return;
         }
-        if let Err(error) = self.manager.register(IDENTIFIER).await {
-            eprintln!("gniri: network agent: NetworkManager will not have it: {error}");
+        if let Err(error) = bus::limited(PATIENCE, self.manager.register(IDENTIFIER)).await {
+            eprintln!("gniri: network agent: cannot register with NetworkManager: {error}");
         }
     }
 

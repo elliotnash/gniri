@@ -12,7 +12,7 @@ use zbus::{OwnedVariant, Variant};
 
 use super::helper::{Helper, Line, Session};
 use super::{Command, Event, Request, choose_identity};
-use crate::bus::{self, Wakes, merge};
+use crate::bus::{self, PATIENCE, Wakes, merge};
 use crate::logind;
 use crate::user;
 
@@ -311,16 +311,19 @@ pub async fn run(
             "unix-session",
             HashMap::from([("session-id", Variant::from(session_id.as_str()))]),
         );
-        authority
-            .register_authentication_agent(&subject, &locale, PATH)
-            .await
+        let registered = authority.register_authentication_agent(&subject, &locale, PATH);
+        bus::limited(PATIENCE, registered).await
     };
     if let Err(error) = bus::start(&connection, POLKIT).await {
         eprintln!("gniri: polkit: {error}");
     }
     let mut owners = Box::pin(bus::follow_owner(&connection, POLKIT).await?);
     if owners.next().await.flatten().is_some() {
-        register().await?;
+        match register().await {
+            // polkit may still take it.
+            Err(error) if bus::timed_out(&error) => eprintln!("gniri: polkit: {error}"),
+            registered => registered?,
+        }
     }
 
     let (lines, helper_lines) = async_channel::unbounded();
