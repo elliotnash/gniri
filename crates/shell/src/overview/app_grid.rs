@@ -588,6 +588,15 @@ fn programs(niri: &niri::State) -> Vec<(Option<String>, Option<String>)> {
     programs
 }
 
+/// The icon the arrow keys are on in `view`, while it shows.
+fn selected_in(view: View, overview: &super::Overview) -> Option<usize> {
+    let shows = match view {
+        View::Apps => overview.apps && !overview.searching() && overview.folder.is_none(),
+        View::Folder => overview.folder.is_some(),
+    };
+    overview.selected.filter(|_| shows)
+}
+
 /// The applications of folder `id` as the grid has them.
 fn folder_items<'a>(items: Vec<GridItem<'a>>, id: &str) -> Vec<&'a apps::App> {
     items
@@ -698,11 +707,15 @@ impl Inner {
                     if let Shown::App { running, .. } = item {
                         tile.set_running(*running);
                     }
-                    tile.set_selected(false);
                     tile
                 })
                 .collect();
             self.grid.set_tiles(tiles);
+            let selected = self
+                .services
+                .overview
+                .with(|overview| selected_in(self.view, overview));
+            self.select(selected);
         }
         self.shown.replace(wanted);
         self.pages_changed();
@@ -1134,13 +1147,6 @@ pub fn build(services: &Rc<Services>, view: View) -> AppView {
             }
         }
     };
-    let selected_here = move |overview: &super::Overview| {
-        let shows = match view {
-            View::Apps => overview.apps && !overview.searching() && overview.folder.is_none(),
-            View::Folder => overview.folder.is_some(),
-        };
-        overview.selected.filter(|_| shows)
-    };
     let subscriptions = vec![
         services
             .apps
@@ -1188,14 +1194,16 @@ pub fn build(services: &Rc<Services>, view: View) -> AppView {
                 }
             },
         ),
-        services.overview.select(selected_here, {
-            let inner = Rc::downgrade(&inner);
-            move |selected| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.select(*selected);
+        services
+            .overview
+            .select(move |overview| selected_in(view, overview), {
+                let inner = Rc::downgrade(&inner);
+                move |selected| {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.select(*selected);
+                    }
                 }
-            }
-        }),
+            }),
     ];
 
     super::icon::on_theme_changed(&widget, {
