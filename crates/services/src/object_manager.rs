@@ -32,8 +32,8 @@ pub enum Change {
     },
 }
 
-/// Everything the connection `owner` exports at and under `path`. A
-/// connection's own name, unlike a service's, has the bus start nobody.
+/// Everything the connection `owner` exports under `path`. A connection's
+/// own name, unlike a service's, has the bus start nobody.
 pub async fn objects(
     connection: &zbus::Connection,
     owner: &str,

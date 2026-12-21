@@ -146,8 +146,7 @@ struct Backend {
     objects: Objects,
     busy: Busy,
     calls: Calls,
-    /// The connection that is BlueZ. Signals of anyone else are from a
-    /// BlueZ that is gone.
+    /// The connection that is BlueZ: only its signals count.
     owner: Option<String>,
     /// While the objects are being read: the signals that arrived
     /// meanwhile, to be applied on top of what comes back. Before the
