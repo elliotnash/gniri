@@ -175,12 +175,11 @@ impl Objects {
         *self = Self::default();
     }
 
-    /// The adapter everything is about: the first by object path.
-    /// gnome-bluetooth takes the last, so that a dongle plugged in later
-    /// wins over the built-in adapter.
+    /// The adapter everything is about: the last by object path, so that a
+    /// dongle plugged in later wins over the built-in adapter.
     fn default_adapter(&self) -> Option<(&str, &AdapterRecord)> {
         self.adapters
-            .first_key_value()
+            .last_key_value()
             .map(|(path, record)| (path.as_str(), record))
     }
 
@@ -532,21 +531,22 @@ mod tests {
     }
 
     #[test]
-    fn the_default_adapter_is_the_first_and_only_its_devices_count() {
+    fn the_default_adapter_is_the_last_and_only_its_devices_count() {
         let mut objects = objects();
+        // A dongle is plugged in: it takes over.
         objects.add(HCI1, ADAPTER, &adapter(false));
         let other = "/org/bluez/hci1/dev_AA_BB_CC_00_00_09";
         objects.add(other, DEVICE, &device(HCI1, "AA:BB:CC:00:00:09", "Other"));
-        assert!(state(&objects).powered());
-        assert_eq!(names(&state(&objects)), ["Buds", "Mouse"]);
-        assert_eq!(objects.device_path("AA:BB:CC:00:00:09"), None);
-
-        // The first adapter is unplugged: the second takes over.
-        objects.remove(HCI0, ADAPTER);
         assert!(!state(&objects).powered());
         objects.change(HCI1, ADAPTER, &adapter(true));
         assert_eq!(names(&state(&objects)), ["Other"]);
         assert_eq!(objects.device_path("aa:bb:cc:00:00:09"), Some(other));
+        assert_eq!(objects.device_path("AA:BB:CC:00:00:01"), None);
+
+        // It is unplugged: the first is back.
+        objects.remove(HCI1, ADAPTER);
+        assert!(state(&objects).powered());
+        assert_eq!(names(&state(&objects)), ["Buds", "Mouse"]);
     }
 
     #[test]
