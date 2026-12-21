@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The gniri configuration file.
-//!
-//! One TOML file, `$XDG_CONFIG_HOME/gniri/config.toml`. Every key is
-//! optional; a missing file means all defaults. Unknown keys are errors, so a
-//! typo is reported instead of silently ignored.
-//!
-//! `data/config.example.toml` documents every key.
+//! The configuration file, which `data/config.example.toml` shows. Every key is
+//! optional. An unknown one is an error, so that a typo is reported.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use gniri_core::ClockFormat;
+use gniri_core::{ClockFormat, files};
 use serde::Deserialize;
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -35,21 +30,17 @@ pub struct Config {
     pub commands: Commands,
 }
 
-/// How the shell itself looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
     pub style: Style,
 }
 
-/// Which of its two styles the shell has: its bar, its menus and the rest.
-/// The names of the last two are GNOME Shell's own for its two rules.
+/// The names of the last two are GNOME Shell's for its two rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Style {
-    /// Always dark.
     Dark,
-    /// Always light.
     Light,
     /// GNOME's rule: dark, unless the desktop's colour scheme says
     /// "prefer light", which no switch sets. In effect dark.
@@ -80,7 +71,6 @@ pub enum HourFormat {
     H12,
 }
 
-/// The panel clock. Defaults are GNOME's.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Clock {
@@ -115,7 +105,6 @@ impl Clock {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Panel {
-    /// Show the charge level as a number beside the battery icon.
     pub show_battery_percentage: bool,
     /// Show what is playing beside the clock.
     pub media: bool,
@@ -143,13 +132,12 @@ impl Panel {
     }
 }
 
-/// The lyrics of what is playing, beside the clock.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Lyrics {
     /// Look them up on the internet.
     pub enabled: bool,
-    /// Who is asked: all of them at once.
+    /// All of them are asked at once.
     pub providers: Vec<LyricsProvider>,
 }
 
@@ -174,17 +162,13 @@ impl Default for Lyrics {
     }
 }
 
-/// The menu under the clock.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DateMenu {
-    /// Show the world clocks card: GNOME Clocks' places and their times.
     pub world_clocks: bool,
-    /// Show the "Select Weather Location…" card. gniri shows no forecast;
-    /// the card only starts GNOME Weather.
+    /// The "Select Weather Location…" card, which only starts GNOME Weather.
     pub weather: bool,
-    /// The day a week starts on in the calendar: "sunday", "monday" or
-    /// "saturday". Unset, it is the day the user's locale starts a week on.
+    /// Unset, it is the locale's.
     pub week_start: Option<WeekStart>,
 }
 
@@ -198,10 +182,9 @@ impl Default for DateMenu {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WeekStart {
-    #[default]
     Sunday,
     Monday,
     Saturday,
@@ -217,12 +200,10 @@ impl WeekStart {
     }
 }
 
-/// The Night Light toggle.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NightLight {
-    /// Colour temperature of the screen while night light is on, in kelvin.
-    /// Lower is warmer. 1700 to 4700, the range GNOME Settings offers.
+    /// In kelvin, 1700 to 4700, the range GNOME Settings offers.
     pub temperature: u32,
 }
 
@@ -232,8 +213,6 @@ impl Default for NightLight {
     }
 }
 
-/// The Caffeine toggle, which keeps the screen awake. The defaults are the
-/// GNOME extension's.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Caffeine {
@@ -241,7 +220,7 @@ pub struct Caffeine {
     pub durations: Vec<u32>,
     /// Stay awake while a window is fullscreen, too.
     pub fullscreen: bool,
-    /// Show on the on-screen display when it is switched on or off.
+    /// Show the on-screen display when it is switched on or off.
     pub popup: bool,
     /// Switch it on again when gniri starts, if it was on when gniri last
     /// ended.
@@ -259,11 +238,9 @@ impl Default for Caffeine {
     }
 }
 
-/// The longest time Caffeine can be set to, in minutes: a week.
+/// In minutes.
 pub const CAFFEINE_LONGEST: u32 = 7 * 24 * 60;
 
-/// What happens when nobody touches the machine. GNOME Settings calls the
-/// delay "Blank Screen Delay".
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Idle {
@@ -283,15 +260,14 @@ impl Default for Idle {
     }
 }
 
-/// The lock screen. GNOME Settings: "Automatic Screen Lock" and its delay.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Lock {
     /// Lock when the screens turn off for idleness.
     pub automatic: bool,
-    /// Seconds between the screens turning off and the lock.
+    /// Seconds between the screens starting to fade and the lock, never less
+    /// than the fade.
     pub delay: u32,
-    /// Lock before the machine sleeps.
     pub on_suspend: bool,
 }
 
@@ -305,25 +281,19 @@ impl Default for Lock {
     }
 }
 
-/// The dash at the bottom of the overview.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Dash {
-    /// The applications that are always in the dash, in order, by desktop
-    /// entry: "org.gnome.Nautilus", with or without ".desktop". One that
-    /// is not installed is left out. The default is GNOME's.
+    /// Desktop entries, with or without ".desktop".
     pub favorites: Vec<String>,
-    /// The size of the icons, of 16, 22, 24, 32, 48 and 64. Unset, it is
-    /// the largest that fits the screen, as in GNOME.
+    /// One of [`DASH_ICON_SIZES`]. Unset, the largest that fits the screen.
     pub icon_size: Option<u32>,
 }
 
-/// dash.js `baseIconSizes`.
 const DASH_ICON_SIZES: [u32; 6] = [16, 22, 24, 32, 48, 64];
 
 impl Default for Dash {
     fn default() -> Self {
-        // org.gnome.shell's `favorite-apps`.
         let favorites = [
             "org.mozilla.firefox",
             "org.gnome.Calendar",
@@ -343,11 +313,10 @@ impl Default for Dash {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Search {
-    /// Ask the applications that offer results (Files, Calculator,
-    /// Software and so on), beside finding applications by name. GNOME
-    /// Settings calls these "App Results".
+    /// Ask the applications that offer results, beside finding applications
+    /// by name.
     pub providers: bool,
-    /// Applications that are not asked, by desktop entry.
+    /// Desktop entries of the applications that are not asked.
     pub disabled: Vec<String>,
     /// Remember which application was opened for what was typed, and put
     /// it first the next time. Off, what was remembered is forgotten.
@@ -364,7 +333,6 @@ impl Default for Search {
     }
 }
 
-/// The quick search (`gniri msg search`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct QuickSearch {
@@ -382,7 +350,6 @@ impl Default for QuickSearch {
 }
 
 impl QuickSearch {
-    /// The address that searches the web for `query`, if there is one.
     pub fn web_search_url(&self, query: &str) -> Option<String> {
         if self.web_search.is_empty() {
             return None;
@@ -391,12 +358,11 @@ impl QuickSearch {
     }
 }
 
-/// The applications' indicators in the bar.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tray {
-    /// How many of them the bar shows; the others are in the menu of the
-    /// "⋯" button beside them. 0 puts them all there.
+    /// How many indicators the bar shows. The others are in the menu of the
+    /// "⋯" button.
     pub max_icons: u32,
 }
 
@@ -422,7 +388,6 @@ fn url_encode(text: &str) -> String {
     encoded
 }
 
-/// Claude Code's sessions.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Claude {
@@ -430,8 +395,7 @@ pub struct Claude {
     pub enabled: bool,
     /// Pop Claude's questions up on a card under the bar.
     pub cards: bool,
-    /// Pop a turn that finishes while its terminal is not in front up
-    /// under the bar for a few seconds.
+    /// Pop a turn up that finishes while its terminal is not in front.
     pub finished: bool,
     /// What runs a command in a new terminal window, the command after it,
     /// such as `["ghostty", "-e"]`. Empty: the first terminal found, as for
@@ -450,14 +414,11 @@ impl Default for Claude {
     }
 }
 
-/// Programs gniri starts.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Commands {
-    /// The settings application. It is started as `<settings> <panel>` for
-    /// entries such as "Power Settings", with GNOME Settings' panel names
-    /// (`power`, `wifi`, `bluetooth`, `sound`). Empty for none: the buttons
-    /// and menu entries that open settings are then hidden.
+    /// The settings application, started as `<settings> <panel>` with GNOME
+    /// Settings' panel names. Empty hides what opens it.
     pub settings: String,
 }
 
@@ -475,8 +436,7 @@ pub enum Error {
         path: PathBuf,
         source: std::io::Error,
     },
-    /// Not valid TOML, or a key or value the schema does not allow. The
-    /// message carries the line and column.
+    /// Not valid TOML, or a key or value the schema does not allow.
     Parse(String),
     /// Well-formed, but a value makes no sense.
     Invalid(String),
@@ -598,15 +558,13 @@ impl Config {
 
 /// `$XDG_CONFIG_HOME/gniri/config.toml`, falling back to `~/.config`.
 pub fn default_path() -> Option<PathBuf> {
-    let base = match std::env::var_os("XDG_CONFIG_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var_os("HOME")?).join(".config"),
-    };
-    Some(base.join("gniri/config.toml"))
+    Some(files::base_dir("XDG_CONFIG_HOME", ".config")?.join("gniri/config.toml"))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     fn parse(text: &str) -> Result<Config, Error> {
@@ -623,157 +581,177 @@ mod tests {
         assert!(config.lyrics.enabled);
         assert_eq!(config.lyrics.providers.len(), 3);
         assert_eq!(config.wallpaper.image, None);
-        // The locale's.
         assert_eq!(config.date_menu.week_start, None);
         assert_eq!(config.appearance.style, Style::PreferLight);
         assert_eq!(config.commands.settings, "gnome-control-center");
-        // GNOME's defaults: blank and lock after five minutes.
         assert_eq!(config.idle.blank_after, 300);
         assert!(config.idle.dim && config.lock.automatic && config.lock.on_suspend);
         assert_eq!(config.lock.delay, 0);
-        // GNOME's favourites, icons as large as fit, every provider asked.
         assert_eq!(config.dash.favorites.len(), 6);
         assert_eq!(config.dash.favorites[2], "org.gnome.Nautilus");
         assert_eq!(config.dash.icon_size, None);
         assert!(config.search.providers && config.search.disabled.is_empty());
         assert!(config.search.learn);
-        // The Caffeine extension's.
         assert_eq!(config.caffeine.durations, [15, 30, 60]);
         assert!(config.caffeine.fullscreen && config.caffeine.popup);
         assert!(!config.caffeine.restore);
     }
 
+    /// Every setting, with a value that is not its default.
+    const EVERY_KEY: &str = r##"
+        [appearance]
+        style = "prefer-dark"
+
+        [wallpaper]
+        image = "~/Pictures/wall.jxl"
+        color = "#241F31"
+
+        [clock]
+        format = "12h"
+        show_date = false
+        show_weekday = true
+        show_seconds = true
+
+        [panel]
+        show_battery_percentage = true
+        media = false
+        outputs = ["eDP-1"]
+
+        [lyrics]
+        enabled = false
+        providers = ["better-lyrics", "lrclib"]
+
+        [date_menu]
+        week_start = "monday"
+        world_clocks = false
+        weather = false
+
+        [night_light]
+        temperature = 3500
+
+        [caffeine]
+        durations = [10, 120]
+        fullscreen = false
+        popup = false
+        restore = true
+
+        [idle]
+        blank_after = 600
+        dim = false
+
+        [lock]
+        automatic = false
+        delay = 30
+        on_suspend = false
+
+        [dash]
+        favorites = ["org.gnome.Nautilus.desktop", "firefox"]
+        icon_size = 48
+
+        [search]
+        providers = false
+        disabled = ["org.gnome.Software"]
+        learn = false
+
+        [quick_search]
+        web_search = "https://duckduckgo.com/?q={}"
+
+        [tray]
+        max_icons = 6
+
+        [claude]
+        enabled = false
+        cards = false
+        finished = false
+        terminal = ["ghostty", "-e"]
+
+        [commands]
+        settings = "my-settings"
+    "##;
+
+    fn strings(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|text| (*text).to_owned()).collect()
+    }
+
+    // No `..Default::default()` here: a setting this leaves out must not compile.
     #[test]
     fn reads_every_key() {
-        let config = parse(
-            r##"
-            [appearance]
-            style = "prefer-dark"
-
-            [wallpaper]
-            image = "~/Pictures/wall.jxl"
-            color = "#241F31"
-
-            [clock]
-            format = "12h"
-            show_date = false
-            show_weekday = true
-            show_seconds = true
-
-            [panel]
-            show_battery_percentage = true
-            media = false
-            outputs = ["eDP-1"]
-
-            [lyrics]
-            enabled = false
-            providers = ["better-lyrics", "lyricsplus", "lrclib"]
-
-            [date_menu]
-            week_start = "monday"
-            world_clocks = false
-            weather = false
-
-            [night_light]
-            temperature = 3500
-
-            [caffeine]
-            durations = [10, 120]
-            fullscreen = false
-            popup = false
-            restore = true
-
-            [idle]
-            blank_after = 600
-            dim = false
-
-            [lock]
-            automatic = false
-            delay = 30
-            on_suspend = false
-
-            [dash]
-            favorites = ["org.gnome.Nautilus.desktop", "firefox"]
-            icon_size = 48
-
-            [search]
-            providers = false
-            disabled = ["org.gnome.Software"]
-            learn = false
-
-            [commands]
-            settings = "my-settings"
-            "##,
-        )
-        .unwrap();
-        assert_eq!(config.appearance.style, Style::PreferDark);
-        assert_eq!(
-            config.dash,
-            Dash {
-                favorites: vec![
-                    "org.gnome.Nautilus.desktop".to_owned(),
-                    "firefox".to_owned()
-                ],
+        let expected = Config {
+            appearance: Appearance {
+                style: Style::PreferDark,
+            },
+            wallpaper: Wallpaper {
+                image: Some("/home/someone/Pictures/wall.jxl".into()),
+                color: Some("#241F31".to_owned()),
+            },
+            clock: Clock {
+                format: HourFormat::H12,
+                show_date: false,
+                show_weekday: true,
+                show_seconds: true,
+            },
+            panel: Panel {
+                show_battery_percentage: true,
+                media: false,
+                outputs: Some(strings(&["eDP-1"])),
+            },
+            lyrics: Lyrics {
+                enabled: false,
+                providers: vec![LyricsProvider::BetterLyrics, LyricsProvider::Lrclib],
+            },
+            date_menu: DateMenu {
+                world_clocks: false,
+                weather: false,
+                week_start: Some(WeekStart::Monday),
+            },
+            night_light: NightLight { temperature: 3500 },
+            caffeine: Caffeine {
+                durations: vec![10, 120],
+                fullscreen: false,
+                popup: false,
+                restore: true,
+            },
+            idle: Idle {
+                blank_after: 600,
+                dim: false,
+            },
+            lock: Lock {
+                automatic: false,
+                delay: 30,
+                on_suspend: false,
+            },
+            dash: Dash {
+                favorites: strings(&["org.gnome.Nautilus.desktop", "firefox"]),
                 icon_size: Some(48),
-            }
-        );
-        assert_eq!(
-            config.search,
-            Search {
+            },
+            search: Search {
                 providers: false,
-                disabled: vec!["org.gnome.Software".to_owned()],
+                disabled: strings(&["org.gnome.Software"]),
                 learn: false,
-            }
-        );
-        assert_eq!(
-            config.wallpaper.image.as_deref(),
-            Some(Path::new("/home/someone/Pictures/wall.jxl"))
-        );
-        assert_eq!(config.wallpaper.color.as_deref(), Some("#241F31"));
+            },
+            quick_search: QuickSearch {
+                web_search: "https://duckduckgo.com/?q={}".to_owned(),
+            },
+            tray: Tray { max_icons: 6 },
+            claude: Claude {
+                enabled: false,
+                cards: false,
+                finished: false,
+                terminal: strings(&["ghostty", "-e"]),
+            },
+            commands: Commands {
+                settings: "my-settings".to_owned(),
+            },
+        };
+        let config = parse(EVERY_KEY).unwrap();
+        assert_eq!(config, expected);
         assert_eq!(
             config.clock.format(),
             ClockFormat {
                 hour12: true,
                 show_date: false,
                 show_weekday: true,
-                show_seconds: true
-            }
-        );
-        assert!(config.panel.show_battery_percentage);
-        assert!(config.panel.shows_on("eDP-1"));
-        assert!(!config.panel.shows_on("HDMI-A-1"));
-        assert_eq!(config.commands.settings, "my-settings");
-        assert_eq!(config.night_light.temperature, 3500);
-        assert_eq!(
-            config.caffeine,
-            Caffeine {
-                durations: vec![10, 120],
-                fullscreen: false,
-                popup: false,
-                restore: true,
-            }
-        );
-        assert_eq!(
-            config.idle,
-            Idle {
-                blank_after: 600,
-                dim: false
-            }
-        );
-        assert_eq!(
-            config.lock,
-            Lock {
-                automatic: false,
-                delay: 30,
-                on_suspend: false
-            }
-        );
-        assert_eq!(
-            config.date_menu,
-            DateMenu {
-                world_clocks: false,
-                weather: false,
-                week_start: Some(WeekStart::Monday),
+                show_seconds: true,
             }
         );
         assert_eq!(
@@ -782,22 +760,82 @@ mod tests {
         );
     }
 
+    /// The settings the schema knows, as `section.key`, from what it says
+    /// of an unknown one.
+    fn known_keys() -> BTreeSet<String> {
+        let expected = |text: &str| -> Vec<String> {
+            let error = parse(text).unwrap_err().to_string();
+            let (_, names) = error.split_once("expected").unwrap();
+            names
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect()
+        };
+        expected("[no_such_section]")
+            .into_iter()
+            .flat_map(|section| {
+                expected(&format!("[{section}]\nno_such_key = 0"))
+                    .into_iter()
+                    .map(move |key| format!("{section}.{key}"))
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_example_file_is_valid() {
-        let text = include_str!("../../../data/config.example.toml");
-        parse(text).unwrap();
-        // Uncommenting every setting must still parse, so the documented
-        // keys cannot drift from the schema.
-        let uncommented: String = text
+    fn every_key_is_every_setting() {
+        assert_eq!(keys(EVERY_KEY), known_keys());
+    }
+
+    #[test]
+    fn a_panel_shows_on_the_outputs_named() {
+        let panel = parse("[panel]\noutputs = [\"eDP-1\"]").unwrap().panel;
+        assert!(panel.shows_on("eDP-1"));
+        assert!(!panel.shows_on("HDMI-A-1"));
+    }
+
+    /// The settings of a TOML text, as `section.key`.
+    fn keys(text: &str) -> BTreeSet<String> {
+        let sections: toml::Table = toml::from_str(text).unwrap();
+        sections
+            .iter()
+            .flat_map(|(section, keys)| {
+                let keys = keys.as_table().unwrap().keys();
+                keys.map(move |key| format!("{section}.{key}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_example_file_has_every_setting() {
+        let example = include_str!("../../../data/config.example.toml");
+        assert_eq!(parse(example).unwrap(), Config::default());
+        let uncommented: Vec<&str> = example
             .lines()
             .map(|line| match line.strip_prefix("# ") {
                 Some(setting) if setting.contains(" = ") => setting,
                 _ => line,
             })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let config = parse(&uncommented).unwrap();
-        assert_ne!(config, Config::default());
+            .collect();
+        let uncommented = uncommented.join("\n");
+        parse(&uncommented).unwrap();
+        assert_eq!(keys(&uncommented), keys(EVERY_KEY));
+    }
+
+    #[test]
+    fn the_documentation_has_every_setting() {
+        let mut section = "";
+        let mut documented = BTreeSet::new();
+        for line in include_str!("../../../docs/CONFIG.md").lines() {
+            if let Some(name) = line.strip_prefix("### `[") {
+                section = name.trim_end_matches("]`");
+            } else if let Some(row) = line.strip_prefix("| `") {
+                let key = row.split('`').next().unwrap();
+                documented.insert(format!("{section}.{key}"));
+            }
+        }
+        assert_eq!(documented, keys(EVERY_KEY));
     }
 
     #[test]

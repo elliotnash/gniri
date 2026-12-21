@@ -137,8 +137,6 @@ class Capture:
         self.original_workspace = None
         self.idle_cookie = None
 
-    # --- setup and restore -------------------------------------------------
-
     def check_unlocked(self):
         if self.shell.eval(IS_LOCKED):
             raise Locked("the screen is locked; unlock it and run the capture again")
@@ -227,8 +225,6 @@ class Capture:
         step("idle inhibitor", self.uninhibit_idle)
         Gio.Settings.sync()
         return problems
-
-    # --- capture -----------------------------------------------------------
 
     def set_wallpaper(self, colour):
         if colour is None:

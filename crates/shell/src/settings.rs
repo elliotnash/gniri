@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Desktop-wide settings gniri reads and writes through `GSettings`.
-//!
-//! The one exception to "direct services only": the colour scheme key is how
-//! every GTK and Qt application learns whether the desktop is dark.
+//! Desktop-wide settings gniri reads and writes through `GSettings`: the
+//! colour scheme, which is how every application learns whether the desktop
+//! is dark, and GNOME Clocks' world clocks.
 
 use gniri_core::Store;
 use gniri_services::Link;
@@ -24,22 +23,22 @@ fn installed(schema: &str, key: &str) -> bool {
         .is_some_and(|schema| schema.has_key(key))
 }
 
+/// libgweather's second format: the name, the weather station, whether it is
+/// a city, and where it and what it lies in are, in radians.
+type Location = (String, String, bool, Option<(f64, f64)>, Option<(f64, f64)>);
+
 /// The name and the place, in radians, of a location as libgweather
-/// serializes it: version 2, `(ssbm(dd)m(dd))`.
+/// serializes it.
 fn location(serialized: &glib::Variant) -> Option<(String, f64, f64)> {
     // A `v` holds it, as GNOME Clocks and GNOME Shell keep it.
     let serialized = serialized
         .as_variant()
         .unwrap_or_else(|| serialized.clone());
-    if serialized.n_children() != 2 || serialized.child_value(0).get::<u32>()? != 2 {
+    let (2, inner) = serialized.get::<(u32, glib::Variant)>()? else {
         return None;
-    }
-    let inner = serialized.child_value(1).as_variant()?;
-    let name = inner.child_value(0).str()?.to_owned();
-    let place = inner.child_value(3);
-    let place = (place.n_children() > 0).then(|| place.child_value(0))?;
-    let latitude = place.child_value(0).get::<f64>()?;
-    let longitude = place.child_value(1).get::<f64>()?;
+    };
+    let (name, _, _, place, _) = inner.get::<Location>()?;
+    let (latitude, longitude) = place?;
     Some((name, latitude, longitude))
 }
 
@@ -70,44 +69,29 @@ fn clocks(settings: &gio::Settings, key: &str, zones: &[world_clocks::Zone]) -> 
 /// Keeps `store` the world clocks of GNOME Clocks (`world-clocks`), or of
 /// GNOME Shell's copy of them (`org.gnome.shell.world-clocks`) where
 /// GNOME Clocks' own are not to be had. Returns what keeps it watching.
-pub fn world_clocks(store: &Store<Vec<Clock>>) -> Vec<gio::Settings> {
-    let zones = std::rc::Rc::new(world_clocks::zone_table());
-    let mut watched = Vec::new();
-    for (schema, key) in [
+pub fn world_clocks(store: &Store<Vec<Clock>>) -> Option<gio::Settings> {
+    let (schema, key) = [
         ("org.gnome.clocks", "world-clocks"),
         ("org.gnome.shell.world-clocks", "locations"),
-    ] {
-        if !installed(schema, key) {
-            continue;
-        }
-        let settings = gio::Settings::new(schema);
-        let read = {
-            let (store, zones) = (store.clone(), std::rc::Rc::clone(&zones));
-            move |settings: &gio::Settings| {
-                let clocks = clocks(settings, key, &zones);
-                store.set(clocks);
-            }
-        };
-        read(&settings);
-        settings.connect_changed(Some(key), move |settings, _| read(settings));
-        watched.push(settings);
-        // The first that is installed is the one to follow.
-        break;
-    }
-    watched
+    ]
+    .into_iter()
+    .find(|(schema, key)| installed(schema, key))?;
+    let settings = gio::Settings::new(schema);
+    let zones = world_clocks::zone_table();
+    let read = {
+        let store = store.clone();
+        move |settings: &gio::Settings| store.set(clocks(settings, key, &zones))
+    };
+    read(&settings);
+    settings.connect_changed(Some(key), move |settings, _| read(settings));
+    Some(settings)
 }
 
 /// The Dark Style toggle: `color-scheme` is `prefer-dark` or `default`.
-/// Port of `status/darkMode.js`.
 pub fn dark_style() -> Link<State> {
     let (link, events, commands) = Link::<State>::new();
 
-    // Creating a `Settings` for a schema that is not installed aborts the
-    // process, so look first.
-    let installed = gio::SettingsSchemaSource::default()
-        .and_then(|source| source.lookup(INTERFACE_SCHEMA, true))
-        .is_some_and(|schema| schema.has_key(COLOR_SCHEME));
-    if !installed {
+    if !installed(INTERFACE_SCHEMA, COLOR_SCHEME) {
         let _ = events.try_send(Event::State(State::default()));
         return link;
     }
@@ -134,4 +118,28 @@ pub fn dark_style() -> Link<State> {
         }
     });
     link
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_location_is_read_and_anything_else_is_none() {
+        let parse = |text: &str| glib::Variant::parse(None, text).unwrap();
+        let tokyo = parse(
+            "<(uint32 2, <('Tokyo', 'RJTI', true, \
+             just (0.6, 2.4), @m(dd) nothing)>)>",
+        );
+        assert_eq!(location(&tokyo), Some(("Tokyo".to_owned(), 0.6, 2.4)));
+        for other in [
+            "<'Tokyo'>",
+            "'Tokyo'",
+            "<(uint32 1, <('Tokyo', 'RJTI', true, just (0.6, 2.4), @m(dd) nothing)>)>",
+            "<(uint32 2, <'Tokyo'>)>",
+            "<(uint32 2, <('Tokyo', '', false, @m(dd) nothing, @m(dd) nothing)>)>",
+        ] {
+            assert_eq!(location(&parse(other)), None, "{other}");
+        }
+    }
 }

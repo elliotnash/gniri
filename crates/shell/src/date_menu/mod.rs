@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The date menu: notifications on the left, the calendar on the right.
-//! Port of `DateMenuButton`'s menu in `js/ui/dateMenu.js`.
 
 mod calendar;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gniri_core::{Date, Subscription, tr};
@@ -24,7 +24,6 @@ const WEATHER_APP: &str = "org.gnome.Weather";
 
 /// The menu and what keeps it up to date. Dropping it stops the updates.
 pub struct DateMenu {
-    /// `.popup-menu-content.datemenu-popover`
     pub widget: Frosted,
     services: Rc<Services>,
     calendar: Calendar,
@@ -55,9 +54,8 @@ fn card(
     button
 }
 
-/// The world clocks, nearest offset first (`WorldClocksSection._clocksChanged`
-/// and `_updateTimeLabels`): a city, its time and how far ahead of the
-/// local time it is. Without any, an offer to add some.
+/// The world clocks, nearest offset first: a city, its time and how far
+/// ahead of the local time it is. Without any, an offer to add some.
 fn fill_world_clocks(services: &Services, grid: &gtk::Grid) {
     while let Some(child) = grid.first_child() {
         grid.remove(&child);
@@ -137,11 +135,8 @@ fn fill_world_clocks(services: &Services, grid: &gtk::Grid) {
     }
 }
 
-/// Lists `day`'s events in `list` (`EventsSection._reloadEvents`).
-fn fill_events(services: &Services, list: &gtk::Box, day: Date) {
-    while let Some(child) = list.first_child() {
-        list.remove(&child);
-    }
+/// `day`'s events: what each is and when.
+fn events_of(services: &Services, day: Date) -> Vec<(String, String)> {
     let (begin, end) = (
         calendar::day_start(day),
         calendar::day_start(day.plus_days(1)),
@@ -150,7 +145,7 @@ fn fill_events(services: &Services, list: &gtk::Box, day: Date) {
         .config
         .with(|config| config.clock.format == gniri_config::HourFormat::H12);
     let this_year = services.time.with(|time| time.year);
-    let shown = services.events.state.with(|state| {
+    services.events.state.with(|state| {
         state
             .between(begin, end)
             .into_iter()
@@ -164,9 +159,15 @@ fn fill_events(services: &Services, list: &gtk::Box, day: Date) {
                     gniri_core::event_time_text(&start, &end, day, this_year, hour12),
                 )
             })
-            .collect::<Vec<_>>()
-    });
-    for (summary, time) in &shown {
+            .collect()
+    })
+}
+
+fn fill_events(list: &gtk::Box, events: &[(String, String)]) {
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
+    }
+    for (summary, time) in events {
         let row = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["event-box"])
@@ -178,7 +179,7 @@ fn fill_events(services: &Services, list: &gtk::Box, day: Date) {
         row.append(&header_label(&["event-time"], time));
         list.append(&row);
     }
-    if shown.is_empty() {
+    if events.is_empty() {
         list.append(&header_label(&["event-placeholder"], &tr("No Events")));
     }
 }
@@ -198,8 +199,7 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
     // The menu is built anew when these settings change
     // (crates/shell/src/outputs.rs).
     let settings = services.config.with(|config| config.date_menu.clone());
-    // The config file's day, else the locale's, else GNOME's own
-    // fallback.
+    // The config file's day, else the locale's, else Sunday.
     let week_start = settings
         .week_start
         .map(gniri_config::WeekStart::weekday)
@@ -207,8 +207,8 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
         .unwrap_or(gniri_core::Weekday::Sunday);
     let calendar = Calendar::new(services, today, week_start);
 
-    // `TodayButton`: the date in words. It takes the calendar back to
-    // today, so it only reacts while another day is selected.
+    // The date in words. It takes the calendar back to today, so it only
+    // reacts while another day is selected.
     let day_label = gtk::Label::builder()
         .css_classes(["day-label"])
         .halign(gtk::Align::Start)
@@ -233,9 +233,8 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
         move |_| calendar.set_date(services.time.with(|time| time.date()))
     });
 
-    // `EventsSection`: the selected day's events. Without a calendar
-    // application to open it is only a label; without calendars it does
-    // not show.
+    // The selected day's events. Without a calendar application to open it
+    // is only a label; without calendars it does not show.
     let events_title = header_label(&["events-title"], &tr("Today"));
     let events_list = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -248,11 +247,16 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
             events_list.downgrade(),
             Rc::clone(&selected_day),
         );
+        let listed = Rc::new(RefCell::new(None));
         move || {
             let Some(list) = list.upgrade() else {
                 return;
             };
-            fill_events(&services, &list, selected_day.get());
+            let events = events_of(&services, selected_day.get());
+            if listed.borrow().as_ref() != Some(&events) {
+                fill_events(&list, &events);
+                listed.replace(Some(events));
+            }
         }
     };
     let events_box = gtk::Box::builder()
@@ -268,6 +272,7 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
         events_box.upcast_ref(),
     );
     events.set_can_target(services.has_app(CALENDAR_APP));
+    events.set_focusable(services.has_app(CALENDAR_APP));
     subscriptions.push(services.events.state.select(|state| state.has_calendars, {
         let events = events.downgrade();
         move |has| {
@@ -285,8 +290,8 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
         move |_| list_events()
     }));
 
-    // `WorldClocksSection` and `WeatherSection`, as GNOME shows them before
-    // anything is set up: they start the application that would do so.
+    // The world clocks and the weather, as they are before anything is set
+    // up: they start the application that would do so.
     let displays = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["datemenu-displays-box"])
@@ -327,10 +332,7 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
         );
     }
     if settings.weather && services.has_app(WEATHER_APP) {
-        let header = header_label(
-            &["weather-header", "no-location"],
-            &tr("Select Weather Location…"),
-        );
+        let header = header_label(&["weather-header"], &tr("Select Weather Location…"));
         displays.append(&card(
             services,
             "weather-button",
@@ -358,19 +360,19 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
     );
     widget.append(&area);
 
-    // The selected day decides the events card's title and whether the
-    // today button has anything to do.
-    calendar.connect_selected_date_changed({
+    // The selected day and today decide the events card's title and
+    // whether the today button has anything to do.
+    let show_selected = Rc::new({
         // Held weakly: the today button holds the calendar.
         let (services, events_title, today_button) = (
             Rc::clone(services),
             events_title.downgrade(),
             today_button.downgrade(),
         );
-        move |selected: Date| {
-            selected_day.set(selected);
+        let selected_day = Rc::clone(&selected_day);
+        move || {
             list_events();
-            let today = services.time.with(|time| time.date());
+            let (selected, today) = (selected_day.get(), services.time.with(|time| time.date()));
             if let Some(events_title) = events_title.upgrade() {
                 events_title.set_label(&selected.events_title(today));
             }
@@ -379,17 +381,25 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
             }
         }
     });
+    calendar.connect_selected_date_changed({
+        let show_selected = Rc::clone(&show_selected);
+        move |selected: Date| {
+            selected_day.set(selected);
+            show_selected();
+        }
+    });
     subscriptions.push(services.time.select(|time| time.date(), {
         let calendar = calendar.clone();
         move |today: &Date| {
             day_label.set_label(&today.weekday().name());
             date_label.set_label(&today.long_text());
             calendar.set_today(*today);
+            show_selected();
         }
     }));
 
-    // `CalendarMessageList.setCaptureContainer`: with a group open, a click
-    // anywhere else in the menu only closes the group.
+    // With a group open, a click anywhere else in the menu only closes the
+    // group.
     let click = gtk::GestureClick::builder()
         .button(0)
         .propagation_phase(gtk::PropagationPhase::Capture)
@@ -425,11 +435,11 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
 }
 
 impl DateMenu {
-    /// Called each time the menu opens (`open-state-changed`).
+    /// Called each time the menu opens.
     pub fn opened(&self) {
         self.calendar
             .set_date(self.services.time.with(|time| time.date()));
-        // `NotificationMessageGroup.vfunc_map`: what is listed is seen.
+        // What is listed is seen.
         let unseen = self.services.notifications.state.with(|state| {
             state
                 .notifications()

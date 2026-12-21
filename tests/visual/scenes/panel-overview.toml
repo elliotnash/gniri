@@ -1,5 +1,4 @@
-# The panel with the overview open, as in GNOME's `overview` reference
-# capture. Same workspaces as panel.toml.
+# The same workspaces as panel.toml.
 
 [fixture]
 time = "2026-11-14T08:28:00"

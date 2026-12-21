@@ -8,6 +8,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gniri_core::files;
 use serde::{Deserialize, Serialize};
 
 use super::{Lyrics, Song};
@@ -36,11 +37,7 @@ impl Entry {
 }
 
 pub fn default_path() -> Option<PathBuf> {
-    let base = match std::env::var_os("XDG_CACHE_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var_os("HOME")?).join(".cache"),
-    };
-    Some(base.join("gniri/lyrics"))
+    Some(files::base_dir("XDG_CACHE_HOME", ".cache")?.join("gniri/lyrics"))
 }
 
 /// The directory, or nothing to keep anything in.
@@ -120,9 +117,7 @@ fn write(path: &Path, entry: &Entry) -> std::io::Result<()> {
             .mode(0o700)
             .create(directory)?;
     }
-    let partial = path.with_extension("partial");
-    fs::write(&partial, serde_json::to_vec(entry)?)?;
-    fs::rename(partial, path)
+    files::replace(path, serde_json::to_vec(entry)?)
 }
 
 #[cfg(test)]

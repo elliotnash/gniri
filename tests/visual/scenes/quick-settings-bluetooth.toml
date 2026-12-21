@@ -1,0 +1,6 @@
+# The Bluetooth menu, with a device that tells its battery level.
+
+extends = "quick-settings-busy"
+
+[[steps]]
+gniri = ["debug", "open-submenu", "bluetooth"]

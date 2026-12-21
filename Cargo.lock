@@ -714,6 +714,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "niri-ipc",
+ "rustix",
  "serde",
  "serde_json",
 ]
@@ -751,6 +752,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "yaml_serde",
  "zbus",
+ "zruntime",
 ]
 
 [[package]]

@@ -1,35 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The dialog an app folder opens in: its name, which can be changed, and
-//! its applications, three by three. Port of `AppFolderDialog`
-//! (appDisplay.js), with blur-my-shell's blur behind it.
-//!
-//! Widget tree, with the actors it stands for:
-//!
-//! ```text
-//! box.app-folder-dialog-container       AppFolderDialog, and its shade
-//!   GniriZoom                           what grows out of the folder's icon,
-//!                                       and blur-my-shell's blur of it
-//!   GniriZoomed                         what is zoomed
-//!     box.app-folder-dialog             _viewBox
-//!       box.folder-name-container         _entryBox
-//!         box                               the empty actor that centres the name
-//!         stack                             Shell.Stack
-//!           label.folder-name-label
-//!           entry.folder-name-entry
-//!         togglebutton.icon-button          _editButton
-//!       box.app-display                   the FolderView (overview/app_grid.rs)
-//! ```
-//!
-//! blur-my-shell blurs whatever is behind the dialog, the app grid
-//! included. The grid is on gniri's own surface, which the compositor
-//! cannot blur under another part of the same surface, so
-//! `GniriZoom` draws the overview's parts again behind the dialog,
-//! blurred and dimmed as the extension's blur would have them.
-//!
-//! The blur is of a picture of the overview while nothing there changes, and
-//! the dialog is a picture of itself while it zooms: GTK would draw each
-//! letter and icon anew for every size on the way.
+//! The compositor cannot blur under another part of the same surface, so
+//! `GniriZoom` draws the overview's parts again behind the dialog, blurred.
+//! Both are pictures while they would otherwise be drawn anew every frame.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -43,24 +16,17 @@ use gtk::{glib, graphene, gsk};
 use super::app_grid::{self, AppView, View};
 use super::controls::Controls;
 use crate::services::Services;
+use crate::style::{colour, pixels};
+use crate::widgets::set_class;
 use crate::widgets::snap;
 use crate::widgets::still::{Picture, Still};
 
-/// appDisplay.js `FOLDER_DIALOG_ANIMATION_TIME`; the theme's transitions
-/// last as long.
+/// The theme's transitions last as long.
 const ANIMATION_TIME_MS: u32 = 200;
 /// blur-my-shell's default blur as a GSK blur radius (twice the Gaussian
 /// sigma of 7.5: docs/DECISIONS.md, S14), and its brightness.
 const BLUR_RADIUS: f32 = 15.0;
 const BLUR_BRIGHTNESS: f32 = 0.6;
-/// `DIALOG_SHADE_NORMAL` and `DIALOG_SHADE_HIGHLIGHT`, black at 204 and 85
-/// of 255, which blur-my-shell turns down to a quarter
-/// (`FOLDER_DIALOG_SHADE_FACTOR`). The theme has the same two colours.
-const SHADE: f32 = 51.0 / 255.0;
-const SHADE_LIGHTER: f32 = 21.0 / 255.0;
-/// `.app-folder-dialog`'s size and corners.
-const DIALOG_SIZE: i32 = 720;
-const DIALOG_RADIUS: f32 = 64.0;
 
 mod imp {
     use super::*;
@@ -125,16 +91,18 @@ mod imp {
             let (width, height) = (obj.width() as f32 * scale_x, obj.height() as f32 * scale_y);
             let bounds = graphene::Rect::new(corner.x(), corner.y(), width, height);
             if bounds.area() > 0.0 {
-                let round = graphene::Size::new(DIALOG_RADIUS * scale_x, DIALOG_RADIUS * scale_y);
+                let radius = pixels("app-folder-radius") as f32;
+                let round = graphene::Size::new(radius * scale_x, radius * scale_y);
                 let rounded = gsk::RoundedRect::new(bounds, round, round, round, round);
                 snapshot.push_rounded_clip(&rounded);
                 self.snapshot_behind(snapshot);
                 // The shade over the overview, then the blur's dimming.
-                let shade = if self.lighter.get() {
-                    SHADE_LIGHTER
+                let shade = colour(if self.lighter.get() {
+                    "bms-folder-shade-lighter"
                 } else {
-                    SHADE
-                };
+                    "bms-folder-shade"
+                })
+                .alpha();
                 let kept = (1.0 - shade) * BLUR_BRIGHTNESS;
                 snapshot.append_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 1.0 - kept), &bounds);
                 snapshot.pop();
@@ -153,8 +121,8 @@ mod imp {
                 && obj.height() > 0
         }
 
-        /// `_zoomAndFadeIn`: the translation and the scale that put the
-        /// dialog on the icon, eased away (pivot at its top left).
+        /// The translation and the scale that put the dialog on the icon,
+        /// eased away (pivot at its top left).
         fn place(&self) -> (graphene::Point, (f32, f32)) {
             let Some(from) = self.from.get().filter(|_| self.zooms()) else {
                 return (graphene::Point::zero(), (1.0, 1.0));
@@ -383,12 +351,9 @@ pub struct FolderDialog {
 }
 
 impl Inner {
-    /// The open folder's id and name.
+    /// The id and name of the folder last opened.
     fn folder(&self) -> Option<(String, String)> {
-        let id = self
-            .services
-            .overview
-            .with(|overview| overview.folder.clone())?;
+        let id = self.opened.borrow().clone()?;
         let favorites = self.services.favorites();
         let name = self.services.apps.state.with(|apps| {
             apps.grid_items(&favorites)
@@ -430,18 +395,17 @@ impl Inner {
         self.show_label(false);
         self.container.set_visible(true);
         self.container.set_can_target(true);
-        // `popup` focuses the edit button: the keyboard is the dialog's,
-        // and typing starts no search under it.
+        // The keyboard is the dialog's, and typing starts no search under it.
         self.edit.grab_focus();
         self.opened.replace(
             self.services
                 .overview
                 .with(|overview| overview.folder.clone()),
         );
+        self.sync_name();
         self.zooming.jump(0.0);
         self.fading.jump(0.0);
-        // Laid out first, so that where the icon is can be known; then
-        // `_zoomAndFadeIn`.
+        // Laid out first, so that where the icon is can be known.
         self.zoom.add_tick_callback({
             let inner = Rc::clone(self);
             move |zoom, _| {
@@ -470,6 +434,8 @@ impl Inner {
         if !self.container.is_visible() {
             return;
         }
+        // A name that is being typed is kept, as Enter would keep it.
+        self.show_label(true);
         self.set_lighter(false);
         self.container.remove_css_class("open");
         // Nothing of it takes the pointer while it fades.
@@ -477,7 +443,7 @@ impl Inner {
         if let Some(give_back) = self.give_back_focus.borrow().as_ref() {
             give_back();
         }
-        // `_zoomAndFadeOut`: back into the icon, if it is still there.
+        // Back into the icon, if it is still there.
         self.zoom.set_from(self.source_rect());
         self.fading
             .ease(0.0, ANIMATION_TIME_MS, adw::Easing::EaseOutQuad, || {});
@@ -503,14 +469,13 @@ impl Inner {
         }
     }
 
-    /// `_showFolderEntry`: the name can be changed.
     fn show_entry(&self) {
         self.stack.set_visible_child(&self.entry);
         self.entry.grab_focus();
         self.entry.select_region(0, -1);
     }
 
-    /// `_showFolderLabel`, which takes a changed name into use.
+    /// Takes a changed name into use if `apply`.
     fn show_label(&self, apply: bool) {
         if self.edit.is_active() {
             // Comes back here through the toggle's signal.
@@ -535,7 +500,7 @@ impl Inner {
     }
 
     /// The shade is lighter while something dragged out of the dialog is
-    /// outside it (`_setLighterBackground`).
+    /// outside it.
     fn set_lighter(&self, lighter: bool) {
         if self.zoom.imp().lighter.replace(lighter) != lighter {
             set_class(&self.container, "lighter", lighter);
@@ -544,27 +509,12 @@ impl Inner {
     }
 }
 
-fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
-    super::icon::set_class(widget, class, on);
-}
-
 impl FolderDialog {
     /// Whether the dialog's box is at `(x, y)` of `relative_to`.
-    pub fn contains(&self, relative_to: &impl IsA<gtk::Widget>, (x, y): (f64, f64)) -> bool {
-        let Some(point) = relative_to.as_ref().compute_point(
-            &self.inner.dialog,
-            &graphene::Point::new(x as f32, y as f32),
-        ) else {
-            return false;
-        };
-        let (x, y) = (f64::from(point.x()), f64::from(point.y()));
-        x >= 0.0
-            && y >= 0.0
-            && x <= f64::from(self.inner.dialog.width())
-            && y <= f64::from(self.inner.dialog.height())
+    pub fn contains(&self, relative_to: &impl IsA<gtk::Widget>, point: (f64, f64)) -> bool {
+        super::over(&self.inner.dialog, relative_to, point)
     }
 
-    /// Whether the dialog shows.
     pub fn is_open(&self) -> bool {
         self.inner.container.is_visible() && self.inner.container.has_css_class("open")
     }
@@ -607,10 +557,10 @@ impl FolderDialog {
             .replace(Some(Box::new(give_back)));
     }
 
-    /// Fits the dialog in `(width, height)`: 720 by 720 where there is
-    /// room.
+    /// Fits the dialog in `(width, height)`: as large as the theme has it
+    /// where there is room.
     pub fn fit(&self, width: i32, height: i32) {
-        let side = |room: i32| DIALOG_SIZE.min(room).max(0);
+        let side = |room: i32| pixels("app-folder-size").min(room).max(0);
         let (width, height) = (side(width), side(height));
         if self.inner.zoomed.size_request() != (width, height) {
             self.inner.zoomed.set_size_request(width, height);
@@ -645,7 +595,7 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
         .valign(gtk::Align::Center)
         .build();
     edit.update_property(&[gtk::accessible::Property::Label(&tr("Edit folder name"))]);
-    // `ghostButton`: as large as the edit button, so the name is centred.
+    // As large as the edit button, so the name is centred.
     let ghost = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let ghost_size = gtk::SizeGroup::new(gtk::SizeGroupMode::Both);
     ghost_size.add_widget(&ghost);
@@ -664,7 +614,8 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
     dialog.append(&name_row);
     dialog.append(&view.widget);
     let zoomed = Zoomed::new(&dialog);
-    zoomed.set_size_request(DIALOG_SIZE, DIALOG_SIZE);
+    let size = pixels("app-folder-size");
+    zoomed.set_size_request(size, size);
     zoomed.set_overflow(gtk::Overflow::Hidden);
     let zoom = Zoom::new(&zoomed);
     zoom.set_halign(gtk::Align::Center);
@@ -733,7 +684,7 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
         }
     });
 
-    // A click beside the dialog closes it (`clickGesture`).
+    // A click beside the dialog closes it.
     let click = gtk::GestureClick::new();
     click.connect_released({
         let (inner, dialog) = (Rc::downgrade(&inner), dialog.clone());
@@ -741,16 +692,7 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
             let Some(inner) = inner.upgrade() else {
                 return;
             };
-            let container = &inner.container;
-            let inside = container
-                .compute_point(&dialog, &graphene::Point::new(x as f32, y as f32))
-                .is_some_and(|point| {
-                    point.x() >= 0.0
-                        && point.y() >= 0.0
-                        && point.x() <= dialog.width() as f32
-                        && point.y() <= dialog.height() as f32
-                });
-            if !inside {
+            if !super::over(&dialog, &inner.container, (x, y)) {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 inner
                     .services
@@ -768,7 +710,6 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
                 let inner = Rc::clone(&inner);
                 move |folder: &Option<String>| {
                     if folder.is_some() {
-                        inner.sync_name();
                         inner.open();
                     } else {
                         inner.close();
@@ -808,35 +749,5 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
         view,
         inner,
         _subscriptions: subscriptions,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The dialog's size and corners, and its shade, are in the code (it
-    /// draws the blur behind the dialog itself); the theme has the same.
-    #[test]
-    fn the_dialog_is_drawn_as_the_theme_has_it() {
-        assert_eq!(
-            gniri_theme::token("app-folder-size"),
-            Some(format!("{DIALOG_SIZE}px").as_str())
-        );
-        assert_eq!(
-            gniri_theme::token("app-folder-radius"),
-            Some(format!("{DIALOG_RADIUS}px").as_str())
-        );
-        let alpha = |name: &str| -> f32 {
-            let token = gniri_theme::token(name).unwrap_or_else(|| panic!("no token {name}"));
-            token
-                .trim_end_matches(')')
-                .rsplit(',')
-                .next()
-                .and_then(|alpha| alpha.trim().parse().ok())
-                .unwrap_or_else(|| panic!("{name} is no rgba colour: {token}"))
-        };
-        assert!((alpha("bms-folder-shade") - SHADE).abs() < 1e-3);
-        assert!((alpha("bms-folder-shade-lighter") - SHADE_LIGHTER).abs() < 1e-3);
     }
 }

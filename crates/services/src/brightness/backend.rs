@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The backlight backend: `/sys/class/backlight` for reading, logind's
-//! `SetBrightness` for writing.
+//! `/sys/class/backlight` for reading, and logind's `SetBrightness`, which
+//! needs no special permissions, for writing.
 
 use std::path::{Path, PathBuf};
 
@@ -67,9 +67,8 @@ impl Backlight {
         Some(f64::from(raw.min(self.max)) / f64::from(self.max))
     }
 
-    /// The raw value for `level`. Never 0 for a level above 0, and never
-    /// below 1 at all: on many panels 0 switches the backlight off, which
-    /// GNOME's slider cannot do either.
+    /// The raw value for `level`, never 0: on many panels 0 switches the
+    /// backlight off.
     pub fn raw(&self, level: f64) -> u32 {
         let raw = (level.clamp(0.0, 1.0) * f64::from(self.max)).round() as u32;
         raw.clamp(1, self.max)
@@ -82,8 +81,11 @@ pub async fn run(
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
     let backlight = Backlight::find(Path::new("/sys/class/backlight"));
-    let level = || backlight.as_ref().and_then(Backlight::level);
-    if events.send(Event::Level(level())).await.is_err() {
+    let level = || Event::Level {
+        level: backlight.as_ref().and_then(Backlight::level),
+        max: backlight.as_ref().map_or(0, |backlight| backlight.max),
+    };
+    if events.send(level()).await.is_err() {
         return Ok(());
     }
     // Without a backlight nothing is ever set, but the backend runs on all
@@ -115,7 +117,7 @@ pub async fn run(
             }
         }
         // After a set, and on Refresh: report what the kernel now says.
-        if events.send(Event::Level(level())).await.is_err() {
+        if events.send(level()).await.is_err() {
             break;
         }
     }

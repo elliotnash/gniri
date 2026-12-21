@@ -1,25 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Talks to `org.gnome.Shell.CalendarServer` on the session bus, as
-//! GNOME Shell's `DBusEventSource` does. The server is started by the bus
-//! the first time it is asked something, which is how GNOME starts it
-//! too; where it is not installed nothing is shown.
+//! The bus starts the calendar server the first time it is asked something;
+//! where it is not installed nothing is shown.
 
 use std::collections::HashMap;
 
 use async_channel::{Receiver, Sender};
 use futures_lite::stream::StreamExt;
-use zbus::OwnedVariant as OwnedValue;
+use zbus::OwnedVariant;
 
 use super::{CalendarEvent, Command, Event};
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, PROPERTIES, STARTING, Wakes};
 
 const NAME: &str = "org.gnome.Shell.CalendarServer";
 const PATH: &str = "/org/gnome/Shell/CalendarServer";
 const INTERFACE: &str = "org.gnome.Shell.CalendarServer";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
-/// What the backend has to do next.
 enum Work {
     Signal(zbus::Message),
     /// The server came (true) or went.
@@ -27,7 +23,7 @@ enum Work {
     Command(Command),
 }
 
-type Appointment = (String, String, i64, i64, HashMap<String, OwnedValue>);
+type Appointment = (String, String, i64, i64, HashMap<String, OwnedVariant>);
 
 /// The event a signal stands for, if it is one of the server's.
 fn event_of(message: &zbus::Message) -> Option<Event> {
@@ -59,7 +55,7 @@ fn event_of(message: &zbus::Message) -> Option<Event> {
             Some(Event::CalendarGone(source))
         }
         (PROPERTIES, "PropertiesChanged") => {
-            let (_, changed, _): (String, HashMap<String, OwnedValue>, Vec<String>) =
+            let (_, changed, _): (String, HashMap<String, OwnedVariant>, Vec<String>) =
                 body.deserialize().ok()?;
             let has = changed.get("HasCalendars")?;
             Some(Event::HasCalendars(bool::try_from(has).ok()?))
@@ -69,16 +65,10 @@ fn event_of(message: &zbus::Message) -> Option<Event> {
 }
 
 async fn has_calendars(connection: &zbus::Connection) -> zbus::Result<bool> {
-    let reply = connection
-        .call_method(
-            Some(NAME),
-            PATH,
-            Some(PROPERTIES),
-            "Get",
-            &(INTERFACE, "HasCalendars"),
-        )
-        .await?;
-    let value: OwnedValue = reply.body().deserialize()?;
+    let object = (NAME, PATH, PROPERTIES);
+    let body = (INTERFACE, "HasCalendars");
+    let reply = bus::call(connection, object, "Get", &body, STARTING).await?;
+    let value: OwnedVariant = reply.body().deserialize()?;
     Ok(bool::try_from(value).unwrap_or(false))
 }
 
@@ -87,44 +77,14 @@ pub async fn run(
     events: Sender<Event>,
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .path(PATH)
-        .build()?;
-    let signals = zbus::MessageStream::for_match_rule(rule, &connection, None)
-        .await?
-        .filter_map(|message| message.ok().map(Work::Signal));
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .interface("org.freedesktop.DBus")
-        .member("NameOwnerChanged")
-        .arg(0, NAME)
-        .build()?;
-    let owners = zbus::MessageStream::for_match_rule(rule, &connection, None)
-        .await?
-        .filter_map(|message| {
-            let message = message.ok()?;
-            let (_, _, new): (String, String, String) = message.body().deserialize().ok()?;
-            Some(Work::Owner(!new.is_empty()))
-        });
-
-    let (queue, queued) = async_channel::unbounded();
-    let mut wakes = merge(vec![
-        Box::pin(signals) as Wakes<Work>,
-        Box::pin(owners),
+    let signals = bus::receive(&connection, bus::signals().path(PATH)).await?;
+    let owners = bus::owner_changes(&connection, bus::signals().arg(0, NAME)).await?;
+    let streams: Vec<Wakes<Work>> = vec![
+        Box::pin(signals.map(Work::Signal)),
+        Box::pin(owners.map(|(_, owner)| Work::Owner(owner.is_some()))),
         Box::pin(commands.map(Work::Command)),
-    ]);
-    // Moves what arrives into the queue, so that no signal waits while a
-    // call is answered (docs/DECISIONS.md, M2).
-    let pump = async {
-        while let Some(work) = wakes.next().await {
-            if queue.try_send(work).is_err() {
-                break;
-            }
-        }
-    };
-    let work = async {
+    ];
+    bus::queued(streams, async |queue| {
         // Asking starts the server; one that is not installed answers
         // with an error, and nothing is shown.
         match has_calendars(&connection).await {
@@ -136,13 +96,13 @@ pub async fn run(
             Err(error) => eprintln!("gniri: calendar events: {error}"),
         }
         let mut range = None;
-        while let Ok(work) = queued.recv().await {
+        while let Ok(work) = queue.recv().await {
             let event = match work {
                 Work::Signal(message) => event_of(&message),
                 Work::Owner(false) => Some(Event::Vanished),
                 Work::Owner(true) => {
                     // A server that came back is asked again for what it
-                    // was asked before (`_onNameAppeared`).
+                    // was asked before.
                     if let Ok(has) = has_calendars(&connection).await {
                         let _ = events.send(Event::HasCalendars(has)).await;
                     }
@@ -169,21 +129,15 @@ pub async fn run(
                 return;
             }
         }
-    };
-    futures_lite::future::or(pump, work).await;
+    })
+    .await;
     Ok(())
 }
 
 async fn set_range(connection: &zbus::Connection, since: i64, until: i64) {
-    let reply = connection
-        .call_method(
-            Some(NAME),
-            PATH,
-            Some(INTERFACE),
-            "SetTimeRange",
-            &(since, until, true),
-        )
-        .await;
+    let object = (NAME, PATH, INTERFACE);
+    let body = (since, until, true);
+    let reply = bus::call(connection, object, "SetTimeRange", &body, STARTING).await;
     if let Err(error) = reply {
         eprintln!("gniri: calendar events: {error}");
     }

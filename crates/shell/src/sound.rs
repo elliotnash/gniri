@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Plays a notification's sound, as Mutter's `MetaSoundPlayer` does for
-//! GNOME Shell: a sound of the desktop's sound theme by name, or a file,
-//! unless event sounds are turned off (`org.gnome.desktop.sound
-//! event-sounds`).
+//! Plays a notification's sound: a sound of the desktop's sound theme by
+//! name, or a file, unless event sounds are turned off
+//! (`org.gnome.desktop.sound event-sounds`).
 //!
 //! `canberra-gtk-play` plays it where it is installed, knowing sound themes
 //! as libcanberra does; else gniri finds the theme's file itself and hands
 //! it to `pw-play` or `paplay`.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
+use gniri_core::files::on_path;
 use gniri_services::desktop_entry;
 use gniri_services::notifications::Sound;
 use gtk::gio;
@@ -56,11 +57,6 @@ fn theme_file(name: &str, theme: &str, data_dirs: &[PathBuf]) -> Option<PathBuf>
     })
 }
 
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
-}
-
 /// The command that plays `sound`, if anything can.
 fn command(sound: &Sound, theme: &str) -> Option<Vec<String>> {
     const DESCRIPTION: &str = "--description=Notification sound";
@@ -98,19 +94,11 @@ pub fn play(services: &Services, sound: &Sound) {
     let Some(command) = command(sound, &theme) else {
         return;
     };
-    match std::process::Command::new(&command[0])
-        .args(&command[1..])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        // Waited for on a thread of its own, so it leaves no zombie.
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-        Err(error) => eprintln!("gniri: cannot play a sound: {error}"),
+    // GIO waits for it, so it does not stay behind as a zombie.
+    let command: Vec<&OsStr> = command.iter().map(OsStr::new).collect();
+    let silent = gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE;
+    if let Err(error) = gio::Subprocess::newv(&command, silent) {
+        eprintln!("gniri: cannot play a sound: {error}");
     }
 }
 

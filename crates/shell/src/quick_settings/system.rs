@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The first row of the quick settings menu: battery, screenshot, settings,
-//! lock and the power-off menu. Port of `SystemItem` in
-//! `js/ui/status/system.js`.
+//! lock and the power-off menu.
 
 use gniri_core::{tr, tr_in};
 use std::rc::Rc;
@@ -36,7 +35,7 @@ pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> 
         .hexpand(true)
         .build();
 
-    // `PowerToggle`: the charge level; opens the power settings.
+    // The charge level; opens the power settings.
     let battery_icon = gtk::Image::builder()
         .css_classes(["quick-toggle-icon"])
         .valign(gtk::Align::Center)
@@ -60,6 +59,7 @@ pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> 
     });
     // Without a settings program the level is still shown, as a label.
     battery.set_can_target(services.has_settings());
+    battery.set_focusable(services.has_settings());
     subscriptions.push(services.power.state.select(
         |state| {
             state
@@ -80,7 +80,6 @@ pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> 
     ));
     row.append(&battery);
 
-    // `laptopSpacer`
     row.append(&gtk::Box::builder().hexpand(true).build());
 
     let screenshot = icon_button("screenshooter-symbolic");
@@ -132,7 +131,7 @@ pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> 
         },
     ));
 
-    // `ShutdownItem`'s menu. The entries with an ellipsis ask first
+    // The entries with an ellipsis ask first
     // (crates/shell/src/dialogs/end_session.rs).
     let menu = ToggleMenu::new("system-shutdown-symbolic", &tr_in("title", "Power Off"));
     let suspend = menu.add_action(&tr("Suspend"), {

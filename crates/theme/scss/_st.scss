@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// GTK equivalents of St's runtime colour functions.
-//
-// In GNOME Shell, st-mix(), st-lighten(), st-darken() and st-transparentize()
-// are evaluated by St at runtime because the accent colour is only known
-// then. Their semantics match the Sass functions of the same name (see
-// src/st/st-theme-node.c in gnome-shell). Here:
-//
-//  - if every colour argument is a real colour, compute it at build time;
-//  - if one is the accent colour, emit CSS that GTK resolves at runtime
-//    against libadwaita's accent variables.
+// St computes these as it runs, when the accent colour is known. Here a call
+// with nothing but real colours is computed at build time, and one with the
+// accent becomes CSS over libadwaita's accent variables.
 
 @function _st-color($color) {
     @if type-of($color) == 'string' {
@@ -24,7 +17,6 @@
 }
 
 @function _st-number($amount) {
-    // 20% and 0.2 both mean 0.2, as in St.
     @if unit($amount) == '%' {
         @return $amount / 100%;
     }

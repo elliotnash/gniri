@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Finding this login session in logind.
-//!
-//! logind offers `/org/freedesktop/login1/session/auto` for "the caller's
-//! session", but only method calls work on it: the `Lock` and `Unlock`
-//! signals come from the session's real object. And a process started by
-//! the systemd user manager (gniri as a user unit) is in no session at all.
-//! So the session is looked up once: by its id if the caller knows it
-//! (`XDG_SESSION_ID`), then by this process, then as the user's graphical
-//! session.
-
 use zbus::{OwnedFd, OwnedObjectPath};
 
 pub const SERVICE: &str = "org.freedesktop.login1";
@@ -24,13 +14,9 @@ pub trait Manager {
     #[zbus(name = "GetSessionByPID")]
     fn get_session_by_pid(&self, pid: u32) -> zbus::Result<OwnedObjectPath>;
 
-    /// "yes", "challenge" (allowed after authentication), "no" or "na".
     fn can_suspend(&self) -> zbus::Result<String>;
     fn can_reboot(&self) -> zbus::Result<String>;
     fn can_power_off(&self) -> zbus::Result<String>;
-    fn suspend(&self, interactive: bool) -> zbus::Result<()>;
-    fn reboot(&self, interactive: bool) -> zbus::Result<()>;
-    fn power_off(&self, interactive: bool) -> zbus::Result<()>;
 
     /// Takes an inhibitor lock: `what` is a colon-separated list such as
     /// "sleep", `mode` is "block" or "delay". The lock is held until the
@@ -72,16 +58,17 @@ trait User {
     fn display(&self) -> zbus::Result<(String, OwnedObjectPath)>;
 }
 
-/// The id of this session, if the environment names it.
 pub fn session_id_from_env() -> Option<String> {
     std::env::var("XDG_SESSION_ID")
         .ok()
         .filter(|id| !id.is_empty())
 }
 
-/// The object of the session gniri runs in. `id` is the session's id where
-/// it is known.
-pub async fn session_path(
+/// The object of the session gniri runs in. logind's `session/auto` takes
+/// method calls but sends no signals, and gniri started as a user unit is in
+/// no session: so it is looked up by `id` (`XDG_SESSION_ID`), then by this
+/// process, then as the user's graphical session.
+async fn session_path(
     connection: &zbus::Connection,
     id: Option<&str>,
 ) -> zbus::Result<OwnedObjectPath> {
@@ -98,7 +85,6 @@ pub async fn session_path(
     Ok(user.display().await?.1)
 }
 
-/// A proxy for the session gniri runs in.
 pub async fn session(
     connection: &zbus::Connection,
     id: Option<&str>,
@@ -113,25 +99,20 @@ pub async fn session(
 pub fn watch_unlock(unlock: impl Fn() -> bool + Send + 'static) {
     use futures_lite::StreamExt;
 
-    let spawned = std::thread::Builder::new()
-        .name("logind".to_owned())
-        .spawn(move || {
-            let watched: zbus::Result<()> = futures_lite::future::block_on(async {
-                let connection = zbus::Connection::system().await?;
-                let session = session(&connection, session_id_from_env().as_deref()).await?;
-                let mut unlocks = session.receive_unlock_requested().await?;
-                while unlocks.next().await.is_some() {
-                    if !unlock() {
-                        break;
-                    }
+    crate::thread::spawn("logind", move || {
+        let watched: zbus::Result<()> = futures_lite::future::block_on(async {
+            let connection = zbus::Connection::system().await?;
+            let session = session(&connection, session_id_from_env().as_deref()).await?;
+            let mut unlocks = session.receive_unlock_requested().await?;
+            while unlocks.next().await.is_some() {
+                if !unlock() {
+                    break;
                 }
-                Ok(())
-            });
-            if let Err(error) = watched {
-                eprintln!("gniri: not listening for logind's unlock signal: {error}");
             }
+            Ok(())
         });
-    if let Err(error) = spawned {
-        eprintln!("gniri: cannot start a thread: {error}");
-    }
+        if let Err(error) = watched {
+            eprintln!("gniri: not listening for logind's unlock signal: {error}");
+        }
+    });
 }

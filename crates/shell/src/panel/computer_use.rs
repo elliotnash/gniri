@@ -8,12 +8,13 @@
 use std::rc::Rc;
 
 use gniri_core::Subscription;
-use gniri_services::claude::Lease;
 use gtk::prelude::*;
 
-use super::{button, source};
-use crate::menus::ClaudeMenu;
+use super::button;
+use super::claude::open_menu_on_click;
 use crate::services::Services;
+use crate::surfaces::tips::Tips;
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 
 /// A tool's name as people read it: `type_text` is "type text".
@@ -21,9 +22,18 @@ pub fn tool_name(tool: &str) -> String {
     tool.replace('_', " ")
 }
 
+fn says(pending: bool) -> &'static str {
+    if pending {
+        "Claude Asks to Use the Desktop"
+    } else {
+        "Claude Is Using the Desktop"
+    }
+}
+
 pub fn build(
     services: &Rc<Services>,
     output: Option<&str>,
+    tips: &Rc<Tips>,
     subscriptions: &mut Vec<Subscription>,
 ) -> gtk::Button {
     let icon = gtk::Image::from_icon_name("input-mouse-symbolic");
@@ -36,22 +46,16 @@ pub fn build(
 
     let button = button(&content);
     button.add_css_class("computer-use-indicator");
-    button.update_property(&[gtk::accessible::Property::Label(
-        "Claude Is Using the Desktop",
-    )]);
-    button.connect_clicked({
-        let (services, output) = (Rc::clone(services), output.map(str::to_owned));
-        move |button| {
-            if let Some(source) = source(button) {
-                let menu = ClaudeMenu {
-                    source,
-                    keyboard: false,
-                    unfold: None,
-                };
-                services
-                    .menus
-                    .update(|menus| menus.toggle_claude(menu, output.as_deref()));
-            }
+    subscriptions.push(open_menu_on_click(&button, services, output));
+    tips.explain(&button, {
+        let services = Rc::downgrade(services);
+        move || {
+            let services = services.upgrade()?;
+            let lease = services
+                .claude
+                .state
+                .with(|state| state.computer_use.clone())?;
+            Some(says(lease.pending).to_owned())
         }
     });
 
@@ -62,33 +66,24 @@ pub fn build(
                 return;
             };
             let enabled = services.config.with(|config| config.claude.enabled);
-            let lease: Option<Lease> = services
+            let lease = services
                 .claude
                 .state
-                .with(|state| state.computer_use.clone())
-                .filter(|_| enabled);
+                .with(|state| state.computer_use.clone());
+            let lease = lease.filter(|_| enabled);
             sliding::show(&button, lease.is_some());
             let Some(lease) = lease else {
                 return;
             };
-            if lease.pending {
-                button.add_css_class("pending");
-            } else {
-                button.remove_css_class("pending");
-            }
+            set_class(&button, "pending", lease.pending);
             let name = lease.tool.as_deref().map(tool_name);
             sliding::show(&tool, name.is_some());
             if let Some(name) = name {
                 tool.set_label(&name);
             }
-            button.set_tooltip_text(Some(if lease.pending {
-                "Claude Asks to Use the Desktop"
-            } else {
-                "Claude Is Using the Desktop"
-            }));
+            button.update_property(&[gtk::accessible::Property::Label(says(lease.pending))]);
         }
     };
-    show();
     subscriptions.push(
         services
             .claude
@@ -103,6 +98,5 @@ pub fn build(
             .config
             .select(|config| config.claude.enabled, move |_| show()),
     );
-    subscriptions.push(super::claude::checked_under_menu(services, output, &button));
     button
 }

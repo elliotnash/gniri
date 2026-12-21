@@ -11,11 +11,13 @@
 use std::time::{Duration, Instant};
 
 use wayland_client::protocol::wl_registry;
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
 use wayland_protocols::xdg::activation::v1::client::{
     xdg_activation_token_v1::{self, XdgActivationTokenV1},
     xdg_activation_v1::XdgActivationV1,
 };
+
+use crate::wayland;
 
 const PATIENCE: Duration = Duration::from_secs(2);
 
@@ -44,17 +46,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Asker {
     }
 }
 
-impl Dispatch<XdgActivationV1, ()> for Asker {
-    fn event(
-        _: &mut Self,
-        _: &XdgActivationV1,
-        _: <XdgActivationV1 as wayland_client::Proxy>::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
+delegate_noop!(Asker: ignore XdgActivationV1);
 
 impl Dispatch<XdgActivationTokenV1, ()> for Asker {
     fn event(
@@ -74,7 +66,7 @@ impl Dispatch<XdgActivationTokenV1, ()> for Asker {
 /// A token with no serial and no surface, which niri honours by marking
 /// the window urgent. `None` without a compositor that makes tokens.
 pub fn urgent_token() -> Option<String> {
-    let connection = Connection::connect_to_env().ok()?;
+    let connection = wayland::connect("activation")?;
     let mut queue = connection.new_event_queue::<Asker>();
     let handle = queue.handle();
     connection.display().get_registry(&handle, ());

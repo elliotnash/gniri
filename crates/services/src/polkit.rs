@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The polkit authentication agent: when a program asks polkit for a
-//! privilege the user must authenticate for (`pkexec`, mounting a disk,
-//! installing software), polkit asks the session's agent to do the asking.
-//! Port of `js/ui/components/polkitAgent.js` and, for the part GNOME Shell
-//! has in C, of libpolkit-agent's session.
-//!
-//! The agent never sees whether a password is right. It starts polkit's own
-//! helper, a privileged program that runs PAM for the chosen user, passes
-//! the helper's questions to the dialog and the answers back, and the helper
-//! tells polkit the result itself.
+//! The polkit authentication agent. It never sees whether a password is
+//! right: polkit's own helper runs PAM, and the agent passes its questions to
+//! the dialog and the answers back.
 
 pub mod backend;
 pub mod helper;
@@ -19,8 +12,8 @@ use serde::Deserialize;
 
 use crate::model::Model;
 
-/// What `AuthenticationDialog._onSessionCompleted` says after a failed try,
-/// unless the helper said something more specific.
+/// What the dialog says after a failed try, unless the helper said
+/// something more specific.
 pub fn try_again() -> String {
     tr("Sorry, that didn’t work. Please try again.")
 }
@@ -31,15 +24,13 @@ pub fn try_again() -> String {
 pub struct Prompt {
     /// As PAM words it, usually "Password: ".
     pub text: String,
-    /// Show what is typed.
     #[serde(default)]
     pub echo: bool,
 }
 
 impl Prompt {
-    /// The entry's hint. Port of the "hack" in `_onSessionRequest`: PAM's
-    /// "Password:" becomes the dialog's own word, anything else loses its
-    /// colon.
+    /// The entry's hint: PAM's "Password:" becomes the dialog's own word,
+    /// anything else loses its colon.
     pub fn hint(&self) -> String {
         match self.text.as_str() {
             "Password:" | "Password: " => tr("Password"),
@@ -142,7 +133,7 @@ impl Model for State {
 
     fn predict(&mut self, command: &Command) {
         match command {
-            // `_onEntryActivate`: the entry waits, the messages go.
+            // The entry waits, the messages go.
             Command::Respond(_) => {
                 if let Some(request) = &mut self.request {
                     request.prompt = None;
@@ -154,9 +145,8 @@ impl Model for State {
     }
 }
 
-/// Whose password to ask for. Port of the choice in
-/// `AuthenticationDialog._init`: the user themselves if polkit allows it,
-/// else root, else whoever comes first.
+/// Whose password to ask for: the user themselves if polkit allows it, else
+/// root, else whoever comes first.
 pub fn choose_identity<'a>(current_user: &str, allowed: &'a [String]) -> Option<&'a str> {
     allowed
         .iter()

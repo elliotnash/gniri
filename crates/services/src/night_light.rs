@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Night light: a warmer screen in the evening, set through the
-//! compositor's gamma tables.
-//!
-//! The state is a plain on/off toggle ([`crate::toggles`]). GNOME's night
-//! light also follows a schedule (sunset to sunrise by default); gniri's is
-//! on while the toggle is, at the colour temperature from the config file.
+//! Night light: a warmer screen, through the compositor's gamma tables. A
+//! plain toggle ([`crate::toggles`]) without GNOME's schedule.
 
 pub mod backend;
-
-/// GNOME's default `night-light-temperature`, in kelvin.
-pub const DEFAULT_TEMPERATURE: u32 = 2700;
-/// The ends of the slider in GNOME Settings.
-pub const TEMPERATURE_RANGE: std::ops::RangeInclusive<u32> = 1700..=4700;
 
 /// How much of each of red, green and blue a black body of `kelvin` emits,
 /// 0.0 to 1.0, with 6600 K as white.

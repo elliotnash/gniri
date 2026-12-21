@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The quick settings menu. Port of `QuickSettings` in `js/ui/panel.js`
-//! and the items under `js/ui/status/`.
+//! The quick settings menu.
 
 mod grid;
 mod menu;
@@ -14,6 +13,7 @@ use std::rc::Rc;
 
 use gniri_core::Subscription;
 use gniri_services::{audio, bluetooth, brightness, caffeine, network, power, rfkill, toggles};
+use gtk::glib;
 use gtk::prelude::*;
 
 use self::grid::QuickGrid;
@@ -23,29 +23,39 @@ use self::toggle::Toggle;
 use crate::menus::Submenu;
 use crate::services::{Service, Services};
 use crate::style::pixels;
+use crate::timer::Timer;
 use crate::widgets::frosted::Frosted;
+use crate::widgets::set_class;
 
-/// `.quick-settings-grid`: `spacing-rows` and `spacing-columns`,
-/// `$base_padding * 2`.
+/// The theme's `$base_padding * 2`, between rows and between columns.
 const GRID_SPACING: i32 = 12;
-/// `QuickSettings`: two columns.
 const COLUMNS: usize = 2;
 
 /// The menu and what keeps it up to date. Dropping it stops the updates.
 pub struct QuickSettings {
-    /// `.popup-menu-content.quick-settings`
     pub widget: Frosted,
     _subscriptions: Vec<Subscription>,
 }
 
 /// Shows `menu` while `submenu` is the open one, and dims the rest of the
-/// grid then.
+/// grid then. It goes with `item`, which opens it.
 fn follow_submenu(
     services: &Rc<Services>,
     submenu: Submenu,
+    item: &impl IsA<gtk::Widget>,
     menu: &ToggleMenu,
     subscriptions: &mut Vec<Subscription>,
 ) {
+    item.connect_visible_notify({
+        let (services, menu) = (Rc::clone(services), menu.clone());
+        move |item| {
+            if item.is_visible() {
+                return;
+            }
+            menu.shut();
+            close_if_open(&services, submenu);
+        }
+    });
     let menu = menu.clone();
     subscriptions.push(services.menus.select(
         move |menus| menus.submenu() == Some(submenu),
@@ -63,15 +73,46 @@ fn toggle_submenu(services: &Rc<Services>, submenu: Submenu) -> impl Fn() + 'sta
     }
 }
 
+/// Keeps the list of Wi-Fi networks fresh while their menu is open.
+pub fn scan_while_open(services: &Rc<Services>) -> Subscription {
+    let timer = Timer::default();
+    let scanner = Rc::clone(services);
+    services.menus.select(
+        |menus| menus.submenu() == Some(Submenu::Wifi),
+        move |open| {
+            if !open {
+                timer.cancel();
+                return;
+            }
+            let services = Rc::clone(&scanner);
+            let scan = move || services.network.send(network::Command::ScanWifi);
+            scan();
+            timer.repeat(network::WIFI_SCAN_INTERVAL, move || {
+                scan();
+                glib::ControlFlow::Continue
+            });
+        },
+    )
+}
+
 /// Closes the submenu after one of its entries was chosen
 /// (`PopupMenuBase.itemActivated`).
 fn close_submenu(services: &Rc<Services>) {
     services.menus.update(|menus| menus.set_submenu(None));
 }
 
+/// Closes `submenu` if it is the open one: its arrow or its item went away.
+fn close_if_open(services: &Rc<Services>, submenu: Submenu) {
+    if services
+        .menus
+        .with(|menus| menus.submenu() == Some(submenu))
+    {
+        close_submenu(services);
+    }
+}
+
 /// An entry that opens a panel of the settings application and closes the
-/// whole menu (`addSettingsAction`). Nothing is added without a settings
-/// program.
+/// whole menu. Nothing is added without a settings program.
 fn add_settings_action(
     services: &Rc<Services>,
     menu: &ToggleMenu,
@@ -85,7 +126,7 @@ fn add_settings_action(
     }
 }
 
-/// A toggle for one on/off setting (`status/darkMode.js` and the like).
+/// A toggle for one on/off setting.
 fn simple_toggle(
     title: &str,
     icon: &str,
@@ -121,6 +162,7 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
     follow_submenu(
         services,
         Submenu::Shutdown,
+        &system.root,
         &system.menu,
         &mut subscriptions,
     );
@@ -162,11 +204,9 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
     grid.add(&do_not_disturb.root, 1, None);
 
     airplane_toggle(services, &grid, &mut subscriptions);
-    // Where an extension's toggle goes (`addExternalIndicator`).
     caffeine_toggle(services, &grid, &mut subscriptions);
 
-    // While a submenu is open everything else in the menu is dimmed
-    // (`QuickSettingsMenu._setDimmed`).
+    // While a submenu is open everything else in the menu is dimmed.
     let widget = Frosted::new(
         &["popup-menu-content", "quick-settings"],
         pixels("quick-settings-radius"),
@@ -175,11 +215,7 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
     subscriptions.push(services.menus.select(|menus| menus.submenu().is_some(), {
         let (widget, grid) = (widget.clone(), grid.clone());
         move |dimmed| {
-            if *dimmed {
-                widget.add_css_class("shaded");
-            } else {
-                widget.remove_css_class("shaded");
-            }
+            set_class(&widget, "shaded", *dimmed);
             grid.set_dimmed(*dimmed);
         }
     }));
@@ -190,8 +226,7 @@ pub fn build(services: &Rc<Services>) -> QuickSettings {
     }
 }
 
-/// One of the two volume sliders of `status/volume.js`, with its device
-/// menu.
+/// One of the two volume sliders, with its device menu.
 struct VolumeSlider {
     icon: &'static str,
     submenu: Submenu,
@@ -238,7 +273,7 @@ fn volume_slider(
 
     let menu = ToggleMenu::new(slider.menu_icon, &slider.menu_title);
     add_settings_action(services, &menu, &tr("Sound Settings"), "sound");
-    follow_submenu(services, slider.submenu, &menu, subscriptions);
+    follow_submenu(services, slider.submenu, &row.root, &menu, subscriptions);
 
     subscriptions.push(services.audio.state.observe({
         let (row, menu, services) = (row.clone(), menu.clone(), Rc::clone(services));
@@ -253,7 +288,11 @@ fn volume_slider(
             }
             let devices = (slider.devices)(state);
             // A device menu is offered only when there is a choice.
-            row.set_menu_enabled(devices.len() > 1);
+            let choice = devices.len() > 1;
+            row.set_menu_enabled(choice);
+            if !choice {
+                close_if_open(&services, slider.submenu);
+            }
             let entries: Vec<Entry> = devices
                 .iter()
                 .map(|device| {
@@ -271,7 +310,6 @@ fn volume_slider(
     grid.add(&row.root, COLUMNS, Some(menu.root.upcast_ref()));
 }
 
-/// `OutputStreamSlider` in `status/volume.js`.
 fn output_slider(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let slider = VolumeSlider {
         icon: "audio-volume-muted-symbolic",
@@ -290,7 +328,7 @@ fn output_slider(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut 
     volume_slider(slider, services, grid, subscriptions);
 }
 
-/// `InputStreamSlider` in `status/volume.js`: only while something records.
+/// The microphone's slider, there only while something records.
 fn input_slider(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let slider = VolumeSlider {
         icon: "microphone-sensitivity-muted-symbolic",
@@ -309,7 +347,6 @@ fn input_slider(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut V
     volume_slider(slider, services, grid, subscriptions);
 }
 
-/// `BrightnessItem` in `status/brightness.js`.
 fn brightness_slider(
     services: &Rc<Services>,
     grid: &QuickGrid,
@@ -332,7 +369,6 @@ fn brightness_slider(
     grid.add(&row.root, COLUMNS, None);
 }
 
-/// `NMWiredToggle` in `status/network.js`.
 fn wired_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let toggle = Toggle::new(&tr("Wired"), "network-wired-symbolic");
     toggle.connect_clicked({
@@ -360,8 +396,7 @@ fn wired_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut V
     grid.add(&toggle.root, 1, None);
 }
 
-/// One row of the Wi-Fi menu. `NMWirelessNetworkItem` in
-/// `status/network.js`.
+/// One row of the Wi-Fi menu.
 fn network_entry(services: &Rc<Services>, network: &network::Network) -> Entry {
     let mut entry = Entry::new(&network.ssid, {
         let (services, network) = (Rc::clone(services), network.clone());
@@ -375,7 +410,7 @@ fn network_entry(services: &Rc<Services>, network: &network::Network) -> Entry {
             } else {
                 // It wants more than a password (a user name, a
                 // certificate): only the settings application can set
-                // that up, and GNOME opens it too.
+                // that up.
                 services.open_settings("wifi");
                 return;
             }
@@ -393,7 +428,6 @@ fn network_entry(services: &Rc<Services>, network: &network::Network) -> Entry {
     entry
 }
 
-/// `NMWirelessToggle` in `status/network.js`.
 fn wifi_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let toggle = Toggle::with_menu(&tr("Wi-Fi"), "network-wireless-disabled-symbolic");
     toggle.connect_clicked({
@@ -408,23 +442,11 @@ fn wifi_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Ve
                 .send(network::Command::SetWifiEnabled(!enabled));
         }
     });
-    toggle.connect_menu_clicked({
-        let services = Rc::clone(services);
-        move || {
-            let mut opened = false;
-            services
-                .menus
-                .update(|menus| opened = menus.toggle_submenu(Submenu::Wifi));
-            // The list in the menu should be fresh.
-            if opened {
-                services.network.send(network::Command::ScanWifi);
-            }
-        }
-    });
+    toggle.connect_menu_clicked(toggle_submenu(services, Submenu::Wifi));
 
     let menu = ToggleMenu::new("network-wireless-symbolic", &tr("Wi–Fi"));
     add_settings_action(services, &menu, &tr("All Networks"), "wifi");
-    follow_submenu(services, Submenu::Wifi, &menu, subscriptions);
+    follow_submenu(services, Submenu::Wifi, &toggle.root, &menu, subscriptions);
 
     subscriptions.push(services.network.state.select(|state| state.wifi.clone(), {
         let (toggle, menu, services) = (toggle.clone(), menu.clone(), Rc::clone(services));
@@ -434,6 +456,7 @@ fn wifi_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Ve
             toggle.set_icon(wifi.icon_name());
             toggle.set_subtitle(wifi.subtitle().as_deref());
             toggle.set_checked(wifi.enabled);
+            toggle.root.set_sensitive(wifi.hardware_enabled);
             menu.set_active(wifi.enabled);
             let entries: Vec<Entry> = wifi
                 .visible_networks()
@@ -446,7 +469,6 @@ fn wifi_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Ve
     grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }
 
-/// `NMVpnToggle` in `status/network.js`.
 fn vpn_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let toggle = Toggle::with_menu(&tr("VPN"), "network-vpn-disabled-symbolic");
     toggle.connect_clicked({
@@ -461,7 +483,7 @@ fn vpn_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec
 
     let menu = ToggleMenu::new("network-vpn-symbolic", &tr("VPN"));
     add_settings_action(services, &menu, &tr("VPN Settings"), "network");
-    follow_submenu(services, Submenu::Vpn, &menu, subscriptions);
+    follow_submenu(services, Submenu::Vpn, &toggle.root, &menu, subscriptions);
 
     subscriptions.push(services.network.state.select(
         |state| {
@@ -504,9 +526,8 @@ fn vpn_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec
     grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }
 
-/// One row of the Bluetooth menu. `BluetoothDeviceItem` in
-/// `status/bluetooth.js`: a click connects or disconnects, and the menu
-/// stays open to show it happen.
+/// One row of the Bluetooth menu: a click connects or disconnects, and the
+/// menu stays open to show it happen.
 fn device_entry(services: &Rc<Services>, device: &bluetooth::Device) -> Entry {
     let mut entry = Entry::new(&device.name, {
         let (services, activated) = (Rc::clone(services), device.activated());
@@ -517,16 +538,16 @@ fn device_entry(services: &Rc<Services>, device: &bluetooth::Device) -> Entry {
         }
     })
     .icon(&device.icon_name());
-    // GNOME shows a spinner while a request is under way.
     entry.detail = Some(match device.status {
         bluetooth::Status::Connecting => tr("Connecting…"),
         bluetooth::Status::Disconnecting => tr("Disconnecting…"),
         _ => device.action_label(),
     });
+    entry.battery = device.battery;
+    entry.accessible_name = Some(device.accessible_name());
     entry
 }
 
-/// `BluetoothToggle` in `status/bluetooth.js`.
 fn bluetooth_toggle(
     services: &Rc<Services>,
     grid: &QuickGrid,
@@ -544,11 +565,17 @@ fn bluetooth_toggle(
 
     let menu = ToggleMenu::new("bluetooth-active-symbolic", &tr("Bluetooth"));
     add_settings_action(services, &menu, &tr("Bluetooth Settings"), "bluetooth");
-    follow_submenu(services, Submenu::Bluetooth, &menu, subscriptions);
+    follow_submenu(
+        services,
+        Submenu::Bluetooth,
+        &toggle.root,
+        &menu,
+        subscriptions,
+    );
 
-    // GNOME shows the toggle by the Bluetooth kill switch, not by the
-    // adapter: on some laptops the adapter goes away while it is switched
-    // off, and the toggle is what switches it back on.
+    // The toggle shows by the Bluetooth kill switch, not by the adapter: on
+    // some laptops the adapter goes away while it is switched off, and the
+    // toggle is what switches it back on.
     let update_visible = {
         let (toggle, services) = (toggle.clone(), Rc::clone(services));
         move || {
@@ -586,7 +613,6 @@ fn bluetooth_toggle(
     grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }
 
-/// `PowerProfilesToggle` in `status/powerProfiles.js`.
 fn power_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Vec<Subscription>) {
     let toggle = Toggle::with_menu(
         &tr_in("Quick settings button title", "Power Mode"),
@@ -606,7 +632,13 @@ fn power_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut V
         &tr_in("Quick settings menu header", "Power Mode"),
     );
     add_settings_action(services, &menu, &tr("Power Settings"), "power");
-    follow_submenu(services, Submenu::PowerMode, &menu, subscriptions);
+    follow_submenu(
+        services,
+        Submenu::PowerMode,
+        &toggle.root,
+        &menu,
+        subscriptions,
+    );
 
     subscriptions.push(services.power.state.select(
         |state| (state.profile, state.profiles.clone()),
@@ -618,7 +650,11 @@ fn power_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut V
                 toggle.set_icon(active.icon_name());
                 toggle.set_subtitle(Some(&active.label()));
                 toggle.set_checked(active != power::Profile::Balanced);
-                toggle.set_menu_enabled(profiles.len() > 2);
+                let choice = profiles.len() > 2;
+                toggle.set_menu_enabled(choice);
+                if !choice {
+                    close_if_open(&services, Submenu::PowerMode);
+                }
                 menu.set_active(active != power::Profile::Balanced);
 
                 let entries: Vec<Entry> = profiles
@@ -640,7 +676,6 @@ fn power_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut V
     grid.add(&toggle.root, 1, Some(menu.root.upcast_ref()));
 }
 
-/// `RfkillToggle` in `status/rfkill.js`.
 fn airplane_toggle(
     services: &Rc<Services>,
     grid: &QuickGrid,
@@ -664,8 +699,8 @@ fn airplane_toggle(
     grid.add(&toggle.root, 1, None);
 }
 
-/// `CaffeineToggle` in the Caffeine extension's `extension.js`. A click
-/// switches it on until it is switched off; the menu has the times.
+/// A click switches Caffeine on until it is switched off; the menu has the
+/// times.
 fn caffeine_toggle(
     services: &Rc<Services>,
     grid: &QuickGrid,
@@ -682,7 +717,13 @@ fn caffeine_toggle(
     toggle.connect_menu_clicked(toggle_submenu(services, Submenu::Caffeine));
 
     let menu = ToggleMenu::new("stopwatch-symbolic", "Caffeine Timer");
-    follow_submenu(services, Submenu::Caffeine, &menu, subscriptions);
+    follow_submenu(
+        services,
+        Submenu::Caffeine,
+        &toggle.root,
+        &menu,
+        subscriptions,
+    );
 
     let update = {
         let (toggle, menu, services) = (toggle.clone(), menu.clone(), Rc::clone(services));

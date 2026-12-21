@@ -1,0 +1,6 @@
+# A hardware switch holds the Wi-Fi radio off.
+
+extends = "quick-settings"
+
+[fixture.network]
+wifi = { enabled = false, hardware_enabled = false }

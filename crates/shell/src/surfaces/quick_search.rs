@@ -1,78 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The quick search's surface: a frosted card in the upper part of one
-//! output, over whatever is there, with the keyboard while it is open.
-//! What it shows is decided in `crate::quick_search`.
-//!
-//! The surface covers its output, so that a click beside the card closes
-//! it, and draws nothing but the card: the desktop around it stays as it
-//! is. The card starts as the entry alone and grows down as results come,
-//! up to a height past which they scroll.
-//!
-//! Widget tree:
-//!
-//! ```text
-//! window.gniri-quick-search-window
-//!   box.quick-search-stage                  the output; a click closes
-//!     box.quick-search (Frosted)              the card
-//!       box.quick-search-content
-//!         box.quick-search-bar
-//!           box.quick-search-entry
-//!             image                             edit-find-symbolic
-//!             text
-//!             image.quick-search-clear          edit-clear-symbolic
-//!           button.quick-search-help          ⓘ: the keys, the hidden
-//!         box.quick-search-filters
-//!           button.quick-search-filter        one a section (.selected)
-//!         scrolledwindow.quick-search-scroll
-//!           box.quick-search-results
-//!             grid.quick-search-apps
-//!               button.quick-search-app
-//!                 label.search-number          while Ctrl is held
-//!             overlay
-//!               button.quick-search-card.quick-search-calculation
-//!                 label.quick-search-expression
-//!                 label.quick-search-answer
-//!               button.quick-search-card-button   opens Calculator
-//!             button.quick-search-card.quick-search-action
-//!             box.quick-search-section
-//!               box.quick-search-section-header
-//!                 label.quick-search-section-title
-//!                 button.quick-search-show-all
-//!                 button.quick-search-section-menu     ⋮
-//!               button.quick-search-row
-//!             label.quick-search-status          "Searching", "No results"
-//!             button.quick-search-card.quick-search-web
-//! ```
-//!
-//! What the keys are on has the `selected` class.
+//! The quick search's surface: a frosted card in the upper part of one output,
+//! with the keyboard while it is open. The surface covers its output, so that a
+//! click beside the card closes it.
+
+mod keys;
+mod rows;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gniri_core::{Subscription, tr};
-use gniri_services::claude::{self, Attention};
 use gniri_services::{apps, search};
 use gtk::prelude::*;
-use gtk::{cairo, gdk, gio, glib, pango};
+use gtk::{cairo, gdk, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 
 use crate::dialogs::Modals;
 use crate::menus::{SearchMenu, SearchMenuKind};
-use crate::overview::icon::{self as app_icon, set_class};
-use crate::overview::search_results::highlight;
-use crate::quick_search::results::{self, Block, ShowAll, Sources, Status, Step, Target};
-use crate::quick_search::{self, Section, section_name};
-use crate::search_keys::{self, Along, Numbers, Taker};
+use crate::monitors;
+use crate::quick_search::results::{self, ShowAll, Sources, Target};
+use crate::quick_search::{self, Section};
+use crate::search_keys::{self, Numbers};
 use crate::services::Services;
 use crate::style::pixels;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
-use crate::widgets::frosted::{self, Frosted};
-use crate::widgets::picture;
+use crate::widgets::frosted::{self, Frosted, Place};
+use crate::widgets::keyed::Keyed;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
+use rows::{Part, Shown};
 
 /// How long the card takes to fade in and out: a popup's
 /// (`$popup_animation_time`).
@@ -91,15 +50,6 @@ const MIN_RESULTS_HEIGHT: i32 = 160;
 /// An application's tile, and the gap between two.
 const APP_TILE_WIDTH: i32 = 96;
 const APP_SPACING: i32 = 6;
-const APP_ICON_SIZE: i32 = 64;
-/// A result's picture, and the symbolic icon in a round badge instead.
-const ROW_ICON_SIZE: i32 = 32;
-const SYMBOL_SIZE: i32 = 16;
-/// `.quick-search-card-button { min-width }`, and its card's padding.
-const CARD_BUTTON_SIZE: i32 = 36;
-const CARD_BUTTON_MARGIN: i32 = 14;
-/// What a result without a picture of its own shows.
-const FALLBACK_ICON: &str = "application-x-executable";
 
 /// Where the card goes on an output of `width` by `height`: its width, the
 /// gap above it, and the most its results may take before they scroll.
@@ -111,7 +61,6 @@ fn geometry(width: i32, height: i32) -> (i32, i32, i32) {
     (card, top, results)
 }
 
-/// How many application tiles fit a row of a card `width` wide.
 fn app_columns(width: i32) -> usize {
     let room = width - 2 * CARD_PADDING + APP_SPACING;
     usize::try_from(room / (APP_TILE_WIDTH + APP_SPACING))
@@ -119,7 +68,6 @@ fn app_columns(width: i32) -> usize {
         .max(1)
 }
 
-/// Reads everything the quick search draws from.
 fn with_sources<R>(services: &Services, read: impl FnOnce(&Sources<'_>) -> R) -> R {
     let (web, claude) = services.config.with(|config| {
         (
@@ -153,69 +101,6 @@ fn with_sources<R>(services: &Services, read: impl FnOnce(&Sources<'_>) -> R) ->
     })
 }
 
-fn label(text: &str, class: &str) -> gtk::Label {
-    gtk::Label::builder()
-        .label(text)
-        .css_classes([class])
-        .xalign(0.0)
-        .ellipsize(pango::EllipsizeMode::End)
-        // The card's width decides, not the text's.
-        .max_width_chars(1)
-        .hexpand(true)
-        .build()
-}
-
-/// A symbolic icon in a round badge: the image is the badge, and draws
-/// its icon in its middle.
-fn symbol(name: &str) -> gtk::Widget {
-    gtk::Image::builder()
-        .icon_name(name)
-        .pixel_size(SYMBOL_SIZE)
-        .css_classes(["quick-search-symbol"])
-        .valign(gtk::Align::Center)
-        .build()
-        .upcast()
-}
-
-/// A provider's picture for a result: a symbolic icon goes in a badge.
-fn result_icon(icon: Option<&gniri_services::search::Image>) -> gtk::Widget {
-    let image = app_icon::image(ROW_ICON_SIZE);
-    if picture::show(&image, icon, FALLBACK_ICON) {
-        image.set_pixel_size(SYMBOL_SIZE);
-        image.add_css_class("quick-search-symbol");
-    }
-    image.upcast()
-}
-
-/// A line of a list, or a card: an icon, a title and maybe a line under
-/// it in markup.
-fn row(
-    icon: &gtk::Widget,
-    title: &str,
-    description: Option<&str>,
-    classes: &[&str],
-) -> gtk::Button {
-    let text = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .valign(gtk::Align::Center)
-        .hexpand(true)
-        .build();
-    text.append(&label(title, "quick-search-title"));
-    if let Some(markup) = description {
-        let line = label("", "quick-search-description");
-        line.set_markup(markup);
-        text.append(&line);
-    }
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    content.append(icon);
-    content.append(&text);
-    gtk::Button::builder()
-        .css_classes(classes)
-        .child(&content)
-        .focusable(false)
-        .build()
-}
-
 /// The card, open on one output.
 struct View {
     services: Rc<Services>,
@@ -228,6 +113,7 @@ struct View {
     scroll: gtk::ScrolledWindow,
     fade: ScrollFade,
     results: gtk::Box,
+    parts: Keyed<Part, Shown>,
     /// How many application tiles make a row.
     columns: usize,
     /// What the keys go through, with the widget that shows each.
@@ -235,7 +121,6 @@ struct View {
     /// Each section's header: whether it shows all or goes back, and its
     /// menu's button if it has a menu.
     headers: RefCell<Vec<(Section, ShowAll, Option<gtk::Button>)>>,
-    /// The applications' numbers.
     numbers: Numbers,
     /// The output the card is on, where its menus open.
     output: Option<String>,
@@ -246,6 +131,8 @@ struct View {
     pending: Cell<bool>,
     /// A line of text stands where results would be.
     without_results: Cell<bool>,
+    /// What was typed and the filter the results were last built for.
+    built_for: RefCell<Option<(String, Option<Section>)>>,
     closed: Cell<bool>,
     subscriptions: RefCell<Vec<Subscription>>,
 }
@@ -334,10 +221,12 @@ impl View {
             .build();
         card.set_margin_top(top);
         stage.append(&card);
-        let tips = Tips::new(&window, monitor);
+        let tips = Tips::new(Layer::Overlay);
         tips.name(&clear, "Clear");
         tips.name(&help, "Search help");
-        window.set_child(Some(&stage));
+        let layers = gtk::Overlay::builder().child(&stage).build();
+        layers.add_overlay(&layer::ink());
+        window.set_child(Some(&layers));
         frosted::prepare();
 
         let view = Rc::new(Self {
@@ -350,6 +239,7 @@ impl View {
             filters,
             scroll,
             fade,
+            parts: Keyed::new(&results_box),
             results: results_box,
             columns: app_columns(width),
             targets: RefCell::default(),
@@ -359,6 +249,7 @@ impl View {
             setting: Cell::new(false),
             pending: Cell::new(false),
             without_results: Cell::new(false),
+            built_for: RefCell::default(),
             closed: Cell::new(false),
             subscriptions: RefCell::default(),
         });
@@ -372,7 +263,6 @@ impl View {
             }
         });
 
-        // What is typed is searched for.
         text.connect_changed({
             let view = Rc::downgrade(&view);
             move |text| {
@@ -393,14 +283,16 @@ impl View {
         });
         clear.add_controller(click);
 
-        // A click beside the card closes it.
         let click = gtk::GestureClick::builder().button(0).build();
         click.connect_pressed({
-            let (stage, services) = (stage.clone(), Rc::clone(services));
-            move |_, _, x, y| {
+            let services = Rc::clone(services);
+            move |click, _, x, y| {
+                let Some(stage) = click.widget() else {
+                    return;
+                };
                 let on_card = stage
                     .pick(x, y, gtk::PickFlags::DEFAULT)
-                    .is_some_and(|picked| picked != *stage.upcast_ref::<gtk::Widget>());
+                    .is_some_and(|picked| picked != stage);
                 if !on_card {
                     quick_search::close(&services);
                 }
@@ -444,20 +336,8 @@ impl View {
         // that is shown without one gives it to the text in the way that
         // selects all of it, and the next key would type over it.
         text.grab_focus_without_selecting();
-        window.present();
+        view.card.present(&window);
         text.set_position(-1);
-        // The card must be on screen in its closed look before the class
-        // that starts the transition is added.
-        glib::idle_add_local_once({
-            let view = Rc::downgrade(&view);
-            move || {
-                if let Some(view) = view.upgrade()
-                    && !view.closed.get()
-                {
-                    view.card.open();
-                }
-            }
-        });
         view
     }
 
@@ -493,14 +373,16 @@ impl View {
                     }
                 }
             }),
-            services.quick_search.select(|state| state.selected, {
-                let view = Rc::downgrade(self);
-                move |_| {
-                    if let Some(view) = view.upgrade() {
-                        view.select();
+            services
+                .quick_search
+                .select(|state| state.selected.clone(), {
+                    let view = Rc::downgrade(self);
+                    move |_| {
+                        if let Some(view) = view.upgrade() {
+                            view.select();
+                        }
                     }
-                }
-            }),
+                }),
             services.search.state.select(
                 |search| {
                     let asked: Vec<String> = search
@@ -612,7 +494,6 @@ impl View {
         self.subscriptions.replace(subscriptions);
     }
 
-    /// Puts `query` in the entry, unless it is there already.
     fn show_query(&self, query: &str) {
         if self.text.text().as_str() != query {
             self.setting.set(true);
@@ -642,600 +523,6 @@ impl View {
     fn rebuild_if_pending(self: &Rc<Self>) {
         if self.pending.get() {
             self.rebuild();
-        }
-    }
-
-    fn rebuild(self: &Rc<Self>) {
-        self.pending.set(false);
-        if self.closed.get() {
-            return;
-        }
-        let (query, filter) = self
-            .services
-            .quick_search
-            .with(|state| (state.query.clone(), state.filter.clone()));
-        let (blocks, sections) = with_sources(&self.services, |sources| {
-            results::blocks(sources, &query, filter.as_ref(), self.columns)
-        });
-        let without_results = |block: &Block| matches!(block, Block::Status(_));
-        self.without_results.set(blocks.iter().any(without_results));
-        self.build_filters(sections, filter.as_ref());
-
-        while let Some(child) = self.results.first_child() {
-            self.results.remove(&child);
-        }
-        self.headers.borrow_mut().clear();
-        self.numbers.clear();
-        let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
-        let mut targets = Vec::new();
-        for block in &blocks {
-            let widget = self.block(block, &query, &terms, &mut targets);
-            self.results.append(&widget);
-        }
-        self.scroll.set_visible(!blocks.is_empty());
-        self.scroll.vadjustment().set_value(0.0);
-        self.targets.replace(targets);
-        self.select();
-    }
-
-    /// The filters: one a section that found something, while there is
-    /// more than one of them or one is chosen.
-    fn build_filters(self: &Rc<Self>, mut sections: Vec<Section>, filter: Option<&Section>) {
-        while let Some(child) = self.filters.first_child() {
-            self.filters.remove(&child);
-        }
-        if let Some(filter) = filter
-            && !sections.contains(filter)
-        {
-            sections.push(filter.clone());
-        }
-        self.filters
-            .set_visible(sections.len() > 1 || filter.is_some());
-        for section in sections {
-            let button = gtk::Button::builder()
-                .css_classes(["quick-search-filter"])
-                .label(section_name(&self.services, &section))
-                .focusable(false)
-                .build();
-            set_class(&button, "selected", filter == Some(&section));
-            button.connect_clicked({
-                let services = Rc::clone(&self.services);
-                move |_| {
-                    services.quick_search.update(|state| {
-                        let chosen = state.filter.as_ref() == Some(&section);
-                        state.set_filter((!chosen).then(|| section.clone()));
-                    });
-                }
-            });
-            self.filters.append(&button);
-        }
-    }
-
-    /// Runs `target` on a click, or with `second` its second action.
-    fn on_click(&self, button: &gtk::Button, target: Target, second: bool) {
-        let services = Rc::clone(&self.services);
-        button.connect_clicked(move |_| quick_search::activate(&services, &target, second));
-    }
-
-    fn block(
-        self: &Rc<Self>,
-        block: &Block,
-        query: &str,
-        terms: &[String],
-        targets: &mut Vec<(Target, gtk::Widget)>,
-    ) -> gtk::Widget {
-        match block {
-            Block::Apps { apps, .. } => {
-                let grid = gtk::Grid::builder()
-                    .css_classes(["quick-search-apps"])
-                    .column_spacing(APP_SPACING)
-                    .row_spacing(APP_SPACING)
-                    .halign(gtk::Align::Center)
-                    .build();
-                for (index, id) in apps.iter().enumerate() {
-                    let tile = self.app_tile(id);
-                    let (column, line) = (index % self.columns, index / self.columns);
-                    // At most a few hundred: they fit an i32.
-                    grid.attach(&tile, column as i32, line as i32, 1, 1);
-                    targets.push((Target::App(id.clone()), tile.upcast()));
-                }
-                grid.upcast()
-            }
-            Block::Calculation { provider, result } => {
-                let target = Target::Calculation {
-                    provider: provider.clone(),
-                    result: result.id.clone(),
-                };
-                let answer = result
-                    .description
-                    .as_deref()
-                    .map(|line| line.trim().trim_start_matches('=').trim())
-                    .filter(|line| !line.is_empty())
-                    .or(result.clipboard_text.as_deref())
-                    .unwrap_or_default();
-                let text = gtk::Box::builder()
-                    .orientation(gtk::Orientation::Vertical)
-                    .hexpand(true)
-                    .build();
-                let expression = label(&format!("{} =", result.name), "quick-search-expression");
-                let answer = label(answer, "quick-search-answer");
-                for line in [&expression, &answer] {
-                    line.set_xalign(0.5);
-                    text.append(line);
-                }
-                let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                let room = || gtk::Box::builder().width_request(CARD_BUTTON_SIZE).build();
-                // On both sides, so the answer is in the middle.
-                content.append(&room());
-                content.append(&text);
-                content.append(&room());
-                let card = gtk::Button::builder()
-                    .css_classes(["quick-search-card", "quick-search-calculation"])
-                    .child(&content)
-                    .focusable(false)
-                    .build();
-                self.on_click(&card, target.clone(), false);
-                let open = gtk::Button::builder()
-                    .css_classes(["quick-search-card-button"])
-                    .icon_name("accessories-calculator-symbolic")
-                    .halign(gtk::Align::End)
-                    .valign(gtk::Align::Center)
-                    .margin_end(CARD_BUTTON_MARGIN)
-                    .focusable(false)
-                    .build();
-                self.tips.name(&open, "Open in Calculator");
-                self.on_click(&open, target.clone(), true);
-                // Not inside the card: a GTK button takes the clicks on any
-                // button it holds.
-                let overlay = gtk::Overlay::builder().child(&card).build();
-                overlay.add_overlay(&open);
-                targets.push((target, card.upcast()));
-                overlay.upcast()
-            }
-            Block::Action(action) => {
-                let card = row(
-                    &symbol(action.icon()),
-                    &action.name(),
-                    None,
-                    &["quick-search-card", "quick-search-action"],
-                );
-                self.on_click(&card, Target::Action(*action), false);
-                targets.push((Target::Action(*action), card.clone().upcast()));
-                card.upcast()
-            }
-            Block::Section {
-                section,
-                show_all,
-                rows,
-            } => self.section(section, *show_all, rows, terms, targets),
-            Block::Status(status) => {
-                let text = match status {
-                    Status::Searching => tr("Searching"),
-                    Status::NoResults => tr("No results"),
-                };
-                let status = label(&text, "quick-search-status");
-                status.set_xalign(0.5);
-                status.upcast()
-            }
-            Block::Web => {
-                let card = row(
-                    &symbol("web-browser-symbolic"),
-                    &format!("Search the web for “{}”", query.trim()),
-                    None,
-                    &["quick-search-card", "quick-search-web"],
-                );
-                self.on_click(&card, Target::Web, false);
-                targets.push((Target::Web, card.clone().upcast()));
-                card.upcast()
-            }
-        }
-    }
-
-    fn app_tile(&self, id: &str) -> gtk::Button {
-        let (name, icon) = self.services.apps.state.with(|apps| {
-            apps.app(id)
-                .map(|app| (app.name.clone(), app.icon.clone()))
-                .unwrap_or_else(|| (id.to_owned(), None))
-        });
-        let image = app_icon::image(APP_ICON_SIZE);
-        app_icon::set_app_icon(&image, icon.as_deref());
-        let name_label = label(&name, "quick-search-app-name");
-        name_label.set_xalign(0.5);
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .build();
-        content.append(&image);
-        content.append(&name_label);
-        let overlay = gtk::Overlay::builder().child(&content).build();
-        if let Some(number) = self.numbers.next() {
-            overlay.add_overlay(&number);
-        }
-        let tile = gtk::Button::builder()
-            .css_classes(["quick-search-app"])
-            .child(&overlay)
-            .width_request(APP_TILE_WIDTH)
-            .focusable(false)
-            .build();
-        tile.update_property(&[gtk::accessible::Property::Label(&name)]);
-        self.on_click(&tile, Target::App(id.to_owned()), false);
-        tile
-    }
-
-    fn section(
-        self: &Rc<Self>,
-        section: &Section,
-        show_all: ShowAll,
-        rows: &[Target],
-        terms: &[String],
-        targets: &mut Vec<(Target, gtk::Widget)>,
-    ) -> gtk::Widget {
-        let header = gtk::Box::builder()
-            .css_classes(["quick-search-section-header"])
-            .build();
-        header.append(&label(
-            &section_name(&self.services, section),
-            "quick-search-section-title",
-        ));
-        let toggle = match show_all {
-            ShowAll::None => None,
-            ShowAll::Show => Some("Show All"),
-            ShowAll::Hide => Some("Hide All"),
-        };
-        if let Some(text) = toggle {
-            let button = gtk::Button::builder()
-                .css_classes(["quick-search-show-all"])
-                .label(text)
-                .valign(gtk::Align::Center)
-                .focusable(false)
-                .build();
-            self.on_click(&button, Target::Header(section.clone()), false);
-            header.append(&button);
-        }
-        // A provider's section has a menu: its application, and hiding it.
-        // Files has a path that was typed even if it is no provider.
-        let asked = |id: &String| {
-            self.services
-                .search
-                .state
-                .with(|search| search.providers.iter().any(|provider| provider.id == *id))
-        };
-        let menu = match section {
-            Section::Provider(provider) if asked(provider) => {
-                let menu = gtk::Button::builder()
-                    .css_classes(["quick-search-section-menu"])
-                    .icon_name("view-more-symbolic")
-                    .valign(gtk::Align::Center)
-                    .focusable(false)
-                    .build();
-                self.tips.name(&menu, "More options");
-                menu.connect_clicked({
-                    let (view, provider) = (Rc::downgrade(self), provider.clone());
-                    move |menu| {
-                        if let Some(view) = view.upgrade() {
-                            let kind = SearchMenuKind::Section(provider.clone());
-                            view.open_menu(kind, menu.upcast_ref(), false);
-                        }
-                    }
-                });
-                header.append(&menu);
-                Some(menu)
-            }
-            _ => None,
-        };
-        self.headers
-            .borrow_mut()
-            .push((section.clone(), show_all, menu));
-
-        let widget = gtk::Box::builder()
-            .css_classes(["quick-search-section"])
-            .orientation(gtk::Orientation::Vertical)
-            .build();
-        widget.append(&header);
-        targets.push((Target::Header(section.clone()), header.upcast()));
-        for target in rows {
-            let Some(row) = self.section_row(target, terms) else {
-                continue;
-            };
-            self.on_click(&row, target.clone(), false);
-            widget.append(&row);
-            targets.push((target.clone(), row.upcast()));
-        }
-        widget.upcast()
-    }
-
-    /// A line of a section: a window, a path's file or folder, or a
-    /// provider's result.
-    fn section_row(&self, target: &Target, terms: &[String]) -> Option<gtk::Button> {
-        let classes = ["quick-search-row"];
-        match target {
-            Target::Window(id) => {
-                let window = self
-                    .services
-                    .niri
-                    .with(|niri| niri.windows.iter().find(|window| window.id == *id).cloned())?;
-                let app = self
-                    .services
-                    .apps
-                    .state
-                    .with(|apps| apps.app_of_window(&window).cloned());
-                let image = app_icon::image(ROW_ICON_SIZE);
-                app_icon::set_app_icon(&image, app.as_ref().and_then(|app| app.icon.as_deref()));
-                let app_name = app
-                    .map(|app| app.name)
-                    .or(window.app_id.clone())
-                    .unwrap_or_default();
-                let title = window.title.clone().unwrap_or_else(|| app_name.clone());
-                Some(row(
-                    image.upcast_ref(),
-                    &title,
-                    Some(&highlight(&app_name, terms)),
-                    &classes,
-                ))
-            }
-            Target::Session(id) => {
-                let session = self
-                    .services
-                    .claude
-                    .state
-                    .with(|state| state.session(id).cloned())?;
-                let now = self.services.unix_now();
-                let what = match session.attention() {
-                    Attention::Waiting => session
-                        .waiting_for
-                        .clone()
-                        .unwrap_or_else(|| "waiting".to_owned()),
-                    Attention::Finished => "finished".to_owned(),
-                    Attention::None if session.status == claude::Status::Working => {
-                        "working".to_owned()
-                    }
-                    Attention::None => crate::claude::menu::age(session.since, now),
-                };
-                let description = format!(
-                    "{} · {}",
-                    highlight(&session.folder(), terms),
-                    glib::markup_escape_text(&what)
-                );
-                Some(row(
-                    &symbol("claude-symbolic"),
-                    &session.name,
-                    Some(&description),
-                    &classes,
-                ))
-            }
-            Target::Resume(id) => {
-                let past = self
-                    .services
-                    .claude
-                    .state
-                    .with(|state| state.history.iter().find(|past| past.id == *id).cloned())?;
-                let now = self.services.unix_now();
-                let description = format!(
-                    "Resume · {} · {}",
-                    highlight(&claude::folder_name(&past.cwd), terms),
-                    crate::claude::menu::age(past.modified * 1000, now)
-                );
-                Some(row(
-                    &symbol("document-open-recent-symbolic"),
-                    &past.title,
-                    Some(&description),
-                    &classes,
-                ))
-            }
-            Target::NewSession { project, prompt } => {
-                let title = format!("New Session in {}", claude::folder_name(project));
-                let description = glib::markup_escape_text(prompt);
-                Some(row(
-                    &symbol("list-add-symbolic"),
-                    &title,
-                    Some(&description),
-                    &classes,
-                ))
-            }
-            Target::Place(place) => {
-                let image = app_icon::image(ROW_ICON_SIZE);
-                match place.icon.as_deref().map(gio::Icon::for_string) {
-                    Some(Ok(icon)) => image.set_from_gicon(&icon),
-                    _ => image.set_icon_name(Some("text-x-generic")),
-                }
-                let description = place
-                    .description()
-                    .map(|text| glib::markup_escape_text(&text));
-                Some(row(
-                    image.upcast_ref(),
-                    &place.name(),
-                    description.as_deref(),
-                    &classes,
-                ))
-            }
-            Target::Result { provider, result } => {
-                let item = self.services.search.state.with(|search| {
-                    search
-                        .providers
-                        .iter()
-                        .find(|other| other.id == *provider)?
-                        .results
-                        .iter()
-                        .find(|other| other.id == *result)
-                        .cloned()
-                })?;
-                // Only the first line of a description, with the terms in
-                // bold, as the overview has it.
-                let description = item
-                    .description
-                    .as_deref()
-                    .and_then(|description| description.lines().next())
-                    .filter(|line| !line.is_empty())
-                    .map(|line| highlight(line, terms));
-                Some(row(
-                    &result_icon(item.icon.as_ref()),
-                    &item.name,
-                    description.as_deref(),
-                    &classes,
-                ))
-            }
-            _ => None,
-        }
-    }
-
-    /// Marks what Enter would take: what the keys are on, or the first.
-    fn select(&self) {
-        let selected = self.services.quick_search.with(|state| state.selected);
-        let targets = self.targets.borrow();
-        let only: Vec<Target> = targets.iter().map(|(target, _)| target.clone()).collect();
-        let chosen = selected
-            .filter(|index| *index < targets.len())
-            .or_else(|| results::first(&only));
-        for (index, (_, widget)) in targets.iter().enumerate() {
-            set_class(widget, "selected", chosen == Some(index));
-        }
-        // Keep it in sight. The first is shown with what is above it.
-        match chosen {
-            Some(index) if Some(index) != results::first(&only) => {
-                self.fade.reveal(&targets[index].1, false);
-            }
-            _ => self.scroll.vadjustment().set_value(0.0),
-        }
-    }
-
-    /// Opens the application number `index`, as Enter on it does. One that
-    /// is not there is no reason to do anything else.
-    fn open_app(&self, index: usize) -> glib::Propagation {
-        let target = self
-            .targets
-            .borrow()
-            .get(index)
-            .map(|(target, _)| target.clone());
-        if let Some(target @ Target::App(_)) = target {
-            quick_search::activate(&self.services, &target, false);
-        }
-        glib::Propagation::Stop
-    }
-
-    fn key(self: &Rc<Self>, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
-        let ctrl = modifiers.contains(gdk::ModifierType::CONTROL_MASK);
-        let targets: Vec<Target> = self
-            .targets
-            .borrow()
-            .iter()
-            .map(|(target, _)| target.clone())
-            .collect();
-        let selected = self.services.quick_search.with(|state| state.selected);
-        let go = |step: Step| {
-            let next = results::step(&targets, self.columns, selected, step);
-            self.services
-                .quick_search
-                .update(|state| state.selected = next);
-            glib::Propagation::Stop
-        };
-        // Left and Right are the text's and the applications', which go on
-        // where it ends. Under the applications they are the text's.
-        let app = selected
-            .filter(|index| *index < targets.len())
-            .or_else(|| results::first(&targets))
-            .filter(|index| matches!(targets[*index], Target::App(_)));
-        let rtl = self.results.direction() == gtk::TextDirection::Rtl;
-        let at_end = search_keys::at_end(&self.text);
-        match search_keys::taker(key, modifiers, app, at_end, rtl) {
-            Some(Taker::Apps(Along::Back)) => return go(Step::Back),
-            Some(Taker::Apps(Along::Forward)) => return go(Step::Forward),
-            Some(Taker::Text) => {
-                self.services
-                    .quick_search
-                    .update(|state| state.selected = None);
-                return glib::Propagation::Proceed;
-            }
-            None => {}
-        }
-        match key {
-            gdk::Key::Escape => {
-                let went_back = Cell::new(false);
-                self.services
-                    .quick_search
-                    .update(|state| went_back.set(state.back()));
-                if !went_back.get() {
-                    quick_search::close(&self.services);
-                }
-                glib::Propagation::Stop
-            }
-            gdk::Key::Up | gdk::Key::KP_Up => go(if ctrl {
-                Step::PreviousSection
-            } else {
-                Step::Up
-            }),
-            gdk::Key::Down | gdk::Key::KP_Down => {
-                go(if ctrl { Step::NextSection } else { Step::Down })
-            }
-            gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
-                let chosen = selected
-                    .filter(|index| *index < targets.len())
-                    .or_else(|| results::first(&targets));
-                let Some(target) = chosen.map(|index| &targets[index]) else {
-                    return glib::Propagation::Stop;
-                };
-                // A header shows all of its section, or all sections again;
-                // one that cannot opens its menu.
-                let header = match target {
-                    Target::Header(section) => self.header(section),
-                    _ => None,
-                };
-                match (target, header) {
-                    (Target::Header(section), Some((ShowAll::None, Some(menu)))) => {
-                        self.open_section_menu(section, &menu);
-                    }
-                    (Target::Header(_), Some((ShowAll::None, None)) | None) => {}
-                    (target, _) => quick_search::activate(&self.services, target, ctrl),
-                }
-                glib::Propagation::Stop
-            }
-            // The menu of the section the keys are in.
-            gdk::Key::Menu | gdk::Key::F10
-                if key == gdk::Key::Menu || modifiers.contains(gdk::ModifierType::SHIFT_MASK) =>
-            {
-                let chosen = selected
-                    .filter(|index| *index < targets.len())
-                    .or_else(|| results::first(&targets));
-                let section = chosen.and_then(|index| results::section_of(&targets, index));
-                if let Some(section) = section
-                    && let Some((_, Some(menu))) = self.header(&section)
-                {
-                    self.open_section_menu(&section, &menu);
-                }
-                glib::Propagation::Stop
-            }
-            gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {
-                let forward =
-                    key == gdk::Key::Tab && !modifiers.contains(gdk::ModifierType::SHIFT_MASK);
-                let query = self.services.quick_search.with(|state| state.query.clone());
-                let sections =
-                    with_sources(&self.services, |sources| results::sections(sources, &query));
-                self.services.quick_search.update(|state| {
-                    let next = results::next_filter(&sections, state.filter.as_ref(), forward);
-                    state.set_filter(next);
-                });
-                glib::Propagation::Stop
-            }
-            _ => glib::Propagation::Proceed,
-        }
-    }
-
-    /// What a section's header has: a way to show all, and a menu.
-    fn header(&self, section: &Section) -> Option<(ShowAll, Option<gtk::Button>)> {
-        self.headers
-            .borrow()
-            .iter()
-            .find(|(other, _, _)| other == section)
-            .map(|(_, show_all, menu)| (*show_all, menu.clone()))
-    }
-
-    /// Opens a section's menu from the keyboard, which goes to its first
-    /// item.
-    fn open_section_menu(&self, section: &Section, button: &gtk::Button) {
-        if let Section::Provider(provider) = section {
-            self.open_menu(
-                SearchMenuKind::Section(provider.clone()),
-                button.upcast_ref(),
-                true,
-            );
         }
     }
 
@@ -1294,21 +581,11 @@ impl View {
         self.tips.hide();
         self.window.set_keyboard_mode(KeyboardMode::None);
         if let Some(surface) = self.window.surface() {
-            surface.set_input_region(Some(&cairo::Region::create()));
+            layer::set_input_region(&surface, &cairo::Region::create());
         }
-        self.card.shoot(frosted::Place::Fill, FADE, {
-            let (card, window) = (self.card.clone(), self.window.clone());
-            move |shot| {
-                card.close(shot);
-                let animated = gtk::Settings::default()
-                    .is_some_and(|settings| settings.is_gtk_enable_animations());
-                if animated {
-                    glib::timeout_add_local_once(FADE, move || window.destroy());
-                } else {
-                    window.destroy();
-                }
-            }
-        });
+        let window = self.window.clone();
+        self.card
+            .fade_out(Place::Fill, FADE, move || window.destroy());
     }
 }
 
@@ -1334,7 +611,7 @@ impl Inner {
             view.close();
         }
         let Some(output) = output else { return };
-        match crate::dialogs::monitor(Some(output)) {
+        match monitors::named_or_first(Some(output)) {
             Some(monitor) => {
                 let view = View::open(&self.app, &monitor, &self.services);
                 self.shown.replace(Some((monitor, view)));
@@ -1344,13 +621,12 @@ impl Inner {
     }
 
     /// An output went away: the card on it closes.
-    fn outputs_changed(&self, monitors: &gio::ListModel) {
-        let gone = self.shown.borrow().as_ref().is_some_and(|(monitor, _)| {
-            !monitors
-                .iter::<gdk::Monitor>()
-                .filter_map(Result::ok)
-                .any(|present| present == *monitor)
-        });
+    fn outputs_changed(&self) {
+        let gone = self
+            .shown
+            .borrow()
+            .as_ref()
+            .is_some_and(|(monitor, _)| !monitors::present().contains(monitor));
         if gone {
             quick_search::close(&self.services);
         }
@@ -1360,17 +636,8 @@ impl Inner {
 /// Shows the quick search while its state says it is open. Dropping it
 /// stops that.
 pub struct Host {
-    _inner: Rc<Inner>,
     _subscription: Subscription,
-    monitors: Option<(gio::ListModel, glib::SignalHandlerId)>,
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        if let Some((monitors, handler)) = self.monitors.take() {
-            monitors.disconnect(handler);
-        }
-    }
+    _watch: monitors::Watch,
 }
 
 pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
@@ -1383,22 +650,10 @@ pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
         let inner = Rc::clone(&inner);
         move |output: &Option<String>| inner.show(output.as_deref())
     });
-    let monitors = gdk::Display::default().map(|display| {
-        let monitors = display.monitors();
-        let handler = monitors.connect_items_changed({
-            let inner = Rc::downgrade(&inner);
-            move |monitors, _, _, _| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.outputs_changed(monitors);
-                }
-            }
-        });
-        (monitors, handler)
-    });
+    let watch = monitors::watch(move || inner.outputs_changed());
     Host {
-        _inner: inner,
         _subscription: subscription,
-        monitors,
+        _watch: watch,
     }
 }
 

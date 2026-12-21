@@ -1,7 +1,5 @@
-# The quick search (`gniri msg search`) over two windows: "set" finds an
-# application, its window, and what Settings and Files have for it; Files
-# has more than it shows. It has no GNOME capture: it is gniri's own, after
-# GNOME's design for its search.
+# "set" finds an application, its window, and what Settings and Files have for
+# it; Files has more than it shows.
 
 [fixture]
 time = "2026-11-14T08:28:00"

@@ -2,25 +2,19 @@
 
 //! What Caffeine does beside its toggle: it counts its timer down, stays on
 //! while a window is fullscreen, rests while the screen is locked, and shows
-//! on the on-screen display when it is switched on or off. Port of the
-//! `Caffeine` and `InhibitorManager` classes in the GNOME extension's
-//! `extension.js`.
-//!
-//! The service keeps the screen awake; this tells it when.
+//! on the on-screen display when it is switched on or off.
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
-use adw::prelude::*;
 use gniri_core::Subscription;
-use gniri_services::caffeine::{self, Command, On, Timer};
-use gtk::{gdk, glib};
+use gniri_services::caffeine::{self, Command, On};
 
 use crate::ipc::Switch;
 use crate::outputs::Outputs;
-use crate::services::Services;
+use crate::services::{Services, SystemClock};
 use crate::surfaces::osd::Content;
+use crate::timer::Timer;
 
 pub fn start(services: &Rc<Services>, outputs: &Rc<Outputs>) -> Vec<Subscription> {
     let mut subscriptions = follow_fullscreen(services);
@@ -32,7 +26,7 @@ pub fn start(services: &Rc<Services>, outputs: &Rc<Outputs>) -> Vec<Subscription
 
 /// Switches it on until it is switched off, or for `length` seconds.
 pub fn switch_on(services: &Services, length: Option<u32>) {
-    let timer = length.map(|length| Timer::starting(services.unix_now(), length));
+    let timer = length.map(|length| caffeine::Timer::starting(services.unix_now(), length));
     services.caffeine.send(Command::Switch(Some(On { timer })));
 }
 
@@ -55,20 +49,13 @@ pub fn request(services: &Services, switch: Switch, length: Option<u32>) -> Resu
 
 /// Whether a window covers all of one of the outputs.
 fn any_fullscreen(services: &Services) -> bool {
-    let Some(display) = gdk::Display::default() else {
-        return false;
-    };
-    services.niri.with(|niri| {
-        display
-            .monitors()
-            .iter::<gdk::Monitor>()
-            .flatten()
-            .any(|monitor| {
-                let size = monitor.geometry();
-                monitor.connector().is_some_and(|output| {
-                    niri.covers(&output, f64::from(size.width()), f64::from(size.height()))
-                })
+    services.screens.with(|screens| {
+        services.niri.with(|niri| {
+            screens.iter().any(|screen| {
+                let (width, height) = (screen.width.into(), screen.height.into());
+                niri.covers(&screen.name, width, height)
             })
+        })
     })
 }
 
@@ -92,34 +79,13 @@ fn follow_fullscreen(services: &Rc<Services>) -> Vec<Subscription> {
             }
         }
     });
-    // The size of an output is GTK's to say, and may arrive after niri has
-    // said what size its window has.
-    if let Some(display) = gdk::Display::default() {
-        let follow = {
-            let update = Rc::clone(&update);
-            move |monitor: &gdk::Monitor| {
-                let update = Rc::clone(&update);
-                monitor.connect_geometry_notify(move |_| update());
-            }
-        };
-        let monitors = display.monitors();
-        monitors
-            .iter::<gdk::Monitor>()
-            .flatten()
-            .for_each(|m| follow(&m));
-        monitors.connect_items_changed({
-            let update = Rc::clone(&update);
-            move |monitors, position, _, added| {
-                for index in position..position + added {
-                    if let Some(monitor) = monitors.item(index).and_downcast::<gdk::Monitor>() {
-                        follow(&monitor);
-                    }
-                }
-                update();
-            }
-        });
-    }
+    // An output's size may arrive after niri has said what size its window
+    // has.
     vec![
+        services.screens.select(Clone::clone, {
+            let update = Rc::clone(&update);
+            move |_| update()
+        }),
         services.niri.select(|niri| niri.front.clone(), {
             let update = Rc::clone(&update);
             move |_| update()
@@ -149,27 +115,24 @@ fn follow_lock(services: &Rc<Services>) -> Subscription {
 /// switches it off once nothing is. A scene's clock stands still, and its
 /// timer with it.
 fn count_down(services: &Rc<Services>) -> Subscription {
-    // Counts the timers: one that was replaced finds a newer number and
-    // stops.
-    let current: Rc<Cell<u64>> = Rc::default();
+    let next: Rc<Timer> = Rc::default();
     let services_then = Rc::downgrade(services);
     services
         .caffeine
         .state
         .select(caffeine::State::timer, move |timer| {
-            let generation = current.get() + 1;
-            current.set(generation);
+            next.cancel();
             let Some(services) = services_then.upgrade() else {
                 return;
             };
             match *timer {
-                Some(timer) => tick(&services, timer, Rc::clone(&current), generation),
+                Some(timer) => tick(&services, timer, &next),
                 None => services.caffeine_left.update(|left| *left = None),
             }
         })
 }
 
-fn tick(services: &Rc<Services>, timer: Timer, current: Rc<Cell<u64>>, generation: u64) {
+fn tick(services: &Rc<Services>, timer: caffeine::Timer, next: &Rc<Timer>) {
     // By the clock, not by counting seconds: the machine may have slept.
     let left = timer.left(services.unix_now());
     services.caffeine_left.update(|shown| *shown = left);
@@ -180,16 +143,10 @@ fn tick(services: &Rc<Services>, timer: Timer, current: Rc<Cell<u64>>, generatio
     if services.sandboxed {
         return;
     }
-    let microsecond = glib::DateTime::now_utc().map_or(0, |now| now.microsecond());
-    let until_next_second = Duration::from_micros(1_000_000 - microsecond.clamp(0, 999_999) as u64)
-        // Land just after the second, never just before it.
-        + Duration::from_millis(5);
-    let services = Rc::downgrade(services);
-    glib::timeout_add_local_once(until_next_second, move || {
-        if current.get() == generation
-            && let Some(services) = services.upgrade()
-        {
-            tick(&services, timer, current, generation);
+    let (services, then) = (Rc::downgrade(services), Rc::downgrade(next));
+    next.set(SystemClock::until_next_second(), move || {
+        if let (Some(services), Some(next)) = (services.upgrade(), then.upgrade()) {
+            tick(&services, timer, &next);
         }
     });
 }

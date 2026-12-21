@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The list of messages in the date menu: media players, then one group per
-//! application with notifications. Port of `MessageView` in
-//! `js/ui/messageList.js` and `CalendarMessageList` in `js/ui/calendar.js`.
+//! application with notifications.
 
 use gniri_core::tr;
 use std::cell::{Cell, RefCell};
@@ -11,18 +10,20 @@ use std::rc::{Rc, Weak};
 
 use gniri_core::Subscription;
 use gniri_services::mpris::{self, Player};
-use gniri_services::notifications::{self, Command, Image, Notification};
-use gtk::glib;
+use gniri_services::notifications::{self, Command, Image, Notification, markup};
 use gtk::prelude::*;
+use gtk::{glib, pango};
 
 use super::group::MessageGroup;
 use super::media::MediaCard;
 use super::message::Message;
 use super::{age, notification_message, show_notification};
 use crate::services::Services;
+use crate::style::pixels;
 use crate::widgets::motion::Eased;
 use crate::widgets::scale_bin::ScaleBin;
 use crate::widgets::scroll_fade::{Curve, ScrollFade};
+use crate::widgets::set_class;
 
 struct Group {
     widget: MessageGroup,
@@ -37,11 +38,10 @@ struct Card {
     shown: Option<(String, Option<Image>, Notification)>,
 }
 
-/// messageList.js `MESSAGE_ANIMATION_TIME`
 const MESSAGE_ANIMATION_TIME: u32 = 100;
 
 /// One of the view's items, a group or a player's card, in the bin it
-/// grows and shrinks in (`MessageView._addMessageAtIndex`).
+/// grows and shrinks in.
 struct Item {
     /// The group's widget or the card's root.
     widget: gtk::Widget,
@@ -57,7 +57,6 @@ struct Item {
 
 struct Inner {
     services: Rc<Services>,
-    /// `.message-view`
     view: gtk::Box,
     /// The view's children, those shrinking away included, in order.
     items: RefCell<Vec<Rc<Item>>>,
@@ -75,13 +74,12 @@ struct Inner {
 
 /// The list and what keeps it up to date. Dropping it stops the updates.
 pub struct MessageList {
-    /// `.message-list`
     pub root: gtk::Overlay,
     inner: Rc<Inner>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// `MediaMessage` in the list: its controls go to the player, and a
+/// A player's card in the list: its controls go to the player, and a
 /// click brings the player up and closes the menu.
 fn media_card(inner: &Rc<Inner>, bus_name: &str) -> MediaCard {
     let send = {
@@ -140,7 +138,7 @@ impl Inner {
         })
     }
 
-    /// `MessageView._removeMessage`: shrinks `item` away, then lets it go.
+    /// Shrinks `item` away, then lets it go.
     fn remove_item(self: &Rc<Self>, item: &Rc<Item>) {
         item.leaving.set(true);
         let (inner, gone) = (Rc::downgrade(self), Rc::downgrade(item));
@@ -167,8 +165,8 @@ impl Inner {
         );
     }
 
-    /// `MessageView.clear`: one or no group goes as any would; more slide
-    /// out to the right one after another first.
+    /// One or no group goes as any would; more slide out to the right one
+    /// after another first.
     fn clear(self: &Rc<Self>) {
         if self.clearing.get() {
             return;
@@ -185,7 +183,6 @@ impl Inner {
             return;
         }
         self.clearing.set(true);
-        // "MESSAGE_ANIMATION_TIME / Math.max(messages.length, 5)"
         let delay = MESSAGE_ANIMATION_TIME / swept.len().max(5) as u32;
         let last = swept.len() - 1;
         for (index, item) in swept.into_iter().enumerate() {
@@ -220,6 +217,7 @@ impl Inner {
         let title = gtk::Label::builder()
             .css_classes(["message-group-title"])
             .valign(gtk::Align::Center)
+            .ellipsize(pango::EllipsizeMode::End)
             .build();
         let collapse = gtk::Button::builder()
             .css_classes(["message-collapse-button", "icon-button"])
@@ -260,8 +258,8 @@ impl Inner {
             .is_some_and(|group| group.widget.is_stacked())
     }
 
-    /// `MessageView._setExpandedGroup`. Which group is open is part of the
-    /// menu's state, so that Escape and the debug interface reach it.
+    /// Which group is open is part of the menu's state, so that Escape and
+    /// the debug interface reach it.
     fn set_expanded(&self, key: Option<String>) {
         self.services.menus.update(|menus| menus.set_group(key));
     }
@@ -273,26 +271,18 @@ impl Inner {
             .with(|menus| menus.group().map(str::to_owned));
         for (key, group) in self.groups.borrow().iter() {
             let open = expanded.as_deref() == Some(key.as_str());
-            if !open {
-                // `NotificationMessageGroup.collapse`
+            group.widget.set_expanded(open);
+            // A card on its own stays as the user left it.
+            if group.widget.is_stacked() {
                 for card in group.cards.values() {
                     card.message.unexpand();
                 }
             }
-            group.widget.set_expanded(open);
-            if expanded.is_some() && !open {
-                group.widget.add_css_class("shaded");
-            } else {
-                group.widget.remove_css_class("shaded");
-            }
+            set_class(&group.widget, "shaded", expanded.is_some() && !open);
         }
         // The cards of the players fade back with the other groups.
         for card in self.players.borrow().values() {
-            if expanded.is_some() {
-                card.message.root().add_css_class("shaded");
-            } else {
-                card.message.root().remove_css_class("shaded");
-            }
+            set_class(card.message.root(), "shaded", expanded.is_some());
         }
     }
 
@@ -313,7 +303,7 @@ impl Inner {
         let now = services.time.get();
         let mut wanted: Vec<(gtk::Widget, bool)> = Vec::new();
 
-        // `MessageView._addPlayer`: players come first.
+        // Players come first.
         let shown: Vec<Player> = services
             .mpris
             .state
@@ -342,7 +332,7 @@ impl Inner {
                     .entry(source.key.clone())
                     .or_insert_with(|| self.build_group(&source.key));
                 let title = source.display_title();
-                group.title.set_label(&title);
+                group.title.set_markup(&markup::title(&title));
                 group.cards.retain(|id, _| {
                     source
                         .notifications
@@ -446,15 +436,14 @@ impl Inner {
             self.remove_item(item);
         }
 
-        // `CalendarMessageList`: the placeholder instead of an empty list,
-        // and Clear only for what can be closed.
+        // The placeholder instead of an empty list, and Clear only for what
+        // can be closed.
         self.placeholder.set_visible(wanted.is_empty());
         self.clear.set_visible(!wanted.is_empty());
         self.clear.set_sensitive(!sources.is_empty());
     }
 }
 
-/// `Placeholder` in `js/ui/calendar.js`
 fn placeholder() -> gtk::Box {
     let placeholder = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -505,10 +494,6 @@ impl MessageList {
             .build();
         root.add_overlay(&placeholder);
 
-        let radius = gniri_theme::token("message-list-radius")
-            .and_then(|value| value.strip_suffix("px"))
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(18.0);
         let inner = Rc::new(Inner {
             services: Rc::clone(services),
             view,
@@ -516,7 +501,7 @@ impl MessageList {
             clear,
             groups: RefCell::default(),
             players: RefCell::default(),
-            radius,
+            radius: pixels("message-list-radius") as f32,
             items: RefCell::default(),
             clearing: Cell::new(false),
         });

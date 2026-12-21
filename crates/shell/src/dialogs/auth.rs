@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The dialog that asks for a password on polkit's behalf. Port of
-//! `AuthenticationDialog` in `js/ui/components/polkitAgent.js`.
+//! The dialog that asks for a password on polkit's behalf.
 //!
 //! It shows one request of the polkit service's state and sends what the
 //! user types back; whether that was right is for polkit's helper to say
@@ -34,7 +33,7 @@ impl Dialog {
 }
 
 /// The classes of the line under the entry: one label that changes its
-/// look, where GNOME swaps three.
+/// look.
 const NOTICE_CLASSES: [&str; 3] = [
     "prompt-dialog-null-label",
     "prompt-dialog-info-label",
@@ -57,7 +56,6 @@ pub fn open(
     header.description.set_label(&request.message);
     modal.content.append(&header.root);
 
-    // The user whose password it is.
     let user_layout = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["polkit-dialog-user-layout"])
@@ -95,7 +93,6 @@ pub fn open(
     password_layout.append(&entry.widget);
     password_layout.append(&warnings);
 
-    // `bodyContent`: a second MessageDialogContent, without its labels.
     let body = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["message-dialog-content"])
@@ -112,12 +109,11 @@ pub fn open(
     modal.add_button(&tr("Cancel"), cancel.clone());
     modal.on_escape(cancel);
 
-    // `_onEntryActivate`
     let respond = {
-        let (agent, entry) = (Rc::clone(agent), entry.clone());
+        let (agent, text) = (Rc::clone(agent), entry.text.downgrade());
         move || {
-            let answer = entry.password();
-            if !answer.is_empty() {
+            let answer = text.upgrade().map(|text| text.text().to_string());
+            if let Some(answer) = answer.filter(|answer| !answer.is_empty()) {
                 agent.send(Command::Respond(answer));
             }
         }
@@ -127,9 +123,11 @@ pub fn open(
 
     // Only something to send can be sent.
     let update_button = {
-        let (authenticate, entry) = (authenticate.clone(), entry.clone());
+        let (authenticate, text) = (authenticate.clone(), entry.text.downgrade());
         move || {
-            authenticate.set_sensitive(entry.widget.is_sensitive() && !entry.password().is_empty());
+            if let Some(text) = text.upgrade() {
+                authenticate.set_sensitive(text.is_sensitive() && text.text_length() > 0);
+            }
         }
     };
     entry.text.connect_changed({
@@ -138,8 +136,8 @@ pub fn open(
     });
 
     let mut subscriptions = Vec::new();
-    // `_onSessionRequest`: the helper asks, the entry opens for an answer.
-    // While an answer is checked there is no prompt and the entry waits.
+    // The helper asks, the entry opens for an answer. While an answer is
+    // checked there is no prompt and the entry waits.
     subscriptions.push(agent.state.select(
         |state| {
             state
@@ -182,7 +180,6 @@ pub fn open(
                 }
                 notice.add_css_class(class);
                 notice.set_label(text);
-                // `_onSessionShowError` and `_onSessionShowInfo`
                 if *shown != Notice::None {
                     entry.clear();
                 }

@@ -1,7 +1,3 @@
-# What one provider found, a single result: gniri's widgets against GNOME
-# Shell's actors. Read by `cargo xtask diff search-list-one`
-# (crates/xtask/src/diff.rs). See search-list.toml.
-
 root = ".search-section-content:0"
 surface = "gniri-overview"
 attach = "center"
@@ -21,9 +17,8 @@ reference = "search-list-one"
 name = "results"
 anchor = "stretch"
 
-# Pairs that depend on the size of a piece of text allow one pixel, as in
-# panel.toml. A description follows a name and may have a run of bold in
-# it: it allows for two.
+# Text measures up to a pixel differently (panel.toml). A description follows
+# a name and may have a run of bold in it: it allows for two.
 
 [[pairs]]
 name = "provider"

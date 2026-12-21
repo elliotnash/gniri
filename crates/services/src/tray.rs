@@ -1,23 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! App indicators: the icons applications put in the bar, and their menus.
-//!
-//! GNOME Shell has none. Applications show them through KDE's
-//! StatusNotifierItem protocol (which libappindicator, Qt and Electron
-//! speak) and give them a menu over the DBusMenu protocol
-//! (`com.canonical.dbusmenu`). Where the protocols leave a choice, this
-//! follows GNOME's AppIndicator extension (`appIndicator.js`,
-//! `dbusMenu.js`), which is how GNOME users know them.
-//!
-//! gniri is the watcher the applications register their items with, and
-//! the host that shows them ([`backend`]).
+//! App indicators: the icons applications put in the bar, and their menus,
+//! over KDE's StatusNotifierItem and DBusMenu (`com.canonical.dbusmenu`).
+//! gniri is the watcher items register with and the host that shows them.
 
+mod arrangement;
 pub mod backend;
+mod read;
+mod watcher;
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
+pub use self::arrangement::{Arrangement, Placed};
 use crate::model::Model;
 
 /// Whether an item wants to be seen (`Status`).
@@ -72,7 +68,7 @@ impl Pixmap {
 }
 
 /// An icon as an item gives it: a name, pictures in several sizes, or
-/// both (the name is tried first, as `appIndicator.js` does).
+/// both (the name is tried first).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Icon {
@@ -125,9 +121,8 @@ impl Tooltip {
 pub enum Toggle {
     #[default]
     None,
-    /// A check box: `Ornament.CHECK` when on.
     Check(bool),
-    /// One of a group of choices: `Ornament.DOT` when on.
+    /// One of a group of choices.
     Radio(bool),
 }
 
@@ -193,11 +188,6 @@ impl MenuItem {
         !self.separator && (self.submenu || !self.children.is_empty())
     }
 
-    /// The entries of its submenu that show ([`shown`]).
-    pub fn shown_children(&self) -> Vec<&MenuItem> {
-        shown(&self.children)
-    }
-
     /// The entry with this number, here or below.
     pub fn find(&self, id: i32) -> Option<&MenuItem> {
         if self.id == id {
@@ -208,7 +198,7 @@ impl MenuItem {
 }
 
 /// The entries of a menu that show: the visible ones, without a line at
-/// either end or two lines in a row (`PopupMenuBase._updateSeparatorVisibility`).
+/// either end or two lines in a row.
 pub fn shown(items: &[MenuItem]) -> Vec<&MenuItem> {
     let mut rows: Vec<&MenuItem> = Vec::new();
     for item in items.iter().filter(|item| item.visible) {
@@ -261,8 +251,6 @@ pub struct Item {
     pub status: Status,
     pub icon: Icon,
     pub attention_icon: Icon,
-    /// Drawn over a corner of the icon.
-    pub overlay_icon: Icon,
     /// A directory where its icon names are looked for before the icon
     /// theme (`IconThemePath`).
     pub icon_theme_path: Option<String>,
@@ -287,7 +275,6 @@ pub struct Item {
 }
 
 impl Item {
-    /// Whether it shows at all.
     pub fn visible(&self) -> bool {
         self.status != Status::Passive && !self.shown_icon().is_empty()
     }
@@ -307,9 +294,8 @@ impl Item {
         self.menu.as_ref().is_some_and(|menu| !menu.is_empty())
     }
 
-    /// What a primary click does (`IndicatorStatusIcon`, with the click
-    /// that activates being the single one): activate the item, or open
-    /// its menu where it is only a menu or cannot be activated.
+    /// Whether a primary click opens the menu rather than activating the
+    /// item: where it is only a menu or cannot be activated.
     pub fn click_opens_menu(&self) -> bool {
         self.has_menu() && (self.item_is_menu || !self.activates)
     }
@@ -338,109 +324,6 @@ pub struct State {
 impl State {
     pub fn item(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.key == key)
-    }
-}
-
-/// Where the user put applications' indicators by dragging them: on the
-/// bar or in the overflow menu, each in order. By the applications' ids
-/// (desktop entry ids where they have one). Kept in the state file.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Arrangement {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub bar: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub overflow: Vec<String>,
-}
-
-/// Where the indicators that show go.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Placed {
-    pub bar: Vec<String>,
-    pub overflow: Vec<String>,
-}
-
-impl Arrangement {
-    pub fn is_empty(&self) -> bool {
-        self.bar.is_empty() && self.overflow.is_empty()
-    }
-
-    /// Places the indicators of `shown` (applications' ids, in the order
-    /// their indicators came), at most `room` of them on the bar. Those
-    /// that were dragged somewhere go there, in their order; the others
-    /// fill the bar and then the overflow. Where more were put on the bar
-    /// than it has room for, the last of them overflow first.
-    pub fn place(&self, shown: &[String], room: usize) -> Placed {
-        let mut bar: Vec<String> = self
-            .bar
-            .iter()
-            .filter(|app| shown.contains(app))
-            .cloned()
-            .collect();
-        let mut overflow: Vec<String> = self
-            .overflow
-            .iter()
-            .filter(|app| shown.contains(app) && !bar.contains(app))
-            .cloned()
-            .collect();
-        for app in shown {
-            if bar.contains(app) || overflow.contains(app) {
-                continue;
-            }
-            if bar.len() < room {
-                bar.push(app.clone());
-            } else {
-                overflow.push(app.clone());
-            }
-        }
-        if bar.len() > room {
-            let extra = bar.split_off(room);
-            overflow.splice(0..0, extra);
-        }
-        Placed { bar, overflow }
-    }
-
-    /// The arrangement once `app`, which shows where `placed` says, is
-    /// dragged to `index` among those of the bar (`to_bar`) or of the
-    /// overflow. A bar that has no more room sends its last other
-    /// indicator to the head of the overflow. Applications that are not
-    /// showing keep their places for when they are back.
-    pub fn moved(
-        &self,
-        placed: &Placed,
-        app: &str,
-        to_bar: bool,
-        index: usize,
-        room: usize,
-    ) -> Arrangement {
-        let mut bar = placed.bar.clone();
-        let mut overflow = placed.overflow.clone();
-        bar.retain(|other| other != app);
-        overflow.retain(|other| other != app);
-        if to_bar && room > 0 {
-            bar.insert(index.min(bar.len()), app.to_owned());
-            if bar.len() > room
-                && let Some(last) = bar.iter().rposition(|other| other != app)
-            {
-                let bumped = bar.remove(last);
-                overflow.insert(0, bumped);
-            }
-        } else {
-            let index = if to_bar { 0 } else { index };
-            overflow.insert(index.min(overflow.len()), app.to_owned());
-        }
-        let showing =
-            |other: &String| placed.bar.contains(other) || placed.overflow.contains(other);
-        let keep = |old: &[String], new: &mut Vec<String>| {
-            for (position, other) in old.iter().enumerate() {
-                if !showing(other) && other != app && !new.contains(other) {
-                    new.insert(position.min(new.len()), other.clone());
-                }
-            }
-        };
-        keep(&self.bar, &mut bar);
-        keep(&self.overflow, &mut overflow);
-        Arrangement { bar, overflow }
     }
 }
 
@@ -544,55 +427,6 @@ impl Model for State {
     fn predict(&mut self, _command: &Command) {}
 }
 
-/// Where an item is that registered as `service` from the connection
-/// `sender`: its bus name and object path. `service` is a bus name, with
-/// the item at the protocol's path, or (as libappindicator does it) an
-/// object path on the sender's own connection. A watcher's list gives
-/// both together, the name and then the path.
-pub fn locate(service: &str, sender: Option<&str>) -> Option<(String, String)> {
-    const DEFAULT_PATH: &str = "/StatusNotifierItem";
-    if service.starts_with('/') {
-        return Some((sender?.to_owned(), service.to_owned()));
-    }
-    match service.find('/') {
-        Some(slash) if slash > 0 => {
-            Some((service[..slash].to_owned(), service[slash..].to_owned()))
-        }
-        Some(_) => None,
-        None if service.is_empty() => None,
-        None => Some((service.to_owned(), DEFAULT_PATH.to_owned())),
-    }
-}
-
-/// The command's name in a process's command line: its program's, or
-/// for an interpreter the script's.
-pub fn command_name(arguments: &[String]) -> Option<String> {
-    const INTERPRETERS: [&str; 8] = [
-        "python", "perl", "ruby", "node", "sh", "bash", "java", "gjs",
-    ];
-    let base = |argument: &str| {
-        argument
-            .rsplit('/')
-            .next()
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
-    };
-    let program = base(arguments.first()?)?;
-    let interpreted = INTERPRETERS.iter().any(|interpreter| {
-        program
-            .strip_prefix(interpreter)
-            .is_some_and(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
-    });
-    if interpreted {
-        arguments[1..]
-            .iter()
-            .find(|argument| !argument.starts_with('-'))
-            .and_then(|script| base(script))
-    } else {
-        Some(program)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,63 +457,6 @@ mod tests {
             separator: true,
             ..MenuItem::default()
         }
-    }
-
-    #[test]
-    fn a_service_is_a_bus_name_or_a_path_on_the_sender() {
-        assert_eq!(
-            locate("org.kde.StatusNotifierItem-12-1", Some(":1.4")),
-            Some((
-                "org.kde.StatusNotifierItem-12-1".to_owned(),
-                "/StatusNotifierItem".to_owned()
-            ))
-        );
-        assert_eq!(
-            locate("/org/ayatana/NotificationItem/solaar", Some(":1.4")),
-            Some((
-                ":1.4".to_owned(),
-                "/org/ayatana/NotificationItem/solaar".to_owned()
-            ))
-        );
-        // As a watcher lists them.
-        assert_eq!(
-            locate(":1.4/org/ayatana/NotificationItem/solaar", None),
-            Some((
-                ":1.4".to_owned(),
-                "/org/ayatana/NotificationItem/solaar".to_owned()
-            ))
-        );
-        assert_eq!(locate("/a/path", None), None);
-        assert_eq!(locate("", Some(":1.4")), None);
-    }
-
-    #[test]
-    fn a_command_is_named_by_its_script_under_an_interpreter() {
-        let line = |words: &[&str]| {
-            words
-                .iter()
-                .map(|word| (*word).to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            command_name(&line(&[
-                "/usr/bin/python3",
-                "-s",
-                "/usr/bin/solaar",
-                "--window=hide"
-            ]))
-            .as_deref(),
-            Some("solaar")
-        );
-        assert_eq!(
-            command_name(&line(&["/opt/Beeper/beeper", "--no-sandbox"])).as_deref(),
-            Some("beeper")
-        );
-        assert_eq!(
-            command_name(&line(&["pythonista"])).as_deref(),
-            Some("pythonista")
-        );
-        assert_eq!(command_name(&[]), None);
     }
 
     #[test]
@@ -807,81 +584,6 @@ mod tests {
         state.apply(Event::Gone("a".to_owned()));
         assert!(state.item("a").is_none());
         assert_eq!(state.items.len(), 1);
-    }
-
-    fn ids(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| (*name).to_owned()).collect()
-    }
-
-    #[test]
-    fn indicators_fill_the_bar_then_overflow() {
-        let arrangement = Arrangement::default();
-        let placed = arrangement.place(&ids(&["a", "b", "c"]), 2);
-        assert_eq!(placed.bar, ["a", "b"]);
-        assert_eq!(placed.overflow, ["c"]);
-        let none = arrangement.place(&ids(&["a"]), 0);
-        assert!(none.bar.is_empty());
-        assert_eq!(none.overflow, ["a"]);
-    }
-
-    #[test]
-    fn dragged_indicators_keep_their_places() {
-        let arrangement = Arrangement {
-            bar: ids(&["c", "gone"]),
-            overflow: ids(&["a"]),
-        };
-        let placed = arrangement.place(&ids(&["a", "b", "c", "d"]), 2);
-        assert_eq!(placed.bar, ["c", "b"], "a was put in the overflow");
-        assert_eq!(placed.overflow, ["a", "d"]);
-        // Less room than was arranged for: the last ones overflow first.
-        let crowded = Arrangement {
-            bar: ids(&["a", "b", "c"]),
-            overflow: Vec::new(),
-        };
-        let placed = crowded.place(&ids(&["a", "b", "c"]), 2);
-        assert_eq!(placed.bar, ["a", "b"]);
-        assert_eq!(placed.overflow, ["c"]);
-    }
-
-    #[test]
-    fn a_drag_onto_a_full_bar_sends_its_last_one_to_the_overflow() {
-        let arrangement = Arrangement::default();
-        let placed = arrangement.place(&ids(&["a", "b", "c"]), 2);
-        let moved = arrangement.moved(&placed, "c", true, 0, 2);
-        assert_eq!(moved.bar, ["c", "a"]);
-        assert_eq!(moved.overflow, ["b"]);
-        assert_eq!(moved.place(&ids(&["a", "b", "c"]), 2).bar, ["c", "a"]);
-
-        // Dropped at the end of a full bar it still stays.
-        let moved = arrangement.moved(&placed, "c", true, 2, 2);
-        assert_eq!(moved.bar, ["a", "c"]);
-        assert_eq!(moved.overflow, ["b"]);
-
-        // Into the overflow, and along the bar.
-        let moved = arrangement.moved(&placed, "a", false, 1, 2);
-        assert_eq!(moved.bar, ["b"]);
-        assert_eq!(moved.overflow, ["c", "a"]);
-        let moved = arrangement.moved(&placed, "b", true, 0, 2);
-        assert_eq!(moved.bar, ["b", "a"]);
-
-        // A bar without room takes nothing.
-        let none = arrangement.place(&ids(&["a"]), 0);
-        let moved = arrangement.moved(&none, "a", true, 0, 0);
-        assert!(moved.bar.is_empty());
-        assert_eq!(moved.overflow, ["a"]);
-    }
-
-    #[test]
-    fn a_drag_keeps_the_places_of_what_is_not_showing() {
-        let arrangement = Arrangement {
-            bar: ids(&["away", "a"]),
-            overflow: ids(&["b", "elsewhere"]),
-        };
-        let placed = arrangement.place(&ids(&["a", "b"]), 3);
-        assert_eq!(placed.bar, ["a"]);
-        let moved = arrangement.moved(&placed, "b", true, 1, 3);
-        assert_eq!(moved.bar, ["away", "a", "b"]);
-        assert_eq!(moved.overflow, ["elsewhere"]);
     }
 
     #[test]

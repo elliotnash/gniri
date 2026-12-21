@@ -1,6 +1,4 @@
-# The `search` scene's search with Files and Settings answering too, more
-# than fits: the results scroll, and fade where there is more. For looking
-# at: GNOME was not captured with so many.
+# Files and Settings answer too, with more than fits.
 
 extends = "search"
 

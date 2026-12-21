@@ -40,7 +40,7 @@ are then. A wallpaper given on the command line (`--wallpaper`) wins over
 the file's for as long as that gniri runs.
 
 If the file is a symbolic link (as dotfile managers make them), gniri
-follows it to the file it pointed to when gniri started.
+notices changes of the file it points to, and when it points to another.
 
 ## Settings
 
@@ -146,7 +146,8 @@ caffeine` does the same, for a key: `gniri msg caffeine on`, `off`, and
 ### `[idle]`
 
 What happens when nobody touches the machine. A video or a call that asks
-the compositor to stay awake holds all of it off.
+the compositor to stay awake holds all of it off, except that a locked
+screen still turns off 15 seconds after the last input.
 
 | Key | Default | |
 |---|---|---|
@@ -222,21 +223,21 @@ favourites once something has been dragged to or from it, whether Do Not
 Disturb and Night Light are on (and Caffeine, with `restore`), how much
 each application is used (for the quick search's recent applications and
 the order of a search's), what was typed to open an application from a
-search (unless `learn` is off), the search sections hidden from their ⋮ menu, and where the applications'
-indicators were dragged. Delete it to start again
-from GNOME's arrangement and the config file's favourites.
+search (unless `learn` is off), the search sections hidden from their ⋮
+menu, and where the applications' indicators were dragged. Delete it to
+start again from GNOME's arrangement and the config file's favourites.
 
 ## What is not in this file
 
 - **Keys.** The volume, brightness, lock, app-grid and quick-search keys
-  are binds in niri's config. `gniri.kdl`, the fragment niri's config includes, has
-  them; a bind of the same key after the `include` line replaces one.
+  are binds in niri's config. `gniri.kdl`, the fragment niri's config
+  includes, has them; a bind of the same key after the `include` line replaces one.
 - **Blur and the overview's zoom** are niri's too, and are in the same
   fragment.
 - **Dark style** is the desktop-wide `color-scheme` setting that
   applications read (`gsettings get org.gnome.desktop.interface
   color-scheme`); the toggle in the quick settings sets it.
-- **Do Not Disturb and Night Light** are toggles of the quick settings,
-  and are off again when gniri starts.
+- **Do Not Disturb and Night Light** are toggles of the quick settings. gniri
+  starts with them as they were (kept in the state file, above).
 - **The lock screen's password check** is PAM's: see "Lock screen" in the
   README.

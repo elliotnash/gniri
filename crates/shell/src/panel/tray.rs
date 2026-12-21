@@ -1,30 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The applications' indicators in the bar: as many as `[tray] max_icons`
-//! says, left of the system status button, and a "⋯" button whose menu
-//! has the others. Port of `IndicatorStatusIcon` in GNOME's AppIndicator
-//! extension, in compact mode, its default.
-//!
-//! ```text
-//! box.tray-box
-//!   button.panel-button.tray-button       one indicator
-//!     box
-//!       image.system-status-icon            its icon
-//!       label.tray-label                    its text, where it has one
-//!   button.panel-button.tray-overflow     "⋯"
-//! ```
-//!
-//! A click activates an indicator (it shows its application's window,
-//! say), or opens its menu where it is only a menu or cannot be
-//! activated; a secondary click opens its menu; a middle click is its
-//! secondary activation; the wheel scrolls it. While the pointer rests on
-//! one, what it says about itself shows under the bar.
+//! says, and a "⋯" button whose menu has the others.
 //!
 //! An indicator dragged along the bar moves among the others as the
 //! pointer goes, and one let go of on "⋯" goes to the head of the
 //! overflow; the "⋯" shows for as long as the drag lasts. One dragged out
 //! of the overflow's menu shows in the bar where it would go
-//! ([`preview`]). Where each goes is kept in the state file.
+//! ([`preview`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -36,19 +19,16 @@ use gniri_core::Subscription;
 use gniri_services::notifications::markup;
 use gniri_services::tray::{Command, Item};
 use gtk::{gdk, glib};
-use gtk4_layer_shell::Layer;
 
 use super::{button, set_checked};
 use crate::menus::{Menu, TrayMenu};
 use crate::services::Services;
-use crate::surfaces::tooltip::Tooltip;
-use crate::tray::{self, activation_token, point_under, show_icon};
+use crate::surfaces::tips::Tips;
+use crate::tray::{self, Icon, Placement, Spot, activation_token, point_under};
+use crate::widgets::press_drag::press_to_drag;
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 
-/// dash.js `DASH_ITEM_HOVER_TIMEOUT`: how long the pointer rests on an
-/// indicator before what it says shows, and how long after leaving one the
-/// next one's shows at once.
-const HOVER_TIMEOUT: Duration = Duration::from_millis(300);
 /// How long an indicator that turned out not to be activated after all
 /// may take to say so, for its menu to open instead.
 const ACTIVATION_ANSWER: Duration = Duration::from_secs(3);
@@ -103,14 +83,10 @@ fn bar(output: Option<&str>) -> Option<Rc<Inner>> {
     })
 }
 
-/// Where an indicator dragged to `x`, on the output, would go among those
-/// of the bar on `output`: its place among them. Over "⋯" (or past it)
-/// that is `None`, the overflow. With no bar there, the first place.
-pub fn place_at(output: Option<&str>, x: f64) -> Option<usize> {
-    let Some(inner) = bar(output) else {
-        return Some(0);
-    };
-    inner.place_at(x, None)
+/// Where an indicator dragged to `x`, on the output, would go if it were let go
+/// of over the bar on `output`.
+pub fn place_at(output: Option<&str>, x: f64) -> Spot {
+    bar(output).map_or(Spot::Bar(0), |inner| inner.place_at(x, None))
 }
 
 /// Shows in the bar on `output` where `key`'s indicator, dragged out of
@@ -134,40 +110,17 @@ pub fn bar_bottom(output: Option<&str>) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Writes down that the indicator arranged as `id` was let go of at
-/// `place` among those of the bar (`to_bar`) or of the overflow.
-pub fn move_to(services: &Services, id: &str, to_bar: bool, place: usize) {
-    let placed = tray::place(services).ids();
-    let room = tray::room(services);
-    let moved = services
-        .tray_arrangement
-        .with(|arrangement| arrangement.moved(&placed, id, to_bar, place, room));
-    services
-        .tray_arrangement
-        .update(|arrangement| *arrangement = moved);
-}
-
-/// A drag of one of the bar's own indicators.
-struct Drag {
-    /// Its key on the bus.
-    key: String,
-    /// Where it was pressed, on the row.
-    start: (f64, f64),
-    /// Whether the pointer has gone far enough for it to be a drag.
-    started: bool,
-    /// Where it goes if let go of now: a place among the bar's others, or
-    /// the overflow.
-    to: Option<usize>,
-}
-
 /// One indicator's button.
 struct Indicator {
     key: String,
     button: gtk::Button,
-    image: gtk::Image,
+    icon: Icon,
     label: gtk::Label,
-    /// What it was last shown as, its menu aside.
-    shown: RefCell<Option<Item>>,
+}
+
+struct StandIn {
+    button: gtk::Button,
+    icon: Icon,
 }
 
 struct Inner {
@@ -176,22 +129,15 @@ struct Inner {
     row: gtk::Box,
     indicators: RefCell<Vec<Indicator>>,
     overflow: gtk::Button,
-    tooltip: RefCell<Option<Rc<Tooltip>>>,
-    /// The indicator the pointer is on, once what it says shows.
-    labelled: RefCell<Option<String>>,
-    /// Runs out when what the indicator under the pointer says is to show.
-    label_timer: RefCell<Option<glib::SourceId>>,
-    /// A label showed a moment ago: the next shows without waiting.
-    label_showing: Cell<bool>,
-    label_generation: Cell<u64>,
+    tips: Rc<Tips>,
     /// An indicator that was asked to activate, and when: if it says it
     /// cannot be, its menu opens instead.
     activating: RefCell<Option<(String, Instant)>>,
-    /// The indicator being dragged, from the press on.
-    drag: RefCell<Option<Drag>>,
+    /// Where the indicator that is being dragged goes if it is let go of now.
+    drag: Cell<Option<Spot>>,
     /// What stands in for an indicator dragged out of the overflow's menu,
     /// while it is over the bar.
-    stand_in: RefCell<Option<gtk::Button>>,
+    stand_in: RefCell<Option<StandIn>>,
 }
 
 impl Inner {
@@ -200,6 +146,15 @@ impl Inner {
             .tray
             .state
             .with(|state| state.item(key).cloned())
+    }
+
+    /// The button of the indicator `key`.
+    fn button(&self, key: &str) -> Option<gtk::Button> {
+        self.indicators
+            .borrow()
+            .iter()
+            .find(|indicator| indicator.key == key)
+            .map(|indicator| indicator.button.clone())
     }
 
     /// Opens the menu of the indicator `key` (or the overflow's) under
@@ -221,8 +176,6 @@ impl Inner {
         }
     }
 
-    /// A primary click (`IndicatorStatusIcon.vfunc_button_press_event`,
-    /// with the single click activating).
     fn primary(&self, key: &str, button: &gtk::Button) {
         let Some(item) = self.item(key) else {
             return;
@@ -269,132 +222,27 @@ impl Inner {
         });
     }
 
-    /// The tooltip surface of this bar's output, made when first needed.
-    fn tooltip(&self) -> Option<Rc<Tooltip>> {
-        if let Some(tooltip) = self.tooltip.borrow().as_ref() {
-            return Some(Rc::clone(tooltip));
-        }
-        let window = self.row.root()?.downcast::<gtk::ApplicationWindow>().ok()?;
-        let app = window.application()?.downcast::<adw::Application>().ok()?;
-        let surface = window.surface()?;
-        let monitor = surface.display().monitor_at_surface(&surface)?;
-        let tooltip = Tooltip::new(&app, &monitor, Layer::Top);
-        self.tooltip.replace(Some(Rc::clone(&tooltip)));
-        Some(tooltip)
-    }
-
-    /// What an indicator says about itself, as markup: its tooltip, else
-    /// its name.
-    fn tooltip_markup(item: &Item) -> String {
-        match item.tooltip.as_ref().filter(|tooltip| !tooltip.is_empty()) {
-            Some(tooltip) => {
-                let title = markup::fix(tooltip.title.trim(), false);
-                // A little HTML is allowed in its text; a line break is
-                // one more line.
-                let text = tooltip
-                    .text
-                    .replace("<br>", "\n")
-                    .replace("<br/>", "\n")
-                    .replace("<br />", "\n");
-                let text = markup::fix(text.trim(), true);
-                match (title.is_empty(), text.is_empty()) {
-                    (false, false) => format!("<b>{title}</b>\n{text}"),
-                    (false, true) => title,
-                    _ => text,
-                }
-            }
-            None => markup::escape(item.name()),
-        }
-    }
-
-    fn show_label(&self, key: &str) {
-        let Some(item) = self.item(key) else {
-            return;
-        };
-        let button = self
-            .indicators
-            .borrow()
-            .iter()
-            .find(|indicator| indicator.key == key)
-            .map(|indicator| indicator.button.clone());
-        let (Some(button), Some(tooltip)) = (button, self.tooltip()) else {
-            return;
-        };
-        let Some(source) = super::source(&button) else {
-            return;
-        };
-        self.label_generation.set(self.label_generation.get() + 1);
-        self.label_showing.set(true);
-        self.labelled.replace(Some(key.to_owned()));
-        tooltip.show(
-            &Self::tooltip_markup(&item),
-            source.x + source.width / 2,
-            source.y + source.height,
-        );
-    }
-
-    fn hide_label(self: &Rc<Self>) {
-        if let Some(timer) = self.label_timer.take() {
-            timer.remove();
-        }
-        if self.labelled.take().is_none() {
-            return;
-        }
-        let generation = self.label_generation.get() + 1;
-        self.label_generation.set(generation);
-        if let Some(tooltip) = self.tooltip.borrow().as_ref() {
-            tooltip.hide();
-        }
-        let inner = Rc::downgrade(self);
-        glib::timeout_add_local_once(HOVER_TIMEOUT, move || {
-            if let Some(inner) = inner.upgrade()
-                && inner.label_generation.get() == generation
-            {
-                inner.label_showing.set(false);
-            }
-        });
-    }
-
-    /// Shows what the indicator says after the pointer has rested on it,
-    /// or at once if another's showed a moment ago (`Dash._onHover`).
-    fn hovered(self: &Rc<Self>, key: &str) {
-        if let Some(timer) = self.label_timer.take() {
-            timer.remove();
-        }
-        // Not over its own menu.
+    /// What the indicator `key` says about itself: nothing over its own menu.
+    fn says(&self, key: &str) -> Option<String> {
         let menu_open = self.services.menus.with(|menus| {
             menus
                 .tray()
                 .is_some_and(|menu| menu.item.as_deref() == Some(key))
         });
-        if menu_open {
-            return;
-        }
-        if self.label_showing.get() {
-            self.show_label(key);
-            return;
-        }
-        let inner = Rc::downgrade(self);
-        let key = key.to_owned();
-        let timer = glib::timeout_add_local_once(HOVER_TIMEOUT, move || {
-            if let Some(inner) = inner.upgrade() {
-                inner.label_timer.take();
-                inner.show_label(&key);
-            }
-        });
-        self.label_timer.replace(Some(timer));
+        (!menu_open)
+            .then(|| self.item(key))
+            .flatten()
+            .map(|item| tooltip_markup(&item))
     }
 
     fn indicator(self: &Rc<Self>, key: &str) -> Indicator {
-        let image = gtk::Image::builder()
-            .css_classes(["system-status-icon"])
-            .build();
+        let icon = Icon::new(&["system-status-icon"]);
         let label = gtk::Label::builder()
             .css_classes(["tray-label"])
             .visible(false)
             .build();
         let content = sliding::row(0);
-        content.append(&image);
+        content.append(&icon.image);
         content.append(&label);
         let button = button(&content);
         button.add_css_class("tray-button");
@@ -403,7 +251,6 @@ impl Inner {
             let (inner, key) = (Rc::downgrade(self), key.to_owned());
             move |button| {
                 if let Some(inner) = inner.upgrade() {
-                    inner.hide_label();
                     inner.primary(&key, button);
                 }
             }
@@ -411,19 +258,20 @@ impl Inner {
         // The other buttons, which the button's own click leaves alone.
         let click = gtk::GestureClick::builder().button(0).build();
         click.connect_released({
-            let (inner, key, widget) = (Rc::downgrade(self), key.to_owned(), button.clone());
+            let (inner, key) = (Rc::downgrade(self), key.to_owned());
             move |gesture, _, _, _| {
-                let Some(inner) = inner.upgrade() else {
+                let button = gesture.widget().and_downcast::<gtk::Button>();
+                let (Some(inner), Some(button)) = (inner.upgrade(), button) else {
                     return;
                 };
                 match gesture.current_button() {
                     gdk::BUTTON_SECONDARY => {
-                        inner.hide_label();
-                        inner.secondary(&key, &widget);
+                        inner.tips.hide();
+                        inner.secondary(&key, &button);
                     }
                     gdk::BUTTON_MIDDLE => {
-                        inner.hide_label();
-                        inner.middle(&key, &widget);
+                        inner.tips.hide();
+                        inner.middle(&key, &button);
                     }
                     _ => {}
                 }
@@ -458,31 +306,16 @@ impl Inner {
         });
         button.add_controller(scroll);
 
-        let motion = gtk::EventControllerMotion::new();
-        motion.connect_enter({
+        self.tips.explain(&button, {
             let (inner, key) = (Rc::downgrade(self), key.to_owned());
-            move |_, _, _| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.hovered(&key);
-                }
-            }
+            move || inner.upgrade()?.says(&key)
         });
-        motion.connect_leave({
-            let inner = Rc::downgrade(self);
-            move |_| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.hide_label();
-                }
-            }
-        });
-        button.add_controller(motion);
 
         Indicator {
             key: key.to_owned(),
             button,
-            image,
+            icon,
             label,
-            shown: RefCell::new(None),
         }
     }
 
@@ -501,234 +334,151 @@ impl Inner {
             .map(|indicator| indicator.key.clone())
     }
 
-    /// Where something dragged to `x`, on the output, would go: its place
-    /// among the bar's indicators but `except`, or `None` over "⋯" and
-    /// past it. Each indicator whose middle it is past counts, so that
-    /// the place under the pointer is the one the dragged thing takes.
-    /// Over the stand-in of something dragged out of the overflow's menu
-    /// it is where that is: the bar is laid out from its end, and making
-    /// room moves the indicators before the stand-in, so the place would
-    /// otherwise swing between two.
-    fn place_at(&self, x: f64, except: Option<&str>) -> Option<usize> {
-        self.row.native()?;
-        if let Some(stand_in) = self.stand_in.borrow().as_ref()
-            && stand_in.parent().is_some()
-            && let Some(bounds) = sliding::at_rest(stand_in)
+    /// Where something dragged to `x`, on the output, would go: in the overflow
+    /// from "⋯" on, else among the bar's indicators but `except`, after those
+    /// whose middle it is past. Over the stand-in it stays where that is: making
+    /// room for it moves the indicators before it, and the place would otherwise
+    /// swing between two.
+    fn place_at(&self, x: f64, except: Option<&str>) -> Spot {
+        let stand_in = self.stand_in.borrow();
+        if let Some(StandIn { button, .. }) = stand_in.as_ref()
+            && let Some(bounds) = sliding::at_rest(button)
             && x >= f64::from(bounds.x())
             && x < f64::from(bounds.x() + bounds.width())
         {
-            let mut place = 0;
-            let mut child = self.row.first_child();
-            while let Some(current) = child {
-                if current == *stand_in.upcast_ref::<gtk::Widget>() {
-                    return Some(place);
-                }
-                if sliding::shown(&current) && current != *self.overflow.upcast_ref::<gtk::Widget>()
-                {
-                    place += 1;
-                }
-                child = current.next_sibling();
-            }
+            let before = std::iter::successors(button.prev_sibling(), |child| child.prev_sibling());
+            return Spot::Bar(before.filter(sliding::shown).count());
         }
-        let middle = |button: &gtk::Button| {
-            sliding::at_rest(button).map(|bounds| f64::from(bounds.x() + bounds.width() / 2.0))
-        };
         let rtl = self.row.direction() == gtk::TextDirection::Rtl;
-        let past = |middle: f64| if rtl { x < middle } else { x > middle };
+        let past = |x_there: f32| {
+            let there = f64::from(x_there);
+            if rtl { x < there } else { x > there }
+        };
         if sliding::shown(&self.overflow)
             && let Some(bounds) = sliding::at_rest(&self.overflow)
+            && past(bounds.x() + if rtl { bounds.width() } else { 0.0 })
         {
-            let start = f64::from(if rtl {
-                bounds.x() + bounds.width()
-            } else {
-                bounds.x()
-            });
-            if past(start) {
-                return None;
-            }
+            return Spot::Overflow(0);
         }
-        Some(
-            self.indicators
-                .borrow()
+        let indicators = self.indicators.borrow();
+        let passed = indicators
+            .iter()
+            .filter(|indicator| Some(indicator.key.as_str()) != except)
+            .filter(|indicator| sliding::shown(&indicator.button))
+            .filter_map(|indicator| sliding::at_rest(&indicator.button))
+            .filter(|bounds| past(bounds.center().x()))
+            .count();
+        Spot::Bar(passed)
+    }
+
+    /// Puts `widget` at `place` among the bar's indicators but `except`.
+    fn put(&self, widget: &gtk::Button, place: usize, except: Option<&str>) {
+        let indicators = self.indicators.borrow();
+        let before = place.checked_sub(1).and_then(|before| {
+            indicators
                 .iter()
                 .filter(|indicator| Some(indicator.key.as_str()) != except)
-                .filter(|indicator| sliding::shown(&indicator.button))
-                .filter_map(|indicator| middle(&indicator.button))
-                .filter(|middle| past(*middle))
-                .count(),
-        )
+                .nth(before)
+        });
+        let before = before.map(|indicator| indicator.button.upcast_ref());
+        sliding::put_after(&self.row, widget, before);
     }
 
-    /// Takes the press at `at` on the row as the start of a drag, if it is
-    /// on an indicator.
-    fn press(&self, at: (f64, f64)) -> bool {
-        let Some(key) = self.indicator_at(at) else {
-            return false;
+    /// The indicator `key` is dragged to `(x, y)` on the row: it moves to where
+    /// it would go, or "⋯" shows that it would take it.
+    fn drag_to(&self, key: &str, (x, y): (f64, f64)) {
+        let (Some(dragged), Some(native)) = (self.button(key), self.row.native()) else {
+            return;
         };
-        self.drag.replace(Some(Drag {
-            key,
-            start: at,
-            started: false,
-            to: None,
-        }));
-        true
-    }
-
-    /// The pointer of a drag is at `(x, y)` on the row: the dragged
-    /// indicator moves to where it would go, or "⋯" shows it would take
-    /// it.
-    fn drag_to(self: &Rc<Self>, (x, y): (f64, f64)) {
-        let (key, start) = match self.drag.borrow().as_ref() {
-            Some(drag) => (drag.key.clone(), drag.started),
-            None => return,
-        };
-        if !start {
-            self.hide_label();
+        if self.drag.get().is_none() {
+            self.tips.hide();
             self.close_menus();
+            dragged.add_css_class("tray-dragging");
             // "⋯" takes it even when nothing else is in the overflow.
             sliding::show(&self.overflow, true);
             sliding::show(&self.row, true);
         }
-        let Some(native) = self.row.native() else {
-            return;
-        };
         let x = self
             .row
             .compute_point(&native, &gtk::graphene::Point::new(x as f32, y as f32))
             .map_or(x, |point| f64::from(point.x()));
-        let to = self.place_at(x, Some(&key));
-        let indicators = self.indicators.borrow();
-        if let Some(dragged) = indicators.iter().find(|indicator| indicator.key == key) {
-            dragged.button.add_css_class("tray-dragging");
-            if let Some(place) = to {
-                let others: Vec<&Indicator> = indicators
-                    .iter()
-                    .filter(|indicator| indicator.key != key)
-                    .collect();
-                let after = place
-                    .checked_sub(1)
-                    .and_then(|before| others.get(before))
-                    .map(|indicator| indicator.button.clone().upcast::<gtk::Widget>());
-                sliding::put_after(&self.row, &dragged.button, after.as_ref());
-            }
+        let to = self.place_at(x, Some(key));
+        if let Spot::Bar(place) = to {
+            self.put(&dragged, place, Some(key));
         }
-        if to.is_none() {
-            self.overflow.add_css_class("tray-drop-target");
-        } else {
-            self.overflow.remove_css_class("tray-drop-target");
-        }
-        if let Some(drag) = self.drag.borrow_mut().as_mut() {
-            drag.started = true;
-            drag.to = to;
-        }
+        set_class(
+            &self.overflow,
+            "tray-drop-target",
+            matches!(to, Spot::Overflow(_)),
+        );
+        self.drag.set(Some(to));
     }
 
-    /// The drag is over: let go of (`drop`) or given up. The bar shows
-    /// the arrangement as it is then.
-    fn end_drag(self: &Rc<Self>, drop: bool) {
-        let Some(drag) = self.drag.take() else {
-            return;
-        };
+    /// The indicator `key` was let go of, or its drag given up.
+    fn end_drag(self: &Rc<Self>, key: &str, let_go: bool) {
+        let to = self.drag.take();
         self.overflow.remove_css_class("tray-drop-target");
-        for indicator in self.indicators.borrow().iter() {
-            indicator.button.remove_css_class("tray-dragging");
-        }
-        if drag.started && drop {
-            let id = self
-                .indicators
-                .borrow()
-                .iter()
-                .find(|indicator| indicator.key == drag.key)
-                .map(|indicator| indicator.button.widget_name().to_string());
-            if let Some(id) = id {
-                move_to(&self.services, &id, drag.to.is_some(), drag.to.unwrap_or(0));
+        if let Some(dragged) = self.button(key) {
+            dragged.remove_css_class("tray-dragging");
+            if let Some(to) = to.filter(|_| let_go) {
+                tray::move_to(&self.services, &dragged.widget_name(), to);
             }
         }
-        // What the drag moved goes back to where the arrangement says,
-        // which may be where it was let go of.
-        self.update();
+        self.update(&tray::place(&self.services));
     }
 
-    /// Shows where an indicator dragged out of the overflow's menu would
-    /// go, or the bar as it is (`None`).
-    fn preview(self: &Rc<Self>, shown: Option<(&Item, usize)>) {
-        let Some((item, place)) = shown else {
+    /// See [`preview`].
+    fn preview(&self, shown: Option<(&Item, usize)>) {
+        let room = tray::room(&self.services);
+        let Some((item, place)) = shown.filter(|_| room > 0) else {
             if let Some(stand_in) = self.stand_in.take() {
-                self.row.remove(&stand_in);
+                self.row.remove(&stand_in.button);
             }
             for indicator in self.indicators.borrow().iter() {
                 sliding::show(&indicator.button, true);
             }
             return;
         };
-        let stand_in = self
-            .stand_in
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                let image = gtk::Image::builder()
-                    .css_classes(["system-status-icon"])
-                    .build();
-                let stand_in = button(&image);
-                stand_in.add_css_class("tray-button");
-                stand_in.add_css_class("tray-dragging");
-                stand_in.set_can_target(false);
-                stand_in
-            })
-            .clone();
-        if let Some(image) = stand_in.child().and_downcast::<gtk::Image>() {
-            if show_icon(&image, item) {
-                image.add_css_class("symbolic");
-            } else {
-                image.remove_css_class("symbolic");
-            }
-        }
+        let mut stand_in = self.stand_in.borrow_mut();
+        let stand_in = stand_in.get_or_insert_with(|| {
+            let icon = Icon::new(&["system-status-icon"]);
+            let button = button(&icon.image);
+            button.add_css_class("tray-button");
+            button.add_css_class("tray-dragging");
+            button.set_can_target(false);
+            StandIn { button, icon }
+        });
+        stand_in.icon.show(item);
         // A full bar gives up its last indicator to make room.
-        let room = tray::room(&self.services);
         let indicators = self.indicators.borrow();
-        if room == 0 {
-            if stand_in.parent().is_some() {
-                self.row.remove(&stand_in);
-            }
-            return;
-        }
-        let full = indicators.len() >= room;
         for (index, indicator) in indicators.iter().enumerate() {
-            let gives_way = full && index + 1 == indicators.len();
+            let gives_way = indicators.len() >= room && index + 1 == indicators.len();
             sliding::show(&indicator.button, !gives_way);
         }
-        let after = place
-            .checked_sub(1)
-            .and_then(|before| indicators.get(before))
-            .map(|indicator| indicator.button.clone().upcast::<gtk::Widget>());
-        sliding::put_after(&self.row, &stand_in, after.as_ref());
+        self.put(&stand_in.button, place, None);
     }
 
-    /// Puts the indicators where they go now.
-    fn update(self: &Rc<Self>) {
+    fn update(self: &Rc<Self>, placement: &Placement) {
         // Not under a drag of the bar's own: it puts them right as it ends.
-        if self.drag.borrow().as_ref().is_some_and(|drag| drag.started) {
+        if self.drag.get().is_some() {
             return;
         }
-        let placement = tray::place(&self.services);
         let mut old = self.indicators.take();
         let mut new = Vec::new();
-        for (id, item) in placement.bar {
+        for (id, item) in &placement.bar {
             let indicator = match old.iter().position(|indicator| indicator.key == item.key) {
                 Some(index) => old.remove(index),
                 None => self.indicator(&item.key),
             };
             // Its application, by which the dump tells it apart.
-            indicator.button.set_widget_name(&id);
-            show(&indicator, &item);
+            indicator.button.set_widget_name(id);
+            show(&indicator, item);
             new.push(indicator);
         }
         for gone in old {
-            if self.labelled.borrow().as_deref() == Some(gone.key.as_str()) {
-                self.hide_label();
-            }
+            self.tips.left(gone.button.upcast_ref());
             sliding::remove(&self.row, &gone.button);
         }
-        // In order, the overflow's button last.
         let mut previous: Option<gtk::Widget> = None;
         for indicator in &new {
             sliding::put_after(&self.row, &indicator.button, previous.as_ref());
@@ -744,52 +494,56 @@ impl Inner {
 
     /// Shows the indicator whose menu is open as pressed.
     fn show_menu_state(&self) {
-        let open = self.services.menus.with(|menus| {
-            menus
-                .open
-                .as_ref()
-                .filter(|open| open.menu == Menu::Tray && open.output == self.output)
-                .and_then(|open| open.tray.as_ref())
-                .map(|menu| menu.item.clone())
-        });
+        let open = self
+            .services
+            .menus
+            .with(|menus| match menus.on(self.output.as_deref()) {
+                Some(Menu::Tray(menu)) => Some(menu.item.clone()),
+                _ => None,
+            });
+        let open = open.as_ref().map(Option::as_deref);
         for indicator in self.indicators.borrow().iter() {
-            set_checked(
-                &indicator.button,
-                open.as_ref() == Some(&Some(indicator.key.clone())),
-            );
+            let key = indicator.key.as_str();
+            set_checked(&indicator.button, open == Some(Some(key)));
         }
         set_checked(&self.overflow, open == Some(None));
     }
 }
 
-/// Shows `item` in its button, where something about it changed.
+/// What an indicator says about itself, as markup: its tooltip, else its name.
+fn tooltip_markup(item: &Item) -> String {
+    let Some(tooltip) = item.tooltip.as_ref().filter(|tooltip| !tooltip.is_empty()) else {
+        return markup::escape(item.name());
+    };
+    let title = markup::fix(tooltip.title.trim(), false);
+    let text = ["<br>", "<br/>", "<br />"]
+        .iter()
+        .fold(tooltip.text.clone(), |text, line_break| {
+            text.replace(line_break, "\n")
+        });
+    let text = markup::fix(text.trim(), true);
+    match (title.is_empty(), text.is_empty()) {
+        (false, false) => format!("<b>{title}</b>\n{text}"),
+        (false, true) => title,
+        _ => text,
+    }
+}
+
 fn show(indicator: &Indicator, item: &Item) {
-    let mut bare = item.clone();
-    bare.menu = None;
-    if indicator.shown.borrow().as_ref() == Some(&bare) {
-        return;
+    indicator.icon.show(item);
+    if let Some(text) = item.label.as_deref() {
+        indicator.label.set_label(text);
     }
-    if show_icon(&indicator.image, item) {
-        indicator.image.add_css_class("symbolic");
-    } else {
-        indicator.image.remove_css_class("symbolic");
-    }
-    match item.label.as_deref() {
-        Some(text) => {
-            indicator.label.set_label(text);
-            sliding::show(&indicator.label, true);
-        }
-        None => sliding::show(&indicator.label, false),
-    }
+    sliding::show(&indicator.label, item.label.is_some());
     indicator
         .button
         .update_property(&[gtk::accessible::Property::Label(item.name())]);
-    indicator.shown.replace(Some(bare));
 }
 
 pub fn build(
     services: &Rc<Services>,
     output: Option<&str>,
+    tips: &Rc<Tips>,
     subscriptions: &mut Vec<Subscription>,
 ) -> gtk::Box {
     let row = sliding::row(0);
@@ -811,13 +565,9 @@ pub fn build(
         row: row.clone(),
         indicators: RefCell::default(),
         overflow: overflow.clone(),
-        tooltip: RefCell::default(),
-        labelled: RefCell::default(),
-        label_timer: RefCell::default(),
-        label_showing: Cell::new(false),
-        label_generation: Cell::new(0),
+        tips: Rc::clone(tips),
         activating: RefCell::default(),
-        drag: RefCell::default(),
+        drag: Cell::new(None),
         stand_in: RefCell::default(),
     });
     BARS.with(|bars| {
@@ -828,121 +578,39 @@ pub fn build(
         let inner = Rc::downgrade(&inner);
         move |button| {
             if let Some(inner) = inner.upgrade() {
-                inner.hide_label();
                 inner.toggle_menu(None, button);
             }
         }
     });
 
-    // dnd.js: a press on an indicator becomes a drag once the pointer has
-    // gone further than the drag threshold, and is then no longer a click.
-    // While the button is held the bar's surface has the pointer wherever
-    // it goes.
-    let gesture = gtk::GestureDrag::builder()
-        .button(gdk::BUTTON_PRIMARY)
-        .propagation_phase(gtk::PropagationPhase::Capture)
-        .build();
-    gesture.connect_drag_begin({
-        let inner = Rc::downgrade(&inner);
-        move |gesture, x, y| {
-            if !inner.upgrade().is_some_and(|inner| inner.press((x, y))) {
-                gesture.set_state(gtk::EventSequenceState::Denied);
-            }
-        }
-    });
-    gesture.connect_drag_update({
-        let inner = Rc::downgrade(&inner);
-        move |gesture, dx, dy| {
-            let Some(inner) = inner.upgrade() else {
-                return;
-            };
-            let Some((start, started)) = inner
-                .drag
-                .borrow()
-                .as_ref()
-                .map(|drag| (drag.start, drag.started))
-            else {
-                return;
-            };
-            if !started {
-                let threshold = gtk::Settings::default()
-                    .map_or(8, |settings| settings.gtk_dnd_drag_threshold());
-                if dx.abs() <= f64::from(threshold) && dy.abs() <= f64::from(threshold) {
-                    return;
+    press_to_drag(
+        &row,
+        {
+            let inner = Rc::downgrade(&inner);
+            move |at| inner.upgrade()?.indicator_at(at)
+        },
+        {
+            let inner = Rc::downgrade(&inner);
+            move |key: &String, at| {
+                if let Some(inner) = inner.upgrade() {
+                    inner.drag_to(key, at);
                 }
-                // The indicator's own click is over.
-                gesture.set_state(gtk::EventSequenceState::Claimed);
             }
-            inner.drag_to((start.0 + dx, start.1 + dy));
-        }
-    });
-    gesture.connect_drag_end({
-        let inner = Rc::downgrade(&inner);
-        move |_, _, _| {
-            if let Some(inner) = inner.upgrade() {
-                inner.end_drag(true);
+        },
+        {
+            let inner = Rc::downgrade(&inner);
+            move |key: &String, let_go| {
+                if let Some(inner) = inner.upgrade() {
+                    inner.end_drag(key, let_go);
+                }
             }
-        }
-    });
-    gesture.connect_cancel({
-        let inner = Rc::downgrade(&inner);
-        move |_, _| {
-            if let Some(inner) = inner.upgrade() {
-                inner.end_drag(false);
-            }
-        }
-    });
-    row.add_controller(gesture);
+        },
+    );
 
-    // Where they go follows the indicators, the applications they are
-    // found to belong to, where they were dragged and how many fit. The
-    // subscriptions, which the bar keeps, keep the indicators.
-    let update = {
+    // The subscriptions, which the bar keeps, keep the indicators.
+    subscriptions.push(tray::follow(services, {
         let inner = Rc::clone(&inner);
-        move || inner.update()
-    };
-    let update = Rc::new(update);
-    subscriptions.push(services.tray.state.select(
-        |state| {
-            state
-                .items
-                .iter()
-                .map(|item| {
-                    let mut item = item.clone();
-                    // A menu changing moves nothing.
-                    item.menu = item.menu.as_ref().map(|_| Default::default());
-                    item
-                })
-                .collect::<Vec<_>>()
-        },
-        {
-            let update = Rc::clone(&update);
-            move |_| update()
-        },
-    ));
-    subscriptions.push(services.apps.state.select(|apps| apps.installed.clone(), {
-        let update = Rc::clone(&update);
-        move |_| update()
-    }));
-    subscriptions.push(services.niri.select(
-        |niri| {
-            niri.windows
-                .iter()
-                .map(|window| (window.pid, window.app_id.clone()))
-                .collect::<Vec<_>>()
-        },
-        {
-            let update = Rc::clone(&update);
-            move |_| update()
-        },
-    ));
-    subscriptions.push(services.tray_arrangement.select(Clone::clone, {
-        let update = Rc::clone(&update);
-        move |_| update()
-    }));
-    subscriptions.push(services.config.select(|config| config.tray.clone(), {
-        let update = Rc::clone(&update);
-        move |_| update()
+        move |placement| inner.update(placement)
     }));
     subscriptions.push(services.menus.select(
         |menus| menus.tray().map(|menu| menu.item.clone()),
@@ -983,13 +651,7 @@ pub fn build(
                     inner.activating.replace(Some((key, since)));
                     return;
                 }
-                let button = inner
-                    .indicators
-                    .borrow()
-                    .iter()
-                    .find(|indicator| indicator.key == key)
-                    .map(|indicator| indicator.button.clone());
-                if let Some(button) = button
+                if let Some(button) = inner.button(&key)
                     && inner.item(&key).is_some_and(|item| item.has_menu())
                 {
                     inner.toggle_menu(Some(key), &button);
@@ -998,14 +660,6 @@ pub fn build(
         },
     ));
     row
-}
-
-impl Drop for Inner {
-    fn drop(&mut self) {
-        if let Some(timer) = self.label_timer.take() {
-            timer.remove();
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1021,19 +675,19 @@ mod tests {
             title: "Chat & more".to_owned(),
             ..Item::default()
         };
-        assert_eq!(Inner::tooltip_markup(&item), "Chat &amp; more");
+        assert_eq!(tooltip_markup(&item), "Chat &amp; more");
         item.tooltip = Some(Said {
             title: "Chat".to_owned(),
             text: "3 <b>unread</b><br>from Ana".to_owned(),
         });
         assert_eq!(
-            Inner::tooltip_markup(&item),
+            tooltip_markup(&item),
             "<b>Chat</b>\n3 <b>unread</b>\nfrom Ana"
         );
         item.tooltip = Some(Said {
             title: String::new(),
             text: "<script>".to_owned(),
         });
-        assert_eq!(Inner::tooltip_markup(&item), "&lt;script>");
+        assert_eq!(tooltip_markup(&item), "&lt;script>");
     }
 }

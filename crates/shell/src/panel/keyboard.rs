@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The keyboard layout indicator. Port of `InputSourceIndicator` in
-//! `js/ui/status/keyboard.js`: shown only with more than one layout.
-//!
-//! GNOME opens a menu of layouts here. Until menus exist (M2) a click
-//! switches to the next layout.
-
 use std::rc::Rc;
 
 use gniri_core::Subscription;

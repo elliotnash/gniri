@@ -1,22 +1,9 @@
-// gniri: niri config fragment.
-//
-// Add one line to ~/.config/niri/config.kdl to use it:
+// gniri's part of niri's config. To use it, add to ~/.config/niri/config.kdl:
 //     include "/absolute/path/to/gniri.kdl"
-//
-// gniri's docs/DECISIONS.md records the measurements behind each value
-// here.
 
-// blur-my-shell's default blur adds no noise and leaves saturation alone;
-// niri's defaults (noise 0.02, saturation 1.5) would tint every blurred
-// surface differently from GNOME. Its 0.6 brightness has no niri equivalent
-// and is folded into gniri's tint colours instead (crates/theme/scss/_bms.scss).
-//
-// `passes` and `offset` set the strength. blur-my-shell's default is equal to
-// a Gaussian of sigma 7.5 logical pixels; these values are the closest niri
-// gets (tools/blur-fit/fit.py, fitted at output scale 1.25). niri's defaults
-// (3 and 3) are visibly stronger.
-//
-// This section is global: it also changes blur for other apps.
+// The strength of blur-my-shell's blur, without the noise and the saturation
+// niri adds. gniri's colours are made for it. This also changes the blur of
+// other applications.
 blur {
     passes 3
     offset 1.3
@@ -24,13 +11,8 @@ blur {
     saturation 1
 }
 
-// Menus, dialogs, banners, Claude's card, the OSD, tooltips and the quick
-// search blur what is really behind them, as blur-my-shell's popups do. So
-// do the overview's search entry and dash, over the workspaces and windows
-// that pass behind them; behind the app grid and a search they lie on
-// gniri's own cover, which hides that blur.
-// Without this rule niri blurs only the wallpaper ("xray"), which is what
-// the panel wants and is also much cheaper.
+// What opens over windows blurs them. Without this rule niri blurs only the
+// wallpaper ("xray"), as it does behind the panel.
 layer-rule {
     match namespace="^gniri-(stage|banner|claude-card|claude-peek|osd|dialog|overview|quick-search|tooltip)$"
 
@@ -39,45 +21,28 @@ layer-rule {
     }
 }
 
-// The pre-blurred wallpaper copy sits behind the zoomed-out workspaces in the
-// overview, like blur-my-shell's overview background.
+// The blurred wallpaper behind the workspaces in the overview.
 layer-rule {
     match namespace="^gniri-backdrop$"
 
     place-within-backdrop true
 }
 
-// gniri puts a search entry at the top of niri's overview and a dash at
-// the bottom, as GNOME has them, and takes the keyboard there so that
-// typing searches. This zoom leaves the workspace in the middle clear of
-// both on a screen 800 logical pixels high or more; GNOME's own is a
-// little larger and niri allows up to 0.75.
+// Leaves the workspace in the middle clear of gniri's search entry and dash
+// on a screen 800 logical pixels high or more.
 overview {
     zoom 0.7
 }
 
-// The volume and brightness keys change the level through gniri, which
-// shows GNOME's on-screen display. A later bind of a key replaces an
-// earlier one, so put the include line after your own `binds` for these to
-// win.
+// A later bind of a key replaces an earlier one: put the include line after
+// your own `binds` for these to win, before it for yours to.
 //
-// The binds start gniri by the name it is installed under: `cargo xtask
-// install` writes the full path in. In the repository's copy that is plain
-// `gniri`, which niri finds only if it is on PATH.
+// `cargo xtask install` writes the full path of `gniri` into its copy. niri
+// finds the plain name only if it is on its PATH.
 //
-// Super+Alt+L locks the screen (niri's own suggestion for a screen locker;
-// Super+L, GNOME's, moves the focus in niri). Ctrl+Alt+Delete asks whether
-// to power off, as in GNOME.
-//
-// Super+A opens the app grid, as in GNOME. Super+Space opens the quick
-// search, which searches as the overview does but over the desktop, or
-// closes it. (GNOME has Super+Space for the next keyboard layout; niri's
-// default config suggests the same, commented out.)
-//
-// Super+G gives Claude's card the keyboard while it shows a question;
-// otherwise it goes to the Claude Code session that has waited longest for
-// you, and on to the next each time it is pressed again. Super+Shift+G
-// opens the Claude menu.
+// Super+G gives Claude's card the keyboard while it shows a question.
+// Otherwise it goes to the Claude Code session that has waited longest for
+// you, and on to the next each time it is pressed again.
 binds {
     Super+A { spawn "gniri" "msg" "apps"; }
     Super+Space { spawn "gniri" "msg" "search"; }

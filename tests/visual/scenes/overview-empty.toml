@@ -1,6 +1,5 @@
-# The overview of a session with no windows: one workspace, so that
-# nothing of niri's is behind the search entry, which GNOME's `overview`
-# reference capture has nothing behind either.
+# One workspace, so that nothing of niri's is behind the search entry, as in
+# the reference.
 
 [fixture]
 time = "2026-11-14T08:28:00"

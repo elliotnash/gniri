@@ -1,45 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Popovers and menus. Upstream: widgets/_popovers.scss.
-//
-// Widget tree (crates/shell/src/quick_settings/menu.rs):
-//
-//   button.popup-menu-item                       .popup-menu-item
-//     box.popup-menu-box                           (the item's own layout)
-//       image.popup-menu-icon                      .popup-menu-icon
-//       label
-//       image.popup-menu-ornament                  .popup-menu-ornament
-//       box.toggle-switch                          .toggle-switch, a VPN's
-//         box.handle                               .handle
-//   box.popup-menu-item.popup-separator-menu-item  .popup-separator-menu-item
-//     box.popup-separator-menu-item-separator      its line
-
 $menuitem_border_radius: $base_border_radius * 1.5;
-// boxpointer.js POPUP_ANIMATION_TIME
 $popup_animation_time: 150ms;
-// .popup-menu-boxpointer { -arrow-rise }: distance from the panel & screen edge
+// A menu's distance from the panel and the screen's edge.
 $popup_arrow_rise: $base_padding;
 
 $popup_menu_radius: $modal_radius * 1.25;
 
-// popover content
 .popup-menu-content {
     padding: $base_padding;
-    background-color: $bg_color;
+    color: $bms_popup_fg_color;
+    background-color: bms-fold($bms_popup_tint, $bms_menu_backdrop);
     border-radius: $popup_menu_radius;
-    border: 1px solid $outer_borders_color;
+    border: 1px solid $bms_popup_border_color;
     box-shadow: st-shadow(0, 2px, 4px, $shadow_color);
 
-    // `BoxPointer.open`: a menu fades in while it slides down from the
-    // panel by the arrow rise. GNOME also scales it from 96%; a blurred
-    // widget must not be scaled (docs/DECISIONS.md, S3).
+    // Not scaled, as a blurred widget must not be (docs/DECISIONS.md, S3).
     opacity: 0;
     transform: translateY(-$popup_arrow_rise);
     transition: opacity $popup_animation_time $ease_out_quad,
                 transform $popup_animation_time $ease_out_quad;
 
-    // A menu that opens from something other than the panel comes from
-    // the side that thing is on (crates/shell/src/widgets/boxpointer.rs).
+    // It comes from the side of what opened it.
     &.source-bottom { transform: translateY($popup_arrow_rise); }
     &.source-left { transform: translateX(-$popup_arrow_rise); }
     &.source-right { transform: translateX($popup_arrow_rise); }
@@ -50,10 +32,9 @@ $popup_menu_radius: $modal_radius * 1.25;
     }
 }
 
-// menu items
 .popup-menu-item {
     all: unset;
-    // %menuitem
+    color: $bms_popup_fg_color;
     font-weight: normal;
     transition: background-color 100ms $st_transition_easing;
     padding: ($base_padding * 1.5) ($base_padding * 2);
@@ -62,33 +43,32 @@ $popup_menu_radius: $modal_radius * 1.25;
     > .popup-menu-box { border-spacing: $base_padding; }
 
     label { @include st_line_height; }
+
+    &:hover, &:focus-visible, &.tray-dragging { background-color: bms-ink(0.13); }
+    &:active, &:checked, &.popup-submenu-menu-item.open { background-color: bms-ink(0.19); }
+    &:disabled { color: $bms_disabled_fg_color; }
 }
 
-// symbolic icons in popover
 .popup-menu-icon {
     -gtk-icon-size: $scalable_icon_size;
     -gtk-icon-style: symbolic;
 }
 
-// container for radio and check boxes
 .popup-menu-ornament {
     -gtk-icon-size: $scalable_icon_size;
     min-width: em_at_most(16px);
 }
 
-// separator
 .popup-separator-menu-item {
-    // %menuitem's `spacing`, between a heading and its line
+    // Between a heading and its line.
     border-spacing: $base_padding;
 
     .popup-separator-menu-item-separator {
-        min-height: 1px; // not really the whole box
+        min-height: 1px;
         background-color: $borders_color;
     }
 }
 
-// Upstream: widgets/_switches.scss, with the colours GNOME Shell 51
-// computes for them.
 .toggle-switch {
     min-width: 46px;
     border-radius: $forced_circular_radius;
@@ -110,8 +90,7 @@ $popup_menu_radius: $modal_radius * 1.25;
     }
 
     &:checked {
-        background-color: st-transparentize(-st-accent-color, 0);
-        color: st-transparentize(-st-accent-fg-color, 0);
+        @include bms-accent;
 
         &:hover {
             background-color: st-lighten(-st-accent-color, 5%);
@@ -127,16 +106,8 @@ $popup_menu_radius: $modal_radius * 1.25;
     &:dir(rtl) { margin-right: 4px; }
 }
 
-// right-click app menu (crates/shell/src/app_menu.rs)
-//
-//   GniriFrosted.popup-menu-content.app-menu     .popup-menu.app-menu and its bin
-//     clamp
-//       box.app-menu-items                         PopupMenu.box
-//
-// Upstream's `.popup-menu { min-width: 15em }` is of the whole menu: its
-// content's padding and border are in it, and so is the pointer's rise
-// where the menu is beside what it opened from. `.app-menu`'s `max-width`
-// is in the code, which GTK's CSS has no word for.
+// The menu is 220px wide with its padding and border, and with the arrow rise
+// where it is beside what opened it.
 $app_menu_min_width: 220px - 2 * ($base_padding + 1px);
 
 .app-menu {
@@ -147,7 +118,6 @@ $app_menu_min_width: 220px - 2 * ($base_padding + 1px);
         min-width: em_at_most($app_menu_min_width - $popup_arrow_rise);
     }
 
-    // "Open Windows" label
     .popup-separator-menu-item:first-child > label {
         @include caption_heading;
 
@@ -158,7 +128,6 @@ $app_menu_min_width: 220px - 2 * ($base_padding + 1px);
 
 :root {
     --gniri-popup-arrow-rise: #{$popup_arrow_rise};
-    --gniri-popup-animation-time: #{$popup_animation_time};
     --gniri-popup-menu-radius: #{$popup_menu_radius};
     --gniri-popup-menu-item-padding: #{$base_padding * 1.5} #{$base_padding * 2};
     --gniri-popup-menu-item-radius: #{$menuitem_border_radius};

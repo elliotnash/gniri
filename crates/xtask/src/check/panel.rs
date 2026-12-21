@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::fs;
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use niri_ipc::{Action, Request, Response};
+
+use super::{
+    BAR, BAR_OVER_WORKSPACE, Checker, Tally, WINDOW, click_on, dots, has_state, near, panel,
+    panel_shows_overview, pixel, surface,
+};
+use crate::session::{Session, on_path};
+use crate::tree;
+
+pub(super) fn panel_and_overview(tally: &mut Tally) -> Result<()> {
+    // An empty fixture: real clock and services, but no animations, so that a
+    // dump never catches a dot half way through growing.
+    let mut checker = Checker::with_fixture(tally, "")?;
+
+    checker.expect(
+        "the user's GTK stylesheet does not reach the bar",
+        |session| {
+            let height = surface(session, "gniri-panel")?
+                .and_then(|panel| panel["height"].as_f64())
+                .ok_or_else(|| anyhow!("no panel surface is mapped"))?;
+            // `USER_CSS` in session.rs asks for 97.
+            Ok(height < 97.0)
+        },
+    );
+
+    println!("workspace dots follow niri");
+    checker.expect("an empty session has one dot, active", |session| {
+        Ok(dots(session)? == [true])
+    });
+    checker.session.spawn_window(WINDOW)?;
+    checker.expect(
+        "a window on the first workspace adds a dot for the new empty one",
+        |session| Ok(dots(session)? == [true, false]),
+    );
+    checker.session.action(Action::FocusWorkspaceDown {})?;
+    checker.expect("focusing the workspace below moves the pill", |session| {
+        Ok(dots(session)? == [false, true])
+    });
+    checker.session.action(Action::FocusWorkspaceUp {})?;
+    checker.expect("and back", |session| Ok(dots(session)? == [true, false]));
+
+    println!("overview");
+    checker.session.action(Action::FocusWorkspaceDown {})?;
+    checker.expect("the bar is tinted on the desktop", |session| {
+        // 70% of rgb(21,21,24) over the grey wallpaper.
+        Ok(near(pixel(session, BAR.0, BAR.1)?, [53, 53, 55]))
+    });
+    checker.session.action(Action::OpenOverview {})?;
+    checker.expect(
+        "opening the overview checks the activities button",
+        panel_shows_overview,
+    );
+    checker.expect(
+        "and clears the bar, showing the dimmed backdrop",
+        |session| Ok(near(pixel(session, BAR.0, BAR.1)?, [77, 77, 77])),
+    );
+    let over_workspace =
+        |session: &Session| pixel(session, BAR_OVER_WORKSPACE.0, BAR_OVER_WORKSPACE.1);
+    checker.expect("where the workspace above passes behind it", |session| {
+        Ok(!near(over_workspace(session)?, [77, 77, 77]))
+    });
+    checker.session.gniri_msg(&["debug", "show-apps"])?;
+    checker.expect(
+        "the app grid's cover reaches behind the bar, over that workspace",
+        |session| Ok(near(over_workspace(session)?, [77, 77, 77])),
+    );
+    checker
+        .session
+        .gniri_msg(&["debug", "show-apps", "--off"])?;
+    checker.expect("and goes from there with the grid", |session| {
+        Ok(!near(over_workspace(session)?, [77, 77, 77]))
+    });
+    checker.session.gniri_msg(&["debug", "show-apps"])?;
+    checker.session.action(Action::CloseOverview {})?;
+    checker.expect("closing it from the app grid restores the bar", |session| {
+        Ok(!panel_shows_overview(session)? && near(pixel(session, BAR.0, BAR.1)?, [53, 53, 55]))
+    });
+
+    println!("fullscreen");
+    checker.session.action(Action::FocusWorkspaceUp {})?;
+    checker
+        .session
+        .action(Action::FullscreenWindow { id: None })?;
+    checker.expect("a fullscreen window covers the panel", |session| {
+        Ok(near(pixel(session, BAR.0, BAR.1)?, [0xf6, 0xf5, 0xf4]))
+    });
+    checker
+        .session
+        .action(Action::FullscreenWindow { id: None })?;
+    checker.expect("and the panel is back afterwards", |session| {
+        Ok(near(pixel(session, BAR.0, BAR.1)?, [53, 53, 55]))
+    });
+
+    println!("screen sharing");
+    sharing_shows_in_the_panel(&mut checker)?;
+
+    println!("pointer");
+    // Reaching the corner trips niri's hot corner; start from a closed
+    // overview with the pointer on the activities button.
+    checker.session.pointer()?.move_to((30.0, 16.0))?;
+    checker.session.action(Action::CloseOverview {})?;
+    checker.expect("(the overview is closed)", |session| {
+        Ok(!session.overview_is_open()?)
+    });
+    checker.expect("hovering the activities button highlights it", |session| {
+        let panel = panel(session)?;
+        Ok(has_state(
+            tree::select(&panel, "#panelActivities")?,
+            "hover",
+        ))
+    });
+    click_on(&checker.session, "gniri-panel", "#panelActivities")?;
+    checker.expect("clicking it opens the overview", Session::overview_is_open);
+    click_on(&checker.session, "gniri-panel", "#panelActivities")?;
+    checker.expect("clicking again closes it", |session| {
+        Ok(!session.overview_is_open()?)
+    });
+    checker.session.pointer()?.turn_wheel(1)?;
+    checker.expect(
+        "scrolling down on it switches to the workspace below",
+        |session| Ok(dots(session)? == [false, true]),
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    checker.session.pointer()?.turn_wheel(-1)?;
+    checker.expect("and scrolling up switches back", |session| {
+        Ok(dots(session)? == [true, false])
+    });
+    checker.session.quit()
+}
+
+/// wl-mirror captures the output with ext-image-copy-capture, a kind of
+/// screencast that niri-ipc 26.4 does not know.
+fn sharing_shows_in_the_panel(checker: &mut Checker) -> Result<()> {
+    if !on_path("wl-mirror") {
+        println!("  skip wl-mirror is not installed");
+        return Ok(());
+    }
+    let indicator_shows = |session: &Session| -> Result<bool> {
+        Ok(tree::select(&panel(session)?, ".screen-sharing-indicator").is_ok())
+    };
+    checker.expect("nothing is shared to begin with", |session| {
+        Ok(!indicator_shows(session)?)
+    });
+
+    let Response::Outputs(outputs) = checker.session.request(Request::Outputs)? else {
+        bail!("unexpected reply to Outputs");
+    };
+    let output = outputs.keys().next().context("niri has no output")?;
+    let log_path = checker.session.log("wl-mirror")?;
+    let log = fs::File::create(&log_path)?;
+    let mut mirror = checker
+        .session
+        .client_command("wl-mirror")
+        .args(["--backend", "extcopy-shm", output])
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()
+        .context("running wl-mirror")?;
+    std::thread::sleep(Duration::from_millis(500));
+    if mirror.try_wait()?.is_some() {
+        println!(
+            "  skip this niri has no ext-image-copy-capture (see {})",
+            log_path.display()
+        );
+        return Ok(());
+    }
+    checker.expect("capturing the output shows the indicator", indicator_shows);
+    mirror.kill()?;
+    mirror.wait()?;
+    checker.expect("and it goes when the capture ends", |session| {
+        Ok(!indicator_shows(session)?)
+    });
+    Ok(())
+}

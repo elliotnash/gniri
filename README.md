@@ -312,7 +312,7 @@ pill and choose "Take Back the Desktop".
 - [Configuration](docs/CONFIG.md): every setting
 - [Differences from GNOME Shell](docs/FIDELITY.md), and the reasons for them
 - [Testing](docs/TESTING.md): how to test gniri
-- [Design decisions](docs/DECISIONS.md), and the experiments behind them
+- [Design decisions](docs/DECISIONS.md), and what was measured to make them
 
 ## Licence
 

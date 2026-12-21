@@ -1,38 +1,67 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The overview's search entry. Upstream: widgets/_search-entry.scss.
-//
-// Widget tree (crates/shell/src/overview/search_entry.rs):
-//
-//   box.st-entry.search-entry           .search-entry
-//     image.search-entry-icon             .search-entry-icon
-//     text                                its ClutterText
-//       placeholder                         StLabel.hint-text
-//     image.search-entry-icon             the icon that clears it
-//
-// The frame, its padding and the text are `.st-entry`'s (_entries.scss).
-// Only the geometry is here; the colours are blur-my-shell's
-// (_bms-overview.scss).
+$search_entry_focus_color: rgba(255, 255, 255, bms-pick(0.12, 0.78));
+$search_entry_dim_fg_color: bms-ink(0.65);
 
-$search_entry_width: 24em;
+// How bright something light behind the entry is drawn: white comes out as
+// dark as the overview's background, for the white text to read on it.
+$search_entry_light_behind: 0.3;
+$search_entry_light_behind_color: bms-fold($overview_card_color, $search_entry_light_behind);
 
 .search-entry {
+    color: bms-pick(white, rgba(0, 0, 0, 0.85));
+    background-color: $overview_card_color;
     border-radius: $forced_circular_radius;
     margin-top: $base_padding * 2;
     margin-bottom: $base_padding;
-    // Upstream: `width: 24em`, which is 352px; see em_at_most().
     min-width: em_at_most(352px);
+
+    &.focused { background-color: $search_entry_focus_color; }
+
+    // A window of the workspace above the active one, which nothing has
+    // dimmed (crates/shell/src/overview/behind.rs).
+    @if not $bms_light {
+        &.light-behind:not(.covered) {
+            background-color: $search_entry_light_behind_color;
+
+            &.focused {
+                background-color: bms-fold($search_entry_focus_color, $search_entry_light_behind);
+            }
+        }
+    }
 
     .search-entry-icon {
         -gtk-icon-size: $scalable_icon_size;
         -gtk-icon-style: symbolic;
-        margin-top: 2px; // center vertically
+        margin-top: 2px;
         padding: 0 $base_margin;
     }
+
+    .search-entry-icon,
+    > text > placeholder {
+        color: $search_entry_dim_fg_color;
+    }
+
+    > text { caret-color: transparent; }
+    &.focused > text { caret-color: currentColor; }
+}
+
+.controls-manager > .search-entry {
+    transition: background-color $overview_controls_time $ease_out_quad;
 }
 
 :root {
     --gniri-search-entry-margin: #{$base_padding * 2} 0 #{$base_padding} 0;
-    --gniri-search-entry-width: #{$search_entry_width};
+    --gniri-search-entry-width: 24em;
     --gniri-search-entry-icon-padding: 0 #{$base_margin};
+    --gniri-bms-overview-dim-fg: #{$search_entry_dim_fg_color};
+    --gniri-bms-overview-fill: #{$overview_card_color};
+}
+
+// Only the dark style has it: the shell takes it out of a picture of the
+// entry to see what is behind.
+@if not $bms_light {
+    :root {
+        --gniri-bms-overview-fill-light-behind: #{$search_entry_light_behind_color};
+    }
 }

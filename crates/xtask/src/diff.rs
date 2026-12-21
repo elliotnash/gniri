@@ -31,7 +31,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::scene::Scene;
+use crate::scene::{Capture, Scene};
 use crate::session;
 use crate::tree;
 
@@ -55,60 +55,51 @@ enum BoxKind {
     Text,
 }
 
-/// Which screen edge a component hangs from, vertically.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "kebab-case")]
 enum Vertical {
     #[default]
     Top,
     Bottom,
-    /// In the middle of the screen (a dialog, the lock screen's clock).
     Center,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Map {
-    /// Layer-shell namespace of our surface.
+    /// Layer-shell namespace.
     surface: String,
-    /// Selector of the widget that corresponds to the reference's root
-    /// actor. The surface's own root if unset.
+    /// The widget that corresponds to the reference's root actor; the
+    /// surface's own root if unset.
     root: Option<String>,
-    /// Selector of a widget above the root that the pairs' selectors start
-    /// from, for a component whose parts are not all inside its root: the
-    /// dash's items are beside its background, not in it. The root if
-    /// unset.
+    /// The widget that the pairs' selectors start from, for a component whose
+    /// parts are not all inside its root: the dash's items are beside its
+    /// background. The root if unset.
     tree: Option<String>,
-    /// Whether the root's place on the screen is compared. False for a
-    /// component that GNOME places by the size of the screen, which the
-    /// nested output does not share with the reference: where such a
-    /// component goes is arithmetic, tested where it is done.
+    /// False for a component that GNOME places by the size of the screen,
+    /// which the nested output does not share: that is arithmetic, tested
+    /// where it is done.
     #[serde(default = "yes")]
     placement: bool,
-    /// Where on the screen the component is attached: the edge its
-    /// placement is measured from, and the part of the reference wallpaper
-    /// the nested output is given.
+    /// The edge its placement is measured from, and the part of the reference
+    /// wallpaper the nested output is given.
     #[serde(default = "attach_left")]
     attach: Anchor,
     #[serde(default)]
     vertical: Vertical,
-    /// Namespace of a surface that reserves the top of the screen, which
-    /// the compositor therefore places ours below (the panel, for a
-    /// surface that is anchored to the top and respects its exclusive
-    /// zone). A widget dump cannot tell where its surface was put.
+    /// Namespace of a surface that reserves the top of the screen, which ours
+    /// is then placed below. A widget dump cannot tell where its surface was
+    /// put.
     below: Option<String>,
     /// Logical pixels around the root that are compared too (its shadow).
     #[serde(default)]
     margin: f64,
-    /// The wallpaper image the real-wallpaper reference was taken over.
+    /// The image the real-wallpaper reference was taken over.
     wallpaper: PathBuf,
-    /// Whether the reference has captures over flat wallpapers. GNOME's
-    /// own lock screen was only captured over the real one.
+    /// Whether the reference has captures over flat wallpapers.
     #[serde(default = "yes")]
     flat: bool,
-    /// Tier 2: the share of differing pixels this component may have,
-    /// where `flat_differing_percent` in thresholds.toml cannot hold. The
-    /// map says why.
+    /// In place of the one in thresholds.toml. The map says why.
     flat_differing_percent: Option<f64>,
     states: Vec<State>,
     regions: Vec<Region>,
@@ -127,11 +118,11 @@ fn yes() -> bool {
 #[serde(deny_unknown_fields)]
 struct State {
     scene: String,
-    /// Name of the reference extract (tools/gnome-ref/extract.py).
+    /// See tools/gnome-ref/extract.py.
     reference: String,
-    /// Regions to compare in this state; all of them if unset.
+    /// All of them if unset.
     regions: Option<Vec<String>>,
-    /// Pairs to compare in this state; all of them if unset.
+    /// All of them if unset.
     pairs: Option<Vec<String>>,
 }
 
@@ -141,11 +132,9 @@ struct State {
 struct Region {
     name: String,
     anchor: Anchor,
-    /// Logical pixels. Unset (with `anchor = "stretch"`) for the whole root.
+    /// Logical pixels. Unset for the whole root, with `anchor = "stretch"`.
     width: Option<f64>,
-    /// Tier 3: the RMS error this strip may have, where
-    /// `real_rmse_percent` in thresholds.toml cannot hold. The map says
-    /// why.
+    /// In place of the one in thresholds.toml. The map says why.
     real_rmse_percent: Option<f64>,
 }
 
@@ -153,15 +142,12 @@ struct Region {
 #[serde(deny_unknown_fields)]
 struct Pair {
     name: String,
-    /// Selector in gniri's widget dump.
     ours: String,
-    /// Selector in the GNOME actor dump.
     theirs: String,
     anchor: Anchor,
     #[serde(default)]
     ours_box: BoxKind,
-    /// Allowed difference in logical pixels, where the default
-    /// (`layout_px` in thresholds.toml) cannot hold.
+    /// In place of `layout_px` in thresholds.toml.
     tolerance_px: Option<f64>,
 }
 
@@ -182,13 +168,11 @@ struct Thresholds {
     real_brightness_percent: f64,
 }
 
-/// One comparison's outcome.
 pub struct Check {
     pub tier: &'static str,
     pub subject: String,
     pub detail: String,
     pub pass: bool,
-    /// A picture of the two sides, for the report.
     pub montage: Option<PathBuf>,
 }
 
@@ -241,7 +225,7 @@ impl PixelRect {
 /// One side of a comparison: the root of a component, where it is on its
 /// screen, and where it is in the picture it is cropped from.
 struct Side<'a> {
-    /// The root node. Boxes in it are in `tree` coordinates.
+    /// Boxes in it are in `tree` coordinates.
     tree: &'a Value,
     /// The root's box, in tree coordinates. Logical pixels, as all below.
     root: [f64; 4],
@@ -249,7 +233,6 @@ struct Side<'a> {
     on_screen: (f64, f64),
     /// What to add to a tree coordinate to get its place in the picture.
     in_picture: (f64, f64),
-    /// The picture's size.
     picture: (f64, f64),
     screen: (f64, f64),
     /// Physical pixels per logical pixel.
@@ -282,7 +265,13 @@ impl Area {
 }
 
 impl Side<'_> {
-    /// The x coordinate, in tree coordinates, that `anchor` measures from.
+    /// In physical pixels.
+    fn screen_pixels(&self) -> (i64, i64) {
+        let pixels = |length: f64| (length * self.scale).round() as i64;
+        (pixels(self.screen.0), pixels(self.screen.1))
+    }
+
+    /// In tree coordinates.
     fn anchor_x(&self, anchor: Anchor) -> f64 {
         let [x, _, width, _] = self.root;
         match anchor {
@@ -292,7 +281,7 @@ impl Side<'_> {
         }
     }
 
-    /// The part of the picture there is, relative to `anchor`.
+    /// The part of the picture there is.
     fn available(&self, anchor: Anchor) -> Area {
         let left = -self.in_picture.0 - self.anchor_x(anchor);
         let top = -self.in_picture.1 - self.root[1];
@@ -304,7 +293,7 @@ impl Side<'_> {
         }
     }
 
-    /// `area` in the picture's physical pixels.
+    /// In the picture's physical pixels.
     fn pixels(&self, anchor: Anchor, area: &Area) -> PixelRect {
         let x = (area.left + self.anchor_x(anchor) + self.in_picture.0) * self.scale;
         let y = (area.top + self.root[1] + self.in_picture.1) * self.scale;
@@ -336,7 +325,6 @@ impl Side<'_> {
         }
     }
 
-    /// Where text is drawn, relative to `crop`.
     fn text_masks(&self, crop: &PixelRect) -> Vec<PixelRect> {
         let mut masks = Vec::new();
         tree::walk(self.tree, &mut |node| {
@@ -351,8 +339,7 @@ impl Side<'_> {
         masks
     }
 
-    /// Boxes the reference extract blacked out (private text), relative to
-    /// `crop`. They are never compared.
+    /// Private text, which the extract blacked out.
     fn redacted_masks(&self, crop: &PixelRect) -> Vec<PixelRect> {
         let mut masks = Vec::new();
         tree::walk(self.tree, &mut |node| {
@@ -366,8 +353,7 @@ impl Side<'_> {
     }
 }
 
-/// The area a region covers, relative to its anchor: the strip, grown by
-/// the margin, and cut down to what both pictures hold.
+/// The strip, grown by the margin and cut down to what both pictures hold.
 fn region_area(map: &Map, region: &Region, ours: &Side, theirs: &Side) -> Area {
     let margin = map.margin;
     let width = region.width.unwrap_or(theirs.root[2]);
@@ -412,8 +398,6 @@ fn crop(source: &Path, rect: &PixelRect, masks: &[PixelRect], target: &Path) -> 
     magick_ok(&args.iter().map(String::as_str).collect::<Vec<_>>()).map(drop)
 }
 
-/// The normalised RMS error between two images, from ImageMagick's
-/// `compare`.
 fn rmse(a: &Path, b: &Path) -> Result<f64> {
     let output = magick(&[
         "compare",
@@ -555,8 +539,8 @@ fn montage(ours: &Path, theirs: &Path, mask: &Path, target: &Path) -> Result<()>
     Ok(())
 }
 
-/// The wallpaper as GNOME shows it on the reference screen ("zoom": scaled
-/// to cover, centred), converted from its colour profile to sRGB.
+/// The wallpaper as GNOME shows it on the reference screen (scaled to cover,
+/// centred), converted from its colour profile to sRGB.
 fn reference_wallpaper(map: &Map, size: (i64, i64), work: &Path) -> Result<Option<PathBuf>> {
     if !map.wallpaper.is_file() || !Path::new(SRGB_PROFILE).is_file() {
         return Ok(None);
@@ -583,11 +567,9 @@ fn reference_wallpaper(map: &Map, size: (i64, i64), work: &Path) -> Result<Optio
 fn our_surface<'a>(dump: &'a Value, namespace: &str) -> Result<&'a Value> {
     dump["surfaces"]
         .as_array()
-        .and_then(|surfaces| {
-            surfaces
-                .iter()
-                .find(|surface| surface["namespace"] == namespace)
-        })
+        .into_iter()
+        .flatten()
+        .find(|surface| surface["namespace"] == namespace)
         .ok_or_else(|| anyhow!("gniri has no mapped surface {namespace:?}"))
 }
 
@@ -639,113 +621,6 @@ fn layout_check(
     }
 }
 
-/// Tier 1: where the root is on its screen, then every pair's boxes
-/// relative to the root.
-fn check_layout(
-    map: &Map,
-    state: &State,
-    ours: &Side,
-    theirs: &Side,
-    tolerance: f64,
-    checks: &mut Vec<Check>,
-) {
-    // The root's distance from the edges it is attached to.
-    let placement = |side: &Side| {
-        let [x, y, width, height] = side.root;
-        let (x, y) = (x + side.on_screen.0, y + side.on_screen.1);
-        let horizontal = match map.attach {
-            Anchor::Left | Anchor::Stretch => x,
-            Anchor::Center => x + width / 2.0 - side.screen.0 / 2.0,
-            Anchor::Right => side.screen.0 - (x + width),
-        };
-        let vertical = match map.vertical {
-            Vertical::Top => y,
-            Vertical::Bottom => side.screen.1 - (y + height),
-            Vertical::Center => y + height / 2.0 - side.screen.1 / 2.0,
-        };
-        (horizontal, vertical)
-    };
-    let (our_place, their_place) = (placement(ours), placement(theirs));
-    let mut differences = vec![("height", ours.root[3] - theirs.root[3])];
-    if map.placement {
-        differences.push(("x", our_place.0 - their_place.0));
-        differences.push(("y", our_place.1 - their_place.1));
-    }
-    if map.attach == Anchor::Stretch {
-        // Each spans its own screen; the widths are not comparable.
-        let fill = |side: &Side| side.root[2] - side.screen.0;
-        differences.push(("fill", fill(ours) - fill(theirs)));
-    } else {
-        differences.push(("width", ours.root[2] - theirs.root[2]));
-    }
-    checks.push(layout_check(
-        format!("{}: placement", state.scene),
-        &differences,
-        tolerance,
-        (ours.root, theirs.root),
-    ));
-
-    let wanted = |pair: &&Pair| {
-        state
-            .pairs
-            .as_ref()
-            .is_none_or(|names| names.contains(&pair.name))
-    };
-    for pair in map.pairs.iter().filter(wanted) {
-        let subject = format!("{}: {}", state.scene, pair.name);
-        let key = match pair.ours_box {
-            BoxKind::Border => "box",
-            BoxKind::Text => "text_box",
-        };
-        let boxes = tree::select(ours.tree, &pair.ours)
-            .and_then(|node| tree::rect(node, key))
-            .and_then(|ours_box| {
-                let theirs_box = tree::select(theirs.tree, &pair.theirs)
-                    .and_then(|node| tree::rect(node, "box"))?;
-                Ok((ours_box, theirs_box))
-            });
-        let (a, b) = match boxes {
-            Ok(boxes) => boxes,
-            Err(error) => {
-                checks.push(failed("layout", subject, &error));
-                continue;
-            }
-        };
-
-        // Horizontal position as a distance from the pair's anchor on the
-        // root; vertical position from the root's top.
-        let offset = |side: &Side, [x, _, width, _]: [f64; 4]| match pair.anchor {
-            Anchor::Left | Anchor::Stretch => x - side.anchor_x(Anchor::Left),
-            Anchor::Center => x + width / 2.0 - side.anchor_x(Anchor::Center),
-            Anchor::Right => side.anchor_x(Anchor::Right) - (x + width),
-        };
-        let mut differences = vec![
-            ("x", offset(ours, a) - offset(theirs, b)),
-            ("y", (a[1] - ours.root[1]) - (b[1] - theirs.root[1])),
-            ("height", a[3] - b[3]),
-        ];
-        if pair.anchor == Anchor::Stretch {
-            differences.push(("fill", (a[2] - ours.root[2]) - (b[2] - theirs.root[2])));
-        } else {
-            differences.push(("width", a[2] - b[2]));
-        }
-        checks.push(layout_check(
-            subject,
-            &differences,
-            pair.tolerance_px.unwrap_or(tolerance),
-            (a, b),
-        ));
-    }
-}
-
-struct Job<'a> {
-    map: &'a Map,
-    thresholds: &'a Thresholds,
-    component: &'a str,
-    work: &'a Path,
-    report: &'a Path,
-}
-
 fn regions_of<'a>(map: &'a Map, state: &State) -> Vec<&'a Region> {
     map.regions
         .iter()
@@ -758,8 +633,6 @@ fn regions_of<'a>(map: &'a Map, state: &State) -> Vec<&'a Region> {
         .collect()
 }
 
-/// The reference side of a state: GNOME's actor tree and where its root
-/// is in the committed screenshot crops.
 struct Reference {
     document: Value,
     name: String,
@@ -805,7 +678,6 @@ impl Reference {
     }
 }
 
-/// Our side of a comparison, from one captured run.
 fn our_side<'a>(map: &Map, dump: &'a Value) -> Result<Side<'a>> {
     // The wallpaper surface covers the output: its size is the output's.
     let wallpaper = our_surface(dump, "gniri-wallpaper")?;
@@ -865,231 +737,354 @@ fn our_side<'a>(map: &Map, dump: &'a Value) -> Result<Side<'a>> {
     })
 }
 
-fn check_state(context: &Job, state: &State, checks: &mut Vec<Check>) -> Result<()> {
-    let Job {
-        map,
-        thresholds,
-        component,
-        work,
-        report,
-    } = *context;
-    let scene = Scene::load(&state.scene)?;
-    let reference = Reference::load(&state.reference)?;
-    let theirs = reference.side()?;
-    let regions = regions_of(map, state);
+/// One state of a component, and what comparing it takes.
+struct Job<'a> {
+    map: &'a Map,
+    thresholds: &'a Thresholds,
+    component: &'a str,
+    state: &'a State,
+    scene: Scene,
+    reference: &'a Reference,
+    theirs: Side<'a>,
+    work: &'a Path,
+    report: &'a Path,
+}
 
-    // Tier 2: flat wallpapers, one run each.
-    let mut output_size = None;
-    // Where our root's top left corner is on the nested output, in logical
-    // pixels: the same in every run.
-    let mut our_origin = None;
-    let origin = |ours: &Side| {
-        (
-            ours.root[0] + ours.on_screen.0,
-            ours.root[1] + ours.on_screen.1,
-        )
-    };
-    let flat_wallpapers: &[(&str, &str)] = if map.flat { &FLAT_WALLPAPERS } else { &[] };
-    if !map.flat {
-        // The size of the nested output is still needed below.
-        let run = format!("{component}-{}-size", state.scene);
-        let capture = scene.capture(&run, None, "#808080")?;
-        let ours = our_side(map, &capture.dump)?;
-        output_size = Some((
-            (ours.screen.0 * ours.scale).round() as i64,
-            (ours.screen.1 * ours.scale).round() as i64,
-        ));
-        our_origin = Some(origin(&ours));
-    }
-    for &(wallpaper, colour) in flat_wallpapers {
-        let run = format!("{component}-{}-{wallpaper}", state.scene);
-        let capture = scene.capture(&run, Some(wallpaper), colour)?;
-        let ours = match our_side(map, &capture.dump) {
-            Ok(ours) => ours,
-            Err(error) => {
-                checks.push(failed(
-                    "flat",
-                    format!("{}: on {wallpaper}", state.scene),
-                    &error,
-                ));
-                continue;
-            }
-        };
-        output_size = Some((
-            (ours.screen.0 * ours.scale).round() as i64,
-            (ours.screen.1 * ours.scale).round() as i64,
-        ));
-        our_origin = Some(origin(&ours));
-        for region in &regions {
-            let area = region_area(map, region, &ours, &theirs);
-            let (our_rect, their_rect) = (
-                ours.pixels(region.anchor, &area),
-                theirs.pixels(region.anchor, &area),
-            );
-            let mut masks = ours.text_masks(&our_rect);
-            masks.extend(theirs.text_masks(&their_rect));
-            masks.extend(theirs.redacted_masks(&their_rect));
-            let stem = format!("{}-{wallpaper}-{}", state.scene, region.name);
-            let our_crop = work.join(format!("{stem}-ours.png"));
-            let their_crop = work.join(format!("{stem}-gnome.png"));
-            crop(&capture.shot, &our_rect, &masks, &our_crop)?;
-            crop(&reference.shot(wallpaper), &their_rect, &masks, &their_crop)?;
+/// The two sides of a region, cut out of their pictures.
+struct Crops {
+    /// What the files of this region start with.
+    stem: String,
+    ours: PathBuf,
+    theirs: PathBuf,
+    differing_percent: f64,
+    montage: PathBuf,
+}
 
-            let mask = work.join(format!("{stem}-differing.png"));
-            let count = differing(&our_crop, &their_crop, thresholds.flat_fuzz_percent, &mask)?;
-            let share = 100.0 * count / (our_rect.width * our_rect.height) as f64;
-            let picture = report.join(format!("{stem}.png"));
-            montage(&our_crop, &their_crop, &mask, &picture)?;
-            checks.push(Check {
-                tier: "flat",
-                subject: format!("{}: {} on {wallpaper}", state.scene, region.name),
-                detail: format!("{share:.2}% of pixels differ"),
-                pass: share
-                    <= map
-                        .flat_differing_percent
-                        .unwrap_or(thresholds.flat_differing_percent),
-                montage: Some(picture),
-            });
+/// The nested output, and where our root's top left corner is on it, in
+/// logical pixels: the same in every run of a state.
+#[derive(Clone, Copy)]
+struct Output {
+    size: (i64, i64),
+    root: (f64, f64),
+}
+
+impl Output {
+    fn of(ours: &Side) -> Self {
+        Self {
+            size: ours.screen_pixels(),
+            root: (
+                ours.root[0] + ours.on_screen.0,
+                ours.root[1] + ours.on_screen.1,
+            ),
         }
     }
+}
 
-    // Tiers 1 and 3: the real wallpaper. The nested output shows a window of
-    // the reference screen, placed for each region so that the region lies
-    // over the same wallpaper pixels on both sides.
-    let reference_size = (
-        (theirs.screen.0 * theirs.scale).round() as i64,
-        (theirs.screen.1 * theirs.scale).round() as i64,
-    );
-    let wallpaper = reference_wallpaper(map, reference_size, work)?;
-    let theirs_scale = theirs.scale;
-    let mut layout_done = false;
-    for region in &regions {
-        let (Some(wallpaper), Some((output_width, output_height))) = (&wallpaper, output_size)
-        else {
-            continue;
-        };
-        let run = format!("{component}-{}-real-{}", state.scene, region.name);
+impl Job<'_> {
+    fn capture(&self, run: &str, variant: Option<&str>, wallpaper: &str) -> Result<Capture> {
+        let run = format!("{}-{}-{run}", self.component, self.state.scene);
+        self.scene.capture(&run, variant, wallpaper)
+    }
+
+    fn crop(
+        &self,
+        region: &Region,
+        wallpaper: &str,
+        ours: &Side,
+        shot: &Path,
+        leave_out_text: bool,
+    ) -> Result<Crops> {
+        let theirs = &self.theirs;
+        let area = region_area(self.map, region, ours, theirs);
+        let our_rect = ours.pixels(region.anchor, &area);
+        let their_rect = theirs.pixels(region.anchor, &area);
+        let mut masks = theirs.redacted_masks(&their_rect);
+        if leave_out_text {
+            masks.extend(ours.text_masks(&our_rect));
+            masks.extend(theirs.text_masks(&their_rect));
+        }
+        let stem = format!("{}-{wallpaper}-{}", self.state.scene, region.name);
+        let picture = |side: &str| self.work.join(format!("{stem}-{side}.png"));
+        let (our_crop, their_crop, mask) =
+            (picture("ours"), picture("gnome"), picture("differing"));
+        crop(shot, &our_rect, &masks, &our_crop)?;
+        crop(
+            &self.reference.shot(wallpaper),
+            &their_rect,
+            &masks,
+            &their_crop,
+        )?;
+        let fuzz = self.thresholds.flat_fuzz_percent;
+        let count = differing(&our_crop, &their_crop, fuzz, &mask)?;
+        let target = self.report.join(format!("{stem}.png"));
+        montage(&our_crop, &their_crop, &mask, &target)?;
+        Ok(Crops {
+            stem,
+            ours: our_crop,
+            theirs: their_crop,
+            differing_percent: 100.0 * count / (our_rect.width * our_rect.height) as f64,
+            montage: target,
+        })
+    }
+
+    /// Tier 2, over one wallpaper. Returns the output it was drawn on.
+    fn check_flat(
+        &self,
+        (wallpaper, colour): (&str, &str),
+        checks: &mut Vec<Check>,
+    ) -> Result<Output> {
+        let capture = self.capture(wallpaper, Some(wallpaper), colour)?;
+        let ours = our_side(self.map, &capture.dump)?;
+        for region in regions_of(self.map, self.state) {
+            let crops = self.crop(region, wallpaper, &ours, &capture.shot, true)?;
+            checks.push(Check {
+                tier: "flat",
+                subject: format!("{}: {} on {wallpaper}", self.state.scene, region.name),
+                detail: format!("{:.2}% of pixels differ", crops.differing_percent),
+                pass: crops.differing_percent
+                    <= self
+                        .map
+                        .flat_differing_percent
+                        .unwrap_or(self.thresholds.flat_differing_percent),
+                montage: Some(crops.montage),
+            });
+        }
+        Ok(Output::of(&ours))
+    }
+
+    /// Where the nested output is taken to be on the reference screen, so
+    /// that `region` lies over the same pixels of the wallpaper on both
+    /// sides.
+    fn window(&self, region: &Region, output: Output) -> (i64, i64) {
+        let theirs = &self.theirs;
+        let screen = theirs.screen_pixels();
+        let room = (screen.0 - output.size.0, screen.1 - output.size.1);
+        if !self.map.placement {
+            // It is not where GNOME's is on its screen: as far as the
+            // reference screen reaches, its own place decides.
+            let offset = |start: f64, ours: f64, room: i64| {
+                (((start - ours) * theirs.scale).round() as i64).clamp(0, room.max(0))
+            };
+            return (
+                offset(theirs.root[0], output.root.0, room.0),
+                offset(theirs.root[1], output.root.1, room.1),
+            );
+        }
         // A region that spans the root goes where the root is attached.
         let horizontal = match region.anchor {
-            Anchor::Stretch => map.attach,
+            Anchor::Stretch => self.map.attach,
             anchor => anchor,
         };
-        let window_x = match horizontal {
-            Anchor::Left | Anchor::Stretch => 0,
-            Anchor::Center => (reference_size.0 - output_width) / 2,
-            Anchor::Right => reference_size.0 - output_width,
-        };
-        let window_y = match map.vertical {
-            Vertical::Top => 0,
-            Vertical::Bottom => reference_size.1 - output_height,
-            Vertical::Center => (reference_size.1 - output_height) / 2,
-        };
-        // A component that is not where GNOME's is on its screen gets
-        // the part of the wallpaper that puts the same pixels behind it,
-        // as far as the reference screen reaches.
-        let (window_x, window_y) = match our_origin {
-            Some(ours) if !map.placement => {
-                let offset = |theirs: f64, ours: f64, room: i64| {
-                    (((theirs - ours) * theirs_scale).round() as i64).clamp(0, room.max(0))
-                };
-                (
-                    offset(theirs.root[0], ours.0, reference_size.0 - output_width),
-                    offset(theirs.root[1], ours.1, reference_size.1 - output_height),
-                )
-            }
-            _ => (window_x, window_y),
-        };
-        let window = work.join(format!("wallpaper-{}.png", region.name));
+        (
+            match horizontal {
+                Anchor::Left | Anchor::Stretch => 0,
+                Anchor::Center => room.0 / 2,
+                Anchor::Right => room.0,
+            },
+            match self.map.vertical {
+                Vertical::Top => 0,
+                Vertical::Center => room.1 / 2,
+                Vertical::Bottom => room.1,
+            },
+        )
+    }
+
+    /// Tier 3 for one region, over its part of the real wallpaper. With
+    /// `layout` the boxes are compared too.
+    fn check_real(
+        &self,
+        region: &Region,
+        wallpaper: &Path,
+        output: Output,
+        layout: bool,
+        checks: &mut Vec<Check>,
+    ) -> Result<()> {
+        let (x, y) = self.window(region, output);
+        let window = self.work.join(format!("wallpaper-{}.png", region.name));
         magick_ok(&[
             path_str(wallpaper)?,
             "-crop",
-            &format!("{output_width}x{output_height}+{window_x}+{window_y}"),
+            &format!("{}x{}+{x}+{y}", output.size.0, output.size.1),
             "+repage",
             path_str(&window)?,
         ])?;
+        let capture = self.capture(&format!("real-{}", region.name), None, path_str(&window)?)?;
+        let ours = our_side(self.map, &capture.dump)?;
+        if layout {
+            self.check_layout(&ours, checks);
+        }
 
-        let capture = scene.capture(&run, None, path_str(&window)?)?;
-        let ours = match our_side(map, &capture.dump) {
-            Ok(ours) => ours,
-            Err(error) => {
-                checks.push(failed(
-                    "real",
-                    format!("{}: {}", state.scene, region.name),
-                    &error,
-                ));
-                continue;
-            }
+        // Low-pass both, so that the edges of glyphs and icons don't
+        // dominate.
+        let crops = self.crop(region, "real", &ours, &capture.shot, false)?;
+        let blur = format!("0x{}", self.thresholds.real_lowpass_sigma);
+        let soften = |picture: &Path, side: &str| -> Result<PathBuf> {
+            let target = self.work.join(format!("{}-{side}-soft.png", crops.stem));
+            magick_ok(&[path_str(picture)?, "-blur", &blur, path_str(&target)?])?;
+            Ok(target)
         };
-        if !layout_done {
-            check_layout(map, state, &ours, &theirs, thresholds.layout_px, checks);
-            layout_done = true;
-        }
-
-        let area = region_area(map, region, &ours, &theirs);
-        let (our_rect, their_rect) = (
-            ours.pixels(region.anchor, &area),
-            theirs.pixels(region.anchor, &area),
+        let (ours, theirs) = (
+            soften(&crops.ours, "ours")?,
+            soften(&crops.theirs, "gnome")?,
         );
-        // Only what the extract blacked out is left out here.
-        let masks = theirs.redacted_masks(&their_rect);
-        let stem = format!("{}-real-{}", state.scene, region.name);
-        let our_crop = work.join(format!("{stem}-ours.png"));
-        let their_crop = work.join(format!("{stem}-gnome.png"));
-        crop(&capture.shot, &our_rect, &masks, &our_crop)?;
-        crop(&reference.shot("real"), &their_rect, &masks, &their_crop)?;
-        let mask = work.join(format!("{stem}-differing.png"));
-        differing(&our_crop, &their_crop, thresholds.flat_fuzz_percent, &mask)?;
-        let picture = report.join(format!("{stem}.png"));
-        montage(&our_crop, &their_crop, &mask, &picture)?;
-
-        // Low-pass both, so glyph and icon edges do not dominate.
-        let blur = format!("0x{}", thresholds.real_lowpass_sigma);
-        let (our_soft, their_soft) = (
-            work.join(format!("{stem}-ours-soft.png")),
-            work.join(format!("{stem}-gnome-soft.png")),
-        );
-        for (source, target) in [(&our_crop, &our_soft), (&their_crop, &their_soft)] {
-            magick_ok(&[path_str(source)?, "-blur", &blur, path_str(target)?])?;
-        }
-        let rmse = 100.0 * rmse(&our_soft, &their_soft)?;
-        let brightness =
-            100.0 * (mean_brightness(&our_soft)? - mean_brightness(&their_soft)?).abs();
+        let rmse = 100.0 * rmse(&ours, &theirs)?;
+        let brightness = 100.0 * (mean_brightness(&ours)? - mean_brightness(&theirs)?).abs();
         checks.push(Check {
             tier: "real",
-            subject: format!("{}: {}", state.scene, region.name),
+            subject: format!("{}: {}", self.state.scene, region.name),
             detail: format!("RMSE {rmse:.2}%, brightness off by {brightness:.2}%"),
             pass: rmse
                 <= region
                     .real_rmse_percent
-                    .unwrap_or(thresholds.real_rmse_percent)
-                && brightness <= thresholds.real_brightness_percent,
-            montage: Some(picture),
+                    .unwrap_or(self.thresholds.real_rmse_percent)
+                && brightness <= self.thresholds.real_brightness_percent,
+            montage: Some(crops.montage),
         });
+        Ok(())
     }
 
-    if !layout_done {
-        // No real wallpaper on this machine: lay out over a flat colour.
-        let run = format!("{component}-{}-layout", state.scene);
-        let capture = scene.capture(&run, None, "#808080")?;
-        match our_side(map, &capture.dump) {
-            Ok(ours) => check_layout(map, state, &ours, &theirs, thresholds.layout_px, checks),
-            Err(error) => checks.push(failed("layout", state.scene.clone(), &error)),
+    /// Tier 1: where the root is on its screen, then every pair's boxes
+    /// relative to the root.
+    fn check_layout(&self, ours: &Side, checks: &mut Vec<Check>) {
+        let theirs = &self.theirs;
+        let tolerance = self.thresholds.layout_px;
+        // The root's distance from the edges it is attached to.
+        let placement = |side: &Side| {
+            let [x, y, width, height] = side.root;
+            let (x, y) = (x + side.on_screen.0, y + side.on_screen.1);
+            let horizontal = match self.map.attach {
+                Anchor::Left | Anchor::Stretch => x,
+                Anchor::Center => x + width / 2.0 - side.screen.0 / 2.0,
+                Anchor::Right => side.screen.0 - (x + width),
+            };
+            let vertical = match self.map.vertical {
+                Vertical::Top => y,
+                Vertical::Bottom => side.screen.1 - (y + height),
+                Vertical::Center => y + height / 2.0 - side.screen.1 / 2.0,
+            };
+            (horizontal, vertical)
+        };
+        let (our_place, their_place) = (placement(ours), placement(theirs));
+        let mut differences = vec![("height", ours.root[3] - theirs.root[3])];
+        if self.map.placement {
+            differences.push(("x", our_place.0 - their_place.0));
+            differences.push(("y", our_place.1 - their_place.1));
         }
-        checks.push(Check {
-            tier: "real",
-            subject: format!("{}: all regions", state.scene),
-            detail: format!(
-                "skipped: {} or {SRGB_PROFILE} is not on this machine",
-                map.wallpaper.display()
-            ),
-            pass: true,
-            montage: None,
-        });
+        if self.map.attach == Anchor::Stretch {
+            // Each spans its own screen; the widths are not comparable.
+            let fill = |side: &Side| side.root[2] - side.screen.0;
+            differences.push(("fill", fill(ours) - fill(theirs)));
+        } else {
+            differences.push(("width", ours.root[2] - theirs.root[2]));
+        }
+        checks.push(layout_check(
+            format!("{}: placement", self.state.scene),
+            &differences,
+            tolerance,
+            (ours.root, theirs.root),
+        ));
+
+        let wanted = |pair: &&Pair| {
+            self.state
+                .pairs
+                .as_ref()
+                .is_none_or(|names| names.contains(&pair.name))
+        };
+        for pair in self.map.pairs.iter().filter(wanted) {
+            let subject = format!("{}: {}", self.state.scene, pair.name);
+            let key = match pair.ours_box {
+                BoxKind::Border => "box",
+                BoxKind::Text => "text_box",
+            };
+            let boxes = tree::select(ours.tree, &pair.ours)
+                .and_then(|node| tree::rect(node, key))
+                .and_then(|ours_box| {
+                    let theirs_box = tree::select(theirs.tree, &pair.theirs)
+                        .and_then(|node| tree::rect(node, "box"))?;
+                    Ok((ours_box, theirs_box))
+                });
+            let (a, b) = match boxes {
+                Ok(boxes) => boxes,
+                Err(error) => {
+                    checks.push(failed("layout", subject, &error));
+                    continue;
+                }
+            };
+
+            // Horizontal position as a distance from the pair's anchor on the
+            // root; vertical position from the root's top.
+            let offset = |side: &Side, [x, _, width, _]: [f64; 4]| match pair.anchor {
+                Anchor::Left | Anchor::Stretch => x - side.anchor_x(Anchor::Left),
+                Anchor::Center => x + width / 2.0 - side.anchor_x(Anchor::Center),
+                Anchor::Right => side.anchor_x(Anchor::Right) - (x + width),
+            };
+            let mut differences = vec![
+                ("x", offset(ours, a) - offset(theirs, b)),
+                ("y", (a[1] - ours.root[1]) - (b[1] - theirs.root[1])),
+                ("height", a[3] - b[3]),
+            ];
+            if pair.anchor == Anchor::Stretch {
+                differences.push(("fill", (a[2] - ours.root[2]) - (b[2] - theirs.root[2])));
+            } else {
+                differences.push(("width", a[2] - b[2]));
+            }
+            checks.push(layout_check(
+                subject,
+                &differences,
+                pair.tolerance_px.unwrap_or(tolerance),
+                (a, b),
+            ));
+        }
     }
-    Ok(())
+
+    fn run(&self, checks: &mut Vec<Check>) -> Result<()> {
+        let mut output = None;
+        if self.map.flat {
+            for wallpaper in FLAT_WALLPAPERS {
+                match self.check_flat(wallpaper, checks) {
+                    Ok(of_this) => output = Some(of_this),
+                    Err(error) => checks.push(failed(
+                        "flat",
+                        format!("{}: on {}", self.state.scene, wallpaper.0),
+                        &error,
+                    )),
+                }
+            }
+        }
+
+        let screen = self.theirs.screen_pixels();
+        let Some(wallpaper) = reference_wallpaper(self.map, screen, self.work)? else {
+            let capture = self.capture("layout", None, FLAT_WALLPAPERS[0].1)?;
+            self.check_layout(&our_side(self.map, &capture.dump)?, checks);
+            checks.push(Check {
+                tier: "real",
+                subject: format!("{}: all regions", self.state.scene),
+                detail: format!(
+                    "skipped: {} or {SRGB_PROFILE} is not on this machine",
+                    self.map.wallpaper.display()
+                ),
+                pass: true,
+                montage: None,
+            });
+            return Ok(());
+        };
+        let output = match output {
+            Some(output) => output,
+            None => {
+                let capture = self.capture("size", None, FLAT_WALLPAPERS[0].1)?;
+                Output::of(&our_side(self.map, &capture.dump)?)
+            }
+        };
+        for (index, region) in regions_of(self.map, self.state).into_iter().enumerate() {
+            if let Err(error) = self.check_real(region, &wallpaper, output, index == 0, checks) {
+                let subject = format!("{}: {}", self.state.scene, region.name);
+                checks.push(failed("real", subject, &error));
+            }
+        }
+        Ok(())
+    }
 }
 
-/// Names of every component that has a map file.
 pub fn components() -> Result<Vec<String>> {
     let dir = session::workspace_root().join("tests/visual/map");
     let mut names: Vec<String> = fs::read_dir(&dir)
@@ -1104,7 +1099,6 @@ pub fn components() -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Runs every check for `component` and returns their outcomes.
 pub fn run(component: &str) -> Result<Vec<Check>> {
     let root = session::workspace_root();
     let read = |path: PathBuf| {
@@ -1124,21 +1118,27 @@ pub fn run(component: &str) -> Result<Vec<Check>> {
         fs::create_dir_all(dir)?;
     }
 
-    let context = Job {
-        map: &map,
-        thresholds: &thresholds,
-        component,
-        work: &work,
-        report: &report,
-    };
     let mut checks = Vec::new();
     for state in &map.states {
-        check_state(&context, state, &mut checks)?;
+        let reference = Reference::load(&state.reference)?;
+        let job = Job {
+            map: &map,
+            thresholds: &thresholds,
+            component,
+            state,
+            scene: Scene::load(&state.scene)?,
+            reference: &reference,
+            theirs: reference.side()?,
+            work: &work,
+            report: &report,
+        };
+        if let Err(error) = job.run(&mut checks) {
+            checks.push(failed("layout", state.scene.clone(), &error));
+        }
     }
     Ok(checks)
 }
 
-/// Prints the outcomes as a table and returns whether all passed.
 pub fn print(component: &str, checks: &[Check]) -> bool {
     println!("{component}");
     for check in checks {

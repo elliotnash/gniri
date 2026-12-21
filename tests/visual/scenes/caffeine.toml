@@ -1,7 +1,3 @@
-# The Caffeine toggle in the quick settings, with its menu open and one of
-# its timers running. It is an extension's and not GNOME's: there is no
-# reference, and the scene is for looking at and for `xtask check`.
-
 extends = "quick-settings"
 
 [fixture]

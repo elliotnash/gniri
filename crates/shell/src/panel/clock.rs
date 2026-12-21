@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The clock in the centre of the panel. Port of `DateMenuButton` and
-//! `MessagesIndicator` in `js/ui/dateMenu.js`. Clicking it opens the date
-//! menu (crates/shell/src/date_menu).
-
 use std::rc::Rc;
 
 use gniri_core::{Subscription, panel_clock_text};
 use gtk::prelude::*;
 
-use super::{button, set_checked};
-use crate::menus::Menu;
+use super::{button, open_on_click};
+use crate::menus::PanelMenu;
 use crate::services::Services;
 use crate::style::pixels;
 use crate::widgets::sliding;
@@ -42,8 +38,6 @@ pub fn build(
     let button = button(&container);
     button.add_css_class("clock-display");
 
-    // What it says changes with the time and with the format, which is a
-    // setting.
     let show = {
         let services = Rc::downgrade(services);
         move || {
@@ -72,21 +66,11 @@ pub fn build(
         },
     ));
 
-    let output: Option<String> = output.map(str::to_owned);
-    button.connect_clicked({
-        let (services, output) = (Rc::clone(services), output.clone());
-        move |_| {
-            services
-                .menus
-                .update(|menus| menus.toggle(Menu::DateMenu, output.as_deref()));
-        }
-    });
-    subscriptions.push(services.menus.select(
-        move |menus| menus.is_open(Menu::DateMenu, output.as_deref()),
-        {
-            let button = button.clone();
-            move |open| set_checked(&button, *open)
-        },
+    subscriptions.push(open_on_click(
+        &button,
+        PanelMenu::DateMenu,
+        services,
+        output,
     ));
     button
 }

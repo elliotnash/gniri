@@ -1,18 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Pictures of what is on screen, through `wlr-screencopy`, on a Wayland
-//! connection of its own.
-//!
-//! The shell takes one of a menu as it starts to close. The compositor
-//! blurs what is behind a menu at full strength for as long as the menu's
-//! surface says where, whatever the menu's own opacity, so a menu that
-//! fades out would keep its blur to the last frame. A picture of the
-//! screen where the menu is has the blur in it, and fades as one
+//! Pictures of what is on screen, through `wlr-screencopy` on a Wayland
+//! connection of its own: a closing menu fades as a picture, blur and all
 //! (docs/DECISIONS.md, "Closing what is blurred").
-//!
-//! A picture is asked for from the main loop and made by a thread that
-//! reads the compositor's events. Nothing here waits: the answer comes
-//! over a channel, and is `None` when there is no picture to be had.
 
 use std::fs::File;
 use std::io::Read;
@@ -22,13 +12,15 @@ use std::sync::{Arc, Mutex};
 use async_channel::{Receiver, Sender};
 use wayland_client::protocol::wl_output::{self, Transform};
 use wayland_client::protocol::{wl_buffer, wl_registry, wl_shm, wl_shm_pool};
-use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+use wayland_client::{Connection, Dispatch, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
 };
 
-/// How a picture's pixels lie in memory, four bytes each.
+use crate::wayland;
+
+/// Four bytes a pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     /// Blue, green, red, and a byte that says nothing.
@@ -102,7 +94,6 @@ pub fn centred(room: i32, size: i32) -> i32 {
 }
 
 struct Output {
-    /// The registry's name for it.
     global: u32,
     output: wl_output::WlOutput,
     /// Its connector, such as `eDP-1`, once the compositor said.
@@ -117,7 +108,6 @@ struct Shared {
     outputs: Vec<Output>,
 }
 
-/// One picture on its way.
 struct Pending {
     reply: Sender<Option<Picture>>,
     /// The buffer the compositor copies into, and the file behind it.
@@ -128,7 +118,6 @@ struct Pending {
     transform: Transform,
 }
 
-/// What the event thread dispatches into.
 struct Client {
     shared: Arc<Mutex<Shared>>,
 }
@@ -144,29 +133,17 @@ impl Capturer {
     /// Starts the backend. Without a Wayland display every answer is
     /// `None`, as it is from a compositor without `wlr-screencopy`.
     pub fn spawn() -> Self {
-        let connection = match Connection::connect_to_env() {
-            Ok(connection) => connection,
-            Err(error) => {
-                eprintln!("gniri: capture: no Wayland connection: {error}");
-                return Self::default();
-            }
+        let Some(connection) = wayland::connect("capture") else {
+            return Self::default();
         };
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let mut queue = connection.new_event_queue();
+        let queue = connection.new_event_queue();
         let handle = queue.handle();
         connection.display().get_registry(&handle, ());
-        let thread = std::thread::Builder::new()
-            .name("capture".to_owned())
-            .spawn({
-                let shared = Arc::clone(&shared);
-                move || {
-                    let mut client = Client { shared };
-                    // Ends when the compositor goes away.
-                    while queue.blocking_dispatch(&mut client).is_ok() {}
-                }
-            });
-        if let Err(error) = thread {
-            eprintln!("gniri: capture: cannot start a thread: {error}");
+        let client = Client {
+            shared: Arc::clone(&shared),
+        };
+        if !wayland::dispatch("capture", queue, client) {
             return Self::default();
         }
         Self {
@@ -289,30 +266,6 @@ impl Dispatch<wl_output::WlOutput, u32> for Client {
     }
 }
 
-/// A file of `size` bytes with no name, for the compositor to write into.
-fn buffer_file(size: u64) -> std::io::Result<File> {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let directory = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let path = directory.join(format!(
-        "gniri-capture-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&path)?;
-    // Only the descriptor is needed; the name can go at once.
-    std::fs::remove_file(&path)?;
-    file.set_len(size)?;
-    Ok(file)
-}
-
-/// The rows of `pixels` in the opposite order.
 fn flipped(pixels: &[u8], stride: usize) -> Vec<u8> {
     pixels
         .chunks_exact(stride)
@@ -414,7 +367,8 @@ impl Dispatch<ZwlrScreencopyFrameV1, Mutex<Pending>> for Client {
                 let made = known.zip(shm).and_then(|((format, ours), shm)| {
                     // The pool's size is a signed 32-bit number.
                     let length = i32::try_from(size).ok().filter(|length| *length > 0)?;
-                    let file = buffer_file(size)
+                    let file = wayland::unnamed_file()
+                        .and_then(|file| file.set_len(size).map(|()| file))
                         .inspect_err(|error| {
                             eprintln!("gniri: capture: cannot make a buffer: {error}");
                         })
@@ -478,28 +432,10 @@ impl Dispatch<ZwlrScreencopyFrameV1, Mutex<Pending>> for Client {
     }
 }
 
-// Nothing these say matters here.
-macro_rules! ignore {
-    ($($proxy:ty),*) => {$(
-        impl Dispatch<$proxy, ()> for Client {
-            fn event(
-                _: &mut Self,
-                _: &$proxy,
-                _: <$proxy as wayland_client::Proxy>::Event,
-                (): &(),
-                _: &Connection,
-                _: &QueueHandle<Self>,
-            ) {
-            }
-        }
-    )*};
-}
-ignore!(
-    wl_shm::WlShm,
-    wl_shm_pool::WlShmPool,
-    wl_buffer::WlBuffer,
-    ZwlrScreencopyManagerV1
-);
+delegate_noop!(Client: ignore wl_shm::WlShm);
+delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(Client: ignore wl_buffer::WlBuffer);
+delegate_noop!(Client: ignore ZwlrScreencopyManagerV1);
 
 #[cfg(test)]
 mod tests {

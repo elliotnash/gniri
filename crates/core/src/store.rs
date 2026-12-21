@@ -1,39 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A single-threaded observable state container.
-//!
-//! Every service owns one `Store<S>`. Backends change the state through
-//! [`Store::update`]; widgets observe it through [`Store::subscribe`] or
-//! [`Store::select`] and never write to it.
-//!
-//! Subscribers are not called from inside `update`. The store asks its
-//! [`Scheduler`] to run a flush later, so several updates in one main-loop
-//! iteration cause one notification, and a subscriber can call `update`
-//! itself without re-entering the store.
+//! Observable state. Subscribers are not called from inside `update` but by
+//! a later flush, so several updates in one main-loop iteration cause one
+//! notification, and a subscriber can change the store itself.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 /// Runs a task later on the thread that owns the store.
-///
-/// The shell supplies one backed by the GLib main loop. Tests use
-/// [`ManualScheduler`] to decide exactly when notifications happen.
 pub trait Scheduler {
     fn schedule(&self, task: Box<dyn FnOnce()>);
 }
 
-/// Runs each task at once. Handy for code with no main loop.
-#[derive(Default)]
-pub struct ImmediateScheduler;
-
-impl Scheduler for ImmediateScheduler {
-    fn schedule(&self, task: Box<dyn FnOnce()>) {
-        task();
-    }
-}
-
-/// Queues tasks until [`ManualScheduler::run_pending`] is called.
+/// For tests: queues tasks until [`ManualScheduler::run_pending`] is called.
 #[derive(Default)]
 pub struct ManualScheduler {
     queue: RefCell<VecDeque<Box<dyn FnOnce()>>>,
@@ -48,7 +28,7 @@ impl ManualScheduler {
     pub fn run_pending(&self) -> usize {
         let mut ran = 0;
         loop {
-            // Take the task out before running it: it may schedule more.
+            // Taken out before it runs: it may schedule more.
             let task = self.queue.borrow_mut().pop_front();
             match task {
                 Some(task) => {
@@ -79,7 +59,7 @@ struct Inner<S> {
     scheduler: Rc<dyn Scheduler>,
 }
 
-/// Observable state. Cloning gives another handle to the same state.
+/// Cloning gives another handle to the same state.
 pub struct Store<S> {
     inner: Rc<Inner<S>>,
 }
@@ -104,34 +84,23 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
         }
     }
 
-    /// A copy of the current state.
     pub fn get(&self) -> S {
         S::clone(&self.inner.state.borrow())
     }
 
     /// Reads the current state without copying it.
-    ///
-    /// `read` must not call [`Store::update`] on the same store.
     pub fn with<R>(&self, read: impl FnOnce(&S) -> R) -> R {
-        read(&self.inner.state.borrow())
+        // Not borrowed while `read` runs: it may change the store.
+        let state = Rc::clone(&self.inner.state.borrow());
+        read(&state)
     }
 
-    /// Changes the state. Subscribers hear about it on the next flush, and
-    /// only if the state ends up different from what they last saw.
+    /// Changes the state. Subscribers hear about it on the next flush, if it
+    /// changed anything.
     pub fn update(&self, change: impl FnOnce(&mut S)) {
-        let changed = {
-            let mut state = self.inner.state.borrow_mut();
-            let mut after = S::clone(&state);
-            change(&mut after);
-            let changed = after != **state;
-            if changed {
-                *state = Rc::new(after);
-            }
-            changed
-        };
-        if changed {
-            self.queue_flush();
-        }
+        let mut state = self.get();
+        change(&mut state);
+        self.set(state);
     }
 
     /// Replaces the whole state, as [`Store::update`] changes it.
@@ -167,9 +136,8 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
             cancel: Some(Box::new(move || {
                 subscriber.dropped.set(true);
                 if let Some(inner) = inner.upgrade() {
-                    // Taken out of the list first and dropped after: a
-                    // callback can own subscriptions to this same store,
-                    // and dropping it then comes back here for the list.
+                    // Dropped once the list is free again: a callback can
+                    // own subscriptions to this same store.
                     let removed = {
                         let mut subscribers = inner.subscribers.borrow_mut();
                         subscribers
@@ -183,11 +151,8 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
         }
     }
 
-    /// Watches one derived value.
-    ///
-    /// `callback` runs once straight away with the current value, then again
-    /// each time a change to the state makes `selector` return something
-    /// different. This is what widgets use: bind once, stay in sync.
+    /// Calls `callback` with what `selector` makes of the state now, and
+    /// again each time a change makes that different.
     #[must_use = "the callback stops when the Subscription is dropped"]
     pub fn select<T: PartialEq + 'static>(
         &self,
@@ -222,8 +187,8 @@ impl<S: Clone + PartialEq + 'static> Store<S> {
 impl<S> Inner<S> {
     fn flush(inner: &Rc<Self>) {
         inner.flush_queued.set(false);
-        // Snapshot both, so a callback may update the store or drop
-        // subscriptions while we iterate.
+        // Copies of both, as a callback may change the store or drop
+        // subscriptions.
         let state = Rc::clone(&inner.state.borrow());
         let subscribers = inner.subscribers.borrow().clone();
         for subscriber in subscribers {
@@ -346,7 +311,6 @@ mod tests {
         let store = Store::new(Audio::default(), scheduler.clone());
         let (seen, record) = recorder::<Audio>();
 
-        // Clamp the volume from inside a subscriber.
         let clamp_target = store.clone();
         let _clamp = store.subscribe(move |state| {
             if state.volume > 100 {
@@ -363,6 +327,19 @@ mod tests {
         );
         assert_eq!(store.get().volume, 100);
         assert_eq!(seen.borrow().last().map(|s| s.volume), Some(100));
+    }
+
+    #[test]
+    fn an_observer_may_update_the_store_from_its_first_call() {
+        let scheduler = ManualScheduler::new();
+        let store = Store::new(Audio::default(), scheduler.clone());
+        let target = store.clone();
+        let _subscription = store.observe(move |state| {
+            if !state.muted {
+                target.update(|s| s.muted = true);
+            }
+        });
+        assert!(store.get().muted);
     }
 
     #[test]
@@ -389,9 +366,6 @@ mod tests {
         let store = Store::new(Audio::default(), scheduler.clone());
         let (seen, record) = recorder::<Audio>();
 
-        // A widget's callback that keeps what the widget subscribed to:
-        // dropping the outer subscription drops the inner one from inside
-        // the store's own bookkeeping.
         let inner = store.subscribe(record);
         let outer = store.subscribe(move |_| {
             let _kept = &inner;
@@ -401,15 +375,5 @@ mod tests {
         store.update(|s| s.volume = 1);
         scheduler.run_pending();
         assert!(seen.borrow().is_empty());
-    }
-
-    #[test]
-    fn immediate_scheduler_delivers_inside_update() {
-        let store = Store::new(Audio::default(), Rc::new(ImmediateScheduler));
-        let (seen, record) = recorder::<Audio>();
-        let _subscription = store.subscribe(record);
-
-        store.update(|s| s.volume = 3);
-        assert_eq!(seen.borrow().len(), 1);
     }
 }

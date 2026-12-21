@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Modal dialogs: a shade over the whole output with a dialog in its
-//! middle. Port of `js/ui/modalDialog.js` and `js/ui/dialog.js`.
+//! middle.
 //!
 //! A dialog has a surface of its own, on the overlay layer, mapped only
 //! while the dialog is open. The shade and the dialog are both blurred
-//! (docs/DECISIONS.md, M4), and the surface takes the keyboard, as GNOME's
-//! modal grab does. A dialog fades out as a picture of the screen, which
-//! takes the blur along ([`Frosted`]).
+//! (docs/DECISIONS.md, M4), and the surface takes the keyboard. A dialog
+//! fades out as a picture of the screen, which takes the blur along
+//! ([`Frosted`]).
 //!
 //! The menus' stage and the quick search take the keyboard on that layer
 //! too, and of two such surfaces niri gives it to the older, whichever is
-//! in front. So the open dialogs are kept in a stack ([`Modals`]), as
-//! GNOME keeps its modal grabs, and while one is open everything under it
-//! lets go of the keyboard (docs/DECISIONS.md, "A dialog over a menu").
+//! in front. So the open dialogs are kept in a stack ([`Modals`]), and
+//! while one is open everything under it lets go of the keyboard
+//! (docs/DECISIONS.md, "A dialog over a menu").
 
 pub mod auth;
 pub mod end_session;
@@ -28,27 +28,21 @@ use adw::prelude::*;
 use gniri_core::{Store, Subscription};
 use gniri_services::bluetooth::agent as bluetooth_agent;
 use gniri_services::network::agent as network_agent;
-use gtk::{gdk, gio, glib};
+use gtk::{gdk, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 
 use crate::ipc;
+use crate::monitors;
 use crate::services::Services;
 use crate::surfaces::layer::{self, Anchor, Zone};
 use crate::widgets::frosted::{self, Frosted};
 
-/// modalDialog.js `OPEN_AND_CLOSE_TIME`. The theme's transition on
-/// `.modal-dialog-lightbox` lasts as long.
+/// The theme's transition on `.modal-dialog-lightbox` lasts as long.
 const OPEN_AND_CLOSE_TIME: Duration = Duration::from_millis(100);
 
-/// The dialogs that are open, oldest first: `Main.pushModal`'s stack, for
-/// the keyboard. The newest has it; the stage, the quick search and every
-/// older dialog let go of it while any is open, and take it back as the
-/// last closes.
-///
-/// niri gives the keyboard to the older of two surfaces that take it
-/// exclusively on one layer, though the newer is drawn in front: a dialog
-/// that opened over an open menu was shown, and the keys went to the menu
-/// (docs/DECISIONS.md, "A dialog over a menu").
+/// The dialogs that are open, oldest first. The newest has the keyboard;
+/// the stage, the quick search and every older dialog let go of it while
+/// any is open, and take it back as the last closes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Modals {
     open: Vec<u64>,
@@ -74,7 +68,7 @@ pub struct ModalGrab {
 }
 
 impl ModalGrab {
-    /// Puts a dialog on top of the stack. `Main.pushModal`.
+    /// Puts a dialog on top of the stack.
     pub fn push(modals: &Store<Modals>) -> Self {
         let mut id = 0;
         modals.update(|modals| {
@@ -90,7 +84,6 @@ impl ModalGrab {
 }
 
 impl Drop for ModalGrab {
-    /// `Main.popModal`
     fn drop(&mut self) {
         let id = self.id;
         self.modals
@@ -123,30 +116,13 @@ enum Held {
     },
 }
 
-/// The monitor a dialog opens on: the one called `output` (niri's focused
-/// output), or else the first.
-pub fn monitor(output: Option<&str>) -> Option<gdk::Monitor> {
-    let monitors: Vec<gdk::Monitor> = gdk::Display::default()?
-        .monitors()
-        .iter::<gdk::Monitor>()
-        .filter_map(Result::ok)
-        .collect();
-    monitors
-        .iter()
-        .find(|monitor| output.is_some() && monitor.connector().as_deref() == output)
-        .or(monitors.first())
-        .cloned()
-}
-
 /// One open dialog: its surface, and the parts a dialog fills in.
 #[derive(Clone)]
 pub struct Modal {
     pub window: gtk::ApplicationWindow,
     /// The shade, which fades in and out with the dialog on it.
     lightbox: Frosted,
-    /// `Dialog.contentLayout`
     pub content: gtk::Box,
-    /// `Dialog.buttonLayout`
     buttons: gtk::Box,
     closed: Rc<Cell<bool>>,
     stack: Stack,
@@ -167,11 +143,10 @@ impl Modal {
             Zone::Ignore,
         );
         window.set_keyboard_mode(KeyboardMode::Exclusive);
-        // St shows where the keyboard focus is from the start; GTK would
-        // wait for the first key.
+        // Where the keyboard is shows from the start, not after a first
+        // key.
         window.set_focus_visible(true);
 
-        // `Dialog._createDialog`
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["modal-dialog-content-box"])
@@ -208,7 +183,6 @@ impl Modal {
         }
     }
 
-    /// `Dialog.addButton`
     pub fn add_button(&self, label: &str, action: impl Fn() + 'static) -> gtk::Button {
         let button = gtk::Button::builder()
             .css_classes(["modal-dialog-button"])
@@ -237,7 +211,6 @@ impl Modal {
     }
 
     /// Maps the surface and fades the dialog in, on top of its stack.
-    /// `ModalDialog.open`.
     pub fn open(&self) {
         // Closed already, it would hold its place on the stack for ever.
         if self.closed.get() {
@@ -270,50 +243,32 @@ impl Modal {
             },
         };
         self.held.replace(Some(held));
-        self.window.present();
-        // The surface must be on screen in its closed look before the
-        // class that starts the transition is added.
-        glib::idle_add_local_once({
-            let (lightbox, closed) = (self.lightbox.clone(), Rc::clone(&self.closed));
-            move || {
-                if !closed.get() {
-                    lightbox.open();
-                }
-            }
-        });
+        self.lightbox.present(&self.window);
     }
 
-    /// Fades the dialog out and takes its surface away. `ModalDialog.close`.
-    /// It lets go of the keyboard at once, as `ModalDialog.close` pops its
-    /// grab before the fade: what is typed while it fades is for what is
-    /// under it.
+    /// Fades the dialog out and takes its surface away. It lets go of the
+    /// keyboard at once: what is typed while it fades is for what is under
+    /// it.
     pub fn close(&self) {
         if self.closed.replace(true) {
             return;
         }
         self.window.set_keyboard_mode(KeyboardMode::None);
+        // A second click while it fades would answer again.
+        self.lightbox.set_can_target(false);
         self.held.take();
         // The shade covers its output, and so does the picture: the
         // whole screen as it was, blurred where the shade blurred it.
+        let window = self.window.clone();
         self.lightbox
-            .shoot(frosted::Place::Fill, OPEN_AND_CLOSE_TIME, {
-                let (lightbox, window) = (self.lightbox.clone(), self.window.clone());
-                move |shot| {
-                    lightbox.close(shot);
-                    let animated = gtk::Settings::default()
-                        .is_some_and(|settings| settings.is_gtk_enable_animations());
-                    if animated {
-                        glib::timeout_add_local_once(OPEN_AND_CLOSE_TIME, move || window.destroy());
-                    } else {
-                        window.destroy();
-                    }
-                }
+            .fade_out(frosted::Place::Fill, OPEN_AND_CLOSE_TIME, move || {
+                window.destroy()
             });
     }
 }
 
-/// `Dialog.MessageDialogContent`: a title over a description, both
-/// centred and wrapped to the dialog's width.
+/// A title over a description, both centred and wrapped to the dialog's
+/// width.
 pub struct MessageContent {
     pub root: gtk::Box,
     pub title: gtk::Label,
@@ -372,8 +327,6 @@ struct Dialogs {
     end_session: RefCell<Option<Shown<end_session::Dialog>>>,
     network: RefCell<Option<Shown<network::Dialog>>>,
     pairing: RefCell<Option<Shown<pairing::Dialog>>>,
-    /// Set by a test: behave as if every output had been unplugged.
-    unplugged: Cell<bool>,
 }
 
 impl Dialogs {
@@ -382,11 +335,8 @@ impl Dialogs {
         if self.services.session.state.with(|session| session.locked) {
             return Place::Locked;
         }
-        if self.unplugged.get() {
-            return Place::Nowhere;
-        }
         let output = self.services.niri.with(|niri| niri.focused_output.clone());
-        monitor(output.as_deref()).map_or(Place::Nowhere, Place::On)
+        monitors::named_or_first(output.as_deref()).map_or(Place::Nowhere, Place::On)
     }
 
     /// Opens the end-session dialog, or with `None` closes it.
@@ -421,8 +371,8 @@ impl Dialogs {
                 let dialog = network::open(&self.app, &monitor, &self.services, request);
                 self.network.replace(Some(Shown { monitor, dialog }));
             }
-            // GNOME has no agent while its screen is locked: the answer
-            // is that nobody answered.
+            // Nothing is asked while the screen is locked: the answer is
+            // that nobody answered.
             Place::Locked => self
                 .services
                 .network_agent
@@ -451,23 +401,18 @@ impl Dialogs {
         }
     }
 
+    /// Closes what is open, as the lock screen has the screen now.
+    fn session_locked(&self) {
+        self.show_end_session(self.services.end_session.get());
+        self.show_network(self.services.network_agent.state.get().request.as_ref());
+        self.show_pairing(self.services.bluetooth_agent.state.get().request.as_ref());
+    }
+
     /// The outputs there are have changed. A dialog whose output is gone
     /// opens again where the user is now, and a question that had no
     /// output to be asked on is asked.
     fn outputs_changed(&self) {
-        let present: Vec<gdk::Monitor> = if self.unplugged.get() {
-            Vec::new()
-        } else {
-            gdk::Display::default()
-                .map(|display| {
-                    display
-                        .monitors()
-                        .iter::<gdk::Monitor>()
-                        .filter_map(Result::ok)
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
+        let present = monitors::present();
         // A dialog that is where it can stay is left alone.
         fn misplaced<D>(slot: &RefCell<Option<Shown<D>>>, present: &[gdk::Monitor]) -> bool {
             slot.borrow()
@@ -491,26 +436,8 @@ impl Dialogs {
 /// Shows the shell's own dialogs when their state says so. Dropping it
 /// stops that.
 pub struct Host {
-    dialogs: Rc<Dialogs>,
     _subscriptions: Vec<Subscription>,
-    monitors: Option<(gio::ListModel, glib::SignalHandlerId)>,
-}
-
-impl Host {
-    /// For tests, with [`crate::outputs::Outputs::set_unplugged`]: behave
-    /// as if every output had been unplugged, or plugged in again.
-    pub fn set_unplugged(&self, unplugged: bool) {
-        self.dialogs.unplugged.set(unplugged);
-        self.dialogs.outputs_changed();
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        if let Some((monitors, handler)) = self.monitors.take() {
-            monitors.disconnect(handler);
-        }
-    }
+    _watch: monitors::Watch,
 }
 
 /// Opens each dialog while its state asks for it, on the output the user
@@ -523,9 +450,16 @@ pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
         end_session: RefCell::new(None),
         network: RefCell::new(None),
         pairing: RefCell::new(None),
-        unplugged: Cell::new(false),
     });
     let subscriptions = vec![
+        services.session.state.select(|session| session.locked, {
+            let dialogs = Rc::clone(&dialogs);
+            move |locked| {
+                if *locked {
+                    dialogs.session_locked();
+                }
+            }
+        }),
         services.end_session.select(|kind| *kind, {
             let dialogs = Rc::clone(&dialogs);
             move |kind| dialogs.show_end_session(*kind)
@@ -549,36 +483,22 @@ pub fn host(app: &adw::Application, services: &Rc<Services>) -> Host {
                 }
             }),
     ];
-    let monitors = gdk::Display::default().map(|display| {
-        let monitors = display.monitors();
-        let handler = monitors.connect_items_changed({
-            let dialogs = Rc::downgrade(&dialogs);
-            move |_, _, _, _| {
-                if let Some(dialogs) = dialogs.upgrade() {
-                    dialogs.outputs_changed();
-                }
-            }
-        });
-        (monitors, handler)
-    });
+    let watch = monitors::watch(move || dialogs.outputs_changed());
     Host {
-        dialogs,
         _subscriptions: subscriptions,
-        monitors,
+        _watch: watch,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
-    use gniri_core::{ImmediateScheduler, Store};
+    use gniri_core::{ManualScheduler, Store};
 
     use super::{ModalGrab, Modals};
 
     #[test]
     fn the_newest_open_dialog_is_on_top() {
-        let modals = Store::new(Modals::default(), Rc::new(ImmediateScheduler));
+        let modals = Store::new(Modals::default(), ManualScheduler::new());
         assert!(!modals.with(Modals::any));
         let first = ModalGrab::push(&modals);
         let second = ModalGrab::push(&modals);

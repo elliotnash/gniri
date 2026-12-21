@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use common::{Follower, MockBus, TIMEOUT};
 use gniri_services::desktop_entry::DesktopEntry;
-use gniri_services::search::backend::{self, Options, PROVIDER_TIMEOUT, ProviderSpec};
-use gniri_services::search::{self, Command, Event, Image};
+use gniri_services::search::backend::{self, PROVIDER_TIMEOUT};
+use gniri_services::search::providers::{ProviderSpec, load_providers};
+use gniri_services::search::{self, Command, Event, Image, Options};
 use gniri_services::{Link, Model};
 
 const INTERFACE: &str = "org.gnome.Shell.SearchProvider2";
@@ -79,15 +80,22 @@ impl Installed {
         .unwrap();
     }
 
-    /// What the backend finds installed.
+    /// What the backend finds installed, looked for afresh each time.
+    fn finder(&self) -> impl Fn(&Options) -> Vec<ProviderSpec> + Send + 'static {
+        let root = self.root.clone();
+        move |options| {
+            let applications = [root.join("applications")];
+            load_providers(
+                &[root.join("providers")],
+                |id| DesktopEntry::find_in(id, &applications),
+                &["niri".to_owned()],
+                options,
+            )
+        }
+    }
+
     fn load(&self, options: &Options) -> Vec<ProviderSpec> {
-        let applications = [self.root.join("applications")];
-        backend::load_providers(
-            &[self.root.join("providers")],
-            |id| DesktopEntry::find_in(id, &applications),
-            &["niri".to_owned()],
-            options,
-        )
+        self.finder()(options)
     }
 }
 
@@ -126,10 +134,21 @@ fn add_provider(bus: &mut MockBus, id: &str, initial_results: &str) {
     }
 }
 
-/// Runs the backend with `providers` on the test's bus.
-fn serve(
+/// Gives a provider another way to answer one of its methods.
+fn change_method(bus: &MockBus, id: &str, (method, input, output): (&str, &str, &str), code: &str) {
+    bus.call(
+        &bus_name(id),
+        &object_path(id),
+        MOCK,
+        "AddMethod",
+        &(INTERFACE, method, input, output, code),
+    );
+}
+
+/// Runs the backend on the test's bus with the providers `find` finds.
+fn serve_with(
     bus: &MockBus,
-    providers: Vec<ProviderSpec>,
+    find: impl Fn(&Options) -> Vec<ProviderSpec> + Send + 'static,
     timeout: Duration,
 ) -> Follower<search::State> {
     let link: Link<search::State> = bus.run(move |connection, events, commands| {
@@ -137,12 +156,21 @@ fn serve(
             connection,
             events,
             commands,
-            move |_: &Options| providers.clone(),
+            find,
             Options::default(),
             timeout,
         )
     });
     Follower::new(link)
+}
+
+/// Runs the backend with `providers`, whatever it is told to ask.
+fn serve(
+    bus: &MockBus,
+    providers: Vec<ProviderSpec>,
+    timeout: Duration,
+) -> Follower<search::State> {
+    serve_with(bus, move |_| providers.clone(), timeout)
 }
 
 fn terms(text: &str) -> Vec<String> {
@@ -503,27 +531,7 @@ fn the_choice_of_providers_can_change_while_running() {
             .map(|provider| provider.id.clone())
             .collect()
     };
-    let root = installed.root.clone();
-    let link: Link<search::State> = bus.run(move |connection, events, commands| {
-        let load = move |options: &Options| {
-            let applications = [root.join("applications")];
-            backend::load_providers(
-                &[root.join("providers")],
-                |id| DesktopEntry::find_in(id, &applications),
-                &["niri".to_owned()],
-                options,
-            )
-        };
-        backend::serve(
-            connection,
-            events,
-            commands,
-            load,
-            Options::default(),
-            PROVIDER_TIMEOUT,
-        )
-    });
-    let mut search = Follower::new(link);
+    let mut search = serve_with(&bus, installed.finder(), PROVIDER_TIMEOUT);
     search.wait("both providers", |state| ids(state) == [FILES, NOTES]);
 
     // One is left out; the other still answers.
@@ -550,6 +558,14 @@ fn the_choice_of_providers_can_change_while_running() {
     search.wait("no provider", |state| state.providers.is_empty());
     search.send(Command::Configure(Options::default()));
     search.wait("both providers again", |state| ids(state) == [FILES, NOTES]);
+
+    // One that is installed now.
+    const TASKS: &str = "org.example.Tasks";
+    installed.provider(TASKS, "Tasks", "");
+    search.send(Command::Configure(Options::default()));
+    search.wait("the new provider", |state| {
+        ids(state) == [FILES, NOTES, TASKS]
+    });
 }
 
 /// The names of what `id` shows.
@@ -608,6 +624,54 @@ fn an_expanded_provider_shows_everything_it_found() {
     search.state.predict(&command);
     search.send(command);
     assert_eq!(shown(&search.state, FILES).len(), 5);
+
+    // And all of them once more.
+    let command = Command::Expand(Some(FILES.to_owned()));
+    search.state.predict(&command);
+    search.send(command);
+    search.wait("all of Files again", |state| shown(state, FILES).len() == 7);
+
+    // What was asked for and is no longer wanted when it comes.
+    search_for(&mut search, "slow");
+    let command = Command::Expand(None);
+    search.state.predict(&command);
+    search.send(command);
+    search.wait("the last search to start", search::State::searching);
+    search.wait("the last answers", |state| !state.searching());
+    assert_eq!(shown(&search.state, FILES).len(), 5);
+}
+
+#[test]
+fn one_provider_that_is_late_does_not_cut_another_short() {
+    let Some(mut bus) = MockBus::start() else {
+        return;
+    };
+    const FILES: &str = "org.example.Files";
+    const NOTES: &str = "org.example.Notes";
+    const PATIENCE: Duration = Duration::from_secs(3);
+    let installed = Installed::new("late");
+    installed.provider(FILES, "Files", "");
+    installed.provider(NOTES, "Notes", "");
+    add_provider(&mut bus, FILES, INITIAL_RESULTS);
+    add_provider(&mut bus, NOTES, "import time\ntime.sleep(8)\nret = []");
+
+    let mut search = serve(&bus, installed.load(&Options::default()), PATIENCE);
+    search.wait("the providers", |state| state.providers.len() == 2);
+    let asked = Instant::now();
+    search_for(&mut search, "calc");
+    search.wait("the answer of Files", |state| {
+        shown(state, FILES).len() == 5
+    });
+
+    // Describing the rest of what Files found takes longer than Notes has.
+    let slow = format!("import time\ntime.sleep(1.5)\n{RESULT_METAS}");
+    change_method(&bus, FILES, ("GetResultMetas", "as", "aa{sv}"), &slow);
+    std::thread::sleep(Duration::from_secs(2).saturating_sub(asked.elapsed()));
+    let command = Command::Expand(Some(FILES.to_owned()));
+    search.state.predict(&command);
+    search.send(command);
+    search.wait("Notes to be given up on", |state| !state.searching());
+    search.wait("all of Files", |state| shown(state, FILES).len() == 7);
 }
 
 #[test]
@@ -623,27 +687,7 @@ fn a_provider_left_out_mid_search_takes_only_its_own_results_away() {
     add_provider(&mut bus, FILES, INITIAL_RESULTS);
     add_provider(&mut bus, NOTES, INITIAL_RESULTS);
 
-    let root = installed.root.clone();
-    let link: Link<search::State> = bus.run(move |connection, events, commands| {
-        let load = move |options: &Options| {
-            let applications = [root.join("applications")];
-            backend::load_providers(
-                &[root.join("providers")],
-                |id| DesktopEntry::find_in(id, &applications),
-                &["niri".to_owned()],
-                options,
-            )
-        };
-        backend::serve(
-            connection,
-            events,
-            commands,
-            load,
-            Options::default(),
-            PROVIDER_TIMEOUT,
-        )
-    });
-    let mut search = Follower::new(link);
+    let mut search = serve_with(&bus, installed.finder(), PROVIDER_TIMEOUT);
     search.wait("both providers", |state| state.providers.len() == 2);
     search_for(&mut search, "report");
     search.wait("both answers", |state| {
@@ -661,4 +705,16 @@ fn a_provider_left_out_mid_search_takes_only_its_own_results_away() {
     });
     assert_eq!(search.state.terms, terms("report"), "the search goes on");
     assert_eq!(shown(&search.state, FILES).len(), 5);
+
+    // The same choice again: nobody is asked anything.
+    search.send(Command::Configure(Options {
+        enabled: true,
+        disabled: vec![NOTES.to_owned()],
+    }));
+    search.send(Command::LaunchSearch {
+        provider: FILES.to_owned(),
+        terms: terms("report"),
+    });
+    wait_for_call(&bus, FILES, "LaunchSearch");
+    assert_eq!(calls(&bus, FILES, "GetInitialResultSet").len(), 2);
 }

@@ -1,8 +1,7 @@
-# The gniri configuration every test run uses, in place of the user's.
-# It mirrors the GNOME settings the reference captures were taken with:
-# 12-hour clock with the date, battery percentage shown.
+# The gniri configuration of every test run. It mirrors the GNOME settings the
+# reference was captured with.
 
-# GNOME's rule: the captures are dark, whatever a scene's Dark Style says.
+# The captures are dark, whatever a scene's Dark Style says.
 [appearance]
 style = "prefer-dark"
 
@@ -12,9 +11,8 @@ format = "12h"
 [panel]
 show_battery_percentage = true
 
-# The dash as it was on the reference screen. The nested output is too
-# low for 64px icons by GNOME's own rule (crates/shell/src/overview/
-# layout.rs, where that rule is tested); the captures have them.
+# As on the reference screen: the nested output is too low for 64px icons by
+# the dash's own rule (crates/shell/src/overview/layout.rs).
 [dash]
 favorites = [
     "app.zen_browser.zen",
@@ -26,9 +24,8 @@ favorites = [
 ]
 icon_size = 64
 
-# A nested session counts its own idle time: the nested window not being
-# touched, while its user works beside it. Nothing may dim the real screen
-# or lock the real session for that, in the runs that have no fixture.
+# A nested session is idle while its user works beside it, and must not dim
+# the real screen or lock the real session for that.
 [idle]
 blank_after = 0
 
@@ -36,7 +33,5 @@ blank_after = 0
 automatic = false
 on_suspend = false
 
-# What starts Claude Code in a terminal. Under a fixture nothing is started;
-# the command log says what would have been.
 [claude]
 terminal = ["ghostty", "-e"]

@@ -1,81 +1,78 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The app grid, and the icons the dash and the search share with it.
-// Upstream: widgets/_app-grid.scss.
-//
-// Widget tree (crates/shell/src/overview/app_grid.rs and icon.rs):
-//
-//   box.app-display                     AppDisplay
-//     GniriIconGrid.icon-grid             .icon-grid
-//       button.overview-tile                .overview-tile
-//         overlay
-//           GniriSquareBin.overview-icon.overview-icon-with-label
-//             box                             its St.BoxLayout
-//               image                           StIcon
-//               label                           StLabel
-//           box.app-grid-running-dot        .app-grid-running-dot
-//       button.page-navigation-arrow        .page-navigation-arrow
-//     box.page-indicators                 .page-indicators
-//       button.page-indicator               .page-indicator
-//         box.page-indicator-icon             .page-indicator-icon
-//
-// `.icon-grid`'s row and column spacing and page padding are St
-// properties, read by `IconGridLayout`. GTK has none like them: they are
-// in crates/shell/src/overview/app_grid.rs, and below as tokens, which a
-// test holds the code against.
-//
-// Only the geometry is here; the colours are blur-my-shell's
-// (_bms-overview.scss).
-
-$app_icon_size: 96px;
 $overview_tile_radius: $base_border_radius * 3;
 $overview_tile_padding: $base_padding * 2;
 $running_dot_size: 5px;
 $page_indicator_size: 10px;
-// pageIndicators.js INDICATOR_INACTIVE_SCALE, _SCALE_PRESSED and _OPACITY
-$page_indicator_inactive_scale: 0.667;
-$page_indicator_pressed_scale: 0.5;
-$page_indicator_inactive_opacity: 0.5;
 
-// items in the app grid and dash
 .overview-tile {
     all: unset;
-    // override the %tile style
     border-radius: $overview_tile_radius;
     padding: $overview_tile_padding;
     transition: background-color $tile_transition $st_transition_easing;
 
-    // item with a label
     .overview-icon-with-label {
         > box { border-spacing: $base_padding; }
 
         label { @include st_line_height; }
     }
+
+    image { transition: transform 250ms $ease_out_quad; }
+
+    // Dropping what is dragged on it would make a folder of the two: its icon
+    // shrinks to the size it would have there.
+    image.folder-preview { transform: scale(0.4); }
 }
 
-// app folders: their icon is four of their applications' (code).
+.controls-manager {
+    .icon-grid .overview-tile {
+        @include overview-item($overview_hover, $overview_active, rgba(255, 255, 255, bms-pick(0.24, 0.38)));
 
-// An application something dragged onto would make a folder with: its
-// icon shrinks to the size it would have in the folder's icon
-// (`AppIcon._showFolderPreview`, eased as Clutter eases by default).
-.overview-tile image.folder-preview {
-    transform: scale(0.4);
+        // Brighter than one pointed at.
+        @if $bms_light {
+            &.selected { background-color: rgba(255, 255, 255, 0.19); }
+        }
+
+        &.drop {
+            background-color: $overview_active;
+            box-shadow: inset 0 0 0 2px st-transparentize(-st-accent-color, 0.2);
+        }
+
+        &.app-folder {
+            background-color: rgba(255, 255, 255, bms-pick(0.1, 0.58));
+
+            &:hover, &.selected { background-color: rgba(255, 255, 255, bms-pick(0.13, 0.78)); }
+            &:active, &.drop { background-color: rgba(255, 255, 255, bms-pick(0.19, 0.9)); }
+
+            @if $bms_light {
+                label { color: $overview_card_fg_color; }
+            }
+        }
+    }
+
+    .app-grid-running-dot,
+    .page-indicator-icon { background-color: $system_fg_color; }
+
+    .page-navigation-arrow {
+        color: $overview_card_fg_color;
+        background-color: $overview_card_color;
+        border: 1px solid $overview_card_border_color;
+
+        &:hover { background-color: bms-pick($overview_hover, rgba(255, 255, 255, 0.78)); }
+        &:active { background-color: bms-pick($overview_active, rgba(255, 255, 255, 0.9)); }
+    }
 }
 
-.overview-tile image {
-    transition: transform 250ms $ease_out_quad;
-}
-
-// The dialog an app folder opens in (overview/folder.rs). Its size and
-// corners are in the code too, which draws the blur behind it.
+// The dialog's size and corners are also in the code, which draws the blur
+// behind it (crates/shell/src/overview/folder.rs).
 $app_folder_size: 720px;
 $app_folder_radius: $modal_radius * 4;
-// appDisplay.js FOLDER_DIALOG_ANIMATION_TIME
 $app_folder_animation_time: 200ms;
+$app_folder_shade: rgba(0, 0, 0, 51 / 255);
+$app_folder_shade_lighter: rgba(0, 0, 0, 21 / 255);
 
-// The open folder's own icon fades out as its dialog opens, and back in
-// for the second half of its closing (`FolderIcon`'s handler of
-// 'open-state-changed').
+// An open folder's icon fades out as its dialog opens, and back in for the
+// second half of its closing.
 .app-display .overview-tile.folder-open {
     opacity: 0;
     transition: background-color $tile_transition $st_transition_easing,
@@ -88,51 +85,75 @@ $app_folder_animation_time: 200ms;
                         ($app_folder_animation_time * 0.5);
 }
 
-// Its shade fades in and out (`_zoomAndFadeIn` eases the background
-// colour); the dialog itself zooms, in the code.
 .app-folder-dialog-container {
+    background-color: transparent;
     transition: background-color $app_folder_animation_time $ease_out_quad;
+
+    &.open { background-color: $app_folder_shade; }
+    &.open.lighter { background-color: $app_folder_shade_lighter; }
 }
 
 .app-folder-dialog {
+    color: $bms_popup_fg_color;
+    background-color: $bms_popup_tint;
+    border: 1px solid bms-pick(rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.05));
     border-radius: $app_folder_radius;
     padding: 0 1px;
 
     .folder-name-container {
         padding: ($base_padding * 4) ($base_padding * 6) 0;
 
-        .folder-name-label,
-        .folder-name-entry {
-            // %title_1
-            font-weight: 800;
-            font-size: 20pt;
-        }
+        .folder-name-label { @include title_1; }
 
         .folder-name-entry {
             all: unset;
+            @include title_1;
+            caret-color: currentColor;
             min-width: 12em;
             border-radius: $base_border_radius;
-            padding: 9px;
+            padding: 0 9px;
         }
+    }
+
+    .icon-button,
+    .page-navigation-arrow {
+        color: $bms_popup_fg_color;
+        background-color: bms-ink(0.1);
+        border: 1px solid bms-ink(0.05);
+
+        &:hover { background-color: bms-ink(0.15); border-color: bms-ink(bms-pick(0.12, 0.08)); }
+        &:active, &:checked { background-color: bms-ink(0.3); border-color: bms-ink(bms-pick(0.16, 0.12)); }
+        @include bms-focus-ring;
     }
 
     .icon-button { min-width: em_at_most(16px); }
 
-    .page-indicators {
-        margin-bottom: $base_padding * 4;
+    // As specific as the app grid's own tiles, which are white when pointed at.
+    .icon-grid .overview-tile { @include overview-item-on-card; }
+
+    .page-indicators { margin-bottom: $base_padding * 4; }
+
+    .page-indicator-icon {
+        background-color: bms-pick(rgba(255, 255, 255, 0.45), rgba(34, 34, 38, 0.55));
     }
+    .page-indicator:hover .page-indicator-icon {
+        background-color: bms-pick(rgba(255, 255, 255, 0.7), rgba(34, 34, 38, 0.75));
+    }
+    .page-indicator.current .page-indicator-icon {
+        background-color: bms-pick(rgba(255, 255, 255, 0.9), #222226);
+    }
+
+    .app-grid-running-dot { background-color: bms-pick($system_fg_color, #222226); }
 }
 
-// Running app indicator (also shown in dash)
+// Under an application's icon here, in the dash and among the results.
 .app-grid-running-dot {
     min-height: $running_dot_size;
     min-width: $running_dot_size;
     border-radius: $running_dot_size;
-    // `offset-y: 6px`: it hangs below the icon's box.
     transform: translateY($base_padding);
 }
 
-// App Grid pagination indicators
 .page-indicator {
     all: unset;
     padding: $base_padding ($base_padding * 2) 0;
@@ -141,15 +162,14 @@ $app_folder_animation_time: 200ms;
         min-width: $page_indicator_size;
         min-height: $page_indicator_size;
         border-radius: $forced_circular_radius;
-        // `PageIndicators._updateIndicator`
-        transform: scale($page_indicator_inactive_scale);
-        opacity: $page_indicator_inactive_opacity;
+        transform: scale(0.667);
+        opacity: 0.5;
         transition: transform 400ms $st_transition_easing,
                     opacity 400ms $st_transition_easing;
     }
 
     &:hover .page-indicator-icon { opacity: 1; }
-    &:active .page-indicator-icon { transform: scale($page_indicator_pressed_scale); }
+    &:active .page-indicator-icon { transform: scale(0.5); }
 
     &.current .page-indicator-icon {
         transform: none;
@@ -157,7 +177,6 @@ $app_folder_animation_time: 200ms;
     }
 }
 
-// page navigation
 .page-navigation-arrow {
     all: unset;
     margin: $base_padding;
@@ -176,7 +195,8 @@ $app_folder_animation_time: 200ms;
 :root {
     --gniri-app-folder-size: #{$app_folder_size};
     --gniri-app-folder-radius: #{$app_folder_radius};
-    // .icon-grid
+    // GTK has no such properties: crates/shell/src/overview/app_grid.rs has
+    // them too, and a test compares.
     --gniri-icon-grid-row-spacing: #{$base_padding * 2};
     --gniri-icon-grid-column-spacing: #{$base_padding * 2};
     --gniri-icon-grid-max-row-spacing: #{$base_padding * 6};
@@ -192,4 +212,6 @@ $app_folder_animation_time: 200ms;
     --gniri-page-arrow-margin: #{$base_padding};
     --gniri-page-arrow-padding: #{$base_padding * 3};
     --gniri-page-arrow-size: #{$medium_icon_size};
+    --gniri-bms-folder-shade: #{$app_folder_shade};
+    --gniri-bms-folder-shade-lighter: #{$app_folder_shade_lighter};
 }

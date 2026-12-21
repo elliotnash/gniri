@@ -1,20 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The top bar's contents. Port of `js/ui/panel.js`.
-//!
-//! Layout as in GNOME's user session: activities on the left, the clock in
-//! the centre, and on the right the screen-sharing indicator, the keyboard
-//! layout and the system status button. Before those, the applications'
-//! indicators, which GNOME shows only with its AppIndicator extension, and
-//! before the clock what is playing, which GNOME does not show.
-
 mod activities;
 mod arrow;
 mod claude;
 mod clock;
 mod computer_use;
-
-pub use computer_use::tool_name as computer_use_tool;
 mod keyboard;
 mod marker;
 mod media;
@@ -27,23 +17,31 @@ use std::rc::Rc;
 use gniri_core::Subscription;
 use gniri_services::claude::Attention;
 use gtk::prelude::*;
+use gtk4_layer_shell::Layer;
 
+use crate::menus::PanelMenu;
 use crate::services::Services;
+use crate::surfaces::tips::Tips;
 use crate::widgets::boxpointer::Rect;
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 
+pub use computer_use::tool_name as computer_use_tool;
 pub use tray::open_menu as open_tray_menu;
+
 /// The bar and what keeps it up to date. Dropping it stops the updates.
 pub struct Bar {
     pub widget: gtk::CenterBox,
     /// What Claude Code's menu and cards open under.
     pub claude: gtk::Button,
+    _tips: Rc<Tips>,
     _subscriptions: Vec<Subscription>,
 }
 
 /// Builds the bar for the output called `output` (its connector name).
 pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     let mut subscriptions = Vec::new();
+    let tips = Tips::new(Layer::Top);
 
     let side = |name: &str| {
         let side = sliding::row(0);
@@ -63,9 +61,14 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
     });
     centre.append(&clock::build(services, output, &mut subscriptions));
     centre.append(&media::build(services, &centre, &mut subscriptions));
-    right.append(&tray::build(services, output, &mut subscriptions));
+    right.append(&tray::build(services, output, &tips, &mut subscriptions));
     right.append(&screencast::build(services, &mut subscriptions));
-    right.append(&computer_use::build(services, output, &mut subscriptions));
+    right.append(&computer_use::build(
+        services,
+        output,
+        &tips,
+        &mut subscriptions,
+    ));
     right.append(&keyboard::build(services, &mut subscriptions));
     right.append(&status::build(services, output, &mut subscriptions));
 
@@ -77,21 +80,17 @@ pub fn build(services: &Rc<Services>, output: Option<&str>) -> Bar {
         .end_widget(&right)
         .build();
 
-    // Transparent while the overview is open, like `#panel:overview`.
     subscriptions.push(services.niri.select(|niri| niri.overview_open, {
         let bar = bar.clone();
         move |open| {
-            if *open {
-                bar.add_css_class("overview");
-            } else {
-                bar.remove_css_class("overview");
-            }
+            set_class(&bar, "overview", *open);
         }
     }));
 
     Bar {
         widget: bar,
         claude,
+        _tips: tips,
         _subscriptions: subscriptions,
     }
 }
@@ -101,7 +100,7 @@ fn button(child: &impl IsA<gtk::Widget>) -> gtk::Button {
     gtk::Button::builder()
         .css_classes(["panel-button"])
         .child(child)
-        // The panel takes no keyboard focus yet.
+        // The bar's surface never has the keyboard.
         .focusable(false)
         .build()
 }
@@ -126,12 +125,37 @@ fn mark(widget: &impl IsA<gtk::Widget>, attention: Attention) {
         ("claude-waiting", Attention::Waiting),
         ("claude-finished", Attention::Finished),
     ] {
-        crate::overview::icon::set_class(widget, class, attention == wanted);
+        set_class(widget, class, attention == wanted);
     }
 }
 
-/// Sets or clears the `:checked` look GNOME gives a panel button whose menu
-/// (or the overview) is open.
+/// Has a click on `button` open `menu`, or close it, and the button look
+/// pressed while it is open.
+fn open_on_click(
+    button: &gtk::Button,
+    menu: PanelMenu,
+    services: &Rc<Services>,
+    output: Option<&str>,
+) -> Subscription {
+    let output: Option<String> = output.map(str::to_owned);
+    button.connect_clicked({
+        let (services, output) = (Rc::clone(services), output.clone());
+        move |_| {
+            services
+                .menus
+                .update(|menus| menus.toggle(menu, output.as_deref()));
+        }
+    });
+    services
+        .menus
+        .select(move |menus| menus.is_open(menu, output.as_deref()), {
+            let button = button.clone();
+            move |open| set_checked(&button, *open)
+        })
+}
+
+/// Sets or clears the `:checked` look of a panel button whose menu (or the
+/// overview) is open.
 fn set_checked(button: &gtk::Button, checked: bool) {
     if checked {
         button.set_state_flags(gtk::StateFlags::CHECKED, false);

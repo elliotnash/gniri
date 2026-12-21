@@ -4,16 +4,6 @@
 //! closes as the song goes on, the line that is sung or the song's title,
 //! and over its end, under the pointer, the player's buttons.
 //!
-//! ```text
-//! box.panel-button.media-button
-//!   overlay
-//!     box
-//!       button.media-cover
-//!       .media-words
-//!     box.media-controls
-//!       button            previous, play or pause, next
-//! ```
-//!
 //! A click on the cover plays or pauses, and one anywhere else brings the
 //! player up, as on its card in the date menu.
 
@@ -33,12 +23,15 @@ use gtk::glib;
 use gtk::prelude::*;
 
 use crate::services::Services;
+use crate::timer::Timer;
+use crate::widgets::motion::animated;
+use crate::widgets::set_class;
 use crate::widgets::sliding;
 use cover::{Cover, RING_STEPS};
 use words::{Motion, Pace, Words};
 
-/// How often words that light up are drawn. The light's edge is soft: it
-/// needs half the frames that scrolling does.
+/// How often words that light up are drawn, which their light's soft edge
+/// needs no more than. A line that scrolls is drawn at every frame.
 const FRAME: Duration = Duration::from_micros(1_000_000 / 30);
 
 struct Inner {
@@ -54,7 +47,7 @@ struct Inner {
     /// Better ones, for when the line that came at this time is over.
     better: RefCell<Option<(Duration, Arc<Lyrics>)>>,
     tick: RefCell<Option<gtk::TickCallbackId>>,
-    wake: RefCell<Option<glib::SourceId>>,
+    wake: Timer,
 }
 
 /// A song, for telling one from the next.
@@ -98,11 +91,7 @@ impl Inner {
         if new_song || other_cover || self.cover.is_bare() {
             self.cover.set_cover(player.cover.as_ref());
         }
-        if player.status == Status::Playing {
-            self.pill.remove_css_class("paused");
-        } else {
-            self.pill.add_css_class("paused");
-        }
+        set_class(&self.pill, "paused", player.status != Status::Playing);
         self.play_pause.set_icon_name(player.play_pause_icon());
         self.previous.set_sensitive(player.can_go_previous);
         self.next.set_sensitive(player.can_go_next);
@@ -164,7 +153,7 @@ impl Inner {
                 self.lyrics.replace(better);
             }
             let lyrics = self.lyrics.borrow();
-            let calm = !self.pill.settings().is_gtk_enable_animations();
+            let calm = !animated();
             let motion = match lyrics.at(at) {
                 Some(line) if calm => self.words.show(&line.text, Pace::Still),
                 Some(line) => self.words.sing(line, at),
@@ -203,20 +192,16 @@ impl Inner {
     }
 
     fn wake_after(self: &Rc<Self>, wait: Option<Duration>) {
-        if let Some(wake) = self.wake.take() {
-            wake.remove();
-        }
         let Some(wait) = wait else {
+            self.wake.cancel();
             return;
         };
         let inner = Rc::downgrade(self);
-        let wake = glib::timeout_add_local_once(wait.max(Duration::from_millis(1)), move || {
+        self.wake.set(wait.max(Duration::from_millis(1)), move || {
             if let Some(inner) = inner.upgrade() {
-                inner.wake.take();
                 inner.follow();
             }
         });
-        self.wake.replace(Some(wake));
     }
 
     fn follow_frames(self: &Rc<Self>) {
@@ -302,9 +287,19 @@ pub fn build(
         lyrics: RefCell::default(),
         better: RefCell::default(),
         tick: RefCell::default(),
-        wake: RefCell::default(),
+        wake: Timer::default(),
     });
     connect_input(&inner, &cover_button);
+    // How far a line has been sung is measured in its font, which it has only
+    // once it is in a window.
+    inner.words.widget.connect_map({
+        let inner = Rc::downgrade(&inner);
+        move |_| {
+            if let Some(inner) = inner.upgrade() {
+                inner.follow();
+            }
+        }
+    });
     let pointer = gtk::EventControllerMotion::new();
     pointer.connect_contains_pointer_notify({
         let inner = Rc::downgrade(&inner);
@@ -329,7 +324,6 @@ pub fn build(
             inner.show(player);
         }
     };
-    show();
     subscriptions.push(
         services
             .mpris
@@ -339,7 +333,7 @@ pub fn build(
                 move |_| show()
             }),
     );
-    subscriptions.push(services.lyrics.state.select(Clone::clone, {
+    subscriptions.push(services.lyrics.state.subscribe({
         let show = show.clone();
         move |_| show()
     }));

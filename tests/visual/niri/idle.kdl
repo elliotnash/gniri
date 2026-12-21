@@ -1,0 +1,7 @@
+// The test configuration, with niri on the session bus, where it answers for
+// the idle time: outside a session of its own it has to be told to.
+include "test.kdl"
+
+debug {
+    dbus-interfaces-in-non-session-instances
+}

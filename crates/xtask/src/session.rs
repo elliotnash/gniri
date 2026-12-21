@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A nested niri session running gniri, for development and visual tests.
-//!
-//! niri runs as a window inside the current Wayland session (its winit
-//! backend), or with `--headless` inside a headless mutter that shows
-//! nothing (crates/xtask/src/host.rs). The session gets a private D-Bus
-//! session bus, so gniri can own names such as
-//! `org.freedesktop.Notifications` that the host desktop already holds, and
-//! a private `XDG_RUNTIME_DIR` (crates/xtask/src/runtime.rs), so nothing it
-//! does leaks into the real session.
+//! A nested niri running gniri, in a window of the current Wayland session or
+//! with `--headless` in a headless mutter (host.rs). It has a D-Bus session
+//! bus of its own, so that gniri can own names the desktop around it already
+//! holds, and an `XDG_RUNTIME_DIR` of its own (runtime.rs).
 
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -27,45 +21,73 @@ use niri_ipc::socket::Socket;
 use niri_ipc::{Action, Event, Request, Response};
 
 use crate::host;
+use crate::pointer::Pointer;
+use crate::processes::Group;
 use crate::runtime::{self, RuntimeDir};
+
+const CONFIG: &str = "gniri.toml";
 
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct SessionOptions {
-    /// Names the log and ready files of this run.
+    /// Names its log files.
     pub name: String,
-    pub niri_config: Option<PathBuf>,
+    /// What gniri shows in place of the system's state, as TOML.
+    pub fixture: Option<String>,
+    /// As TOML, for a session that changes it ([`Session::configure`]);
+    /// otherwise the one all test runs share.
+    pub config: Option<String>,
+    /// An image or a colour.
+    pub wallpaper: Option<String>,
+    /// Whether the shell reacts to the pointer.
+    pub pointer: bool,
+    pub niri_config: PathBuf,
+    /// `GSK_RENDERER`.
     pub renderer: String,
-    pub gniri_args: Vec<String>,
+    pub language: Language,
+}
+
+impl Default for SessionOptions {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            fixture: None,
+            config: None,
+            wallpaper: None,
+            pointer: true,
+            niri_config: niri_config("test"),
+            renderer: "vulkan".to_owned(),
+            language: Language::english(),
+        }
+    }
+}
+
+pub fn niri_config(name: &str) -> PathBuf {
+    workspace_root().join(format!("tests/visual/niri/{name}.kdl"))
 }
 
 pub struct Session {
     /// `dbus-run-session`, whose child is niri, whose child is gniri.
-    process: Child,
+    process: Group,
     gniri_pid: u32,
-    /// The gniri binary the session runs.
     gniri: PathBuf,
     gniri_socket: PathBuf,
-    /// What the shell was started with: its helpers get the same.
+    /// The helpers are given the same.
     gniri_args: Vec<String>,
     /// Names the log files of this run.
     name: String,
-    /// The helper processes started so far (`lock`, `polkit`), which
-    /// have widgets of their own to dump.
+    /// Those started so far (`lock`, `polkit`), which have widgets of their
+    /// own to dump.
     helpers: RefCell<Vec<String>>,
     pub niri_socket: PathBuf,
-    /// The name of the nested compositor's socket in `runtime`. The host's
-    /// may well have the same name, in the user's runtime directory.
+    /// The name of a socket in the session's runtime directory; the host's
+    /// may have the same name in the user's.
     wayland_display: String,
-    /// The language the session's processes run in.
-    language: Language,
-    /// The session's `XDG_RUNTIME_DIR`, removed after the session has ended.
-    runtime: RuntimeDir,
+    pointer: RefCell<Option<Pointer>>,
+    environment: Environment,
 }
 
-/// The language of a session: its locale, and the list gettext goes by
-/// before it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Language {
     pub locale: String,
@@ -73,9 +95,7 @@ pub struct Language {
 }
 
 impl Language {
-    /// What every comparison with the reference runs in, whatever the
-    /// language of the session around it: the reference was captured in
-    /// American English.
+    /// The reference was captured in American English.
     pub fn english() -> Self {
         Self {
             locale: "en_US.UTF-8".to_owned(),
@@ -92,24 +112,86 @@ impl Language {
     }
 }
 
-/// What the user's GTK stylesheet says in a test session. gniri keeps such
-/// a stylesheet out; if it did not, every widget would be wrong.
+/// gniri keeps the user's GTK stylesheet out; if it did not, this would make
+/// every widget wrong.
 const USER_CSS: &str = "* { min-height: 97px; border-radius: 0; color: red; }\n";
 
-/// A config directory for the test sessions: not the user's, and with a
-/// GTK stylesheet that must not show.
-fn config_home() -> Result<PathBuf> {
-    let directory = visual_dir()?.join("session-config");
+fn config_home(runtime: &Path) -> Result<PathBuf> {
+    let directory = runtime.join("config");
     fs::create_dir_all(directory.join("gtk-4.0"))?;
     fs::write(directory.join("gtk-4.0/gtk.css"), USER_CSS)?;
     Ok(directory)
+}
+
+struct Environment {
+    runtime: RuntimeDir,
+    renderer: String,
+    language: Language,
+}
+
+impl Environment {
+    fn apply(&self, command: &mut Command) -> Result<()> {
+        let runtime = self.runtime.path();
+        command
+            .env("GNIRI_INSTANCE", "test")
+            .env("GNIRI_STRICT_CSS", "1")
+            .env("GSK_RENDERER", &self.renderer)
+            // No accessibility bus on the private session bus.
+            .env("GTK_A11Y", "none")
+            .env("GSETTINGS_BACKEND", "memory")
+            .env("XDG_CONFIG_HOME", config_home(runtime)?)
+            .env("XDG_STATE_HOME", runtime.join("state"))
+            .env("XDG_DATA_DIRS", data_dirs(runtime)?);
+        // The user's Claude Code sessions don't show, unless the caller
+        // points to some.
+        if std::env::var_os("GNIRI_CLAUDE_DIR").is_none() {
+            command.env("GNIRI_CLAUDE_DIR", runtime.join("claude"));
+        }
+        self.language.apply(command);
+        self.runtime.apply(command);
+        Ok(())
+    }
+}
+
+/// Runs `program` with its output in `log`: niri gives what it starts no way
+/// to redirect it.
+fn logged(log: &Path, program: &Path, arguments: &[String]) -> Result<Vec<String>> {
+    let text = |path: &Path| -> Result<String> {
+        Ok(path
+            .to_str()
+            .with_context(|| format!("non-UTF-8 path {}", path.display()))?
+            .to_owned())
+    };
+    let mut command = [
+        "sh",
+        "-c",
+        r#"log="$1"; shift; exec "$@" >"$log" 2>&1"#,
+        "sh",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    command.push(text(log)?);
+    command.push(text(program)?);
+    command.extend_from_slice(arguments);
+    Ok(command)
+}
+
+fn log_file(session: &str, process: &str) -> Result<PathBuf> {
+    Ok(visual_dir()?.join(format!("logs/{session}-{process}.log")))
+}
+
+/// Moved into place, as an editor saves, so that nobody reads half of it.
+fn replace_file(path: &Path, contents: &str) -> Result<()> {
+    let partial = path.with_extension("partial");
+    fs::write(&partial, contents)?;
+    fs::rename(&partial, path).with_context(|| format!("writing {}", path.display()))
 }
 
 fn data_dir(runtime: &Path) -> PathBuf {
     runtime.join("data")
 }
 
-/// The user's `XDG_DATA_DIRS`, after a directory of the session's own.
+/// The user's, after a directory of the session's own.
 fn data_dirs(runtime: &Path) -> Result<OsString> {
     let own = data_dir(runtime);
     fs::create_dir_all(own.join("applications"))?;
@@ -121,7 +203,6 @@ fn data_dirs(runtime: &Path) -> Result<OsString> {
     )?)
 }
 
-/// The workspace root: two levels above this crate.
 pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -130,24 +211,20 @@ pub fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Where screenshots, logs and reports go. Created on demand.
+pub fn shared_config() -> PathBuf {
+    workspace_root().join("tests/visual/scenes/config.toml")
+}
+
+/// Where pictures, logs and reports go.
 pub fn visual_dir() -> Result<PathBuf> {
     let dir = workspace_root().join("target/visual");
     fs::create_dir_all(dir.join("logs"))?;
     Ok(dir)
 }
 
-/// Fails if the host screen is locked or blanked.
-///
-/// Nested niri only draws while the host compositor shows its window. Behind
-/// a lock screen it stops completely, IPC included, so a run would hang until
-/// the timeout (docs/DECISIONS.md, S8). Hosts without the GNOME screensaver
-/// interface are not checked, nor asked: a call to a name nobody has waits
-/// for the bus to give up on starting its owner.
-///
-/// A host that is niri with gniri's lock screen up is another matter: the
-/// nested session goes on, only slowly, since the host draws it a frame
-/// now and then. A run then waits longer for everything.
+/// Nested niri only draws while the host shows its window. Behind GNOME's
+/// lock screen it stops completely, IPC included, so a run would hang until
+/// the timeout. Behind gniri's it goes on slowly.
 fn check_host_is_showing() -> Result<()> {
     if !session_bus_has("org.gnome.ScreenSaver") {
         if host_session_is_locked() && PATIENCE.swap(LOCKED_PATIENCE, Ordering::Relaxed) == 1 {
@@ -172,14 +249,14 @@ fn check_host_is_showing() -> Result<()> {
     }
 }
 
-/// Whether the host session is GNOME's, whose session manager
-/// `gnome-session-inhibit` asks. Where it is installed but the session is
-/// another (niri with gniri, say), it fails without running anything.
+/// Where `gnome-session-inhibit` is installed but the session is another's,
+/// it fails without running anything.
 fn gnome_session_manager_runs() -> bool {
     on_path("gnome-session-inhibit") && session_bus_has("org.gnome.SessionManager")
 }
 
-/// Whether some program has `name` on the session bus.
+/// Asked of the bus: a call to a name nobody has waits for the bus to give up
+/// on starting its owner.
 fn session_bus_has(name: &str) -> bool {
     Command::new("gdbus")
         .args(["call", "--session", "--dest", "org.freedesktop.DBus"])
@@ -190,12 +267,10 @@ fn session_bus_has(name: &str) -> bool {
         .is_ok_and(|output| output.stdout.starts_with(b"(true"))
 }
 
-/// The size every comparison with the reference assumes of the nested
-/// output, in the host's logical pixels: the size nested niri asks for its
-/// window, which GNOME gives it.
+/// What nested niri asks for, in the host's logical pixels, and what the
+/// comparisons with the reference assume.
 const NESTED_SIZE: (i32, i32) = (1280, 800);
 
-/// The socket of the niri this process runs in, if it runs in one.
 fn host_niri_socket() -> Option<PathBuf> {
     if host::display().is_some() {
         return None;
@@ -205,7 +280,6 @@ fn host_niri_socket() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The process whose child `pid` is.
 fn parent_of(pid: i32) -> Option<u32> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // After the name, which is in parentheses and may hold anything: the
@@ -218,11 +292,9 @@ fn parent_of(pid: i32) -> Option<u32> {
         .ok()
 }
 
-/// Under a host that is niri itself, a new window is laid out as a column:
-/// as wide as a column is there and as high as the screen. The nested
-/// session's window is taken out of the columns and given the size it
-/// asked for. Returns the window's id on the host once it is there and
-/// has been sized.
+/// A host that is niri lays a new window out as a column. This takes the
+/// nested session's out of the columns, gives it the size it asked for and
+/// returns its id, once it is there.
 fn size_nested_window(session: u32) -> Option<u64> {
     let Some(Response::Windows(windows)) = ask_host(Request::Windows) else {
         return None;
@@ -248,7 +320,6 @@ fn size_nested_window(session: u32) -> Option<u64> {
     id
 }
 
-/// Makes the nested session's window on the host larger by `by`.
 fn grow_host_window(window: u64, by: (i32, i32)) {
     let id = Some(window);
     let _ = ask_host(Request::Action(Action::SetWindowWidth {
@@ -261,7 +332,6 @@ fn grow_host_window(window: u64, by: (i32, i32)) {
     }));
 }
 
-/// Asks the niri this process runs in.
 fn ask_host(request: Request) -> Option<Response> {
     Socket::connect_to(host_niri_socket()?)
         .ok()?
@@ -272,10 +342,9 @@ fn ask_host(request: Request) -> Option<Response> {
 
 /// How many times as long [`wait_until_within`] waits as it was asked to.
 static PATIENCE: AtomicU32 = AtomicU32::new(1);
-/// The same while the host's screen is locked.
+/// While the host's screen is locked.
 const LOCKED_PATIENCE: u32 = 5;
 
-/// What logind says of the session this process is in.
 fn host_session_is_locked() -> bool {
     let Some(session) = std::env::var_os("XDG_SESSION_ID") else {
         return false;
@@ -288,8 +357,7 @@ fn host_session_is_locked() -> bool {
         .is_ok_and(|output| output.stdout.starts_with(b"yes"))
 }
 
-/// True if `program` is on PATH.
-fn on_path(program: &str) -> bool {
+pub fn on_path(program: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
@@ -301,7 +369,8 @@ pub fn build_for_release() {
     RELEASE.store(true, Ordering::Relaxed);
 }
 
-fn build_gniri(root: &Path) -> Result<PathBuf> {
+pub fn build_gniri() -> Result<PathBuf> {
+    let root = workspace_root();
     let release = RELEASE.load(Ordering::Relaxed);
     let mut command = Command::new(env!("CARGO"));
     command.args(["build", "--quiet", "--package", "gniri"]);
@@ -311,7 +380,7 @@ fn build_gniri(root: &Path) -> Result<PathBuf> {
             .env("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only");
     }
     let status = command
-        .current_dir(root)
+        .current_dir(&root)
         .status()
         .context("running cargo build")?;
     if !status.success() {
@@ -322,12 +391,7 @@ fn build_gniri(root: &Path) -> Result<PathBuf> {
 }
 
 impl Session {
-    pub fn start(options: &SessionOptions) -> Result<Self> {
-        Self::start_in(options, Language::english())
-    }
-
-    /// Starts a session whose processes run in `language`.
-    pub fn start_in(options: &SessionOptions, language: Language) -> Result<Self> {
+    pub fn start(options: SessionOptions) -> Result<Self> {
         // A headless host is always showing.
         let headless = host::display();
         let host_display = match headless {
@@ -345,28 +409,39 @@ impl Session {
         };
 
         let root = workspace_root();
-        let gniri = build_gniri(&root)?;
-        let visual = visual_dir()?;
-        let logs = visual.join("logs");
-        let niri_log = logs.join(format!("{}-niri.log", options.name));
-        let gniri_log = logs.join(format!("{}-gniri.log", options.name));
-        let ready_file = logs.join(format!("{}.ready", options.name));
-        if ready_file.exists() {
-            fs::remove_file(&ready_file)?;
+        let gniri = build_gniri()?;
+        let niri_log = log_file(&options.name, "niri")?;
+        let gniri_log = log_file(&options.name, "gniri")?;
+
+        let environment = Environment {
+            runtime: RuntimeDir::create()?,
+            renderer: options.renderer,
+            language: options.language,
+        };
+        let runtime = environment.runtime.path();
+        let ready_file = runtime.join("ready");
+        let mut gniri_args = vec!["--config".to_owned()];
+        gniri_args.push(match &options.config {
+            Some(config) => {
+                let file = runtime.join(CONFIG);
+                replace_file(&file, config)?;
+                file.display().to_string()
+            }
+            None => shared_config().display().to_string(),
+        });
+        if let Some(fixture) = &options.fixture {
+            let file = runtime.join("fixture.toml");
+            fs::write(&file, fixture)?;
+            gniri_args.extend(["--fixture".to_owned(), file.display().to_string()]);
+        }
+        if let Some(wallpaper) = options.wallpaper {
+            gniri_args.extend(["--wallpaper".to_owned(), wallpaper]);
+        }
+        if !options.pointer {
+            gniri_args.push("--no-pointer".to_owned());
         }
 
-        let niri_config = options
-            .niri_config
-            .clone()
-            .unwrap_or_else(|| root.join("tests/visual/niri/test.kdl"));
-
-        let runtime = RuntimeDir::create()?;
-
-        // niri gives the command after `--` no way to redirect its output,
-        // so a small shell wrapper sends gniri's output to its own log.
-        //
-        // While the session runs, hold off the host's idle blanking: a long
-        // test run with nobody at the keyboard would otherwise lock the
+        // A long run with nobody at the keyboard would otherwise lock the
         // screen and stall niri halfway through.
         let mut command = if headless.is_none() && gnome_session_manager_runs() {
             let mut command = Command::new("gnome-session-inhibit");
@@ -381,49 +456,18 @@ impl Session {
             .arg("--")
             .arg("niri")
             .arg("-c")
-            .arg(&niri_config)
+            .arg(&options.niri_config)
             .arg("--")
-            .args([
-                "sh",
-                "-c",
-                r#"log="$1"; shift; exec "$@" >"$log" 2>&1"#,
-                "sh",
-            ])
-            .arg(&gniri_log)
-            .arg(&gniri)
-            .args(&options.gniri_args)
+            .args(logged(&gniri_log, &gniri, &gniri_args)?)
             .current_dir(&root)
             .env("WAYLAND_DISPLAY", &host_display)
-            .env("GNIRI_INSTANCE", "test")
             .env("GNIRI_READY_FILE", &ready_file)
-            .env("GNIRI_STRICT_CSS", "1")
-            .env("GSK_RENDERER", &options.renderer)
-            // No accessibility bus on the private session bus.
-            .env("GTK_A11Y", "none")
-            // Keep the user's real settings out of test runs.
-            .env("GSETTINGS_BACKEND", "memory")
-            .env("XDG_CONFIG_HOME", config_home()?)
-            // A shell without a fixture writes its state file: not the
-            // user's. It goes with the session.
-            .env("XDG_STATE_HOME", runtime.path().join("state"))
-            .env("XDG_DATA_DIRS", data_dirs(runtime.path())?)
-            // Nor do the Claude Code sessions running on this computer show,
-            // unless the caller points to some.
-            .env(
-                "GNIRI_CLAUDE_DIR",
-                std::env::var_os("GNIRI_CLAUDE_DIR")
-                    .unwrap_or_else(|| runtime.path().join("claude").into()),
-            )
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(File::create(&niri_log)?)
-            // Its own process group, so the wrappers, niri and gniri can all
-            // be stopped together and none is left behind.
-            .process_group(0);
-        language.apply(&mut command);
-        runtime.apply(&mut command);
+            .stderr(File::create(&niri_log)?);
+        environment.apply(&mut command)?;
 
-        let mut process = command.spawn().context("starting dbus-run-session niri")?;
+        let mut process = Group::spawn(&mut command).context("starting dbus-run-session niri")?;
 
         let started = Instant::now();
         let mut host_window = None;
@@ -434,7 +478,7 @@ impl Session {
             if let Ok(contents) = fs::read_to_string(&ready_file) {
                 break contents;
             }
-            if let Some(status) = process.try_wait()? {
+            if let Some(status) = process.ended()? {
                 bail!(
                     "niri exited early ({status}).\n--- {}\n{}\n--- {}\n{}",
                     niri_log.display(),
@@ -444,7 +488,6 @@ impl Session {
                 );
             }
             if started.elapsed() > READY_TIMEOUT {
-                kill_group(&mut process);
                 bail!(
                     "gniri did not become ready within {READY_TIMEOUT:?}.\n--- {}\n{}\n--- {}\n{}",
                     niri_log.display(),
@@ -469,40 +512,32 @@ impl Session {
             gniri_pid: field("pid")?.parse().context("pid in ready file")?,
             gniri,
             gniri_socket: PathBuf::from(field("gniri_socket")?),
-            gniri_args: options.gniri_args.clone(),
-            name: options.name.clone(),
+            gniri_args,
+            name: options.name,
             helpers: RefCell::new(Vec::new()),
             niri_socket: PathBuf::from(field("niri_socket")?),
             wayland_display: field("wayland_display")?,
-            language,
-            runtime,
+            pointer: RefCell::new(None),
+            environment,
         };
         if host_window.is_some() || headless.is_some() {
-            // The window was resized after it was mapped; nothing is to be
-            // looked at before the nested output has its size. The host
-            // may also have taken its border, or a title bar, out of what
-            // was asked for: then the window is made larger by as much.
-            // A headless mutter gives the window the size it asks for.
+            // The window was resized after it was mapped. The host may also
+            // have taken its border or a title bar out of what was asked for:
+            // then the window is made larger by as much.
             let mut tries = 0;
             let settled = wait_until_within(
                 "the nested output to have its size",
                 Duration::from_secs(5),
                 || {
-                    let Response::Outputs(outputs) = session.request(Request::Outputs)? else {
+                    let Ok((width, height)) = session.output_size() else {
                         return Ok(false);
                     };
-                    let Some(logical) = outputs.values().find_map(|output| output.logical) else {
-                        return Ok(false);
-                    };
-                    let short = (
-                        NESTED_SIZE.0 - logical.width as i32,
-                        NESTED_SIZE.1 - logical.height as i32,
-                    );
+                    let short = (NESTED_SIZE.0 - width as i32, NESTED_SIZE.1 - height as i32);
                     if short == (0, 0) {
                         return Ok(true);
                     }
                     tries += 1;
-                    // Every few looks: the output follows the window a
+                    // Not at every look: the output follows the window a
                     // moment late.
                     if let Some(window) = host_window
                         && tries % 8 == 0
@@ -522,12 +557,10 @@ impl Session {
         Ok(session)
     }
 
-    /// PID of the gniri process inside the session.
     pub fn gniri_pid(&self) -> u32 {
         self.gniri_pid
     }
 
-    /// PID of the nested compositor.
     pub fn niri_pid(&self) -> Result<u32> {
         fs::read_dir("/proc")?
             .flatten()
@@ -541,8 +574,7 @@ impl Session {
     }
 
     /// Stops the shell, as systemd would, and starts it again with the same
-    /// options in the same session. Once for a session: the PID is that of
-    /// the first.
+    /// options. Once for a session: the PID stays that of the first.
     pub fn restart_shell(&self) -> Result<()> {
         let status = Command::new("kill")
             .args(["-TERM", &self.gniri_pid.to_string()])
@@ -554,23 +586,10 @@ impl Session {
         wait_until("gniri to stop", || {
             Ok(Self::ask(&self.gniri_socket, "Sync").is_err())
         })?;
-        let gniri = self
-            .gniri
-            .to_str()
-            .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
-        let log = visual_dir()?
-            .join("logs")
-            .join(format!("{}-gniri-again.log", self.name));
-        let mut command = vec![
-            "sh".to_owned(),
-            "-c".to_owned(),
-            r#"log="$1"; shift; exec "$@" >"$log" 2>&1"#.to_owned(),
-            "sh".to_owned(),
-            log.display().to_string(),
-            gniri.to_owned(),
-        ];
-        command.extend(self.gniri_args.iter().cloned());
-        self.action(Action::Spawn { command })?;
+        let log = self.log("gniri-again")?;
+        self.action(Action::Spawn {
+            command: logged(&log, &self.gniri, &self.gniri_args)?,
+        })?;
         wait_until_within("gniri to start again", READY_TIMEOUT, || {
             Ok(Self::ask(&self.gniri_socket, "Sync").is_ok())
         })
@@ -579,17 +598,31 @@ impl Session {
 
     /// The first of the session's `XDG_DATA_DIRS`, empty to begin with.
     pub fn data_dir(&self) -> PathBuf {
-        data_dir(self.runtime.path())
+        data_dir(self.runtime_dir())
     }
 
-    /// The session's `XDG_RUNTIME_DIR`.
+    pub fn config_file(&self) -> PathBuf {
+        self.runtime_dir().join(CONFIG)
+    }
+
+    pub fn configure(&self, config: &str) -> Result<()> {
+        replace_file(&self.config_file(), config)
+    }
+
+    pub fn log(&self, process: &str) -> Result<PathBuf> {
+        log_file(&self.name, process)
+    }
+
+    pub fn gniri_socket(&self) -> &Path {
+        &self.gniri_socket
+    }
+
     pub fn runtime_dir(&self) -> &Path {
-        self.runtime.path()
+        self.environment.runtime.path()
     }
 
-    /// The nested compositor's Wayland socket.
     pub fn wayland_socket(&self) -> PathBuf {
-        self.runtime.path().join(&self.wayland_display)
+        self.runtime_dir().join(&self.wayland_display)
     }
 
     fn connect(&self) -> Result<Socket> {
@@ -597,7 +630,6 @@ impl Session {
             .with_context(|| format!("connecting to {}", self.niri_socket.display()))
     }
 
-    /// Runs one niri action in the nested compositor.
     pub fn action(&self, action: Action) -> Result<()> {
         let reply = self.connect()?.send(Request::Action(action))?;
         reply
@@ -605,14 +637,12 @@ impl Session {
             .map_err(|message| anyhow!("niri refused the action: {message}"))
     }
 
-    /// Sends niri a request that has a reply.
     pub fn request(&self, request: Request) -> Result<Response> {
         self.connect()?
             .send(request)?
             .map_err(|message| anyhow!("niri refused the request: {message}"))
     }
 
-    /// Whether niri's overview is open.
     pub fn overview_is_open(&self) -> Result<bool> {
         match self.request(Request::OverviewState)? {
             Response::OverviewState(overview) => Ok(overview.is_open),
@@ -620,8 +650,31 @@ impl Session {
         }
     }
 
-    /// The application id of the window with the keyboard focus, if a
-    /// window has it.
+    /// In logical pixels.
+    pub fn output_size(&self) -> Result<(u32, u32)> {
+        let Response::Outputs(outputs) = self.request(Request::Outputs)? else {
+            bail!("unexpected reply to Outputs");
+        };
+        outputs
+            .values()
+            .find_map(|output| output.logical)
+            .map(|logical| (logical.width, logical.height))
+            .ok_or_else(|| anyhow!("the session has no output"))
+    }
+
+    /// Made when it is first asked for.
+    pub fn pointer(&self) -> Result<RefMut<'_, Pointer>> {
+        let mut pointer = self.pointer.borrow_mut();
+        if pointer.is_none() {
+            let size = self.output_size()?;
+            *pointer = Some(Pointer::connect(&self.wayland_socket(), size)?);
+        }
+        Ok(RefMut::map(pointer, |pointer| {
+            pointer.as_mut().expect("it was made above")
+        }))
+    }
+
+    /// The application id of the window that has the focus.
     pub fn focused_app(&self) -> Result<Option<String>> {
         match self.request(Request::FocusedWindow)? {
             Response::FocusedWindow(window) => Ok(window.and_then(|window| window.app_id)),
@@ -636,42 +689,18 @@ impl Session {
         }
     }
 
-    /// Opens a flat-coloured application window (`gniri debug-window`) in the
-    /// session and waits until niri has mapped it.
     pub fn spawn_window(&self, colour: &str) -> Result<()> {
-        self.spawn_app_window(colour, None)
+        self.spawn_debug_window(&["--color", colour])
     }
 
-    /// The same, as a window of the application called `app_id`.
-    pub fn spawn_app_window(&self, colour: &str, app_id: Option<&str>) -> Result<()> {
-        self.spawn_debug_window(colour, app_id, None)
+    pub fn spawn_app_window(&self, colour: &str, app_id: &str) -> Result<()> {
+        self.spawn_debug_window(&["--color", colour, "--app-id", app_id])
     }
 
-    /// The same, with `title` if given.
-    pub fn spawn_debug_window(
-        &self,
-        colour: &str,
-        app_id: Option<&str>,
-        title: Option<&str>,
-    ) -> Result<()> {
-        let mut arguments = vec!["--color", colour];
-        if let Some(app_id) = app_id {
-            arguments.extend(["--app-id", app_id]);
-        }
-        if let Some(title) = title {
-            arguments.extend(["--title", title]);
-        }
-        self.spawn_debug_window_with(&arguments)
-    }
-
-    /// The same, with the `arguments` as they are.
-    pub fn spawn_debug_window_with(&self, arguments: &[&str]) -> Result<()> {
+    /// Runs `gniri debug-window` and waits until niri has mapped the window.
+    pub fn spawn_debug_window(&self, arguments: &[&str]) -> Result<()> {
         let before = self.window_count()?;
-        let gniri = self
-            .gniri
-            .to_str()
-            .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
-        let mut command = vec![gniri.to_owned(), "debug-window".to_owned()];
+        let mut command = vec![self.gniri.display().to_string(), "debug-window".to_owned()];
         command.extend(arguments.iter().map(|&argument| argument.to_owned()));
         self.action(Action::Spawn { command })?;
         wait_until("the debug window to open", || {
@@ -679,19 +708,18 @@ impl Session {
         })
     }
 
-    /// The socket one of gniri's helper processes answers on in this
-    /// session (crates/shell/src/ipc.rs).
+    /// See crates/shell/src/ipc.rs.
     fn helper_socket(&self, helper: &str) -> PathBuf {
-        self.runtime
-            .path()
+        self.runtime_dir()
             .join(format!("gniri-{helper}.{}.sock", self.wayland_display))
     }
 
-    /// Sends one request to a gniri process and returns what it answered.
+    /// What a gniri process answers on its socket.
     fn ask(socket: &Path, request: &str) -> Result<serde_json::Value> {
         let mut stream = UnixStream::connect(socket)
             .with_context(|| format!("connecting to {}", socket.display()))?;
-        stream.write_all(format!("\"{request}\"\n").as_bytes())?;
+        let request_line = format!("{{\"Debug\":{{\"request\":\"{request}\"}}}}\n");
+        stream.write_all(request_line.as_bytes())?;
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line)?;
         let mut reply: serde_json::Value =
@@ -702,71 +730,42 @@ impl Session {
         Ok(reply["Ok"].take())
     }
 
-    /// Starts `gniri <subcommand>` in the session, with the options the
-    /// shell has (the same config, fixture and wallpaper), and waits until
-    /// it answers. For the lock screen and the polkit agent, which are
-    /// processes of their own.
+    /// Has niri start `gniri <subcommand>`, the lock screen or the polkit
+    /// agent, and waits until it answers.
     pub fn spawn_helper(&self, subcommand: &str) -> Result<()> {
-        let gniri = self
-            .gniri
-            .to_str()
-            .ok_or_else(|| anyhow!("non-UTF-8 path to gniri"))?;
-        let log = visual_dir()?
-            .join("logs")
-            .join(format!("{}-{subcommand}.log", self.name));
-        let socket = self.helper_socket(subcommand);
-        // One left behind by a run that was killed would look like an
-        // answer.
-        let _ = fs::remove_file(&socket);
-        let mut command = vec![
-            "sh".to_owned(),
-            "-c".to_owned(),
-            r#"log="$1"; shift; exec "$@" >"$log" 2>&1"#.to_owned(),
-            "sh".to_owned(),
-            log.display().to_string(),
-            gniri.to_owned(),
-        ];
-        command.extend(self.gniri_args.iter().cloned());
-        command.push(subcommand.to_owned());
-        self.action(Action::Spawn { command })?;
-        wait_until(&format!("gniri {subcommand} to start"), || {
-            Ok(Self::ask(&socket, "Sync").is_ok())
-        })
-        .with_context(|| format!("see {}", log.display()))?;
-        self.helpers.borrow_mut().push(subcommand.to_owned());
-        Ok(())
+        let mut arguments = self.gniri_args.clone();
+        arguments.push(subcommand.to_owned());
+        let command = logged(&self.log(subcommand)?, &self.gniri, &arguments)?;
+        self.helper(subcommand, || self.action(Action::Spawn { command }))
     }
 
-    /// Starts `gniri <subcommand>` as a child of this process, a client of
-    /// the nested compositor with the options the shell has, and waits
-    /// until it answers. Unlike [`Session::spawn_helper`] this also works
-    /// while the session is locked, when niri starts nothing, and the
-    /// caller can kill what it started.
+    /// The same as a child of this process, for a caller that is to kill it
+    /// and for a locked session, where niri starts nothing.
     pub fn start_helper(&self, subcommand: &str) -> Result<Child> {
-        let log = visual_dir()?
-            .join("logs")
-            .join(format!("{}-{subcommand}.log", self.name));
-        let socket = self.helper_socket(subcommand);
-        let _ = fs::remove_file(&socket);
-        let output = File::create(&log)?;
+        let output = File::create(self.log(subcommand)?)?;
         let mut command = Command::new(&self.gniri);
         command
             .args(&self.gniri_args)
             .arg(subcommand)
             .env("WAYLAND_DISPLAY", &self.wayland_display)
             .env("NIRI_SOCKET", &self.niri_socket)
-            .env("GNIRI_INSTANCE", "test")
-            .env("GSK_RENDERER", "vulkan")
-            .env("GTK_A11Y", "none")
-            .env("GSETTINGS_BACKEND", "memory")
             .stdin(Stdio::null())
             .stdout(output.try_clone()?)
             .stderr(output);
-        self.language.apply(&mut command);
-        self.runtime.apply(&mut command);
-        let child = command
-            .spawn()
-            .with_context(|| format!("starting gniri {subcommand}"))?;
+        self.environment.apply(&mut command)?;
+        self.helper(subcommand, || {
+            command
+                .spawn()
+                .with_context(|| format!("starting gniri {subcommand}"))
+        })
+    }
+
+    fn helper<T>(&self, subcommand: &str, start: impl FnOnce() -> Result<T>) -> Result<T> {
+        let log = self.log(subcommand)?;
+        let socket = self.helper_socket(subcommand);
+        // One that was killed left its socket behind.
+        let _ = fs::remove_file(&socket);
+        let started = start()?;
         wait_until(&format!("gniri {subcommand} to start"), || {
             Ok(Self::ask(&socket, "Sync").is_ok())
         })
@@ -775,22 +774,19 @@ impl Session {
         if !helpers.iter().any(|helper| helper == subcommand) {
             helpers.push(subcommand.to_owned());
         }
-        Ok(child)
+        Ok(started)
     }
 
-    /// Whether a helper process started with [`Session::spawn_helper`]
-    /// still answers.
     pub fn helper_runs(&self, subcommand: &str) -> bool {
         Self::ask(&self.helper_socket(subcommand), "Sync").is_ok()
     }
 
-    /// Every mapped widget of the shell and of its helper processes
-    /// (`gniri msg debug dump-tree`).
+    /// The widgets of the shell and of its helpers.
     pub fn dump_tree(&self) -> Result<serde_json::Value> {
         let mut dump = Self::ask(&self.gniri_socket, "DumpTree")?;
         for helper in self.helpers.borrow().iter() {
-            // A helper that has done its work (the screen was unlocked)
-            // is gone, and so are its widgets.
+            // A helper that has done its work is gone, and so are its
+            // widgets.
             let Ok(mut other) = Self::ask(&self.helper_socket(helper), "DumpTree") else {
                 continue;
             };
@@ -804,14 +800,9 @@ impl Session {
         Ok(dump)
     }
 
-    /// Runs a command as a client of the nested compositor (for `wlrctl`).
-    /// Runs `gniri msg <arguments>` against this session's shell and
-    /// returns what it printed.
     pub fn gniri_msg(&self, arguments: &[&str]) -> Result<String> {
-        let output = Command::new(&self.gniri)
-            .arg("msg")
-            .args(arguments)
-            .env("GNIRI_SOCKET", &self.gniri_socket)
+        let output = self
+            .gniri_msg_command(arguments)
             .output()
             .context("running gniri msg")?;
         if !output.status.success() {
@@ -824,14 +815,28 @@ impl Session {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
+    pub fn gniri_msg_command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(&self.gniri);
+        command
+            .arg("msg")
+            .args(arguments)
+            .env("GNIRI_SOCKET", &self.gniri_socket);
+        command
+    }
+
+    /// Waits until the shell has drawn what it was told so far.
+    pub fn sync(&self) -> Result<()> {
+        self.gniri_msg(&["debug", "sync"]).map(drop)
+    }
+
     /// Waits until the session shows the result of everything done so far.
     ///
-    /// Steps are done when niri has acted, but gniri hears about that a
-    /// moment later; then it must draw, and niri must composite what it
-    /// drew. Fixtures turn animations off, so nothing still moves after.
+    /// niri has acted by then, but gniri hears of that a moment later; then
+    /// it draws, and niri composites what it drew. Fixtures turn animations
+    /// off, so nothing still moves after.
     pub fn settle(&self) -> Result<()> {
         std::thread::sleep(Duration::from_millis(100));
-        self.gniri_msg(&["debug", "sync"])?;
+        self.sync()?;
         for helper in self.helpers.borrow().iter() {
             let _ = Self::ask(&self.helper_socket(helper), "Sync");
         }
@@ -842,17 +847,16 @@ impl Session {
     pub fn client_command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
         command.env("WAYLAND_DISPLAY", &self.wayland_display);
-        self.runtime.apply(&mut command);
+        self.environment.runtime.apply(&mut command);
         command
     }
 
-    /// Captures the nested output to `path` (PNG, physical pixels).
+    /// In physical pixels, as PNG.
     pub fn screenshot(&self, path: &Path) -> Result<()> {
-        if path.exists() {
-            fs::remove_file(path)?;
-        }
+        // Under a name nobody else writes to, until it is whole.
+        let written = path.with_file_name(format!(".{}.png", self.gniri_pid));
 
-        // Subscribe before asking, so the completion event cannot be missed.
+        // Before asking, so that the event can't be missed.
         let mut events = self.connect()?;
         events
             .send(Request::EventStream)?
@@ -875,7 +879,7 @@ impl Session {
             }
         });
 
-        let target = path
+        let target = written
             .to_str()
             .ok_or_else(|| anyhow!("non-UTF-8 screenshot path"))?;
         self.action(Action::ScreenshotScreen {
@@ -891,43 +895,38 @@ impl Session {
             bail!("niri saved the screenshot to {captured:?}, expected {target}");
         }
 
-        // The event can precede the file hitting the disk; wait for it.
+        // The event can precede the file.
         let started = Instant::now();
-        while !path.exists() {
+        while !written.exists() {
             if started.elapsed() > SCREENSHOT_TIMEOUT {
-                bail!("{} was never written", path.display());
+                bail!("{} was never written", written.display());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        Ok(())
+        fs::rename(&written, path).with_context(|| format!("writing {}", path.display()))
     }
 
-    /// Blocks until the session ends or this process is told to stop (for
-    /// `xtask nest`).
-    ///
-    /// The session runs in its own process group, so a Ctrl-C in the terminal
-    /// does not reach it: catch the signal here and let `Drop` end the session.
+    /// Blocks until the session ends, or quits it once a signal asks this
+    /// process to stop.
     pub fn wait(mut self) -> Result<()> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&stop);
-        ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))
-            .context("installing the Ctrl-C handler")?;
-        while self.process.try_wait()?.is_none() && !stop.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        Ok(())
+        self.process.wait_or_stop()?;
+        self.quit()
     }
 
-    /// Asks niri to quit and waits for the whole session to end.
     pub fn quit(mut self) -> Result<()> {
+        self.end(Duration::from_secs(5))
+    }
+
+    fn end(&mut self, limit: Duration) -> Result<()> {
+        // While there is still a compositor to take its leave of.
+        self.pointer.take();
         // niri may close the socket before replying; that still means it quit.
         let _ = self.action(Action::Quit {
             skip_confirmation: true,
         });
         let started = Instant::now();
-        while self.process.try_wait()?.is_none() {
-            if started.elapsed() > Duration::from_secs(5) {
-                kill_group(&mut self.process);
+        while self.process.ended()?.is_none() {
+            if started.elapsed() > limit {
                 bail!("niri did not exit after quit; killed it");
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -938,36 +937,16 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // Never leave a nested compositor behind, whatever went wrong.
-        if matches!(self.process.try_wait(), Ok(None)) {
-            let _ = self.action(Action::Quit {
-                skip_confirmation: true,
-            });
-            std::thread::sleep(Duration::from_millis(200));
-            if matches!(self.process.try_wait(), Ok(None)) {
-                kill_group(&mut self.process);
-            }
+        if matches!(self.process.ended(), Ok(None)) {
+            let _ = self.end(Duration::from_millis(500));
         }
     }
 }
 
-/// Kills every process of the session.
-///
-/// SIGKILL, not SIGTERM: a niri stalled behind a lock screen ignores SIGTERM.
-/// `process` leads its own process group (see `Session::start`), so the group
-/// ID is its PID.
-fn kill_group(process: &mut Child) {
-    let group = format!("-{}", process.id());
-    let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
-    let _ = process.wait();
-}
-
-/// Polls `done` until it returns true, for at most three seconds.
 pub fn wait_until(what: &str, done: impl FnMut() -> Result<bool>) -> Result<()> {
     wait_until_within(what, Duration::from_secs(3), done)
 }
 
-/// Polls `done` until it holds, for at most `limit`.
 pub fn wait_until_within(
     what: &str,
     limit: Duration,
@@ -986,8 +965,7 @@ pub fn wait_until_within(
     }
 }
 
-/// The last lines of a log, for error messages.
-fn tail(path: &Path) -> String {
+pub fn tail(path: &Path) -> String {
     match fs::read_to_string(path) {
         Ok(text) => {
             let lines: Vec<&str> = text.lines().collect();

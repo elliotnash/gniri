@@ -1,27 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What gniri shows on top of niri's overview: one surface on each output,
-//! mapped while the overview is open.
-//!
-//! The surface is on the top layer and fills the output under the panel.
-//! While the windows show, it only takes the pointer where the search
-//! entry and the dash are: everywhere else niri's overview is underneath,
-//! with its windows to click and drag. With the app grid or the search
-//! results in front, it takes the pointer everywhere.
-//!
-//! What covers niri's workspaces behind the grid and the results goes on
-//! behind the panel too: the part of it that is above this surface is
-//! drawn on the panel's (surfaces/panel.rs), faded with the rest.
-//!
-//! It holds the keyboard for as long as it is mapped, so that typing
-//! starts a search (docs/DECISIONS.md, S9). niri's own keys for the
-//! overview therefore arrive here: Escape, Enter and the arrows are
-//! handed on as the actions niri would have run.
-//!
-//! An application's icon opens its menu on a right click, on a long press
-//! and on the Menu key (`AppIcon`'s gestures and its `popup-menu`). The
-//! menu itself is on the stage, in front of this surface
-//! (`surfaces/stage.rs`).
+//! One surface on each output, mapped while niri's overview is open. It holds
+//! the keyboard so that typing starts a search (docs/DECISIONS.md, S9), and
+//! hands niri's own keys for the overview on as the actions niri would run.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -41,21 +22,20 @@ use crate::menus::AppMenu;
 use crate::overview::app_grid::{self, Shown, View};
 use crate::overview::controls::{Controls, Parts};
 use crate::overview::{
-    self, Direction, Found, behind, dash, drag, folder, icon, search_entry, search_results,
+    self, Direction, Found, behind, dash, drag, folder, search_entry, search_results,
 };
 use crate::search_keys::{self, Along, Taker};
 use crate::services::Services;
 use crate::style;
 use crate::widgets::boxpointer::{Rect, Side};
 use crate::widgets::frosted;
-use crate::widgets::motion::Eased;
+use crate::widgets::motion::{Eased, animated};
+use crate::widgets::set_class;
 
 /// The class of the icon whose menu is open: it is drawn as if the pointer
-/// were on it (`AppIcon.setForcedHighlight`), which it cannot be while
-/// the stage is in front.
+/// were on it, which it cannot be while the stage is in front.
 const MENU_OPEN: &str = "menu-open";
 
-/// An opacity, eased.
 fn opacity_of(widget: &impl IsA<gtk::Widget>) -> Eased {
     let target = widget.clone().upcast::<gtk::Widget>().downgrade();
     Eased::new(widget, 1.0, move |opacity| {
@@ -65,9 +45,8 @@ fn opacity_of(widget: &impl IsA<gtk::Widget>) -> Eased {
     })
 }
 
-/// overviewControls.js `SIDE_CONTROLS_ANIMATION_TIME`: how long the dash
-/// and the entry take to come and go. The theme's transitions last as
-/// long.
+/// How long the dash and the entry take to come and go. The theme's
+/// transitions last as long.
 const CONTROLS_ANIMATION: Duration = Duration::from_millis(250);
 
 /// How often the shell looks at what is behind the entry while the
@@ -95,8 +74,8 @@ struct Inner {
     generation: Cell<u64>,
     /// The entry and the dash sliding in and out.
     sliding: Eased,
-    /// The grid rising (`_stateAdjustment`), and the opacities of the
-    /// cover, the grid and the search results (`_onSearchChanged`).
+    /// The grid rising; then the opacities of the cover, the grid and the
+    /// search results.
     rising: Eased,
     covering: Eased,
     grid_fade: Eased,
@@ -133,35 +112,28 @@ impl Inner {
         let Some(surface) = self.window.surface() else {
             return;
         };
-        let region = cairo::Region::create();
-        if !layer::pointer_ignored() {
-            if self.services.overview.with(overview::Overview::covered) {
-                let _ = region.union_rectangle(&cairo::RectangleInt::new(
-                    0,
-                    0,
-                    self.window.width(),
-                    self.window.height(),
-                ));
-            } else {
-                for bounds in [
-                    self.bounds(&self.entry.widget),
-                    self.bounds(&self.dash.background()),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    let _ = region.union_rectangle(&bounds);
-                }
-            }
-        }
-        surface.set_input_region(Some(&region));
+        let region = if self.services.overview.with(overview::Overview::covered) {
+            cairo::Region::create_rectangle(&cairo::RectangleInt::new(
+                0,
+                0,
+                self.window.width(),
+                self.window.height(),
+            ))
+        } else {
+            let parts = [
+                self.bounds(&self.entry.widget),
+                self.bounds(&self.dash.background()),
+            ];
+            cairo::Region::create_rectangles(&parts.into_iter().flatten().collect::<Vec<_>>())
+        };
+        layer::set_input_region(&surface, &region);
     }
 
     /// What to ask for a picture of to see what is behind the entry, and
     /// the fill the entry has on it there. Nothing while the cover is
     /// behind the entry, where its fill is the theme's own whatever the
     /// picture, and nothing on the light style, whose entry reads over
-    /// anything (_bms-overview.scss).
+    /// anything (_search-entry.scss).
     fn behind_target(&self) -> Option<(String, capture::Rect, behind::Fill)> {
         if self.services.overview.with(overview::Overview::covered) {
             return None;
@@ -178,9 +150,7 @@ impl Inner {
         // Without the round ends, which what is beside the entry shows
         // through, and without the edge.
         let (ends, edge) = (bounds.height() / 2, 2);
-        // The surface starts under whatever reserves the top of the
-        // output, and the entry comes out from under that.
-        let above = (self.monitor.geometry().height() - self.window.height()).max(0);
+        let above = self.above();
         let top = (above + bounds.y() + edge).max(0);
         let rect = capture::Rect {
             x: bounds.x() + ends,
@@ -216,7 +186,7 @@ impl Inner {
                     if let (Some(brightness), Some(inner)) = (brightness, current()) {
                         let entry = &inner.entry.widget;
                         let was = entry.has_css_class("light-behind");
-                        icon::set_class(entry, "light-behind", behind::is_light(brightness, was));
+                        set_class(entry, "light-behind", behind::is_light(brightness, was));
                     }
                 }
                 glib::timeout_future(BEHIND_INTERVAL).await;
@@ -233,10 +203,8 @@ impl Inner {
     }
 
     /// Shows what the state says: the windows, the app grid or the search
-    /// results. The grid rises from below and goes back down
-    /// (`_onShowAppsButtonToggled`), the results and the grid cross-fade
-    /// (`_onSearchChanged`), and the cover over niri's workspaces fades in
-    /// and out where GNOME's workspaces shrink and grow.
+    /// results. The grid rises from below and goes back down, the results
+    /// and the grid cross-fade, and the cover over niri's workspaces fades.
     fn show_view(self: &Rc<Self>) {
         let (apps, searching) = self
             .services
@@ -255,10 +223,7 @@ impl Inner {
             }
         };
         fn wants_cover(inner: &Inner) -> bool {
-            inner
-                .services
-                .overview
-                .with(|overview| overview.apps || overview.searching())
+            inner.services.overview.with(overview::Overview::covered)
         }
         fn wants_grid(inner: &Inner) -> bool {
             inner
@@ -274,9 +239,9 @@ impl Inner {
             self.set_cover_visible(true);
         }
         // The entry and the dash change their tint as the cover fades in
-        // behind them or out (_bms-overview.scss).
+        // behind them or out.
         for part in [self.entry.widget.upcast_ref(), &self.dash.background()] {
-            icon::set_class(part, "covered", apps || searching);
+            set_class(part, "covered", apps || searching);
         }
         self.covering.ease(
             if apps || searching { 1.0 } else { 0.0 },
@@ -330,7 +295,6 @@ impl Inner {
         self.generation.set(generation);
         self.dash.refresh();
         self.app_display.refresh();
-        // The output's height less the surface's is what the panel takes.
         self.window.present();
         self.entry.grab_focus();
         self.show_view();
@@ -370,20 +334,21 @@ impl Inner {
                 }
             }
         };
-        let animated =
-            gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations());
-        if animated {
+        if animated() {
             glib::timeout_add_local_once(CONTROLS_ANIMATION, unmap);
         } else {
             unmap();
         }
     }
 
-    /// The surface starts under whatever reserves the top of the output.
+    /// How much of the output is above the surface, which starts under
+    /// whatever reserves the top of it.
+    fn above(&self) -> i32 {
+        (self.monitor.geometry().height() - self.window.height()).max(0)
+    }
+
     fn update_above(&self) {
-        let output_height = self.monitor.geometry().height();
-        self.controls
-            .set_above((output_height - self.window.height()).max(0));
+        self.controls.set_above(self.above());
     }
 
     /// Moves the selection with an arrow key. Returns whether the key was
@@ -392,10 +357,11 @@ impl Inner {
         let state = self.services.overview.get();
         if state.searching() {
             let found = self.search_results.found();
-            let selected = overview::move_among_results(&found, state.selected, direction);
-            self.services
-                .overview
-                .update(|overview| overview.selected = selected);
+            let next =
+                overview::move_among_results(&found, state.selected_result.as_ref(), direction);
+            self.services.overview.update(|overview| {
+                overview.selected_result = next.map(|index| found[index].clone());
+            });
         } else if state.folder.is_some() {
             let (count, shape) = self.folder.view.shape();
             let selected = overview::move_in_grid(count, shape, state.selected, direction);
@@ -437,8 +403,8 @@ impl Inner {
     }
 
     /// Opens the menu of the application whose icon `button` is, with the
-    /// icon on its `side` (`AppIcon.popupMenu`). False if the application
-    /// has nothing to put in one.
+    /// icon on its `side`. False if the application has nothing to put in
+    /// one.
     fn popup_menu(&self, app: &str, button: &gtk::Widget, side: Side, keyboard: bool) -> bool {
         if !app_menu::has_rows(&self.services, app) {
             return false;
@@ -446,14 +412,12 @@ impl Inner {
         let Some(bounds) = self.bounds(button) else {
             return false;
         };
-        // The stage covers the output; this surface starts under whatever
-        // reserves the top of it.
-        let above = (self.monitor.geometry().height() - self.window.height()).max(0);
+        // The stage covers the whole output.
         let menu = AppMenu {
             app: app.to_owned(),
             source: Rect {
                 x: bounds.x(),
-                y: above + bounds.y(),
+                y: self.above() + bounds.y(),
                 width: bounds.width(),
                 height: bounds.height(),
             },
@@ -475,8 +439,7 @@ impl Inner {
     /// application in the app grid or in the open folder, or one a search
     /// found.
     fn popup_menu_at(&self, point: (f64, f64)) -> bool {
-        // A dash item's menu is above the dash, an icon's beside it
-        // (`popupMenuSide`).
+        // A dash item's menu is above the dash, an icon's beside it.
         let icon = match self.dragging.source_at(point) {
             Some((drag::Source::Dash { app, .. }, button)) => Some((app, button, Side::Bottom)),
             Some((
@@ -504,7 +467,9 @@ impl Inner {
             if state.quiet {
                 return false;
             }
-            self.search_results.app_at(state.selected.unwrap_or(0))
+            let found = self.search_results.found();
+            overview::chosen(&found, state.selected_result.as_ref())
+                .and_then(|index| self.search_results.app_at(index))
         } else if state.folder.is_some() || state.apps {
             let view = if state.folder.is_some() {
                 &self.folder.view
@@ -528,8 +493,8 @@ impl Inner {
         let state = self.services.overview.get();
         if state.searching() {
             let found = self.search_results.found();
-            if let Some(found) = found.get(state.selected.unwrap_or(0)) {
-                overview::activate_found(&self.services, found, &state.terms());
+            if let Some(index) = overview::chosen(&found, state.selected_result.as_ref()) {
+                overview::activate_found(&self.services, &found[index], &state.terms());
             }
         } else if state.folder.is_some() || state.apps {
             let view = if state.folder.is_some() {
@@ -539,9 +504,13 @@ impl Inner {
             };
             match state.selected.and_then(|selected| view.item_at(selected)) {
                 Some(Shown::App { id, .. }) => {
-                    let app = self.services.apps.state.with(|apps| apps.app(&id).cloned());
-                    if let Some(app) = app {
-                        overview::activate_app(&self.services, &app);
+                    if self
+                        .services
+                        .apps
+                        .state
+                        .with(|apps| apps.app(&id).is_some())
+                    {
+                        overview::activate_app(&self.services, &id);
                     }
                 }
                 Some(Shown::Folder { id, .. }) => self
@@ -563,8 +532,10 @@ impl Inner {
         if !state.searching() {
             return None;
         }
-        let current = state.selected.unwrap_or(0);
-        let app = self.search_results.app_at(current).map(|_| current);
+        let found = self.search_results.found();
+        let selected = state.selected_result.as_ref();
+        let app = overview::chosen(&found, selected)
+            .filter(|index| matches!(found[*index], Found::App(_)));
         let rtl = self.controls.direction() == gtk::TextDirection::Rtl;
         match search_keys::taker(key, modifiers, app, self.entry.at_end(), rtl) {
             Some(Taker::Apps(along)) => {
@@ -577,12 +548,14 @@ impl Inner {
             Some(Taker::Text) => {
                 self.services
                     .overview
-                    .update(|overview| overview.selected = None);
+                    .update(|overview| overview.selected_result = None);
                 Some(glib::Propagation::Proceed)
             }
             // Nothing chosen and no applications: the text's, until the
             // selection has been moved into the results.
-            None if state.selected.is_none() && matches!(key, gdk::Key::Left | gdk::Key::Right) => {
+            None if !selected.is_some_and(|selected| found.contains(selected))
+                && matches!(key, gdk::Key::Left | gdk::Key::Right) =>
+            {
                 Some(glib::Propagation::Proceed)
             }
             None => None,
@@ -637,7 +610,7 @@ impl Inner {
                 self.activate();
                 true
             }
-            // The keys of St's `popup-menu` signal.
+            // The keys that open a context menu.
             gdk::Key::Menu => self.popup_menu_selected(),
             gdk::Key::F10 if modifiers.contains(gdk::ModifierType::SHIFT_MASK) && plain => {
                 self.popup_menu_selected()
@@ -848,9 +821,8 @@ pub fn build(
     });
 
     // A right click on an application's icon opens its menu, and so does
-    // holding the icon down (`AppIcon`'s two gestures). Both are on the
-    // whole surface, as the drags' gesture is and for the same reason:
-    // icons are rebuilt under them.
+    // holding the icon down. Both are on the whole surface, as the drags'
+    // gesture is and for the same reason: icons are rebuilt under them.
     let secondary = gtk::GestureClick::builder()
         .button(gdk::BUTTON_SECONDARY)
         .propagation_phase(gtk::PropagationPhase::Capture)
@@ -964,7 +936,7 @@ pub fn build(
                 let inner = Rc::clone(&inner);
                 move |_| inner.show_view()
             }),
-        // What passes behind the dash sets its tint (_bms-overview.scss).
+        // What passes behind the dash sets its tint (_dash.scss).
         services.niri.select(
             {
                 let output = monitor.connector().map(String::from);
@@ -972,7 +944,7 @@ pub fn build(
             },
             {
                 let plate = inner.dash.background();
-                move |below| icon::set_class(&plate, "workspace-below", *below)
+                move |below| set_class(&plate, "workspace-below", *below)
             },
         ),
         services.niri.select(|niri| niri.windows.len(), {

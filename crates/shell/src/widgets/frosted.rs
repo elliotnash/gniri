@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A box the compositor blurs behind that can fade away with its blur: a
-//! menu, a banner, the OSD, a dialog's shade.
+//! A box the compositor blurs behind that can fade away with its blur.
 //!
-//! The compositor draws the blur at full strength wherever the surface
-//! says, whatever the opacity of what is drawn there, and GTK says where
-//! for as long as the widget is drawn at all. A blurred widget that only
-//! fades keeps its blur to the last frame, where it goes at once
+//! The compositor draws the blur at full strength whatever the opacity of what
+//! is over it. So as the box starts to fade out it takes a picture of the screen
+//! where it is, which has the blur in it, and draws that in place of itself
 //! (docs/DECISIONS.md, "Closing what is blurred").
-//!
-//! So as it starts to close, the box takes a picture of the screen where
-//! it is ([`Frosted::shoot`]), and draws that in place of itself and
-//! without the blur ([`Frosted::close`]). The picture has the blur in it,
-//! and the theme's transition fades and moves the box as before.
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -24,6 +17,7 @@ use gtk::{gdk, glib, graphene};
 
 use super::backdrop;
 pub use super::backdrop::PILL;
+use super::motion::animated;
 
 /// How long a picture may take to come before the box closes without one.
 /// One of a menu takes about 5 ms and one of a whole output about 30 ms.
@@ -33,19 +27,12 @@ thread_local! {
     static CAPTURER: std::cell::OnceCell<Capturer> = const { std::cell::OnceCell::new() };
 }
 
-fn animated() -> bool {
-    gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
-}
-
-/// The process's connection for pictures, made when first asked for.
 pub(crate) fn capturer() -> Capturer {
     CAPTURER.with(|capturer| capturer.get_or_init(Capturer::spawn).clone())
 }
 
-/// Makes the connection for pictures ahead of the first close, which
-/// would come too soon after it for the compositor to have named its
-/// outputs. Nothing is made where nothing animates, as under a test's
-/// fixture.
+/// Makes the connection for pictures ahead of the first close, which would come
+/// too soon after it for the compositor to have named its outputs.
 pub fn prepare() {
     if animated() {
         capturer();
@@ -55,21 +42,24 @@ pub fn prepare() {
 /// Where the compositor has put a box's surface on its output.
 #[derive(Clone, Copy, Debug)]
 pub enum Place {
-    /// Over all of it.
     Fill,
-    /// At the top, in the middle, under whatever keeps `below` logical
-    /// pixels to itself there (the panel).
-    Top { below: i32 },
+    /// At the top, in the middle, under the `below` pixels the panel keeps.
+    Top {
+        below: i32,
+    },
     /// At the bottom, in the middle.
     Bottom,
     /// With its corner there.
-    At { x: i32, y: i32 },
+    At {
+        x: i32,
+        y: i32,
+    },
 }
 
-/// A picture of the screen where a box is, placed in the box's own
-/// coordinates.
-pub struct Shot {
+/// A picture of the screen where a box is.
+struct Shot {
     texture: gdk::Texture,
+    /// In the box's own coordinates.
     bounds: graphene::Rect,
 }
 
@@ -84,6 +74,9 @@ mod imp {
         pub(super) shot: RefCell<Option<Shot>>,
         /// When the box last began to open.
         pub(super) opened: Cell<Option<Instant>>,
+        /// Counts what it was told to do: an opening or a fade that was
+        /// overtaken finds another number and stops.
+        pub(super) turn: Cell<u64>,
     }
 
     #[glib::object_subclass]
@@ -147,28 +140,72 @@ impl Frosted {
         self.queue_draw();
     }
 
+    fn next_turn(&self) -> u64 {
+        let turn = &self.imp().turn;
+        turn.set(turn.get() + 1);
+        turn.get()
+    }
+
+    fn overtaken(&self, turn: u64) -> bool {
+        self.imp().turn.get() != turn
+    }
+
+    /// Maps `window`, which the box is on, and opens the box: the theme's
+    /// transition to its `open` class. One that is fading out comes back.
+    pub fn present(&self, window: &gtk::ApplicationWindow) {
+        let turn = self.next_turn();
+        self.show_live();
+        window.set_visible(true);
+        // The box must be on screen in its closed look before the class
+        // that starts the transition is added.
+        let frosted = self.clone();
+        glib::idle_add_local_once(move || {
+            if !frosted.overtaken(turn) && !frosted.has_css_class("open") {
+                frosted.imp().opened.set(Some(Instant::now()));
+                frosted.add_css_class("open");
+            }
+        });
+    }
+
+    /// Closes the box with the theme's transition, which takes `duration`,
+    /// and calls `done` after it, unless the box was told to do something
+    /// else meanwhile. `place` is where its surface is.
+    pub fn fade_out(&self, place: Place, duration: Duration, done: impl FnOnce() + 'static) {
+        let turn = self.next_turn();
+        let frosted = self.clone();
+        self.shoot(place, duration, move |shot| {
+            if frosted.overtaken(turn) {
+                return;
+            }
+            frosted.close(shot);
+            if !animated() {
+                done();
+                return;
+            }
+            glib::timeout_add_local_once(duration, move || {
+                if !frosted.overtaken(turn) {
+                    done();
+                }
+            });
+        });
+    }
+
+    /// Closes the box at once. A fade under way is given up.
+    pub fn shut(&self) {
+        self.next_turn();
+        self.close(None);
+    }
+
     /// Draws the box itself again, blurred behind, if a picture stood in
     /// for it.
-    pub fn show_live(&self) {
+    fn show_live(&self) {
         if self.imp().shot.take().is_some() {
             self.set_overflow(gtk::Overflow::Visible);
             self.queue_draw();
         }
     }
 
-    /// Starts the theme's transition to the open look (the `open` class).
-    pub fn open(&self) {
-        self.show_live();
-        if !self.has_css_class("open") {
-            self.imp().opened.set(Some(Instant::now()));
-            self.add_css_class("open");
-        }
-    }
-
-    /// Starts the theme's transition to the closed look, with `shot`, if
-    /// there is one, standing in for the box and its blur from this frame
-    /// on.
-    pub fn close(&self, shot: Option<Shot>) {
+    fn close(&self, shot: Option<Shot>) {
         if let Some(shot) = shot {
             self.imp().shot.replace(Some(shot));
             self.set_overflow(gtk::Overflow::Hidden);
@@ -236,16 +273,11 @@ impl Frosted {
         Some((output.into(), on_output, corner, scale))
     }
 
-    /// Takes a picture of the screen where the box is, for
-    /// [`Frosted::close`], and gives it to `done`.
-    ///
-    /// `done` gets nothing, and at once, where the box closes without a
-    /// fade (GTK's animations are off) or is not yet as open as it gets
-    /// (it opened less than `fade` ago, and a picture of it half faded in
-    /// would be faded once more). It gets nothing a little later where
-    /// there is no picture to be had. Whoever asks goes on to close the
-    /// box either way.
-    pub fn shoot(&self, place: Place, fade: Duration, done: impl FnOnce(Option<Shot>) + 'static) {
+    /// Takes a picture of the screen where the box is and gives it to
+    /// `done`, or nothing: where GTK's animations are off, where there is
+    /// no picture to be had, and where the box opened less than `fade` ago,
+    /// as a picture of it half faded in would be faded once more.
+    fn shoot(&self, place: Place, fade: Duration, done: impl FnOnce(Option<Shot>) + 'static) {
         let settled = self
             .imp()
             .opened

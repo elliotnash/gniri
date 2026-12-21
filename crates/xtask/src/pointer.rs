@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A pointer of the harness's own in the nested session, for what `wlrctl`
-//! cannot do: hold a button down while the pointer moves, as a drag does,
-//! and go to a place on the output rather than by an offset.
-//!
-//! It is a client of the nested compositor's `wlr-virtual-pointer`, the
-//! protocol `wlrctl` uses too.
+//! A pointer in the nested session: a client of its `wlr-virtual-pointer`.
 
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
+use wayland_client::protocol::wl_pointer::{Axis, AxisSource, ButtonState};
 use wayland_client::protocol::wl_registry;
 use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
 use wayland_protocols_wlr::virtual_pointer::v1::client::{
@@ -19,7 +15,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
-/// linux/input-event-codes.h `BTN_LEFT` and `BTN_RIGHT`.
+/// linux/input-event-codes.h
 const BUTTON_LEFT: u32 = 0x110;
 const BUTTON_RIGHT: u32 = 0x111;
 const BUTTON_MIDDLE: u32 = 0x112;
@@ -53,18 +49,16 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Globals {
 delegate_noop!(Globals: ignore ZwlrVirtualPointerManagerV1);
 delegate_noop!(Globals: ignore ZwlrVirtualPointerV1);
 
-/// A pointer on an output of `size` logical pixels.
 pub struct Pointer {
     connection: Connection,
     pointer: ZwlrVirtualPointerV1,
+    /// The output's, in logical pixels.
     size: (u32, u32),
     started: Instant,
     at: (f64, f64),
 }
 
 impl Pointer {
-    /// Connects to the compositor that listens on the Wayland socket
-    /// `socket`, whose one output is `size` large.
     pub fn connect(socket: &Path, size: (u32, u32)) -> Result<Self> {
         let stream = UnixStream::connect(socket)
             .with_context(|| format!("connecting to {}", socket.display()))?;
@@ -98,7 +92,7 @@ impl Pointer {
         self.connection.flush().context("talking to the compositor")
     }
 
-    /// Puts the pointer at `(x, y)`, in logical pixels of the output.
+    /// In logical pixels of the output.
     pub fn move_to(&mut self, (x, y): (f64, f64)) -> Result<()> {
         let (width, height) = self.size;
         let clamp =
@@ -114,61 +108,66 @@ impl Pointer {
         self.flush()
     }
 
-    pub fn press(&self) -> Result<()> {
-        self.pointer.button(
-            self.time(),
-            BUTTON_LEFT,
-            wayland_client::protocol::wl_pointer::ButtonState::Pressed,
-        );
+    /// Goes to `spot` from beside it: a surface mapped under a resting
+    /// pointer is not told of it until it moves.
+    pub fn nudge_to(&mut self, spot: (f64, f64)) -> Result<()> {
+        self.move_to((spot.0 + 1.0, spot.1))?;
+        self.move_to(spot)
+    }
+
+    fn button(&self, button: u32, state: ButtonState) -> Result<()> {
+        self.pointer.button(self.time(), button, state);
         self.flush()
+    }
+
+    pub fn press(&self) -> Result<()> {
+        self.button(BUTTON_LEFT, ButtonState::Pressed)
     }
 
     pub fn release(&self) -> Result<()> {
-        self.pointer.button(
-            self.time(),
-            BUTTON_LEFT,
-            wayland_client::protocol::wl_pointer::ButtonState::Released,
-        );
+        self.button(BUTTON_LEFT, ButtonState::Released)
+    }
+
+    /// In logical pixels, as fingers on a touchpad do.
+    pub fn scroll(&self, amount: f64) -> Result<()> {
+        self.pointer.axis_source(AxisSource::Finger);
+        self.pointer.axis(self.time(), Axis::VerticalScroll, amount);
         self.flush()
     }
 
-    /// Scrolls by `amount` logical pixels, as fingers on a touchpad do.
-    pub fn scroll(&self, amount: f64) -> Result<()> {
-        use wayland_client::protocol::wl_pointer::{Axis, AxisSource};
-        self.pointer.axis_source(AxisSource::Finger);
-        self.pointer.axis(self.time(), Axis::VerticalScroll, amount);
+    /// Down if `steps` is positive.
+    pub fn turn_wheel(&self, steps: i32) -> Result<()> {
+        self.pointer.axis_source(AxisSource::Wheel);
+        self.pointer.axis_discrete(
+            self.time(),
+            Axis::VerticalScroll,
+            f64::from(steps) * 15.0,
+            steps,
+        );
         self.flush()
     }
 
     fn click_button(&mut self, button: u32, spot: (f64, f64)) -> Result<()> {
         self.move_to(spot)?;
         std::thread::sleep(Duration::from_millis(60));
-        let state = |state| {
-            self.pointer.button(self.time(), button, state);
-            self.flush()
-        };
-        state(wayland_client::protocol::wl_pointer::ButtonState::Pressed)?;
+        self.button(button, ButtonState::Pressed)?;
         std::thread::sleep(Duration::from_millis(30));
-        state(wayland_client::protocol::wl_pointer::ButtonState::Released)
+        self.button(button, ButtonState::Released)
     }
 
-    /// Goes to `spot` and clicks there.
     pub fn click(&mut self, spot: (f64, f64)) -> Result<()> {
         self.click_button(BUTTON_LEFT, spot)
     }
 
-    /// Goes to `spot` and clicks there with the secondary button.
     pub fn right_click(&mut self, spot: (f64, f64)) -> Result<()> {
         self.click_button(BUTTON_RIGHT, spot)
     }
 
-    /// Goes to `spot` and clicks there with the middle button.
     pub fn middle_click(&mut self, spot: (f64, f64)) -> Result<()> {
         self.click_button(BUTTON_MIDDLE, spot)
     }
 
-    /// Moves to `to` in small steps, as a hand would, a few milliseconds
-    /// apart.
+    /// In small steps, as a hand would.
     pub fn glide_to(&mut self, to: (f64, f64)) -> Result<()> {
         let from = self.at;
         let distance = ((to.0 - from.0).powi(2) + (to.1 - from.1).powi(2)).sqrt();
@@ -184,8 +183,7 @@ impl Pointer {
         Ok(())
     }
 
-    /// Presses at `from`, moves to `to`, rests there for `rest`, and lets
-    /// go.
+    /// Rests at `to` for `rest` before letting go.
     pub fn drag(&mut self, from: (f64, f64), to: (f64, f64), rest: Duration) -> Result<()> {
         self.move_to(from)?;
         std::thread::sleep(Duration::from_millis(50));

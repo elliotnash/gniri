@@ -1,33 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Notifications: what applications asked to show, which of them the banner
-//! shows next, and what the list in the date menu holds.
-//!
-//! Port of the bookkeeping in gnome-shell's `js/ui/messageTray.js`
-//! (`Source`, `Notification`, the banner queue of `MessageTray`) and of the
-//! ordering `js/ui/messageList.js` gives groups and messages. The backend
-//! (`backend`) serves `org.freedesktop.Notifications`; everything it and the
-//! shell decide is in this file, as plain functions of the state.
+//! shows next, and what the list in the date menu holds. Everything the
+//! backend and the shell decide is here, as plain functions of the state.
 
 pub mod backend;
+pub mod hints;
 pub mod markup;
 
 use gniri_core::tr;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use gniri_core::LocalTime;
 use serde::Deserialize;
 
 use crate::model::Model;
+pub use crate::picture::Image;
 
-/// messageTray.js `MAX_NOTIFICATIONS_IN_QUEUE`.
 const MAX_NOTIFICATIONS_IN_QUEUE: usize = 3;
-/// messageTray.js `MAX_NOTIFICATIONS_PER_SOURCE`.
 const MAX_NOTIFICATIONS_PER_SOURCE: usize = 10;
 
-/// The urgency hint of the notification specification. (GNOME's own HIGH
-/// level is only reachable through its private interface.)
+/// The urgency hint of the notification specification.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Urgency {
@@ -46,75 +39,6 @@ impl Urgency {
             _ => Self::Normal,
         }
     }
-}
-
-/// Raw pixels from an `image-data` hint: 8 bits per sample, RGB or RGBA.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pixels {
-    pub width: i32,
-    pub height: i32,
-    pub rowstride: i32,
-    pub has_alpha: bool,
-    pub data: Vec<u8>,
-}
-
-/// A picture a notification or its source comes with.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Image {
-    /// An icon of the icon theme.
-    Name(String),
-    File(PathBuf),
-    /// Any other address: on the web, or one GIO can read.
-    Uri(String),
-    /// Shared, since the state is copied on every change.
-    #[serde(skip)]
-    Pixels(Arc<Pixels>),
-}
-
-impl Image {
-    /// `FdoNotificationDaemon._iconForNotificationData`: a path, a file URI
-    /// or an icon name.
-    pub fn from_hint(text: &str) -> Option<Self> {
-        if text.is_empty() {
-            None
-        } else if let Some(path) = text.strip_prefix("file://") {
-            Some(Self::File(PathBuf::from(percent_decode(path))))
-        } else if text.starts_with('/') {
-            Some(Self::File(PathBuf::from(text)))
-        } else {
-            Some(Self::Name(text.to_owned()))
-        }
-    }
-
-    /// Whether this is an icon the theme draws in the text colour.
-    pub fn is_symbolic(&self) -> bool {
-        matches!(self, Self::Name(name) if name.ends_with("-symbolic"))
-    }
-}
-
-/// Decodes `%XX` escapes; anything malformed is kept as it is.
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        let escape = (bytes[index] == b'%')
-            .then(|| text.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
-        match escape {
-            Some(byte) => {
-                decoded.push(byte);
-                index += 3;
-            }
-            None => {
-                decoded.push(bytes[index]);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 /// A button on a notification.
@@ -148,9 +72,11 @@ fn epoch() -> LocalTime {
 #[serde(default, deny_unknown_fields)]
 pub struct Notification {
     pub id: u32,
+    /// As the application sent it, cut to [`markup::MAX_TITLE_LENGTH`]
+    /// characters.
     pub title: String,
-    /// As the application sent it: it may hold `<b>`, `<i>` and `<u>`
-    /// (see [`markup::fix`]).
+    /// As the application sent it, cut to [`markup::MAX_BODY_LENGTH`]
+    /// characters: it may hold `<b>`, `<i>` and `<u>` (see [`markup::fix`]).
     pub body: String,
     pub image: Option<Image>,
     pub urgency: Urgency,
@@ -164,7 +90,7 @@ pub struct Notification {
     pub transient: bool,
     /// Seen: shown as a banner, or listed while the date menu was open.
     pub acknowledged: bool,
-    /// What to play when its banner shows (`MessageTray.Sound`).
+    /// What to play when its banner shows.
     pub sound: Option<Sound>,
     /// It is about the system rather than the user's own business
     /// (`x-gnome-privacy-scope` "system"): the lock screen may show it.
@@ -221,7 +147,6 @@ pub struct Source {
 }
 
 impl Source {
-    /// `MessageHeader`'s fallback for a source without a name.
     pub fn display_title(&self) -> String {
         if self.title.is_empty() {
             tr("Unknown App")
@@ -256,8 +181,7 @@ pub struct State {
     pub banner: Option<Banner>,
     /// Notifications waiting for the banner, most urgent first.
     pub queue: Vec<u32>,
-    /// No banners, except for critical notifications. GNOME's
-    /// `show-banners` setting, inverted.
+    /// No banners, except for critical notifications.
     pub do_not_disturb: bool,
 }
 
@@ -351,7 +275,6 @@ impl State {
 
     /// Whether the panel shows the dot beside the clock: something has not
     /// been seen and is not about to be shown as a banner either.
-    /// `MessagesIndicator` in `js/ui/dateMenu.js`.
     pub fn shows_indicator(&self) -> bool {
         let unseen = self
             .notifications()
@@ -360,7 +283,6 @@ impl State {
         !self.do_not_disturb && unseen > self.queue.len()
     }
 
-    /// `MessageTray._onNotificationRequestBanner`.
     fn request_banner(&mut self, id: u32) {
         let Some((_, notification)) = self.find(id) else {
             return;
@@ -406,8 +328,7 @@ impl State {
     }
 
     /// Where a source goes in the list: one with a critical notification at
-    /// the top, any other below those (`MessageView._addNotificationSource`
-    /// and its `notification-added` handler).
+    /// the top, any other below those.
     fn place_source(&mut self, index: usize) {
         let source = self.sources.remove(index);
         let position = if source.has_critical() {
@@ -422,7 +343,7 @@ impl State {
     }
 
     /// Where a notification goes in its group: critical ones at the top,
-    /// any other below those (`NotificationMessageGroup._addNotification`).
+    /// any other below those.
     fn place_notification(source: &mut Source, notification: Notification) {
         let position = if notification.urgency == Urgency::Critical {
             0
@@ -462,7 +383,6 @@ impl State {
                 .iter()
                 .position(|other| other.id == id)
                 .expect("the source was found by this id");
-            let was_acknowledged = source.notifications[position].acknowledged;
             let urgency_changed = source.notifications[position].urgency != notification.urgency;
             notification.acknowledged = false;
             if urgency_changed {
@@ -472,11 +392,7 @@ impl State {
             } else {
                 source.notifications[position] = notification;
             }
-            // Something already seen asks for the banner again; something
-            // still waiting keeps its turn.
-            if was_acknowledged || self.banner.is_some_and(|banner| banner.id == id) {
-                self.request_banner(id);
-            }
+            self.request_banner(id);
             return;
         }
 
@@ -505,7 +421,7 @@ impl State {
             }
         };
 
-        // Make room: the oldest go first (`Source.addNotification`).
+        // Make room: the oldest go first.
         while self.sources[index].notifications.len() >= MAX_NOTIFICATIONS_PER_SOURCE {
             let oldest = self.sources[index]
                 .notifications
@@ -580,13 +496,12 @@ impl Model for State {
                     return;
                 };
                 if notification.default_action {
-                    // `Notification.activate`
                     if !notification.resident {
                         self.remove(*id);
                     }
                 } else {
-                    // `FdoNotificationDaemonSource.open`: the application is
-                    // brought up, and what it had to say counts as read.
+                    // The application is brought up, and what it had to say
+                    // counts as read.
                     let key = source.key.clone();
                     self.remove_where(|source, notification| {
                         source.key == key && !notification.resident
@@ -594,7 +509,6 @@ impl Model for State {
                 }
             }
             Command::InvokeAction { id, .. } => {
-                // `Notification.addAction`
                 if self
                     .find(*id)
                     .is_some_and(|(_, notification)| !notification.resident)
@@ -606,12 +520,10 @@ impl Model for State {
                 if self.banner.is_none() && !self.queue.is_empty() {
                     let id = self.queue.remove(0);
                     self.banner = Some(Banner { id, updates: 0 });
-                    // `MessageTray._updateShowingNotification`
                     self.acknowledge(id);
                 }
             }
             Command::BannerHidden => {
-                // `MessageTray._hideNotificationCompleted`
                 if let Some(banner) = self.banner.take()
                     && self
                         .find(banner.id)
@@ -621,7 +533,6 @@ impl Model for State {
                 }
             }
             Command::AcknowledgeAll => {
-                // `NotificationMessageGroup.vfunc_map`
                 for source in &mut self.sources {
                     for notification in &mut source.notifications {
                         notification.acknowledged = true;
@@ -816,6 +727,24 @@ mod tests {
     }
 
     #[test]
+    fn a_replacement_that_found_the_queue_full_asks_again() {
+        let mut state = state_with(vec![
+            incoming(1, "a", Urgency::Normal),
+            incoming(2, "a", Urgency::Normal),
+            incoming(3, "a", Urgency::Normal),
+            incoming(4, "a", Urgency::Normal),
+        ]);
+        state.predict(&Command::ShowNextBanner);
+        state.predict(&Command::BannerHidden);
+        assert_eq!(state.queue, [2, 3]);
+
+        state.apply(incoming(4, "a", Urgency::Normal));
+        assert_eq!(state.queue, [2, 3, 4]);
+        state.apply(incoming(2, "a", Urgency::Normal));
+        assert_eq!(state.queue, [2, 3, 4], "one that waits keeps its turn");
+    }
+
+    #[test]
     fn a_source_keeps_ten_and_drops_the_oldest() {
         let mut state = State::default();
         for id in 1..=12 {
@@ -901,25 +830,7 @@ mod tests {
     }
 
     #[test]
-    fn images_from_hints() {
-        assert_eq!(Image::from_hint(""), None);
-        assert_eq!(
-            Image::from_hint("mail-unread-symbolic"),
-            Some(Image::Name("mail-unread-symbolic".to_owned()))
-        );
-        assert!(
-            Image::from_hint("mail-unread-symbolic")
-                .unwrap()
-                .is_symbolic()
-        );
-        assert_eq!(
-            Image::from_hint("/tmp/cover.png"),
-            Some(Image::File(PathBuf::from("/tmp/cover.png")))
-        );
-        assert_eq!(
-            Image::from_hint("file:///tmp/a%20cover.png"),
-            Some(Image::File(PathBuf::from("/tmp/a cover.png")))
-        );
+    fn urgencies_from_hints() {
         assert_eq!(Urgency::from_hint(2), Urgency::Critical);
         assert_eq!(Urgency::from_hint(7), Urgency::Normal);
     }

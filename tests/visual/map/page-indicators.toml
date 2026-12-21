@@ -1,6 +1,3 @@
-# The app grid's page dots: gniri's widgets against GNOME Shell's actors.
-# Read by `cargo xtask diff page-indicators` (crates/xtask/src/diff.rs).
-
 surface = "gniri-overview"
 root = ".page-indicators"
 attach = "center"

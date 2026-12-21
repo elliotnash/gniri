@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask`: development and visual-test driver for gniri.
-
 mod bench;
 mod check;
 mod diff;
 mod host;
 mod install;
 mod pointer;
+mod processes;
 mod report;
 mod runtime;
 mod scene;
@@ -18,6 +17,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
+use clap::builder::PossibleValuesParser;
 use clap::{Parser, Subcommand};
 
 use scene::Scene;
@@ -89,12 +89,12 @@ enum Command {
     },
     /// Measure what the shell costs while it moves, in a release build.
     Bench(bench::Options),
-    /// Check how the shell behaves in a live nested session.
+    /// Check how the shell behaves in a live nested session. With
+    /// --headless the parts run side by side.
     Check {
-        /// Only this part: panel, overview, quick-settings, caffeine, notifications,
-        /// notifications-bus, session, lock, polkit, agents, config or
-        /// outputs.
-        part: Option<String>,
+        /// Only these parts.
+        #[arg(value_parser = PossibleValuesParser::new(check::part_names()))]
+        parts: Vec<String>,
     },
 }
 
@@ -119,23 +119,26 @@ struct SessionArgs {
 }
 
 impl SessionArgs {
-    /// Starts the session, with the scene (if any) played.
     fn start(&self, name: &str) -> Result<Session> {
         let scene = self.scene.as_deref().map(Scene::load).transpose()?;
         let scene = match scene {
             Some(scene) if self.light => Some(scene.in_light_style()),
             scene => scene,
         };
-        let fixture = match &scene {
-            Some(scene) => Some(scene.write_fixture(name, None)?),
-            None => None,
-        };
-        let session = Session::start(&SessionOptions {
+        let mut options = SessionOptions {
             name: name.to_owned(),
-            niri_config: self.niri_config.clone(),
+            fixture: scene
+                .as_ref()
+                .map(|scene| scene.fixture(None))
+                .transpose()?,
+            wallpaper: self.wallpaper.clone(),
             renderer: self.renderer.clone(),
-            gniri_args: scene::gniri_args(fixture.as_deref(), self.wallpaper.as_deref()),
-        })?;
+            ..Default::default()
+        };
+        if let Some(niri_config) = &self.niri_config {
+            options.niri_config = niri_config.clone();
+        }
+        let session = Session::start(options)?;
         if let Some(scene) = &scene {
             scene.play(&session)?;
         }
@@ -145,6 +148,13 @@ impl SessionArgs {
 
 fn run() -> Result<bool> {
     let cli = Cli::parse();
+    processes::end_on_signals()?;
+    if let Command::Check { parts } = &cli.command
+        && cli.headless
+        && parts.len() != 1
+    {
+        return check::run_side_by_side(parts, cli.refresh);
+    }
     // Stopped when it goes out of scope, after the sessions in it.
     let _host = match cli.command {
         Command::Install { .. } | Command::Uninstall { .. } => None,
@@ -159,6 +169,7 @@ fn run() -> Result<bool> {
             println!("NIRI_SOCKET={}", session.niri_socket.display());
             println!("XDG_RUNTIME_DIR={}", session.runtime_dir().display());
             println!("WAYLAND_DISPLAY={}", session.wayland_socket().display());
+            println!("GNIRI_SOCKET={}", session.gniri_socket().display());
             println!("Running. Press Ctrl-C to stop.");
             session.wait()?;
             Ok(true)
@@ -201,7 +212,7 @@ fn run() -> Result<bool> {
             uninstall: true,
         }),
         Command::Bench(options) => bench::run(&options),
-        Command::Check { part } => check::run(part.as_deref()),
+        Command::Check { parts } => check::run(&parts),
     }
 }
 
@@ -218,12 +229,11 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::path::Path;
     use std::process::Command;
 
-    /// Every source file says what licence it is under, in its first
-    /// lines. The files copied unchanged from gnome-shell are left as they
-    /// came; the README beside them says where from and under what.
+    /// The files copied unchanged from gnome-shell have a README beside them.
     #[test]
     fn every_source_file_names_its_licence() {
         const LICENCE: &str = "SPDX-License-Identifier: GPL-3.0-or-later";
@@ -258,7 +268,7 @@ mod tests {
 
         let root = crate::session::workspace_root();
         let mut missing = Vec::new();
-        for directory in ["crates", "tools", "spikes"] {
+        for directory in ["crates", "tools"] {
             visit(&root.join(directory), &root, &mut missing);
         }
         assert!(
@@ -267,9 +277,8 @@ mod tests {
         );
     }
 
-    /// The originals of a compiled gettext catalog (a `.mo` file), each
-    /// with its context, if it has one, before a `\u{4}`; of a text with a
-    /// plural, the singular.
+    /// The originals in a compiled catalog (`.mo`), singulars only. One with
+    /// a context has that before a `\u{4}`.
     fn originals(catalog: &[u8]) -> Vec<String> {
         let word = |at: usize| -> usize {
             let bytes: [u8; 4] = catalog[at..at + 4].try_into().expect("four bytes");
@@ -291,42 +300,51 @@ mod tests {
             .collect()
     }
 
-    /// Every text gniri asks a translation for is one GNOME has, or is in
-    /// `OWN`: gniri has no catalogs of its own. GNOME's are written
-    /// as GNOME writes them, to the ellipsis and the kind of dash, and asked
-    /// for with GNOME's context. A text that is a little off is simply
-    /// never translated, which nobody reading English would notice.
-    ///
-    /// The catalogs of a few languages are read, since each only has the
-    /// texts its translators got to. Skipped where GNOME Shell's are not
-    /// installed.
+    /// gniri has no catalogs of its own: a text that is a little off GNOME's
+    /// is never translated, which nobody reading English would notice.
     #[test]
     fn every_translated_text_is_one_of_gnomes() {
-        const DOMAINS: [&str; 4] = [
-            "gnome-shell",
-            "gnome-desktop-3.0",
-            "gnome-bluetooth-3.0",
-            "NetworkManager",
+        // Where gniri looks (crates/shell/src/i18n.rs).
+        const CLOCK: &str = "gnome-desktop-3.0";
+        const BLUETOOTH: &str = "gnome-bluetooth-3.0";
+        const OTHERS: [&str; 2] = ["gnome-shell", "NetworkManager"];
+        /// Those only gnome-bluetooth has, which is often not installed.
+        const FROM_BLUETOOTH: [&str; 5] = [
+            "Bluetooth Pairing Request",
+            "Confirm Bluetooth Connection",
+            "Confirm Bluetooth PIN",
+            "Connecting…",
+            "Pairing “%s”",
         ];
         /// gniri's own, which stay English.
-        const OWN: [&str; 1] = ["Disconnecting…"];
+        const OWN: [&str; 2] = ["Confirm", "Disconnecting…"];
 
-        let mut known = std::collections::HashSet::new();
-        for language in ["de", "fr", "es", "sv", "it"] {
-            for domain in DOMAINS {
-                let path = format!("/usr/share/locale/{language}/LC_MESSAGES/{domain}.mo");
-                if let Ok(catalog) = std::fs::read(path) {
-                    known.extend(originals(&catalog));
-                }
-            }
-        }
+        let catalog = |domain: &str| -> HashSet<String> {
+            ["de", "fr", "es", "sv", "it"]
+                .iter()
+                .filter_map(|language| {
+                    let path = format!("/usr/share/locale/{language}/LC_MESSAGES/{domain}.mo");
+                    std::fs::read(path).ok()
+                })
+                .flat_map(|catalog| originals(&catalog))
+                .collect()
+        };
+        let mut known: HashSet<String> = OTHERS.into_iter().flat_map(catalog).collect();
         if !known.contains("Type to search") {
             eprintln!("skipped: GNOME Shell's translations are not installed");
             return;
         }
+        known.extend(OWN.map(str::to_owned));
+        let bluetooth = catalog(BLUETOOTH);
+        if bluetooth.is_empty() {
+            eprintln!("not checked, as gnome-bluetooth is not installed: {FROM_BLUETOOTH:?}");
+            known.extend(FROM_BLUETOOTH.map(str::to_owned));
+        }
+        known.extend(bluetooth);
+        let clock = catalog(CLOCK);
 
-        /// The string literals `call(` is given at the start of its
-        /// arguments, wherever it is called in `source`.
+        /// The string literals at the start of the arguments of every call of
+        /// `call` in `source`.
         fn literals(source: &str, call: &str, wanted: usize) -> Vec<Vec<String>> {
             let mut found = Vec::new();
             let mut rest = source;
@@ -402,33 +420,28 @@ mod tests {
         let mut checked = 0;
         for path in sources {
             let source = std::fs::read_to_string(&path).expect("a source file is text");
-            let mut asked: Vec<String> = Vec::new();
-            asked.extend(
-                literals(&source, "tr(", 1)
+            let first = |call: &str| {
+                literals(&source, call, 1)
                     .into_iter()
-                    .map(|a| a[0].clone()),
-            );
-            asked.extend(
-                literals(&source, "tr_clock(", 1)
-                    .into_iter()
-                    .map(|a| a[0].clone()),
-            );
-            asked.extend(
-                literals(&source, "tr_in(", 2)
-                    .into_iter()
-                    .map(|a| format!("{}\u{4}{}", a[0], a[1])),
-            );
-            asked.extend(
-                literals(&source, "tr_n(", 1)
-                    .into_iter()
-                    .map(|a| a[0].clone()),
-            );
-            for text in asked {
-                checked += 1;
-                if !known.contains(&text) && !OWN.contains(&text.as_str()) {
-                    unknown.push(format!("{}: {text:?}", path.display()));
-                }
-            }
+                    .map(|arguments| arguments[0].clone())
+                    .collect::<Vec<_>>()
+            };
+            let in_context = literals(&source, "tr_in(", 2)
+                .into_iter()
+                .map(|arguments| arguments.join("\u{4}"));
+            let texts = [first("tr("), first("tr_n("), in_context.collect()].concat();
+            // What `tr_clock` is given: the arms of `wall_clock_format`.
+            let formats = if path.ends_with("core/src/clock.rs") {
+                first("=>")
+            } else {
+                Vec::new()
+            };
+            checked += texts.len() + formats.len();
+            let wrong = texts
+                .iter()
+                .filter(|text| !known.contains(*text))
+                .chain(formats.iter().filter(|format| !clock.contains(*format)));
+            unknown.extend(wrong.map(|text| format!("{}: {text:?}", path.display())));
         }
         assert!(checked > 100, "only {checked} texts were found to check");
         assert!(
@@ -438,9 +451,8 @@ mod tests {
         );
     }
 
-    /// gniri's own code runs on the GLib main loop and a few plain
-    /// threads; zbus is used with its default runtime. A crate that pulls
-    /// tokio in would start a second runtime beside them.
+    /// A crate that pulls tokio in would start a second runtime beside zbus's
+    /// own.
     #[test]
     fn nothing_depends_on_tokio() {
         let output = Command::new(env!("CARGO"))

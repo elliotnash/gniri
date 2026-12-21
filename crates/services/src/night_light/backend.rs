@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Night light through `wlr-gamma-control`, on a Wayland connection of its
-//! own.
-//!
-//! Two threads share the connection. One reads the compositor's events:
-//! outputs coming and going, the size of each output's gamma table, and a
-//! control failing (another client owns the output's gamma, or the
-//! compositor cannot set it, as when niri runs nested in a window). The
-//! other waits for commands. Either may send a table, so what they share is
-//! behind a lock.
-//!
-//! The compositor puts an output's own table back when the control that
-//! changed it is destroyed, which is what happens when gniri exits.
+//! `wlr-gamma-control` on a Wayland connection of its own. One thread reads
+//! the compositor's events, another takes commands and asks again for controls
+//! that failed. The compositor puts an output's own table back when gniri
+//! exits.
 
 use std::io::{Seek, Write};
 use std::os::fd::AsFd;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_channel::Sender;
+use futures_lite::future::block_on;
 use wayland_client::protocol::{wl_output::WlOutput, wl_registry};
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
 use wayland_protocols_wlr::gamma_control::v1::client::{
     zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1,
     zwlr_gamma_control_v1::{self, ZwlrGammaControlV1},
@@ -28,6 +22,11 @@ use wayland_protocols_wlr::gamma_control::v1::client::{
 use super::{gamma_table, white_point};
 use crate::model::Link;
 use crate::toggles::{Command, Event, State};
+use crate::{bus, thread, wayland};
+
+/// How often the outputs whose control failed are asked for again: the
+/// program that had their gamma may have let go of it.
+const RETRY: Duration = Duration::from_secs(60);
 
 struct Output {
     /// The registry's name for it.
@@ -41,12 +40,25 @@ struct Output {
 struct Shared {
     on: bool,
     white: [f64; 3],
+    manager: Option<ZwlrGammaControlManagerV1>,
     outputs: Vec<Output>,
     events: Sender<Event>,
 }
 
 impl Shared {
-    /// Sends `output`'s table for the current setting.
+    /// Asks for the gamma control of every output that has none.
+    fn take_controls(&mut self, queue: &QueueHandle<Client>) {
+        let Some(manager) = &self.manager else {
+            return;
+        };
+        for output in &mut self.outputs {
+            if output.control.is_none() {
+                output.control =
+                    Some(manager.get_gamma_control(&output.output, queue, output.name));
+            }
+        }
+    }
+
     fn apply(&self, output: &Output) {
         let (Some(control), Some(size)) = (&output.control, output.size) else {
             return;
@@ -72,44 +84,15 @@ impl Shared {
 
 /// The table as the protocol wants it: a file descriptor to read it from.
 fn table_file(table: &[u16]) -> std::io::Result<std::fs::File> {
-    let directory = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let path = directory.join(format!("gniri-gamma-{}", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&path)?;
-    // Only the descriptor is needed; the name can go at once.
-    std::fs::remove_file(&path)?;
+    let mut file = wayland::unnamed_file()?;
     let bytes: Vec<u8> = table.iter().flat_map(|entry| entry.to_ne_bytes()).collect();
     file.write_all(&bytes)?;
     file.rewind()?;
     Ok(file)
 }
 
-/// What the event thread dispatches into.
 struct Client {
     shared: Arc<Mutex<Shared>>,
-    manager: Option<ZwlrGammaControlManagerV1>,
-}
-
-impl Client {
-    /// Asks for the gamma control of every output that has none yet.
-    fn take_controls(&self, queue: &QueueHandle<Self>) {
-        let Some(manager) = &self.manager else {
-            return;
-        };
-        let mut shared = self.shared.lock().expect("no thread panics holding it");
-        for output in &mut shared.outputs {
-            if output.control.is_none() {
-                output.control =
-                    Some(manager.get_gamma_control(&output.output, queue, output.name));
-            }
-        }
-    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -129,22 +112,19 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
             } => match interface.as_str() {
                 "wl_output" => {
                     let output = registry.bind::<WlOutput, _, _>(name, version.min(4), queue, ());
-                    client
-                        .shared
-                        .lock()
-                        .expect("no thread panics holding it")
-                        .outputs
-                        .push(Output {
-                            name,
-                            output,
-                            control: None,
-                            size: None,
-                        });
-                    client.take_controls(queue);
+                    let mut shared = client.shared.lock().expect("no thread panics holding it");
+                    shared.outputs.push(Output {
+                        name,
+                        output,
+                        control: None,
+                        size: None,
+                    });
+                    shared.take_controls(queue);
                 }
                 "zwlr_gamma_control_manager_v1" => {
-                    client.manager = Some(registry.bind(name, 1, queue, ()));
-                    client.take_controls(queue);
+                    let mut shared = client.shared.lock().expect("no thread panics holding it");
+                    shared.manager = Some(registry.bind(name, 1, queue, ()));
+                    shared.take_controls(queue);
                 }
                 _ => {}
             },
@@ -199,33 +179,10 @@ impl Dispatch<ZwlrGammaControlV1, u32> for Client {
     }
 }
 
-// Nothing an output or the manager says matters here.
-impl Dispatch<WlOutput, ()> for Client {
-    fn event(
-        _: &mut Self,
-        _: &WlOutput,
-        _: <WlOutput as wayland_client::Proxy>::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
+delegate_noop!(Client: ignore WlOutput);
+delegate_noop!(Client: ignore ZwlrGammaControlManagerV1);
 
-impl Dispatch<ZwlrGammaControlManagerV1, ()> for Client {
-    fn event(
-        _: &mut Self,
-        _: &ZwlrGammaControlManagerV1,
-        _: <ZwlrGammaControlManagerV1 as wayland_client::Proxy>::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-/// Changes the colour temperature while the backend runs: the setting is
-/// in the config file, which can change.
+/// Changes the colour temperature while the backend runs.
 #[derive(Clone, Default)]
 pub struct Tuner {
     /// Absent where there is no compositor to tell.
@@ -233,8 +190,7 @@ pub struct Tuner {
 }
 
 impl Tuner {
-    /// Sets the colour temperature, in kelvin, the screen has while night
-    /// light is on, and shows it at once if it is.
+    /// In kelvin, shown at once if night light is on.
     pub fn set_temperature(&self, temperature: u32) {
         let Some((shared, connection)) = &self.target else {
             return;
@@ -251,23 +207,17 @@ impl Tuner {
     }
 }
 
-/// Starts the backend. `temperature` is the colour temperature, in kelvin,
-/// the screen has while night light is on; the [`Tuner`] changes it later.
-///
-/// Without a Wayland display, or on a compositor without gamma control,
-/// the state stays "not available" and the shell hides the toggle.
+/// Starts the backend, with `temperature` in kelvin. Without a compositor
+/// that has gamma control the state stays "not available".
 pub fn spawn(temperature: u32) -> (Link<State>, Tuner) {
     let (link, events, commands) = Link::<State>::new();
-    let connection = match Connection::connect_to_env() {
-        Ok(connection) => connection,
-        Err(error) => {
-            eprintln!("gniri: night light: no Wayland connection: {error}");
-            return (link, Tuner::default());
-        }
+    let Some(connection) = wayland::connect("night light") else {
+        return (link, Tuner::default());
     };
     let shared = Arc::new(Mutex::new(Shared {
         on: false,
         white: white_point(temperature),
+        manager: None,
         outputs: Vec::new(),
         events,
     }));
@@ -275,45 +225,36 @@ pub fn spawn(temperature: u32) -> (Link<State>, Tuner) {
         target: Some((Arc::clone(&shared), connection.clone())),
     };
 
-    let reader = std::thread::Builder::new()
-        .name("night-light".to_owned())
-        .spawn({
-            let (connection, shared) = (connection.clone(), Arc::clone(&shared));
-            move || {
-                let mut queue = connection.new_event_queue();
-                let handle = queue.handle();
-                connection.display().get_registry(&handle, ());
-                let mut client = Client {
-                    shared,
-                    manager: None,
-                };
-                // Ends when the compositor goes away.
-                while queue.blocking_dispatch(&mut client).is_ok() {}
-            }
-        });
-    if let Err(error) = reader {
-        eprintln!("gniri: night light: cannot start a thread: {error}");
+    let queue = connection.new_event_queue();
+    let handle = queue.handle();
+    connection.display().get_registry(&handle, ());
+    let client = Client {
+        shared: Arc::clone(&shared),
+    };
+    if !wayland::dispatch("night-light", queue, client) {
         return (link, Tuner::default());
     }
 
-    let writer = std::thread::Builder::new()
-        .name("night-light-commands".to_owned())
-        .spawn(move || {
-            while let Ok(Command::Set(on)) = commands.recv_blocking() {
-                let mut shared = shared.lock().expect("no thread panics holding it");
-                shared.on = on;
-                for output in &shared.outputs {
-                    shared.apply(output);
+    thread::spawn("night-light-commands", move || {
+        loop {
+            let command = block_on(bus::within(RETRY, commands.recv()));
+            let mut shared = shared.lock().expect("no thread panics holding it");
+            match command {
+                Some(Ok(Command::Set(on))) => {
+                    shared.on = on;
+                    for output in &shared.outputs {
+                        shared.apply(output);
+                    }
+                    shared.report();
                 }
-                shared.report();
-                drop(shared);
-                if connection.flush().is_err() {
-                    break;
-                }
+                Some(Err(_)) => break,
+                None => shared.take_controls(&handle),
             }
-        });
-    if let Err(error) = writer {
-        eprintln!("gniri: night light: cannot start a thread: {error}");
-    }
+            drop(shared);
+            if connection.flush().is_err() {
+                break;
+            }
+        }
+    });
     (link, tuner)
 }

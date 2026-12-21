@@ -1,16 +1,11 @@
-# The authentication dialog: gniri's widgets against GNOME Shell's actors.
-# Read by `cargo xtask diff polkit-dialog` (crates/xtask/src/diff.rs).
-#
-# The user's picture and name are blacked out of the reference and are not
-# compared. The scene's user has another name; the label's box spans the
-# dialog whatever it says.
+# The user's picture and name are blacked out of the reference. The scene's
+# user has another name; the label's box spans the dialog whatever it says.
 
 surface = "gniri-dialog"
 root = ".modal-dialog"
-# It sits in the middle of the screen.
 attach = "center"
 vertical = "center"
-# The shade around it, and its shadow.
+# With the shade around it, and its shadow.
 margin = 24
 wallpaper = "/usr/share/backgrounds/f45/default/f45-01-night.jxl"
 # What differs is the dialog's one-pixel border, all the way round. It is

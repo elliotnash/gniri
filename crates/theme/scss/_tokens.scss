@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Design tokens, written as CSS custom properties.
-//
-// build.rs takes this block out of the compiled CSS to generate the
-// `TOKENS` table, which the shell reads and tests compare against values
-// measured from GNOME Shell. Widget styles use the Sass variables directly:
-// `var(--gniri-*)` is not there to use.
+// Values for the shell and the tests: build.rs takes them out of the CSS and
+// makes the `TOKENS` table of them, so `var(--gniri-*)` is not there to use.
 
 :root {
-    --gniri-base-color: #{$base_color};
     --gniri-bg-color: #{$bg_color};
     --gniri-fg-color: #{$fg_color};
     --gniri-panel-bg-color: #{$panel_bg_color};
@@ -16,28 +11,18 @@
     --gniri-card-bg-color: #{$card_bg_color};
     --gniri-outer-borders-color: #{$outer_borders_color};
     --gniri-osd-bg-color: #{$osd_bg_color};
-    --gniri-osd-fg-color: #{$osd_fg_color};
     --gniri-system-base-color: #{$system_base_color};
-    --gniri-system-bg-color: #{$system_bg_color};
     --gniri-system-fg-color: #{$system_fg_color};
     --gniri-system-overlay-bg-color: #{$system_overlay_bg_color};
-    --gniri-insensitive-fg-color: #{$insensitive_fg_color};
-    --gniri-hover-bg-color: #{$hover_bg_color};
-    --gniri-active-bg-color: #{$active_bg_color};
-    --gniri-checked-bg-color: #{$checked_bg_color};
     --gniri-warning-color: #{$warning_color};
     --gniri-destructive-color: #{$destructive_color};
     --gniri-accent-color: #{$accent_color};
 }
 
-// St draws level bars and sliders from `-barlevel-*` style properties. GTK
-// has no such properties, so the widgets read these (crates/shell/src/widgets).
+// The widgets that draw themselves read these (crates/shell/src/widgets).
 :root {
-    // .slider { -barlevel-background-color }
     --gniri-slider-trough-color: #{transparentize($fg_color, 0.9)};
-    // blur-my-shell popup/base.css: `.osd-window .level`
-    --gniri-osd-level-trough-color: #{if($variant == 'light', rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14))};
-    --gniri-osd-level-active-color: #{if($variant == 'light', #222226, #ffffff)};
-    // StScrollView.vfade, .message-view { -st-vfade-offset }
+    --gniri-osd-level-trough-color: #{bms-pick(rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.12))};
+    --gniri-osd-level-active-color: #{bms-pick(#ffffff, #222226)};
     --gniri-vfade-offset: 68px;
 }

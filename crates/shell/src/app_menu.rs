@@ -1,29 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The menu of an application's icon in the overview: its open windows,
-//! what it can be started to do, pinning it to the dash, and quitting it.
-//! Port of `AppMenu` in `js/ui/appMenu.js`, and of the parts of
-//! `shell-app.c` its entries rely on.
-//!
-//! Widget tree, with the actors it stands for:
-//!
-//! ```text
-//! GniriFrosted.popup-menu-content.app-menu    AppMenu's box pointer and bin
-//!   clamp                                       `.app-menu { max-width }`
-//!     box.app-menu-items                        PopupMenu.box
-//!       box.popup-separator-menu-item             "Open Windows"
-//!       button.popup-menu-item                    a window, an action
-//!       box.popup-separator-menu-item
-//!       ...
-//! ```
-//!
-//! What the menu holds is worked out when it opens ([`Subject::rows`]) and
-//! stays as it is while the menu shows. GNOME keeps one menu for each icon
-//! and updates it; here a menu lives as long as it is open, and nothing
-//! under it can be used meanwhile.
-//!
-//! The stage shows the menu and places it (`surfaces/stage.rs`); the
-//! overview opens it from an icon (`surfaces/overview.rs`).
+//! What the menu of an application's icon holds is worked out when it opens
+//! ([`Subject::rows`]) and stays as it is: nothing under the menu can be used
+//! while it shows.
 
 use std::rc::Rc;
 
@@ -31,19 +10,13 @@ use adw::prelude::*;
 use gniri_core::tr;
 use gniri_services::app_actions::{self, NEW_WINDOW, QUIT, Remote};
 use gniri_services::apps::App;
+use gniri_services::desktop_entry::bare_id;
 
 use crate::services::Services;
-use crate::style::pixels;
 use crate::widgets::boxpointer::Side;
 use crate::widgets::frosted::Frosted;
 use crate::widgets::popup_menu;
 
-/// `.app-menu { max-width: 27.25em }` at the theme's 11pt, in points: the
-/// most the whole menu takes, whatever the names in it.
-const MAX_WIDTH: f64 = 27.25 * 11.0;
-/// `.popup-menu-content`'s padding and border on both sides, which the
-/// width counts in: 14px, in points.
-const CONTENT_FRAME: f64 = 14.0 * 0.75;
 /// `.popup-menu-boxpointer { -arrow-rise }`, which the width counts in
 /// too where the menu is beside its icon: 6px, in points.
 const RISE: f64 = 6.0 * 0.75;
@@ -75,7 +48,6 @@ pub enum Action {
     Quit,
 }
 
-/// One of the application's windows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Window {
     pub id: u64,
@@ -99,11 +71,6 @@ pub struct Subject {
     pub remote: Option<(String, Remote)>,
     /// Whether GNOME Software is installed.
     pub software: bool,
-}
-
-/// A desktop entry id as a list of favourites may write it.
-fn bare_id(id: &str) -> &str {
-    id.strip_suffix(".desktop").unwrap_or(id)
 }
 
 impl Subject {
@@ -175,7 +142,6 @@ impl Subject {
             .is_some_and(|(_, remote)| remote.has(action))
     }
 
-    /// Whether the desktop entry has a "new-window" action.
     fn has_new_window_action(&self) -> bool {
         self.app
             .as_ref()
@@ -183,7 +149,7 @@ impl Subject {
     }
 
     /// Whether asking for a new window would open one, and not just show
-    /// the window there is (`shell_app_can_open_new_window`).
+    /// the window there is.
     fn can_open_new_window(&self) -> bool {
         // Starting it opens its first, if there is anything to start.
         if !self.running() {
@@ -207,17 +173,13 @@ impl Subject {
         self.remote.is_none()
     }
 
-    /// What the menu holds, top to bottom.
-    ///
-    /// GNOME's menu has a line between every two of its parts, and hides
-    /// one that has nothing on one side of it or another line beside it
-    /// (`PopupMenuBase._updateSeparatorVisibility`): what is left is one
-    /// line between any two parts that have something in them.
+    /// What the menu holds, top to bottom, with one line between any two
+    /// parts that have something in them.
     pub fn rows(&self) -> Vec<Row> {
         let item = |label: String, action: Action| Row::Item { label, action };
         let name = self.app.as_ref().map_or(self.id.as_str(), |app| &app.name);
 
-        // An icon's menu lists even a single window (`showSingleWindows`).
+        // An icon's menu lists even a single window.
         let windows: Vec<Row> = self
             .windows
             .iter()
@@ -280,7 +242,7 @@ impl Subject {
 }
 
 /// Does what choosing an item of `subject`'s menu does, and closes the
-/// menu (`PopupMenuBase.itemActivated`).
+/// menu.
 pub fn activate(services: &Rc<Services>, subject: &Subject, action: &Action) {
     services.menus.update(|menus| menus.close());
     let id = subject.id.as_str();
@@ -299,9 +261,8 @@ pub fn activate(services: &Rc<Services>, subject: &Subject, action: &Action) {
             services.focus_window(*window);
             services.close_overview();
         }
-        // `shell_app_open_new_window`: the entry's action, else the
-        // application's own, else starting it once more, which gives most
-        // applications another window.
+        // The entry's action, else the application's own, else starting it
+        // once more, which gives most applications another window.
         Action::NewWindow => {
             if subject.has_new_window_action() {
                 services.launch_app_action(id, NEW_WINDOW);
@@ -316,7 +277,7 @@ pub fn activate(services: &Rc<Services>, subject: &Subject, action: &Action) {
             services.launch_app_action(id, action);
             services.close_overview();
         }
-        // `AppFavorites.addFavorite`: after the others.
+        // Pinned after the others.
         Action::Pin | Action::Unpin => {
             let config = services.config.with(|config| config.dash.favorites.clone());
             let layout = services.apps.state.with(|apps| {
@@ -334,8 +295,8 @@ pub fn activate(services: &Rc<Services>, subject: &Subject, action: &Action) {
                 .send(app_actions::Command::ShowDetails { app: id.to_owned() });
             services.close_overview();
         }
-        // `shell_app_request_quit`: the application's own way out, else
-        // every window is asked to close.
+        // The application's own way out, else every window is asked to
+        // close.
         Action::Quit => {
             if subject.exports(QUIT) {
                 ask(QUIT);
@@ -349,8 +310,7 @@ pub fn activate(services: &Rc<Services>, subject: &Subject, action: &Action) {
 }
 
 /// Builds the menu of the application called `id`, to open with its icon
-/// on its `side`. `None` if there would be nothing in it
-/// (`AppMenu.isEmpty`).
+/// on its `side`. `None` if there would be nothing in it.
 pub fn build(services: &Rc<Services>, id: &str, side: Side) -> Option<Frosted> {
     let subject = Rc::new(Subject::of(services, id));
     let rows = subject.rows();
@@ -376,21 +336,10 @@ pub fn build(services: &Rc<Services>, id: &str, side: Side) -> Option<Frosted> {
         }
     }
     // The pointer's rise is part of the menu's width where the menu is
-    // beside its icon (`BoxPointer.vfunc_get_preferred_width`).
+    // beside its icon.
     let rise = if side.vertical() { 0.0 } else { RISE };
-    let limit = MAX_WIDTH - CONTENT_FRAME - rise;
-    let clamp = adw::Clamp::builder()
-        .unit(adw::LengthUnit::Pt)
-        .maximum_size(limit.floor() as i32)
-        .tightening_threshold(limit.floor() as i32)
-        .child(&items)
-        .build();
-    let menu = Frosted::new(
-        &["popup-menu-content", "app-menu", side.class()],
-        pixels("popup-menu-radius"),
-    );
-    menu.append(&clamp);
-    Some(menu)
+    let width = popup_menu::MAX_WIDTH - rise;
+    Some(popup_menu::frame(&items, "app-menu", side, width))
 }
 
 /// Whether the application called `id` would have anything in its menu.

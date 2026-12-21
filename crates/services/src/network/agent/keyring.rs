@@ -2,8 +2,7 @@
 
 //! Where the agent keeps the secrets NetworkManager leaves to it: the
 //! keyring, through the Secret Service (`org.freedesktop.secrets`, which
-//! gnome-keyring provides). The part of `src/shell-network-agent.c` that
-//! uses libsecret.
+//! gnome-keyring provides).
 //!
 //! The items are GNOME's: the schema `org.freedesktop.NetworkManager.Connection`
 //! and the attributes `connection-uuid`, `setting-name` and `setting-key`,
@@ -19,7 +18,8 @@ use std::collections::HashMap;
 use futures_lite::StreamExt;
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
-use super::Settings;
+use super::{Settings, text};
+use crate::values::{Properties, read};
 
 const SCHEMA: &str = "org.freedesktop.NetworkManager.Connection";
 const UUID: &str = "connection-uuid";
@@ -113,17 +113,8 @@ trait Prompt {
     fn completed(&self, dismissed: bool, result: Variant<'_>) -> zbus::Result<()>;
 }
 
-/// A string from a connection's settings, or nothing.
-pub fn text(settings: &Settings, group: &str, key: &str) -> Option<String> {
-    let value = settings.get(group)?.get(key)?;
-    String::try_from(value.try_clone().ok()?).ok()
-}
-
-fn flags(group: &HashMap<String, OwnedVariant>, key: &str) -> u32 {
-    group
-        .get(key)
-        .and_then(|value| u32::try_from(value).ok())
-        .unwrap_or(0)
+fn flags(group: &Properties, key: &str) -> u32 {
+    read(group, key).unwrap_or(0)
 }
 
 /// The key that holds the flags of the secret `key`: the four WEP keys
@@ -135,12 +126,11 @@ fn flags_key(key: &str) -> String {
     }
 }
 
-/// `is_connection_always_ask`: some secret of the connection is never
-/// kept, so there is no use looking for any; the user is asked.
+/// Some secret of the connection is never kept, so there is no use looking
+/// for any; the user is asked.
 pub fn always_ask(settings: &Settings) -> bool {
-    let kind = text(settings, "connection", "type").unwrap_or_default();
-    // "Be a bit paranoid and only consider secrets from settings relevant
-    // to the connection type."
+    let kind = text(settings, "connection", "type");
+    // Only the groups that belong to the connection's type count.
     let groups: &[&str] = match kind.as_str() {
         "802-11-wireless" => &["802-11-wireless-security", "802-1x"],
         "802-3-ethernet" => &["pppoe", "802-1x"],
@@ -157,7 +147,7 @@ pub fn always_ask(settings: &Settings) -> bool {
         })
 }
 
-/// One secret to keep: `save_one_secret`'s attributes and label.
+/// One secret to keep.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Kept {
     pub setting_name: String,
@@ -166,9 +156,8 @@ pub struct Kept {
 }
 
 /// The secrets of `settings` that are the agent's to keep: those whose
-/// flags say exactly "agent-owned", and that are text and not empty
-/// (`write_one_secret_to_keyring` and `save_one_secret`). VPN secrets are
-/// not among them: gniri does not ask for those.
+/// flags say exactly "agent-owned", and that are text and not empty. VPN
+/// secrets are not among them: gniri does not ask for those.
 pub fn to_keep(settings: &Settings) -> Vec<Kept> {
     let mut kept: Vec<Kept> = settings
         .iter()
@@ -228,12 +217,7 @@ impl Keyring {
     /// Runs `future` apart, on a thread of its own: what the keyring does
     /// may wait on the user, and the agent goes on meanwhile.
     pub fn spawn(&self, future: impl std::future::Future<Output = ()> + Send + 'static) {
-        let spawned = std::thread::Builder::new()
-            .name("keyring".to_owned())
-            .spawn(move || futures_lite::future::block_on(future));
-        if let Err(error) = spawned {
-            eprintln!("gniri: network agent: cannot start a thread: {error}");
-        }
+        crate::thread::spawn("keyring", move || futures_lite::future::block_on(future));
     }
 
     async fn service(&self) -> zbus::Result<SecretServiceProxy<'static>> {
@@ -275,8 +259,8 @@ impl Keyring {
             let paths: Vec<ObjectPath<'_>> = locked.iter().map(|path| path.as_ref()).collect();
             let (now, prompt) = service.unlock(&paths).await?;
             unlocked.extend(now);
-            // "This can happen if the user denied a request to unlock":
-            // what is still locked is left out.
+            // The user may have refused to unlock: what is still locked is
+            // left out.
             if self.prompt(&prompt.as_ref()).await? {
                 let (again, _) = service
                     .search_items(HashMap::from([(UUID, uuid), (SETTING_NAME, setting_name)]))
@@ -306,8 +290,7 @@ impl Keyring {
         Ok(found)
     }
 
-    /// Forgets every secret kept for the connection `uuid`
-    /// (`secret_password_clear`).
+    /// Forgets every secret kept for the connection `uuid`.
     pub async fn delete(&self, uuid: &str) -> zbus::Result<()> {
         let service = self.service().await?;
         let (unlocked, locked) = service.search_items(HashMap::from([(UUID, uuid)])).await?;
@@ -323,20 +306,19 @@ impl Keyring {
     }
 
     /// Keeps what of `settings` is the agent's to keep, in place of what
-    /// was kept for the connection before (`shell_network_agent_save_secrets`).
+    /// was kept for the connection before.
     pub async fn save(&self, settings: &Settings) -> zbus::Result<()> {
-        let uuid = text(settings, "connection", "uuid").unwrap_or_default();
+        let uuid = text(settings, "connection", "uuid");
         if uuid.is_empty() {
             return Ok(());
         }
-        // "First delete any existing items in the keyring." Its errors are
-        // ignored, as there.
+        // A failure to delete does not stop the save.
         let _ = self.delete(&uuid).await;
         let kept = to_keep(settings);
         if kept.is_empty() {
             return Ok(());
         }
-        let id = text(settings, "connection", "id").unwrap_or_default();
+        let id = text(settings, "connection", "id");
         let service = self.service().await?;
         let (_, session) = service.open_session("plain", &Variant::from("")).await?;
         let mut collection = self.collection(DEFAULT).await?;
@@ -368,8 +350,8 @@ impl Keyring {
                 .create_item(properties.clone(), &value, true)
                 .await;
             let (_, prompt) = match created {
-                // libsecret's `on_store_create`: with no default keyring
-                // there is one made, which asks the user for its password.
+                // With no default keyring one is made, as libsecret does,
+                // which asks the user for its password.
                 Err(zbus::Error::MethodError(name, _, _))
                     if index == 0 && name.as_str() == NO_SUCH_OBJECT =>
                 {
@@ -408,20 +390,8 @@ impl Keyring {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::settings;
     use super::*;
-
-    fn settings(groups: &[(&str, Vec<(&str, Variant<'_>)>)]) -> Settings {
-        groups
-            .iter()
-            .map(|(group, entries)| {
-                let entries = entries
-                    .iter()
-                    .map(|(key, value)| ((*key).to_owned(), value.try_to_owned().unwrap()))
-                    .collect();
-                ((*group).to_owned(), entries)
-            })
-            .collect()
-    }
 
     #[test]
     fn only_what_is_left_to_the_agent_is_kept() {
@@ -523,9 +493,6 @@ mod tests {
         let merged = with_secrets(&before, &answer);
         let group = &merged["802-11-wireless-security"];
         assert_eq!(group.len(), 3);
-        assert_eq!(
-            text(&merged, "802-11-wireless-security", "psk").as_deref(),
-            Some("secret")
-        );
+        assert_eq!(text(&merged, "802-11-wireless-security", "psk"), "secret");
     }
 }

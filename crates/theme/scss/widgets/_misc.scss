@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Small shared things. Upstream: widgets/_misc.scss.
-//
-// Widget tree (crates/shell/src/widgets/avatar.rs):
-//
-//   box.user-icon.user-avatar        Avatar (userWidget.js)
-//     picture | image                  its background image, or the icon
-
-// User icon
 .user-icon {
-    // The widget cuts its picture to this (crates/shell/src/widgets/avatar.rs).
     border-radius: $forced_circular_radius;
     background-color: transparentize($fg_color, 0.95);
-    color: $fg_color;
+    color: bms-pick(#ffffff, $bms_popup_fg_color);
 
     > image {
         -gtk-icon-style: symbolic;

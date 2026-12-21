@@ -1,6 +1,3 @@
-# The authentication dialog, as in GNOME's `polkit-dialog` reference
-# capture: `pkexec true`, waiting for the password.
-
 [fixture]
 time = "2026-11-14T08:28:00"
 power = { profile = "performance", battery = { percentage = 91 } }

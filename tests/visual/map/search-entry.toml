@@ -1,10 +1,5 @@
-# The overview's search entry: gniri's widgets against GNOME Shell's
-# actors. Read by `cargo xtask diff search-entry` (crates/xtask/src/diff.rs).
-
 surface = "gniri-overview"
 root = ".search-entry"
-# It sits under the middle of the panel. The overview's surface starts
-# under the panel, which keeps the top of the screen to itself.
 attach = "center"
 below = "gniri-panel"
 margin = 8

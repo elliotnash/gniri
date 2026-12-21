@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Fixture scenes: service state from a TOML file instead of the system.
-//!
-//! `gniri --fixture scene.toml` freezes the clock and fills in the services
-//! that have no deterministic source, so a screenshot shows the same thing
-//! every time. The compositor is not faked, but for the screens it cannot
-//! have: a test drives the nested niri to the state it wants.
+//! Fixture scenes (`gniri --fixture scene.toml`): a frozen clock and service
+//! state from a TOML file instead of the system, so that a screenshot shows
+//! the same every time. The compositor is not faked.
 
 use std::path::Path;
 
-use gniri_core::{FixedClock, LocalTime};
+use gniri_core::LocalTime;
 use serde::Deserialize;
 
 use crate::{
@@ -37,7 +34,6 @@ pub struct Fixture {
     pub night_light: toggles::State,
     pub do_not_disturb: toggles::State,
     pub caffeine: caffeine::State,
-    /// Claude Code's sessions, and what they ask.
     pub claude: claude::State,
     pub notifications: notifications::State,
     pub mpris: mpris::State,
@@ -60,11 +56,8 @@ pub struct Fixture {
     pub usage: apps::Usage,
     /// What was chosen from searches, as the state file keeps it.
     pub choices: apps::Choices,
-    /// The calendar's events.
     pub events: events::Fixture,
-    /// The places GNOME Clocks keeps clocks for.
     pub world_clocks: Vec<world_clocks::Clock>,
-    /// The applications' indicators, with their menus.
     pub tray: tray::State,
     /// Where indicators were dragged to, as the state file keeps it.
     pub tray_arrangement: tray::Arrangement,
@@ -111,11 +104,11 @@ impl Fixture {
         Self::from_toml(&text).map_err(|error| format!("{}: {error}", path.display()))
     }
 
-    /// The frozen clock, if the scene sets a time.
-    pub fn clock(&self) -> Result<Option<FixedClock>, String> {
+    /// The time the clock stands still at, if the scene sets one.
+    pub fn clock(&self) -> Result<Option<LocalTime>, String> {
         match &self.time {
             Some(time) => LocalTime::parse(time)
-                .map(|time| Some(FixedClock(time)))
+                .map(Some)
                 .map_err(|error| format!("time: {error}")),
             None => Ok(None),
         }
@@ -154,7 +147,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(fixture.clock().unwrap().unwrap().0.hour, 8);
+        assert_eq!(fixture.clock().unwrap().unwrap().hour, 8);
         assert_eq!(
             fixture.power.battery.as_ref().unwrap().icon_name(),
             "battery-level-90-symbolic"

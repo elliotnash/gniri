@@ -1,25 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A slider: a level bar with a round handle that can be dragged. Port of
-//! `js/ui/slider.js`.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use glib::clone::{Downgrade as _, Upgrade as _};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 
 use super::canvas::Canvas;
-use super::level::{self, Colours, Level, token_colour};
+use super::level::{self, Colours, Level};
+use crate::style::colour;
 
-/// slider.js `SLIDER_SCROLL_STEP`.
 const SCROLL_STEP: f64 = 0.02;
-/// What the left and right arrow keys move by.
 const KEY_STEP: f64 = 0.1;
-/// `.slider { -barlevel-height }`
 const BAR_HEIGHT: f64 = 4.0;
 
-/// Called with the new value when the user moves the slider.
 type Changed = Box<dyn Fn(f64)>;
 
 struct Inner {
@@ -28,7 +23,7 @@ struct Inner {
     changed: RefCell<Option<Changed>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, glib::Downgrade)]
 pub struct Slider {
     pub widget: Canvas,
     inner: Rc<Inner>,
@@ -37,18 +32,16 @@ pub struct Slider {
 fn draw(widget: &Canvas, snapshot: &gtk::Snapshot, level: &Level) {
     let (width, height) = (f64::from(widget.width()), f64::from(widget.height()));
     let colours = Colours {
-        trough: token_colour("slider-trough-color"),
-        // `-st-accent-color`, which follows the system setting.
+        trough: colour("slider-trough-color"),
         active: adw::StyleManager::default().accent_color_rgba(),
-        overdrive: token_colour("destructive-color"),
+        overdrive: colour("destructive-color"),
     };
     // The handle is drawn in the widget's CSS `color`, which is how the theme
     // brightens it on hover.
     let foreground = widget.color();
     level::draw(snapshot, width, height, level, &colours, &foreground);
 
-    // `Slider.vfunc_repaint`: the handle, `-slider-handle-radius` (half the
-    // slider's height) in radius.
+    // The handle, as high as the slider.
     let left = (width - height) * (level.value / level.maximum);
     let round = (height / 2.0, height / 2.0);
     let across = (0.0, height);
@@ -79,41 +72,42 @@ impl Slider {
         slider
     }
 
-    fn set_up_input(&self) {
-        // `_moveHandle`: the handle's centre follows the pointer.
-        let move_to = {
-            let slider = self.clone();
-            move |x: f64| {
-                let width = f64::from(slider.widget.width());
-                let radius = f64::from(slider.widget.height()) / 2.0;
-                let span = width - 2.0 * radius;
-                if span > 0.0 {
-                    let maximum = slider.inner.level.get().maximum;
-                    slider.change(((x - radius) / span).clamp(0.0, 1.0) * maximum);
-                }
-            }
-        };
+    /// Moves the handle's centre to `x`.
+    fn move_to(&self, x: f64) {
+        let width = f64::from(self.widget.width());
+        let radius = f64::from(self.widget.height()) / 2.0;
+        let span = width - 2.0 * radius;
+        if span > 0.0 {
+            let maximum = self.inner.level.get().maximum;
+            self.change(((x - radius) / span).clamp(0.0, 1.0) * maximum);
+        }
+    }
 
+    fn set_up_input(&self) {
         let drag = gtk::GestureDrag::new();
         drag.connect_drag_begin({
-            let (slider, move_to) = (self.clone(), move_to.clone());
+            let slider = self.downgrade();
             move |_, x, _| {
-                slider.inner.dragging.set(true);
-                slider.widget.grab_focus();
-                move_to(x);
+                if let Some(slider) = slider.upgrade() {
+                    slider.inner.dragging.set(true);
+                    slider.widget.grab_focus();
+                    slider.move_to(x);
+                }
             }
         });
         drag.connect_drag_update({
-            let move_to = move_to.clone();
+            let slider = self.downgrade();
             move |gesture, offset_x, _| {
-                if let Some((start_x, _)) = gesture.start_point() {
-                    move_to(start_x + offset_x);
+                if let (Some(slider), Some((start_x, _))) =
+                    (slider.upgrade(), gesture.start_point())
+                {
+                    slider.move_to(start_x + offset_x);
                 }
             }
         });
         drag.connect_drag_end({
-            let slider = self.clone();
-            move |_, _, _| slider.inner.dragging.set(false)
+            let inner = Rc::clone(&self.inner);
+            move |_, _, _| inner.dragging.set(false)
         });
         self.widget.add_controller(drag);
 
@@ -121,10 +115,12 @@ impl Slider {
             gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
         );
         scroll.connect_scroll({
-            let slider = self.clone();
+            let slider = self.downgrade();
             move |_, dx, dy| {
                 // Scrolling up or right raises the value.
-                slider.change(slider.value() + (dx - dy) * SCROLL_STEP);
+                if let Some(slider) = slider.upgrade() {
+                    slider.change(slider.value() + (dx - dy) * SCROLL_STEP);
+                }
                 glib::Propagation::Stop
             }
         });
@@ -132,14 +128,16 @@ impl Slider {
 
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed({
-            let slider = self.clone();
+            let slider = self.downgrade();
             move |_, key, _, _| {
                 let step = match key {
                     gdk::Key::Left => -KEY_STEP,
                     gdk::Key::Right => KEY_STEP,
                     _ => return glib::Propagation::Proceed,
                 };
-                slider.change(slider.value() + step);
+                if let Some(slider) = slider.upgrade() {
+                    slider.change(slider.value() + step);
+                }
                 glib::Propagation::Stop
             }
         });
@@ -150,7 +148,7 @@ impl Slider {
         self.inner.level.get().value
     }
 
-    /// The user moved the slider: show it and tell whoever listens.
+    /// The user moved the slider.
     fn change(&self, value: f64) {
         let mut level = self.inner.level.get();
         let value = value.clamp(0.0, level.maximum);

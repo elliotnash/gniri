@@ -41,23 +41,18 @@ are tested against a capture of GNOME's dark style (docs/TESTING.md). See
   under the pointer is lighter and larger. GNOME's whole button opens the
   overview; here the active workspace's dot and the padding around the dots
   do.
-- **Workspace dots appearing and disappearing** grow in and shrink away
-  over half a second, as in GNOME, and so does switching between them.
 - **The bar slides over.** Whatever comes or goes in the bar grows in or
   shrinks away over a quarter of a second, and what is beside it moves over
   meanwhile, as it does for a workspace's dot and for text that gets wider
   or narrower. In GNOME the bar makes room at once.
 - **Keyboard focus.** GNOME's panel can be reached with Ctrl+Alt+Tab. gniri's
-  takes no keyboard focus yet.
-- **Clock after resume.** After a suspend the clock can be stale until the
-  next minute starts.
+  takes none.
 - **The clock's text is centred in its pill**, a pixel lower than GNOME
   draws it. GNOME's sits about a pixel above the middle of the pill that
   shows on hover and while the date menu is open, and looked wrong there.
 - **The battery percentage is centred beside the battery icon**, a pixel
   and a half lower than GNOME draws it. GNOME's digits sit above the
   icon's middle and looked too high.
-  The panel's other labels stay where GNOME has them.
 - **Menus.** Clicking the keyboard-layout indicator switches to the next
   layout instead of opening a menu.
 
@@ -79,17 +74,18 @@ are tested against a capture of GNOME's dark style (docs/TESTING.md). See
 - **Opening.** GNOME's menus grow from 96% while they fade in. A blurred
   widget cannot be scaled (the compositor would blur the wrong region), so
   gniri's only fade and slide.
-- **Submenus** unfold and then fade in, and fade out and then fold, as in
-  GNOME (200 ms each). The unfolding eases out a little more steeply
-  (GTK's revealer, cubic where Clutter's default is quadratic).
+- **Submenus** unfold a little more steeply (GTK's revealer, cubic where
+  Clutter's default is quadratic).
 - **Power button.** "Log Out…" ends the session by asking niri to quit.
   "Switch User…" is not there. See "Dialogs" for the dialog that asks first.
 - **Settings.** Entries such as "Power Settings" start GNOME Settings
   (`gnome-control-center`, configurable). Much of it expects
   gnome-settings-daemon and will not work under niri.
 - **Wi-Fi.** A network name is listed once even when its access points
-  differ in security. Hotspot, modem and Bluetooth-tether toggles are not
-  there. See "Network passwords" for the dialog that asks for one.
+  differ in security. Choosing the network in use leaves it, where GNOME
+  joins it again. The menu shows no spinner while it scans. Hotspot, modem
+  and Bluetooth-tether toggles are not there. See "Network passwords" for
+  the dialog that asks for one.
 - **VPN.** The toggle, its menu and the VPN icon in the bar are GNOME's,
   for VPN and WireGuard connections. They differ in this:
   - A row's switch only shows whether its VPN is on: it cannot be dragged,
@@ -104,11 +100,22 @@ are tested against a capture of GNOME's dark style (docs/TESTING.md). See
   - A VPN that asks for a password needs another agent: see "No VPN
     passwords".
 - **Bluetooth.** A device that is connecting shows text where GNOME shows a
-  spinner. As in GNOME, the menu lists the devices that are set up and does
+  spinner, and a device's battery level shows after its name, where GNOME
+  shows none. As in GNOME, the menu lists the devices that are set up and does
   not look for new ones: see "Bluetooth pairing".
+- **Airplane mode** reads and writes `/dev/rfkill` itself, where GNOME asks
+  gnome-settings-daemon. A modem's WWAN switch does not count, the kernel
+  handles the airplane mode key, an rfkill module that loads late is not
+  waited for, and Bluetooth is not unblocked a second time for machines whose
+  platform switch brings back an adapter that is still blocked.
 - **Sound.** The slider ends at 100%; GNOME's over-amplification setting is
-  not supported. The device list is built as GNOME's library builds it, from
-  memory of that library rather than its source.
+  not supported. Volume Up leaves a volume above 100%, which another mixer
+  can set, where it is; GNOME lowers it to 100%. While the sound is muted,
+  the first Volume Down only unmutes, as Volume Up does; GNOME's lowers the
+  volume and stays muted. The level meter of any mixer does not count as
+  recording, where GNOME skips only its own settings and pavucontrol. A sink
+  whose card has no ports of its own, as under PipeWire's Pro Audio profile,
+  is a device of its own; GNOME files it under another port of the card.
 - **Night Light** is on while its toggle is, at one colour temperature from
   the config file. GNOME's follows a schedule and fades in. Whether it is
   on is kept in gniri's state file (see "Settings").
@@ -199,13 +206,9 @@ BlueZ's agent all the time.
 
 ## Date menu
 
-- **Events** come from GNOME Shell's own calendar server, as in GNOME:
-  the calendars of Evolution Data Server, set up in GNOME Calendar,
-  Evolution or GNOME Online Accounts. The events card shows while there
-  are calendars, the calendar marks the days that have events, and a
-  click on the card starts GNOME Calendar (GNOME starts whichever
-  application opens calendar files). Reminders are the calendar
-  server's own business, as in GNOME. There are no week numbers.
+- **Events** come from GNOME Shell's own calendar server, as in GNOME. A
+  click on the card starts GNOME Calendar, where GNOME starts whichever
+  application opens calendar files. There are no week numbers.
 - **World clocks** are GNOME Clocks' places. GNOME Shell asks
   libgweather for each place's time zone; gniri takes the zone whose
   principal city is nearest the place, from the time zone database,
@@ -259,6 +262,11 @@ BlueZ's agent all the time.
   by distance from it; gniri dims the rest evenly.
 - **Links.** GNOME underlines web addresses in a notification's text and
   opens them on a click. gniri shows them as plain text.
+- **Long text.** A title is cut to 150 characters and a body to 850 as the
+  notification arrives, so the lock screen shows no more either. GNOME keeps
+  the whole text, cuts it only in banners and the list, and counts what
+  reads as one letter (a letter with its accents, an emoji sequence) where
+  gniri counts characters.
 - **Keyboard.** A banner cannot be given the keyboard focus (GNOME:
   Super+N).
 - **Activation.** After a click on a notification gniri hands the
@@ -314,10 +322,8 @@ bar, and `[panel] media = false` leaves it out.
 
 ## On-screen display
 
-- The level bar glides to a new value over 100 ms while the display
-  shows, as in GNOME, and starts at it when the display appears.
-- Only the volume and brightness keys show it. GNOME also uses it for
-  things gniri does not have yet (display switching, tablets).
+- Only the volume and brightness keys and Caffeine show it. GNOME also uses
+  it for things gniri does not have (display switching, tablets).
 
 ## Dialogs
 
@@ -377,9 +383,6 @@ bar, and `[panel] media = false` leaves it out.
   room they take changes from the one's height to the other's, so the
   notifications have room under the clock and give way to the prompt.
   GNOME also follows a swipe on a touch screen, and reacts to scrolling.
-- **Going idle**, the screens fade to black over ten seconds and then
-  turn off, as in GNOME; the session locks no sooner than the end of the
-  fade, and input before then brings everything back.
 - **Unlocking** happens at once. GNOME slides the shield away; under the
   compositor's session lock nothing but the lock screen is drawn until it
   is gone, so there is nothing to slide it away from.
@@ -392,6 +395,9 @@ bar, and `[panel] media = false` leaves it out.
 - **Messages.** A wrong password gets GNOME's sentence; anything else is
   PAM's own text. The hint under the clock always says "Click or press a
   key".
+- **No paste.** Nothing can be pasted into the password entry, by keys,
+  its menu or the middle button: the eye would show whoever sits down what
+  was copied before the screen locked. GNOME pastes there.
 - **Not there:** "Switch User…", the on-screen keyboard, the
   screen-time-limit shield.
 - **Compared over the real wallpaper only.** GNOME's lock screen was
@@ -448,7 +454,6 @@ search results to it and takes none of niri's own away.
   within or out of the dash, or pinned or unpinned from its menu; from
   then on they are the state file's, until the config file is given
   another list.
-- **An item's menu** is GNOME's ("App menus" below).
 - **Dragging** works as in GNOME: to the dash to pin, within it, onto the
   apps button to unpin ("Unpin"). Applications cannot be dragged from
   the search results, nor onto a workspace to open there. The room made
@@ -465,9 +470,8 @@ search results to it and takes none of niri's own away.
   here, under its window's title and a plain icon.
 - **The order of the running applications** that are no favourites is the
   order their first windows opened in.
-- **Items grow in and shrink away** as GNOME's do. A starting application
-  shows no spinner on its icon, and its icon does not zoom out as it
-  starts.
+- **A starting application** shows no spinner on its icon, and the icon does
+  not zoom out.
 - **The name over an item** is built from GNOME's stylesheet and source;
   the capture has none to compare with.
 
@@ -670,8 +674,10 @@ protocols leave a choice.
   players, Firefox) or over D-Bus (`org.freedesktop.ScreenSaver`, whose
   name niri owns). Programs that only ask GNOME's session manager are not
   heard. While something holds it off the screen neither dims, turns off
-  nor locks by itself, and a locked screen stays on. The Caffeine toggle
-  is such a request of gniri's own, given back while the screen is locked.
+  nor locks by itself. A locked screen still turns off 15 seconds after
+  the last input: gniri asks niri for that timer in a form that counts
+  only input (`ext-idle-notify` version 2). The Caffeine toggle is such a
+  request of gniri's own, given back while the screen is locked.
 - **Settings** are in gniri's config file (`[idle]`, `[lock]`), not in
   GNOME Settings.
 

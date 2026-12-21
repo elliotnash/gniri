@@ -1,82 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Drawing helpers. Upstream: _drawing.scss. Only what gniri's widgets use so
-// far is here; each helper names its upstream counterpart.
-
-// Upstream to_em(): a pixel size as an em value at the 11pt base font.
-//
-// One difference. St rounds a computed length to the nearest pixel, GTK
-// rounds it down, and upstream's three-decimal em values often land just
-// under the pixel (6px becomes 0.409em, which is 5.9987px). So this rounds
-// the em value up instead of to nearest: 0.410em is 6.013px, which GTK
-// floors to the 6px St shows.
+// A pixel size as an em value at the 11pt base font. GTK rounds a length down,
+// so this rounds up: 6px is 0.410em, where 0.409em would show as 5px.
 @function to_em($input, $base: 16px) {
     $em_value: ($input / $base) * 1.091 * 1000;
     @return ceil($em_value) / 1000 * 1em;
 }
 
-// A minimum size in em that St shows as $input pixels.
-//
-// St rounds a computed size to the nearest pixel; GTK rounds a minimum size
-// up. Upstream's em values often land just above the pixel (12em is 176px
-// plus a rounding error, three 16px icons are 48.004px), which GTK would
-// make a pixel larger. This gives the largest three-decimal em value that is
-// not above $input.
+// The same for a minimum size, which GTK rounds up: the largest three-decimal
+// em value that is not above $input.
 @function em_at_most($input) {
     $em_value: ($input / 1px) / (11 * 96 / 72) * 1000;
     @return floor($em_value) / 1000 * 1em;
 }
 
-// Upstream fontsize(): a size in points as an em value.
-//
-// Upstream's em values are relative to St's 16px default and its 1.091
-// px-per-pt factor, which together make 11pt come out as 0.75em of that
-// default: the interface font's own size. GTK resolves em against the
-// inherited font size, which is the interface font (11pt), so here the same
-// sizes are simply their ratio to 11pt.
+// A size in points as its ratio to the interface font's, which follows it.
 @mixin fontsize($size) {
     font-size: round($size / $base_font_size * 1000) / 1000 * 1em;
     font-variation-settings: "opsz" st-optical-size($size);
 }
 
-// The optical size St's text is set at.
-//
-// Adwaita Sans is a variable font whose optical-size axis tightens the
-// letter spacing as it grows. GTK leaves the axis at its minimum, 14. Text
-// in GNOME Shell is narrower than that: fitted over twenty labels of four
-// sizes and weights in the reference captures, its widths are those of the
-// axis at about one and a half times the font's pixel size (22 for the 11pt
-// interface font). With that every label gniri has so far is within a pixel
-// of GNOME's width; at GTK's default they are up to 7px wider.
+// Adwaita Sans sets its letters closer the larger its optical size, which GTK
+// leaves at the minimum. One and a half times the size in pixels was fitted to
+// GNOME Shell's text: the labels are within a pixel of its widths, where GTK's
+// default makes them up to 7px wider.
 @function st-optical-size($size) {
     $pixels: ($size / 1pt) * 96 / 72;
     @return round($pixels * 1.5 * 100) / 100;
 }
 
-// A box-shadow as St draws it, for GTK.
-//
-// St blurs a shadow with a Gaussian of sigma blur/2, as CSS does, but its
-// shadow reaches further: measured on GNOME Shell 51.1 at scale 1.25, the
-// 4px shadow of a popup menu fits a box grown by 0.4 times the blur on each
-// side (tests/visual, the quick settings menu on a flat wallpaper). GTK
-// grows a shadow with the spread length.
-//
-// St also paints the shadow under the element itself, which shows through
-// a translucent background; GTK and CSS clip it away there. That part is
-// folded into the background colour where it matters (_bms-popup.scss).
+// A box-shadow as St draws it, which reaches further than GTK's by 0.4 times
+// the blur (measured on GNOME Shell 51.1). St also paints it under the element
+// itself: see $bms_menu_backdrop.
 @function st-shadow($x, $y, $blur, $color, $spread: 0px) {
     @return $x $y $blur ($spread + $blur * 0.4) $color;
 }
 
-// Upstream panel_button(), restated for GTK.
-//
-// St fills the button with an inset box-shadow so that the fill stops at the
-// inside of a transparent 3px border, which fakes a margin. In GTK the same
-// look is a background clipped to the padding box.
-//
-// $bg:                 background colour for the 'filled' style
-// $fg:                 foreground colour; the state fills derive from it
-// $style:              'filled' for a coloured button
+// $bg:                 the colour of a 'filled' button
+// $fg:                 the text's colour, which the fills of the states are of
+// $style:              'filled' for a button with a colour of its own
 // $highlighted_child:  draw the states on a child instead of the button
 // $child_class:        selector of that child
 @mixin panel_button($bg: $panel_fg_color, $fg: $panel_fg_color, $style: null, $highlighted_child: false, $child_class: "") {
@@ -103,11 +65,7 @@
     }
 
     @if $highlighted_child {
-        // The button itself draws nothing; its child does. A .panel-button
-        // has already had this mixin's plain fills, and `:checked:hover`
-        // and `:active:hover` are more specific than a bare `&`, so each
-        // state is cleared by name: otherwise hovering an open menu's
-        // button fills the whole button around its child.
+        // Every state by name, as .panel-button has given each a fill already.
         &, &:focus-visible, &:hover, &:active, &:checked,
         &:active:hover, &:checked:hover {
             background-color: transparent;

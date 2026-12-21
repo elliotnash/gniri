@@ -1,24 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! How the applications are arranged: the order of the app grid, its
-//! folders, and the dash once its items have been dragged about.
-//!
-//! GNOME Shell keeps these in three settings (`app-picker-layout`,
-//! `org.gnome.desktop.app-folders` and `favorite-apps`); here they are one
-//! value, which the shell keeps in its state file. Port of the parts of
-//! `AppDisplay`, `FolderView` and `PageManager` (appDisplay.js) and of
-//! `AppFavorites` (appFavorites.js) that decide what is where.
-//!
-//! Nothing here moves anything on screen. A drag ends in one of the
-//! methods of [`State`] that return the arrangement as it is afterwards.
+//! folders, and the dash once its items have been dragged about. A drag
+//! ends in a method of [`State`] that returns the arrangement afterwards.
 
 use std::collections::HashMap;
 
 use gniri_core::tr;
 use serde::{Deserialize, Serialize};
 
-use super::{App, State, bare_id};
-use crate::desktop_entry;
+use super::{App, State};
+use crate::desktop_entry::{self, bare_id};
 
 /// One thing in the grid's order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,7 +32,7 @@ impl Entry {
     }
 }
 
-/// A folder of the app grid: `org.gnome.desktop.app-folders.folder`.
+/// A folder of the app grid.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Folder {
@@ -85,6 +77,7 @@ pub struct Favorites {
     pub now: Vec<String>,
 }
 
+/// Kept in the state file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Layout {
@@ -96,8 +89,7 @@ pub struct Layout {
     pub folders: Vec<Folder>,
 }
 
-/// GNOME Shell's `data/default-apps/app-grid.txt`: the start of the grid
-/// before anyone has moved an icon.
+/// The start of GNOME's grid before anyone has moved an icon.
 const DEFAULT_GRID: [&str; 16] = [
     "org.gnome.Geary",
     "org.gnome.Contacts",
@@ -117,7 +109,7 @@ const DEFAULT_GRID: [&str; 16] = [
     "org.gnome.Yelp",
 ];
 
-/// `data/default-apps/utilities-folder.txt`.
+/// GNOME's Utilities folder.
 const UTILITIES: [&str; 9] = [
     "org.gnome.Decibels",
     "org.gnome.Connections",
@@ -130,7 +122,7 @@ const UTILITIES: [&str; 9] = [
     "org.gnome.Showtime",
 ];
 
-/// `data/default-apps/system-folder.txt`.
+/// GNOME's System folder.
 const SYSTEM: [&str; 10] = [
     "nm-connection-editor",
     "org.gnome.DejaDup",
@@ -145,8 +137,7 @@ const SYSTEM: [&str; 10] = [
 ];
 
 impl Default for Layout {
-    /// GNOME's own: its two folders (`AppDisplay._ensureDefaultFolders`)
-    /// and the default of `app-picker-layout`.
+    /// GNOME's own: its two folders and the start of its grid.
     fn default() -> Self {
         let folder = |id: &str, name: &str, apps: &[&str]| Folder {
             id: id.to_owned(),
@@ -215,9 +206,8 @@ impl GridItem<'_> {
     }
 }
 
-/// The name GNOME gives a new folder: that of a category all its
-/// applications share, if there is a desktop directory file for one
-/// (`_findBestFolderName`).
+/// A new folder's name: that of a category all its applications share, if
+/// there is a desktop directory file for one.
 fn best_folder_name(apps: &[&App]) -> Option<String> {
     let first = apps.first()?;
     first
@@ -240,7 +230,7 @@ impl State {
     }
 
     /// What `folder` shows: its applications that are installed and not in
-    /// the dash, then those of its categories (`FolderView._loadApps`).
+    /// the dash, then those of its categories.
     fn folder_apps<'a>(&'a self, folder: &Folder, favorites: &[String]) -> Vec<&'a App> {
         let is_favorite = |id: &str| favorites.iter().any(|favorite| bare_id(favorite) == id);
         let excluded = |id: &str| folder.excluded.iter().any(|other| bare_id(other) == id);
@@ -261,8 +251,7 @@ impl State {
     }
 
     /// The app grid: every application that is not in the dash, those in a
-    /// folder inside it, in the order they were given or else by name
-    /// (`AppDisplay._loadApps` and `_compareItems`).
+    /// folder inside it, in the order they were given or else by name.
     pub fn grid_items(&self, favorites: &[String]) -> Vec<GridItem<'_>> {
         let folders: Vec<ShownFolder> = self
             .layout
@@ -312,7 +301,7 @@ impl State {
 
     /// The arrangement with the grid's order written out as it shows now:
     /// what a change starts from, so that moving one icon fixes the places
-    /// of all (`BaseAppView._savePages`).
+    /// of all.
     fn settled(&self, favorites: &[String]) -> Layout {
         Layout {
             grid: self
@@ -326,8 +315,7 @@ impl State {
 
     /// Takes an application out of the folder `id`: off its list, and if
     /// one of its categories would bring it back, onto the list of those
-    /// left out (`FolderView.removeApp`). A folder left with nothing to
-    /// show goes.
+    /// left out. A folder left with nothing to show goes.
     fn take_out(&self, layout: &mut Layout, app: &str, id: &str, favorites: &[String]) {
         let Some(folder) = layout.folders.iter_mut().find(|folder| folder.id == id) else {
             return;
@@ -379,7 +367,7 @@ impl State {
     }
 
     /// Makes a folder of two applications, where `onto` is: the one that
-    /// was dropped and the one it was dropped on (`AppDisplay.createFolder`).
+    /// was dropped and the one it was dropped on.
     pub fn create_folder(&self, dropped: &str, onto: &str, favorites: &[String]) -> Layout {
         let mut layout = self.settled(favorites);
         let (Some(dropped), Some(onto)) = (self.app(dropped), self.app(onto)) else {
@@ -396,7 +384,6 @@ impl State {
         else {
             return self.settled(favorites);
         };
-        // GNOME names a new folder by a random UUID; a number will do.
         let id = (1..)
             .map(|number| format!("folder-{number}"))
             .find(|id| !layout.folders.iter().any(|folder| folder.id == *id))
@@ -411,7 +398,7 @@ impl State {
         layout
     }
 
-    /// Puts an application into a folder, last (`FolderView.addApp`).
+    /// Puts an application into a folder, last.
     pub fn add_to_folder(&self, app: &str, folder: &str, favorites: &[String]) -> Layout {
         let mut layout = self.settled(favorites);
         let app = bare_id(app);
@@ -449,7 +436,7 @@ impl State {
     }
 
     /// Moves an application within its folder to `index`, counted among
-    /// the others there (`FolderView._redisplay` after a drop).
+    /// the others there.
     pub fn move_in_folder(
         &self,
         app: &str,
@@ -488,8 +475,7 @@ impl State {
     }
 
     /// Puts an application into the dash at `index`, or moves it there if
-    /// it is in it (`AppFavorites.addFavoriteAtPos` and `moveFavoriteToPos`).
-    /// `config` is the config file's list.
+    /// it is in it. `config` is the config file's list.
     pub fn pin(&self, app: &str, index: usize, config: &[String]) -> Layout {
         let app = bare_id(app);
         let mut now: Vec<String> = self
@@ -523,7 +509,7 @@ impl State {
     }
 
     /// Takes an application out of the dash and puts it into the grid at
-    /// `index`, or with none where its name puts it.
+    /// `index`, or with none into its folder or where its name puts it.
     pub fn unpin(&self, app: &str, index: Option<usize>, config: &[String]) -> Layout {
         let app = bare_id(app);
         let now: Vec<String> = self
@@ -537,9 +523,8 @@ impl State {
             None => self.layout.clone(),
         };
         if let Some(index) = index {
-            layout
-                .grid
-                .retain(|entry| *entry != Entry::App(app.to_owned()));
+            // A folder keeps the applications that go into the dash.
+            self.lift(&mut layout, app, &now);
             layout
                 .grid
                 .insert(index.min(layout.grid.len()), Entry::App(app.to_owned()));
@@ -869,6 +854,27 @@ mod tests {
         let state = after(&state, state.unpin("org.gnome.Maps", None, &config));
         assert!(state.favorites(&config).is_empty());
         assert_eq!(shown(&state, NONE)[6], "Maps");
+    }
+
+    #[test]
+    fn dragged_from_the_dash_into_the_grid_it_leaves_its_folder() {
+        let config = ["org.gnome.Maps".to_owned(), "org.gnome.Logs".to_owned()];
+        let state = state(Layout {
+            folders: vec![
+                folder("tools", "Tools", &["org.gnome.Maps", "org.gnome.Boxes"]),
+                folder("logs", "Logs", &["org.gnome.Logs"]),
+            ],
+            ..empty()
+        });
+        let state = after(&state, state.unpin("org.gnome.Maps", Some(1), &config));
+        let grid = shown(&state, &state.favorites(&config));
+        assert_eq!(grid[..3], ["Calculator", "Maps", "Disk Usage Analyzer"]);
+        assert!(grid.contains(&"Tools[Boxes]".to_owned()), "{grid:?}");
+
+        // Without a place it goes back to where it was.
+        let state = after(&state, state.unpin("org.gnome.Logs", None, &config));
+        let grid = shown(&state, &state.favorites(&config));
+        assert!(grid.contains(&"Logs[Logs]".to_owned()), "{grid:?}");
     }
 
     #[test]

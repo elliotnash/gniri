@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What a scrolled window scrolls, faded out toward an edge that has more
-//! beyond it. Port of `StScrollViewFade` (st-scroll-view-fade.c), which
-//! St's `-st-vfade-offset` sets: the fade is as long as the offset, or as
-//! what is left to scroll that way if that is less.
+//! beyond it. The fade is as long as what is left to scroll that way, up to the
+//! theme's `vfade-offset`.
 //!
 //! It sits in the viewport, under the scrollbar, which is not faded.
 
@@ -13,7 +12,8 @@ use adw::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 
-/// `ensureActorVisibleInScrollView`'s `SCROLL_TIME`.
+use crate::style::pixels;
+
 const SCROLL_TIME_MS: u32 = 100;
 /// Straight pieces a smooth fade is drawn with.
 const SMOOTH_STEPS: u16 = 8;
@@ -21,10 +21,9 @@ const SMOOTH_STEPS: u16 = 8;
 /// How the content comes in over the length of the fade.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Curve {
-    /// A scroll view's (`StScrollViewFade`).
     #[default]
     Linear,
-    /// The notification list's (`MessageList.FadeEffect`): a smoothstep.
+    /// A smoothstep.
     Smooth,
 }
 
@@ -44,14 +43,6 @@ impl Curve {
     }
 }
 
-/// How long the fade is: `-st-vfade-offset`.
-pub fn offset() -> f64 {
-    gniri_theme::token("vfade-offset")
-        .and_then(|value| value.strip_suffix("px"))
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(68.0)
-}
-
 mod imp {
     use super::*;
 
@@ -62,6 +53,9 @@ mod imp {
         pub(super) offset: Cell<f64>,
         pub(super) curve: Cell<Curve>,
         pub(super) scrolling: RefCell<Option<adw::TimedAnimation>>,
+        /// What to reveal once the frame is laid out, and whether eased.
+        pub(super) revealing: RefCell<Option<(glib::WeakRef<gtk::Widget>, bool)>>,
+        pub(super) after_layout: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
     }
 
     #[glib::object_subclass]
@@ -77,6 +71,9 @@ mod imp {
 
     impl ObjectImpl for ScrollFade {
         fn dispose(&self) {
+            if let Some((clock, handler)) = self.after_layout.take() {
+                clock.disconnect(handler);
+            }
             if let Some(child) = self.child.take() {
                 child.unparent();
             }
@@ -139,7 +136,7 @@ glib::wrapper! {
 }
 
 impl ScrollFade {
-    /// Makes `child` what `scrolled` scrolls, faded over [`offset`].
+    /// Makes `child` what `scrolled` scrolls, faded at its ends.
     pub fn wrap(
         scrolled: &gtk::ScrolledWindow,
         child: &impl IsA<gtk::Widget>,
@@ -149,7 +146,7 @@ impl ScrollFade {
         child.set_parent(&fade);
         let imp = fade.imp();
         imp.child.replace(Some(child.clone().upcast()));
-        imp.offset.set(offset());
+        imp.offset.set(f64::from(pixels("vfade-offset")));
         imp.curve.set(curve);
         let adjustment = scrolled.vadjustment();
         let redraw = {
@@ -168,9 +165,54 @@ impl ScrollFade {
     }
 
     /// Scrolls `widget`, somewhere in the child, into sight and out of the
-    /// fade (`ensureActorVisibleInScrollView`): eased as GNOME does, or at
-    /// once.
+    /// fade, where it is once the rows are laid out again.
     pub fn reveal(&self, widget: &impl IsA<gtk::Widget>, eased: bool) {
+        let imp = self.imp();
+        let widget = widget.upcast_ref::<gtk::Widget>();
+        let Some(clock) = self.frame_clock() else {
+            self.scroll_to(widget, eased);
+            return;
+        };
+        imp.revealing.replace(Some((widget.downgrade(), eased)));
+        if imp.after_layout.borrow().is_none() {
+            // Run after the window's own handler: a change to the scroll
+            // made while the viewport is being laid out would be lost.
+            let fade = self.downgrade();
+            let handler = clock.connect_layout(move |_| {
+                if let Some(fade) = fade.upgrade() {
+                    fade.laid_out();
+                }
+            });
+            imp.after_layout.replace(Some((clock, handler)));
+        }
+        self.queue_allocate();
+    }
+
+    /// Scrolls back to the start, and forgets what was to be revealed.
+    pub fn to_top(&self) {
+        let imp = self.imp();
+        imp.revealing.take();
+        if let Some(scrolling) = imp.scrolling.take() {
+            scrolling.pause();
+        }
+        if let Some(adjustment) = imp.adjustment.borrow().as_ref() {
+            adjustment.set_value(adjustment.lower());
+        }
+    }
+
+    fn laid_out(&self) {
+        let imp = self.imp();
+        if let Some((clock, handler)) = imp.after_layout.take() {
+            clock.disconnect(handler);
+        }
+        if let Some((widget, eased)) = imp.revealing.take()
+            && let Some(widget) = widget.upgrade()
+        {
+            self.scroll_to(&widget, eased);
+        }
+    }
+
+    fn scroll_to(&self, widget: &gtk::Widget, eased: bool) {
         let imp = self.imp();
         let Some(adjustment) = imp.adjustment.borrow().clone() else {
             return;

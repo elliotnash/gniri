@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Search providers: applications that answer the overview's search over
-//! D-Bus (`org.gnome.Shell.SearchProvider2`), such as Files, Calculator,
-//! Characters and Software. Port of gnome-shell's `js/ui/remoteSearch.js`
-//! and of the parts of `js/ui/search.js` that are not about widgets.
-//!
-//! Installed applications are not found through here: the shell searches
-//! those itself ([`crate::apps::State::search`]).
+//! D-Bus (`org.gnome.Shell.SearchProvider2`), such as Files, Calculator and
+//! Characters. Applications themselves are found by
+//! [`crate::apps::State::search`].
 
 pub mod backend;
+pub mod providers;
+mod read;
 
 use serde::Deserialize;
 
 use crate::model::Model;
-pub use crate::notifications::Image;
+pub use crate::picture::Image;
 
-/// search.js `MAX_LIST_SEARCH_RESULTS_ROWS`: how many results of one
-/// provider are shown.
+/// How many results of one provider are shown.
 pub const MAX_RESULTS: usize = 5;
 
 /// How many results of the one provider whose results are all wanted
@@ -121,9 +119,9 @@ impl Default for Options {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// The user's choice of providers changed: look again for which are
-    /// installed and asked, and ask those afresh what is being searched
-    /// for.
+    /// Look again for which providers are installed and to be asked. If
+    /// others are than before, they are all asked afresh what is being
+    /// searched for.
     Configure(Options),
     /// Search for these terms; none ends the search.
     Search(Vec<String>),
@@ -164,8 +162,7 @@ impl State {
             .collect()
     }
 
-    /// Whether an answer is still awaited (`SearchResultsView`'s
-    /// `searchInProgress`).
+    /// Whether an answer is still awaited.
     pub fn searching(&self) -> bool {
         self.providers.iter().any(|provider| provider.searching)
     }
@@ -225,8 +222,8 @@ impl Model for State {
     fn predict(&mut self, command: &Command) {
         match command {
             // What was found for the terms before stays until the answers
-            // for the new ones arrive, as in GNOME: the list does not
-            // empty and fill again at every letter.
+            // for the new ones arrive, so that the list does not empty and
+            // fill again at every letter.
             Command::Search(terms) => {
                 self.terms.clone_from(terms);
                 if terms.is_empty() {
@@ -243,7 +240,8 @@ impl Model for State {
                 self.expanded.clone_from(expanded);
                 for provider in &mut self.providers {
                     if self.expanded.as_ref() != Some(&provider.id) {
-                        provider.results = first_results(&provider.results, MAX_RESULTS);
+                        provider.results =
+                            first_results(&provider.results, MAX_RESULTS, |result| &result.id);
                     }
                 }
             }
@@ -253,35 +251,17 @@ impl Model for State {
     }
 }
 
-/// `RemoteSearchProvider.filterResults`: the first `limit` results, and
-/// beside them the first `limit` of those a provider marks "special:"
-/// (such as GNOME Software's offer to search for more).
-pub fn filter_results(results: &[String], limit: usize) -> Vec<String> {
-    let ids: Vec<&String> = results.iter().collect();
-    pick(&ids, limit).into_iter().cloned().collect()
-}
-
-/// [`filter_results`] of results that are already described.
-fn first_results(results: &[ResultItem], limit: usize) -> Vec<ResultItem> {
-    let items: Vec<&ResultItem> = results.iter().collect();
-    pick(&items, limit).into_iter().cloned().collect()
-}
-
-/// What [`filter_results`] keeps, of anything with an id.
-fn pick<'a, T: AsRef<str> + ?Sized>(results: &[&'a T], limit: usize) -> Vec<&'a T> {
+/// The first `limit` of `results`, and beside them the first `limit` of
+/// those whose `id` a provider marks "special:" (such as GNOME Software's
+/// offer to search for more).
+fn first_results<T: Clone>(results: &[T], limit: usize, id: impl Fn(&T) -> &str) -> Vec<T> {
     if results.len() <= limit {
         return results.to_vec();
     }
-    let special = |id: &&&T| (**id).as_ref().starts_with("special:");
-    let regular = results.iter().filter(|id| !special(id)).take(limit);
+    let special = |result: &&T| id(result).starts_with("special:");
+    let regular = results.iter().filter(|result| !special(result)).take(limit);
     let special = results.iter().filter(special).take(limit);
-    regular.chain(special).copied().collect()
-}
-
-impl AsRef<str> for ResultItem {
-    fn as_ref(&self) -> &str {
-        &self.id
-    }
+    regular.chain(special).cloned().collect()
 }
 
 #[cfg(test)]
@@ -430,11 +410,9 @@ mod tests {
     fn special_results_are_kept_beside_the_first_few() {
         let ids = |list: &[&str]| -> Vec<String> { list.iter().map(|&id| id.to_owned()).collect() };
         let results = ids(&["a", "b", "special:more", "c", "d"]);
-        assert_eq!(filter_results(&results, 5), results);
-        assert_eq!(
-            filter_results(&results, 2),
-            ids(&["a", "b", "special:more"])
-        );
-        assert_eq!(filter_results(&ids(&["a", "b", "c"]), 2), ids(&["a", "b"]));
+        let first = |results: &[String], limit| first_results(results, limit, |id| id);
+        assert_eq!(first(&results, 5), results);
+        assert_eq!(first(&results, 2), ids(&["a", "b", "special:more"]));
+        assert_eq!(first(&ids(&["a", "b", "c"]), 2), ids(&["a", "b"]));
     }
 }

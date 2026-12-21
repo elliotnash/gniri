@@ -1,18 +1,14 @@
-# The quick settings menu: gniri's widgets against GNOME Shell's actors.
-# Read by `cargo xtask diff quick-settings` (crates/xtask/src/diff.rs).
-
 surface = "gniri-stage"
 root = ".quick-settings"
-# It hangs from the right end of the panel.
 attach = "right"
-# Its shadow is compared too.
+# With its shadow.
 margin = 12
 wallpaper = "/usr/share/backgrounds/f45/default/f45-01-night.jxl"
 
 [[states]]
 scene = "quick-settings"
 reference = "quick-settings"
-# The submenu's pairs are not there to compare.
+# Without those of the submenu.
 pairs = [
     "grid", "system row", "battery button", "battery icon", "battery level",
     "screenshot button", "screenshot icon", "settings button", "lock button",
@@ -35,12 +31,8 @@ reference = "quick-settings-submenu"
 name = "menu"
 anchor = "stretch"
 
-# Selectors: crates/xtask/src/tree.rs. Ours start at the menu
-# (.quick-settings); GNOME's at the actor that holds the menu and its
-# submenus.
-#
-# Pairs that depend on the size of a piece of text allow one pixel, as in
-# panel.toml.
+# Ours start at the menu; GNOME's at the actor that holds the menu and its
+# submenus. Text measures up to a pixel differently (panel.toml).
 
 [[pairs]]
 name = "grid"

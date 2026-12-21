@@ -1,6 +1,3 @@
-# A notification banner, as in GNOME's `notification-banner` reference
-# capture: the reference notification, just arrived.
-
 [fixture]
 time = "2026-11-14T08:28:00"
 power = { profile = "performance", battery = { percentage = 91 } }

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Who is logged in: the name, the full name and the picture the lock
-//! screen and the authentication dialog show.
-//!
-//! Read from the files GNOME's account service keeps, not asked of it over
-//! the bus: the lock screen should need as little as possible to come up.
+//! Users' names and pictures, read from files and not asked of GNOME's
+//! account service: the lock screen should need as little as possible.
 
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -14,16 +11,13 @@ use serde::Deserialize;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct User {
-    /// The login name.
     pub name: String,
-    /// The full name, empty if the account has none.
+    /// Empty if the account has none.
     pub real_name: String,
-    /// A picture of the user, if there is one.
     pub avatar: Option<PathBuf>,
 }
 
 impl User {
-    /// What to call the user: the full name where there is one.
     pub fn display_name(&self) -> &str {
         if self.real_name.is_empty() {
             &self.name
@@ -32,13 +26,8 @@ impl User {
         }
     }
 
-    /// The user this process runs as.
     pub fn current() -> Self {
-        // The owner of this process's own entry in /proc.
-        let uid = std::fs::metadata("/proc/self")
-            .map(|metadata| metadata.uid())
-            .ok();
-        let account = uid.and_then(|uid| {
+        let account = own_uid().and_then(|uid| {
             let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
             passwd
                 .lines()
@@ -80,17 +69,31 @@ impl User {
     }
 }
 
-/// The login name of the local account with this id.
-pub fn login_name(uid: u32) -> Option<String> {
-    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
-    passwd
-        .lines()
-        .find_map(|line| account(line, Some(uid), None))
-        .map(|(name, _)| name)
+fn own_uid() -> Option<u32> {
+    std::fs::metadata("/proc/self")
+        .map(|metadata| metadata.uid())
+        .ok()
 }
 
-/// The login name and full name on one line of `/etc/passwd`, if the line
-/// is for `uid` or `name` (whichever is given).
+/// The login name of the user with this id. Of the users of a directory
+/// service, who are not in `/etc/passwd`, only this process's own is known.
+pub fn login_name(uid: u32) -> Option<String> {
+    let local = std::fs::read_to_string("/etc/passwd")
+        .ok()
+        .and_then(|passwd| {
+            passwd
+                .lines()
+                .find_map(|line| account(line, Some(uid), None))
+                .map(|(name, _)| name)
+        });
+    local.or_else(|| {
+        let user = std::env::var("USER").ok().filter(|name| !name.is_empty());
+        user.filter(|_| own_uid() == Some(uid))
+    })
+}
+
+/// The login name and full name on a line of `/etc/passwd` for `uid` or
+/// `name`, whichever is given.
 fn account(line: &str, uid: Option<u32>, name: Option<&str>) -> Option<(String, String)> {
     let mut fields = line.split(':');
     let login = fields.next()?;
@@ -151,6 +154,8 @@ mod tests {
 
     #[test]
     fn the_current_user_has_a_name() {
-        assert!(!User::current().name.is_empty());
+        let name = User::current().name;
+        assert!(!name.is_empty());
+        assert_eq!(login_name(own_uid().unwrap()), Some(name));
     }
 }

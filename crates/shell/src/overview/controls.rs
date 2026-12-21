@@ -1,30 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Lays the overview's parts out on its surface. Port of
-//! `ControlsManagerLayout` in `js/ui/overviewControls.js`.
-//!
-//! ```text
-//! GniriControls.controls-manager        ControlsManager
-//!   picture | box .overview-cover       (no actor: see below)
-//!   box.search-entry                    SearchEntry
-//!   box.app-display                     AppDisplay
-//!   box#searchResults                   SearchResultsView
-//!   box#dash                            Dash
-//!   label.dash-label                    the name of a dash item
-//!   box.app-folder-dialog-container     AppFolderDialog (overview/folder.rs)
-//!   fixed.drag-layer                    what a drag's icon moves on
-//! ```
-//!
-//! The cover is gniri's own. GNOME shrinks the workspaces to a strip when
-//! the app grid or a search shows; niri's stay where they are. So the
-//! blurred wallpaper that is behind niri's workspaces is drawn once more
-//! in front of them, in exactly the same place, and the grid goes on
-//! that.
-//!
-//! What is behind the entry and the dash is blurred: by the compositor, or
-//! by GTK while the cover is there. GTK would blur the same part of the same
-//! cover again for every frame, so once nothing moves there a picture of it
-//! is drawn instead.
+//! The cover is gniri's own: niri's workspaces stay where they are when the
+//! app grid or a search shows, so the blurred wallpaper behind them is drawn
+//! again in front of them, in the same place, and the grid goes on that.
+//! Once nothing moves behind the entry and the dash, a picture of the cover
+//! blurred there is drawn instead of blurring it again for every frame.
 
 use std::cell::{Cell, RefCell};
 
@@ -67,16 +47,13 @@ impl Parts {
     }
 }
 
-/// `.dash-label { -y-offset }`: how far above its item the label floats.
-const DASH_LABEL_OFFSET: i32 = 8;
-
 /// How far the entry is above its place, and the dash below its own, while the
 /// overview is closed.
 const ENTRY_AWAY: f64 = 64.0;
 const DASH_AWAY: f64 = 126.0;
 
-/// Told the width and height the dash may take.
-type DashRoom = Box<dyn Fn(i32, i32)>;
+/// Told the width and height a part may take.
+type Room = Box<dyn Fn(i32, i32)>;
 /// Says where the dash item is that the label names: its left edge, its
 /// width and its top.
 type LabelAnchor = Box<dyn Fn() -> Option<(i32, i32, i32)>>;
@@ -164,14 +141,13 @@ mod imp {
         /// height. The cover is the output's size, not the surface's.
         pub(super) above: Cell<i32>,
         /// Told how much room the dash may take, before it is measured.
-        pub(super) on_dash_room: RefCell<Option<DashRoom>>,
+        pub(super) on_dash_room: RefCell<Option<Room>>,
         /// Told how much room the folder dialog has, before it is laid
         /// out.
-        pub(super) on_folder_room: RefCell<Option<DashRoom>>,
+        pub(super) on_folder_room: RefCell<Option<Room>>,
         pub(super) label_anchor: RefCell<Option<LabelAnchor>>,
         /// 0 with the windows, 1 with the app grid, between while it
-        /// comes or goes: the grid rises from below the screen
-        /// (`_getAppDisplayBoxForState`, interpolated).
+        /// comes or goes: the grid rises from below the screen.
         pub(super) grid: Cell<f64>,
         /// 1 with the entry and the dash in place, 0 with them away.
         pub(super) shown: Cell<f64>,
@@ -232,8 +208,7 @@ mod imp {
             let boxes = layout::controls(height, search_height, dash_height);
             let dash = boxes.dash;
             place_away(&parts.dash, dash.y, dash.height, hidden * DASH_AWAY);
-            // `ControlsState.WINDOW_PICKER` has the grid's top at the
-            // bottom of the box.
+            // With the windows, the grid's top is at the bottom of the box.
             let grid = boxes.app_display;
             let below = (1.0 - self.grid.get()) * f64::from(height - grid.y);
             place_away(&parts.app_display, grid.y, grid.height, below);
@@ -253,8 +228,7 @@ mod imp {
             place(&parts.folder, 0, height);
             place(&parts.drag_layer, 0, height);
 
-            // `DashItemContainer.showLabel`: centred over its item, kept
-            // on the screen.
+            // Centred over its item, kept on the screen.
             let label = &parts.dash_label;
             let anchor = self.label_anchor.borrow();
             if label.should_layout()
@@ -265,7 +239,7 @@ mod imp {
                     label.measure(gtk::Orientation::Vertical, label_width);
                 let x = (x + (item_width - label_width).div_euclid(2))
                     .clamp(0, (width - label_width).max(0));
-                let y = top - label_height - DASH_LABEL_OFFSET;
+                let y = top - label_height - pixels("dash-label-offset");
                 label.size_allocate(&gtk::Allocation::new(x, y, label_width, label_height), -1);
             }
 
@@ -419,35 +393,18 @@ impl Controls {
         }
     }
 
-    /// How much of the way the entry and the dash have slid in
-    /// (`ControlsManager.animateToOverview`). GNOME fades the entry in; a
-    /// blurred widget is blurred at full strength however faint it is drawn
-    /// (docs/DECISIONS.md, S3), so here it comes out from under the panel.
+    /// How much of the way the entry and the dash have slid in. They are not
+    /// faded in: a blurred widget is blurred at full strength however faint
+    /// it is drawn (docs/DECISIONS.md, S3).
     pub fn set_shown(&self, shown: f64) {
         if self.imp().shown.replace(shown) != shown {
             self.queue_allocate();
         }
     }
 
-    /// Says how much of the output is above the surface.
     pub fn set_above(&self, above: i32) {
         if self.imp().above.replace(above) != above {
             self.queue_allocate();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The label's distance from the dash is a style property in St; the
-    /// theme lists it and the code uses it.
-    #[test]
-    fn the_label_floats_as_far_above_the_dash_as_the_theme_says() {
-        assert_eq!(
-            gniri_theme::token("dash-label-offset"),
-            Some(format!("{DASH_LABEL_OFFSET}px").as_str())
-        );
     }
 }

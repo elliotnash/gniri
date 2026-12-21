@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the volume and brightness keys show on the on-screen display.
-//! Port of the `_showOsd`-style helpers gnome-settings-daemon's media-keys
-//! plugin drives GNOME Shell's OSD with.
 
 use gniri_services::{audio, brightness};
 
@@ -62,7 +60,11 @@ mod tests {
     #[test]
     fn brightness_needs_a_backlight() {
         assert_eq!(brightness_osd(&brightness::State::default()), None);
-        let shown = brightness_osd(&brightness::State { level: Some(0.4) }).unwrap();
+        let state = brightness::State {
+            level: Some(0.4),
+            ..brightness::State::default()
+        };
+        let shown = brightness_osd(&state).unwrap();
         assert_eq!(shown.level, Some((0.4, 1.0)));
     }
 }

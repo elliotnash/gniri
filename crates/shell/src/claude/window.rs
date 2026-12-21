@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Which window shows a session, and going there.
-//!
-//! Ghostty runs all its windows in one process, so the process tree names
-//! no window. Claude Code titles its terminal "<status> <session name>",
-//! which names the window whose front tab the session is in. Where titles
-//! do not tell, Ghostty is asked to present the session's surface with an
-//! activation token that carries no input event: niri marks the window
-//! that presents itself as urgent instead of focusing it, which names it.
-//! Each surface found is kept until its window closes.
+//! Which window shows a session, and going there. How a Ghostty window is told
+//! apart is in docs/DECISIONS.md, "Claude Code".
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -139,7 +132,7 @@ pub fn jump(services: &Rc<Services>, session: &Session) {
                 }
             }
         }
-        (None, Some(surface)) => seek(services, surface),
+        (None, Some(surface)) => seek(services, session, surface),
         (None, None) => {}
     }
 }
@@ -165,14 +158,14 @@ pub fn learn(services: &Services, surface: u64, window: u64) {
     }
 }
 
-/// Has Ghostty present `surface` so that niri says which window it is in,
-/// then focuses that window.
-fn seek(services: &Rc<Services>, surface: u64) {
+/// Has Ghostty present the `surface` of `session` so that niri says which
+/// window it is in, then focuses that window.
+fn seek(services: &Rc<Services>, session: &Session, surface: u64) {
     if services.sandboxed {
         present(services, surface, None);
         return;
     }
-    let services = Rc::clone(services);
+    let (services, session) = (Rc::clone(services), session.clone());
     glib::spawn_future_local(async move {
         let token = gio::spawn_blocking(gniri_services::activation::urgent_token)
             .await
@@ -187,10 +180,7 @@ fn seek(services: &Rc<Services>, surface: u64) {
         let subscription = services.niri.subscribe({
             let (services, found) = (Rc::downgrade(&services), Rc::clone(&found));
             move |niri| {
-                let Some(window) = urgent_terminals(niri)
-                    .into_iter()
-                    .find(|window| !urgent_before.contains(window))
-                else {
+                let Some(window) = presented(&session, niri, &urgent_before) else {
                     return;
                 };
                 if let Some(services) = services.upgrade() {
@@ -206,6 +196,15 @@ fn seek(services: &Rc<Services>, surface: u64) {
     });
 }
 
+/// The window that has presented `session`: urgent since, or if it was so
+/// before, titled after the session now that its tab is in front.
+fn presented(session: &Session, niri: &niri::State, urgent_before: &[u64]) -> Option<u64> {
+    urgent_terminals(niri)
+        .into_iter()
+        .find(|window| !urgent_before.contains(window))
+        .or_else(|| find(session, niri, &Learned::new()))
+}
+
 fn urgent_terminals(niri: &niri::State) -> Vec<u64> {
     niri.windows
         .iter()
@@ -215,23 +214,18 @@ fn urgent_terminals(niri: &niri::State) -> Vec<u64> {
 }
 
 /// Jumps to the session that has waited longest for the user, or, from
-/// one of them, to the next. False when none waits.
-pub fn jump_next(services: &Rc<Services>) -> bool {
+/// one of them, to the next.
+pub fn jump_next(services: &Rc<Services>) {
     let state = services.claude.state.get();
     let queue = state.queue();
-    if queue.is_empty() {
-        return false;
+    if queue.is_empty() || !super::enabled(services) {
+        return;
     }
-    let learned = services.claude_windows.get();
-    let next = services.niri.with(|niri| {
-        let focused = niri.windows.iter().find(|window| window.focused)?;
-        let current = queue
-            .iter()
-            .position(|session| find(session, niri, &learned) == Some(focused.id))?;
-        Some((current + 1) % queue.len())
-    });
-    jump(services, queue[next.unwrap_or(0)]);
-    true
+    let current = queue
+        .iter()
+        .position(|session| has_focus(services, session));
+    let next = current.map_or(0, |current| (current + 1) % queue.len());
+    jump(services, queue[next]);
 }
 
 #[cfg(test)]
@@ -299,6 +293,24 @@ mod tests {
         assert_eq!(titled("◑ Fix the tray"), "Fix the tray");
         assert_eq!(titled("Fix the tray"), "Fix the tray");
         assert_eq!(titled("~/Code: fish"), "~/Code: fish");
+    }
+
+    #[test]
+    fn a_window_that_presents_a_session_is_told_by_its_urgency_or_its_title() {
+        let mut niri = niri::State {
+            windows: vec![
+                window(1, 50, "✳ Fix the tray"),
+                window(2, 50, "✳ Write docs"),
+            ],
+            ..niri::State::default()
+        };
+        let hidden = session("Behind", 50, 9);
+        niri.windows[0].urgent = true;
+        assert_eq!(presented(&hidden, &niri, &[1]), None);
+        niri.windows[1].urgent = true;
+        assert_eq!(presented(&hidden, &niri, &[1]), Some(2));
+        niri.windows[0].title = Some("✳ Behind".to_owned());
+        assert_eq!(presented(&hidden, &niri, &[1, 2]), Some(1));
     }
 
     #[test]

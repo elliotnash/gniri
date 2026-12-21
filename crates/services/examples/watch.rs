@@ -9,18 +9,12 @@
 //! Services: power, network, bluetooth, brightness, audio, rfkill, mpris,
 //! session, idle, apps, search, events, tray, caffeine, claude, lyrics.
 //!
-//! It only listens; it never sends a command. `session` shows what logind
-//! would let this session do and never locks: a request to lock is only
-//! printed. `idle` reports five and ten seconds without input. `apps`
-//! lists the installed applications once.
+//! It only listens; `session` never locks, and `idle` reports five and ten
+//! seconds without input. `events` asks for the next thirty days, which
+//! starts the calendar server and Evolution Data Server.
 //!
-//! `events` asks the calendar server for the events of the next thirty
-//! days, which starts it and Evolution Data Server, as GNOME Shell's date
-//! menu does.
-//!
-//! `search` is the exception: it searches for the words after it, which
-//! starts the applications that answer searches, as GNOME Shell's own
-//! search does.
+//! `search` searches for the words after it, which starts the applications
+//! that answer searches.
 //!
 //! ```text
 //! cargo run -p gniri-services --example watch -- search calc
@@ -42,13 +36,11 @@ use gniri_services::{
     network, power, rfkill, search, session, tray,
 };
 
-/// A locker that locks nothing.
 struct Printer;
 
 impl Locker for Printer {
-    fn start(&self, _reports: async_channel::Sender<Report>) -> std::io::Result<()> {
+    fn start(&self, _reports: async_channel::Sender<Report>) {
         println!("the screen locker would start now");
-        Ok(())
     }
 }
 
@@ -127,7 +119,7 @@ fn main() {
                 socket: None,
                 ..claude::backend::Places::of_this_session()
             };
-            print(claude::backend::spawn_with(places));
+            print(claude::backend::spawn_with(places, true));
         }
         "events" => {
             let mut bus = Bus::session();
@@ -171,12 +163,7 @@ fn main() {
             let terms: Vec<String> = std::env::args().skip(2).collect();
             let mut bus = Bus::session();
             let link = bus.add::<search::State, _, _>("search", |connection, events, commands| {
-                search::backend::run(
-                    connection,
-                    events,
-                    commands,
-                    search::backend::Options::default(),
-                )
+                search::backend::run(connection, events, commands, search::Options::default())
             });
             bus.start();
             let mut state = search::State::default();
@@ -193,7 +180,8 @@ fn main() {
         }
         _ => eprintln!(
             "usage: watch power|network|bluetooth|brightness|audio|rfkill|mpris|session|idle|\
-             apps|events|tray|caffeine|search <words>"
+             apps|events|tray|caffeine|claude|search <words>|\
+             lyrics <artist> <title> <seconds> [<album>]"
         ),
     }
 }

@@ -1,6 +1,4 @@
-# The `claude` scene's sessions, with one of them driving the desktop
-# through niri-computer-use: the pill beside screen sharing.
-# `claude-desktop-menu` opens the menu from it.
+# One session drives the desktop through niri-computer-use.
 
 extends = "claude"
 

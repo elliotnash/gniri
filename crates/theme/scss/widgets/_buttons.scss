@@ -1,29 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Buttons. Upstream: widgets/_buttons.scss.
-//
-// Only the geometry is here. Every button gniri has so far sits on a
-// blurred popup, where blur-my-shell replaces all of upstream's button
-// colours; those are in _bms-popup.scss.
-
 .button {
-    // Start from nothing: libadwaita styles GtkButton heavily. This must
-    // stay a bare class selector at the top of its rule: anything more
-    // specific would also unset what later rules give the button.
+    // In a bare class selector: anything more specific would also unset what
+    // other rules give the button.
     all: unset;
-    // %button_common
     border-radius: $base_border_radius;
     padding: ($base_padding * .5) ($base_padding * 4);
     font-weight: bold;
-    // uses scalable value since it's a text element
     min-height: em_at_most(22px);
 }
 
 .icon-button {
     all: unset;
-    border-radius: $forced_circular_radius; // is circular
+    border-radius: $forced_circular_radius;
     padding: $scaled_padding * 2;
-    min-height: em_at_most(16px); // $scalable_icon_size
+    min-height: em_at_most(16px);
     font-weight: bold;
 
     image {

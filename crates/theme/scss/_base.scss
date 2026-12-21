@@ -1,36 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Rules every gniri surface shares.
-
-// Layer surfaces are transparent; widgets inside paint what should be seen.
 window.gniri-layer {
     background: transparent;
-}
-
-// Upstream `stage { font-size: 1em; color: $fg_color }`. The font family and
-// size come from the system font setting, as in GNOME Shell.
-window.gniri-layer {
     color: $fg_color;
-    // See st-optical-size() in _drawing.scss.
     font-variation-settings: "opsz" st-optical-size($base_font_size);
-}
-
-// The colours symbolic icons use for their "success", "warning" and "error"
-// parts (the charge level in a battery icon, for one). GNOME's theme never
-// sets them, so the shell draws St's built-in defaults (st-theme-node.c,
-// DEFAULT_SUCCESS_COLOR and friends), not the brighter libadwaita ones.
-window.gniri-layer {
+    // The colours St gives symbolic icons, darker than libadwaita's.
     -gtk-icon-palette: success #4e9a06, warning #f5793e, error #cc0000;
 }
 
-// One pixel of the stage that is always drawn, as good as clear, so that
-// no frame of it is empty (surfaces/stage.rs).
-.stage-ink {
-    background-color: rgba(0, 0, 0, 0.01);
-}
+// One pixel of a surface that is always drawn, as good as clear, so that no
+// frame of it is empty (crates/shell/src/surfaces/layer.rs).
+.stage-ink { background-color: rgba(0, 0, 0, 0.01); }
 
-// The screens fading to black as the session goes idle (surfaces/fade.rs):
-// GNOME's lightbox, black whatever the style.
-.gniri-fade {
-    background-color: black;
-}
+.gniri-fade { background-color: black; }

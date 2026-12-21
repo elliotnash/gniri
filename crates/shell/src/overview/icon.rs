@@ -1,84 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The icons the overview is made of. Port of `BaseIcon` (iconGrid.js),
-//! and of `AppIcon`, `FolderIcon` and `AppViewItem` (appDisplay.js).
-//! Dragging them is `overview/drag.rs`, and an application's menu
-//! `app_menu.rs`.
-//!
-//! Widget trees, with the actors they stand for:
-//!
-//! ```text
-//! button.overview-tile                AppIcon in the grid, GridSearchResult
-//!   overlay
-//!     GniriSquareBin.overview-icon.overview-icon-with-label   BaseIcon
-//!       box
-//!         image                         its StIcon
-//!         label
-//!     box.app-grid-running-dot
-//!
-//! button.overview-tile.app-folder     FolderIcon
-//!   overlay
-//!     GniriSquareBin.overview-icon.overview-icon-with-label
-//!       box
-//!         grid.folder-icon              FolderView.createFolderIcon
-//!           image ...                     up to four of its applications
-//!         label
-//!
-//! button.overview-tile | button.show-apps     DashIcon, ShowAppsIcon's button
-//!   overlay
-//!     box.overview-icon                 BaseIcon without a label
-//!       image
-//!     box.app-grid-running-dot
-//! ```
-
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::time::SystemTime;
-
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 
+use crate::widgets::picture;
+use crate::widgets::set_class;
 use crate::widgets::square::SquareBin;
-
-/// What GNOME shows for an application without an icon of its own.
-const FALLBACK_ICON: &str = "application-x-executable";
-
-/// What was read from each file, and when that was written.
-type Pictures = HashMap<String, (SystemTime, glib::WeakRef<gdk::Texture>)>;
-
-thread_local! {
-    static PICTURES: RefCell<Pictures> = RefCell::default();
-}
-
-/// The picture in the file at `path`, which all that show it share.
-fn picture(path: &str) -> Option<gdk::Texture> {
-    let written = std::fs::metadata(path).and_then(|file| file.modified());
-    let written = written.ok()?;
-    PICTURES.with_borrow_mut(|pictures| {
-        let kept = pictures.get(path).filter(|(then, _)| *then == written);
-        if let Some(picture) = kept.and_then(|(_, picture)| picture.upgrade()) {
-            return Some(picture);
-        }
-        let picture = gdk::Texture::from_filename(path).ok()?;
-        pictures.insert(path.to_owned(), (written, picture.downgrade()));
-        Some(picture)
-    })
-}
-
-/// Shows an application's icon in `image`: `icon` is a name from the icon
-/// theme or the path of a picture, as a desktop entry's `Icon` key is.
-pub fn set_app_icon(image: &gtk::Image, icon: Option<&str>) {
-    match icon {
-        Some(path) if path.starts_with('/') => match picture(path) {
-            Some(picture) => image.set_paintable(Some(&picture)),
-            None => image.set_icon_name(Some(FALLBACK_ICON)),
-        },
-        Some(name) if gtk::IconTheme::for_display(&image.display()).has_icon(name) => {
-            image.set_icon_name(Some(name));
-        }
-        _ => image.set_icon_name(Some(FALLBACK_ICON)),
-    }
-}
 
 /// Has the icon theme read again. By itself GTK notices new icons only when
 /// asked for one, and not more than every few seconds.
@@ -114,7 +41,14 @@ pub fn image(size: i32) -> gtk::Image {
         .build()
 }
 
-/// The dot under the icon of an application that runs.
+/// Shows in `copy` what `image` shows: an icon of the theme or a picture.
+fn show_same(copy: &gtk::Image, image: &gtk::Image) {
+    match image.icon_name() {
+        Some(name) => copy.set_icon_name(Some(&name)),
+        None => copy.set_paintable(image.paintable().as_ref()),
+    }
+}
+
 fn running_dot() -> gtk::Box {
     gtk::Box::builder()
         .css_classes(["app-grid-running-dot"])
@@ -124,8 +58,7 @@ fn running_dot() -> gtk::Box {
         .build()
 }
 
-/// appDisplay.js `FOLDER_SUBICON_FRACTION`: how large the icons in a
-/// folder's icon are, of the folder's.
+/// How large the icons in a folder's icon are, of the folder's.
 const FOLDER_SUBICON_FRACTION: f64 = 0.4;
 
 /// A folder's icon: four of its applications' icons, two by two, in a
@@ -164,13 +97,22 @@ impl FolderIcon {
         }
     }
 
+    fn copy(&self, size: i32) -> Self {
+        let copy = Self::new(size);
+        for (image, copy) in self.images.iter().zip(&copy.images) {
+            show_same(copy, image);
+            copy.set_child_visible(image.is_child_visible());
+        }
+        copy
+    }
+
     /// Shows the first four of these icons; the rest of the square stays
     /// empty.
     pub fn set_icons(&self, icons: &[Option<String>]) {
         for (index, image) in self.images.iter().enumerate() {
             match icons.get(index) {
                 Some(icon) => {
-                    set_app_icon(image, icon.as_deref());
+                    picture::show_app(image, icon.as_deref());
                     image.set_child_visible(true);
                 }
                 None => image.set_child_visible(false),
@@ -203,7 +145,6 @@ impl Tile {
         Self::with_icon(TileIcon::App(image))
     }
 
-    /// A folder's tile.
     pub fn new_folder(icon_size: i32) -> Self {
         let tile = Self::with_icon(TileIcon::Folder(FolderIcon::new(icon_size)));
         tile.button.add_css_class("app-folder");
@@ -248,7 +189,6 @@ impl Tile {
         }
     }
 
-    /// Puts `widget` over the tile.
     pub fn add_overlay(&self, widget: &impl IsA<gtk::Widget>) {
         self.overlay.add_overlay(widget);
     }
@@ -256,7 +196,7 @@ impl Tile {
     pub fn set(&self, name: &str, icon: Option<&str>) {
         self.label.set_label(name);
         if let TileIcon::App(image) = &self.icon {
-            set_app_icon(image, icon);
+            picture::show_app(image, icon);
         }
         self.button.set_widget_name(name);
     }
@@ -282,32 +222,17 @@ impl Tile {
     pub fn drag_image(&self, size: i32) -> gtk::Widget {
         match &self.icon {
             TileIcon::App(image) => {
-                let copy = super::icon::image(size);
-                match image.paintable() {
-                    Some(paintable) if image.icon_name().is_none() => {
-                        copy.set_paintable(Some(&paintable));
-                    }
-                    _ => copy.set_icon_name(image.icon_name().as_deref()),
-                }
+                let copy = self::image(size);
+                show_same(&copy, image);
                 copy.upcast()
             }
-            TileIcon::Folder(folder) => {
-                let copy = FolderIcon::new(size);
-                let icons: Vec<Option<String>> = folder
-                    .images
-                    .iter()
-                    .filter(|image| image.is_child_visible())
-                    .map(|image| image.icon_name().map(String::from))
-                    .collect();
-                copy.set_icons(&icons);
-                copy.grid.upcast()
-            }
+            TileIcon::Folder(folder) => folder.copy(size).grid.upcast(),
         }
     }
 
     /// The icon is drawn small and the name hidden: what another
     /// application looks like when something dragged onto it would make a
-    /// folder of the two (`AppIcon._showFolderPreview`).
+    /// folder of the two.
     pub fn set_folder_preview(&self, on: bool) {
         self.label.set_opacity(if on { 0.0 } else { 1.0 });
         if let TileIcon::App(image) = &self.icon {
@@ -315,7 +240,7 @@ impl Tile {
         }
     }
 
-    /// Something dragged would be dropped onto this tile (`:drop`).
+    /// Something dragged would be dropped onto this tile.
     pub fn set_drop(&self, on: bool) {
         set_class(&self.button, "drop", on);
     }
@@ -324,7 +249,7 @@ impl Tile {
         self.dot.set_visible(running);
     }
 
-    /// The look of the item the keyboard is on (`:selected` in St).
+    /// The look of the item the keyboard is on.
     pub fn set_selected(&self, selected: bool) {
         set_class(&self.button, "selected", selected);
     }
@@ -362,14 +287,5 @@ impl DashButton {
 
     pub fn set_running(&self, running: bool) {
         self.dot.set_visible(running);
-    }
-}
-
-/// Adds or removes a style class.
-pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
-    if on {
-        widget.add_css_class(class);
-    } else {
-        widget.remove_css_class(class);
     }
 }

@@ -1,63 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Modal dialogs. Upstream: widgets/_dialogs.scss.
-//
-// Widget tree (crates/shell/src/dialogs/):
-//
-//   box.modal-dialog-lightbox            Lightbox, and blur-my-shell's backdrop
-//     box.modal-dialog                     .modal-dialog
-//       box.modal-dialog-content-box         .modal-dialog-content-box
-//         box.message-dialog-content           MessageDialogContent
-//           label.message-dialog-title
-//           label.message-dialog-description
-//         box.message-dialog-content           (the polkit dialog's second)
-//           box.polkit-dialog-user-layout
-//             box.user-icon.user-avatar
-//             label.polkit-dialog-user-label
-//           box.prompt-dialog-password-layout
-//             box.st-entry.prompt-dialog-password-entry
-//             box
-//               label.caps-lock-warning-label
-//               label.prompt-dialog-null-label   (or -error-, -info-)
-//       box.modal-dialog-button-box          .modal-dialog-button-box
-//         button.modal-dialog-button
-
-// modalDialog.js OPEN_AND_CLOSE_TIME
-$modal_dialog_fade_time: 100ms;
-// lightbox.js VIGNETTE_BRIGHTNESS and VIGNETTE_SHARPNESS: the screen under
-// a dialog keeps half its brightness in the middle, and 30% of that in the
-// corners.
+// The screen under a dialog keeps half its brightness in the middle, and 30%
+// of that in the corners.
 $lightbox_vignette_brightness: 0.5;
 $lightbox_vignette_sharpness: 0.7;
-// dialog.js: `new Clutter.BoxLayout({spacing: 12, homogeneous: true})`
-$modal_dialog_button_spacing: 12px;
 
-// The lightbox's black at `$t`: 0 in the middle of the screen, 1 in its
-// corners. $backdrop is how bright what is under it is drawn already.
-@function lightbox-shade($t, $backdrop: 1) {
+// What is blurred behind is dimmed, and then darkened by the dialog's own
+// shadow, which St paints under it too.
+$dialog_backdrop: $bms_brightness * (1 - 0.03);
+
+// The shade at `$t`: 0 in the middle of the screen, 1 in its corners.
+@function lightbox-shade($t) {
     $brightness: (1 - $lightbox_vignette_sharpness * $t) * $lightbox_vignette_brightness;
-    @return rgba(0, 0, 0, 1 - $brightness * $backdrop);
+    @return rgba(0, 0, 0, 1 - $brightness * $bms_brightness);
 }
 
-// `ModalDialog.open`: the dialog and the shade fade in together.
 .modal-dialog-lightbox {
-    // The RadialShaderEffect measures from the middle of the screen to its
-    // corners, as `farthest-corner` does.
     background-image: radial-gradient(farthest-corner at center, lightbox-shade(0), lightbox-shade(1));
-
     opacity: 0;
-    transition: opacity $modal_dialog_fade_time $ease_out_quad;
+    transition: opacity 100ms $ease_out_quad;
 
     &.open { opacity: 1; }
 }
 
-// style for all dialogs
 .modal-dialog {
-    background-color: $bg_color;
+    color: $bms_popup_fg_color;
+    background-color: bms-fold($bms_popup_tint, $dialog_backdrop);
+    border: 1px solid $bms_dialog_border_color;
     border-radius: $alert_radius;
+    box-shadow: st-shadow(0, 12px, 8px, rgba(0, 0, 0, 0.03), 12px);
     padding: $base_padding * 4;
     border-spacing: $base_padding * 3;
-    box-shadow: st-shadow(0, 12px, 8px, rgba(0, 0, 0, 0.03), 12px);
 
     .modal-dialog-content-box {
         padding-top: $base_padding * 2;
@@ -66,57 +39,54 @@ $modal_dialog_button_spacing: 12px;
 
     .modal-dialog-button-box {
         padding-top: $base_padding;
-        border-spacing: $modal_dialog_button_spacing;
+        border-spacing: 12px;
 
         .modal-dialog-button {
             all: unset;
-            // %dialog_button
             font-weight: bold;
             padding: $base_padding * 2;
             border-radius: $base_border_radius * 1.5;
             transition: background-color 200ms $st_transition_easing,
                         box-shadow 200ms $st_transition_easing;
+            @include bms-button(0.1, 0.15, 0.3);
+            @include bms-focus-ring;
+
+            &:disabled { @include bms-button-disabled; }
 
             label { @include st_line_height; }
         }
     }
+
+    .st-entry {
+        @include bms-entry;
+        color: bms-pick(rgba(255, 255, 255, 0.7), $bms_popup_fg_color);
+
+        &:focus-within { color: $bms_popup_fg_color; }
+
+        &:disabled {
+            color: $bms_disabled_fg_color;
+            background-color: bms-ink(0.05);
+        }
+    }
 }
 
-/* End Session Dialog */
-// Upstream: 24em, which St rounds to 352px.
-$end_session_dialog_width: em_at_most(352px);
+.end-session-dialog { min-width: em_at_most(352px); }
 
-.end-session-dialog {
-    min-width: $end_session_dialog_width;
-}
-
-/* Message Dialog */
 .message-dialog-content {
     border-spacing: $base_padding * 3;
 
-    // At this size St and Pango agree on the height of a line; the
-    // pixel of st_line_height is not needed.
-    .message-dialog-title {
-        @include title_2;
-    }
+    .message-dialog-title { @include title_2; }
 
-    .message-dialog-description {
-        @include st_line_height;
-    }
+    .message-dialog-description { @include st_line_height; }
 }
 
-/* Password or Authentication Dialog */
-// Upstream: 28em, which St rounds to 411px.
 $prompt_dialog_width: em_at_most(411px);
-// Upstream: 20em, which St rounds to 293px.
 $prompt_dialog_entry_width: em_at_most(293px);
 
 .prompt-dialog {
     min-width: $prompt_dialog_width;
 
-    .prompt-dialog-password-layout {
-        border-spacing: $base_margin * 2;
-    }
+    .prompt-dialog-password-layout { border-spacing: $base_margin * 2; }
 
     .prompt-dialog-password-entry {
         min-width: $prompt_dialog_entry_width;
@@ -144,8 +114,6 @@ $prompt_dialog_entry_width: em_at_most(293px);
     }
 }
 
-/* Polkit Dialog */
-// polkitAgent.js gives the avatar DIALOG_ICON_SIZE; it comes out at 64px.
 $polkit_dialog_avatar_size: 64px;
 
 .polkit-dialog-user-layout {
@@ -165,25 +133,9 @@ $polkit_dialog_avatar_size: 64px;
         @include st_line_height;
     }
 
-    .polkit-dialog-user-root-label {
-        color: $warning_color;
-    }
+    .polkit-dialog-user-root-label { color: $warning_color; }
 }
 
-/* Network and Bluetooth pairing dialogs */
-// The network agent's dialog is a prompt dialog whose entries are
-// children of the message content itself:
-//
-//   box.message-dialog-content
-//     label.message-dialog-title
-//     label.message-dialog-description
-//     box.st-entry.prompt-dialog-password-entry    (one per secret)
-//     label.caps-lock-warning-label
-//
-// The pairing dialog is not GNOME Shell's but gnome-bluetooth's, which
-// GNOME Settings shows as a window of its own. Here it is a prompt dialog
-// too, with the PIN to compare or to type on the device under its text,
-// as large as that dialog has it.
 .pairing-dialog-pin {
     font-weight: 800;
     @include fontsize(24pt);
@@ -191,8 +143,7 @@ $polkit_dialog_avatar_size: 64px;
     letter-spacing: 0.1em;
 }
 
-// animationUtils.js `wiggle`: a wrong password shakes the entry, 6px to
-// each side, 65ms a leg.
+// A wrong password shakes the entry.
 @keyframes wiggle {
     0% { transform: translateX(0); }
     10% { transform: translateX(-6px); }
@@ -203,13 +154,9 @@ $polkit_dialog_avatar_size: 64px;
     100% { transform: translateX(0); }
 }
 
-.wiggle {
-    animation: wiggle 455ms linear;
-}
+.wiggle { animation: wiggle 455ms linear; }
 
 :root {
-    --gniri-modal-dialog-fade-time: #{$modal_dialog_fade_time};
-    --gniri-modal-dialog-radius: #{$alert_radius};
     --gniri-modal-dialog-padding: #{$base_padding * 4};
     --gniri-modal-dialog-spacing: #{$base_padding * 3};
     --gniri-modal-dialog-content-padding-top: #{$base_padding * 2};
@@ -225,7 +172,11 @@ $polkit_dialog_avatar_size: 64px;
     --gniri-polkit-dialog-user-spacing: #{$base_margin * 2};
     --gniri-polkit-dialog-user-margin-bottom: #{$base_padding};
     --gniri-polkit-dialog-avatar-size: #{$polkit_dialog_avatar_size};
-    --gniri-end-session-dialog-width: #{$end_session_dialog_width};
-    --gniri-lightbox-centre-color: #{lightbox-shade(0)};
-    --gniri-lightbox-corner-color: #{lightbox-shade(1)};
+    --gniri-bms-dialog-border-color: #{$bms_dialog_border_color};
+    --gniri-bms-dialog-radius: #{$alert_radius};
+    --gniri-bms-dialog-button-color: #{bms-ink(0.1)};
+    --gniri-bms-dialog-button-disabled-color: #{bms-ink(0.05)};
+    --gniri-bms-dialog-button-disabled-fg-color: #{bms-ink(0.35)};
+    --gniri-bms-entry-color: #{bms-ink(0.1)};
+    --gniri-bms-entry-hint-color: #{$bms_disabled_fg_color};
 }

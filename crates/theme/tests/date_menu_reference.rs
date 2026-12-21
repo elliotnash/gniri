@@ -1,48 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Tier 0 of the visual checks for the date menu and the notification
-//! banner: theme tokens against the values GNOME Shell 51.1 (with
-//! blur-my-shell) computed for its own, as captured in
-//! `tests/visual/reference/gnome-51.1/metrics/`.
-//!
-//! Needs no display. Whether GTK lays the widgets out the same way is tier
-//! 1 (`cargo xtask diff date-menu`, `cargo xtask diff notification-banner`).
+//! The theme's tokens against what GNOME Shell computed for its own, as captured
+//! in `tests/visual/reference/gnome-51.1/metrics/`.
 
 mod common;
 
 use common::*;
 use serde_json::Value;
-
-/// A token of several lengths, such as a padding, each as GTK lays it out.
-fn lengths(name: &str, em: f64) -> Vec<f64> {
-    let value = gniri_theme::token(name).unwrap_or_else(|| panic!("no token {name}"));
-    value
-        .split_whitespace()
-        .map(|part| {
-            let pixels = match part.strip_suffix("em") {
-                Some(ems) => ems.parse::<f64>().expect("a number") * em,
-                None => part
-                    .strip_suffix("px")
-                    .and_then(|pixels| pixels.parse().ok())
-                    .unwrap_or_else(|| panic!("token {name} is not lengths: {value}")),
-            };
-            pixels.floor()
-        })
-        .collect()
-}
-
-/// A translucent white is some fraction of 255 that St rounds down and the
-/// token's conversion rounds to nearest; they may be one apart.
-fn assert_colour(theirs: &Value, token: &str) {
-    let (theirs, ours) = (numbers(theirs), colour(token));
-    assert!(
-        theirs
-            .iter()
-            .zip(&ours)
-            .all(|(theirs, ours)| (theirs - ours).abs() <= 1.0),
-        "{token}: GNOME has {theirs:?}, the theme {ours:?}"
-    );
-}
 
 /// All four sides of a padding or margin, when they are the same.
 fn all_sides(value: &Value) -> f64 {
@@ -67,11 +31,9 @@ fn date_menu() {
         all_sides(&area["style"]["padding"]),
         pixels("calendar-area-padding", em)
     );
-
-    // The calendar column.
     let column = by_class(tree, "datemenu-calendar-column");
     assert_eq!(
-        column["style"]["spacing"].as_f64().unwrap(),
+        number(&column["style"]["spacing"]),
         pixels("datemenu-column-spacing", em)
     );
     assert_eq!(
@@ -95,21 +57,19 @@ fn date_menu() {
         &by_class(tree, "day-label")["style"]["fg"],
         "bms-dim-fg-color",
     );
-
-    // The calendar.
     let pager = by_class(tree, "pager-button");
     assert_eq!(
-        pager["style"]["width"].as_f64().unwrap(),
+        number(&pager["style"]["width"]),
         minimum_pixels("calendar-pager-size", em)
     );
     let month = by_class(tree, "calendar-month-label");
     assert_eq!(
-        month["style"]["width"].as_f64().unwrap(),
+        number(&month["style"]["width"]),
         minimum_pixels("calendar-month-label-width", em)
     );
     let day = by_class(tree, "calendar-day");
     assert_eq!(
-        day["style"]["width"].as_f64().unwrap(),
+        number(&day["style"]["width"]),
         pixels("calendar-day-size", em)
     );
     assert_eq!(
@@ -121,14 +81,11 @@ fn date_menu() {
         all_sides(&heading["style"]["margin"]),
         pixels("calendar-heading-margin", em)
     );
-    let padding = numbers(&heading["style"]["padding"]);
     assert_eq!(
-        vec![padding[0], padding[1]],
+        top_right(&heading["style"]["padding"]),
         lengths("calendar-heading-padding", em)
     );
     assert_colour(&heading["style"]["fg"], "bms-dim-fg-color");
-
-    // The cards under it.
     let events = by_class(tree, "events-button");
     assert_eq!(
         all_sides(&events["style"]["padding"]),
@@ -154,7 +111,7 @@ fn message_list() {
 
     let list = by_class(tree, "message-list");
     assert_eq!(
-        list["style"]["width"].as_f64().unwrap(),
+        number(&list["style"]["width"]),
         minimum_pixels("message-list-width", em)
     );
     assert_colour(
@@ -186,8 +143,6 @@ fn message_list() {
         numbers(&style["margin"])[2],
         pixels("message-list-margin-bottom", em)
     );
-
-    // The cards under the first of a group.
     let stacked = |pseudo: &str| {
         find(tree, &|node| {
             node["classes"] == "message"
@@ -205,17 +160,15 @@ fn message_list() {
         &stacked("lower-in-stack")["style"]["bg"],
         "bms-lower-in-stack-color",
     );
-
-    // Its parts.
     let header = by_class(message, "message-header");
     assert_eq!(
-        header["style"]["spacing"].as_f64().unwrap(),
+        number(&header["style"]["spacing"]),
         pixels("message-header-spacing", em)
     );
     assert_colour(&header["style"]["fg"], "bms-dim-fg-color");
     let content = by_class(message, "message-header-content");
     assert_eq!(
-        content["style"]["min_height"].as_f64().unwrap(),
+        number(&content["style"]["min_height"]),
         minimum_pixels("message-header-content-height", em)
     );
     let close = by_class(message, "message-close-button");
@@ -235,7 +188,7 @@ fn message_list() {
     );
     let text = by_class(message, "message-content");
     assert_eq!(
-        text["style"]["spacing"].as_f64().unwrap(),
+        number(&text["style"]["spacing"]),
         pixels("message-content-spacing", em)
     );
 }
@@ -264,11 +217,11 @@ fn notification_banner() {
     );
     assert_eq!(all_sides(&style["padding"]), pixels("message-padding", em));
     assert_eq!(
-        style["min_width"].as_f64().unwrap(),
+        number(&style["min_width"]),
         minimum_pixels("notification-banner-width", em)
     );
     assert_eq!(
-        style["min_height"].as_f64().unwrap(),
+        number(&style["min_height"]),
         pixels("notification-banner-height", em)
     );
 }

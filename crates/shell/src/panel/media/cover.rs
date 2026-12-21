@@ -14,6 +14,7 @@ use gtk::{gdk, gio, glib, graphene, gsk};
 use super::accent::Accent;
 use crate::widgets::motion::Eased;
 use crate::widgets::picture;
+use crate::widgets::still::{Picture, Still};
 
 const SIZE: f32 = 24.0;
 const ART: f32 = 17.0;
@@ -26,10 +27,10 @@ const TRACK: f32 = 0.28;
 const FADE_MS: u32 = 450;
 /// How many steps the ring closes in: each a quarter of a pixel.
 pub const RING_STEPS: u32 = 320;
-/// Around the picture of it all, for its edge to be smooth wherever between
-/// two pixels it is.
+/// How much there is around the cover in the picture that is kept of it, and how
+/// much finer than the screen that is: its edge is to be smooth wherever
+/// between two pixels it ends up.
 const MARGIN: f32 = 1.0;
-/// How much finer than the screen that picture is, for the same reason.
 const FINENESS: f64 = 2.0;
 
 #[derive(Clone, Default, PartialEq)]
@@ -88,7 +89,7 @@ mod imp {
         pub(super) steps: Cell<u32>,
         /// GTK would draw the ring and the round corners anew, and without
         /// the GPU, for every frame in which something beside them moves.
-        drawn: RefCell<Option<(Look, gdk::Texture)>>,
+        drawn: Still<Look, Picture>,
         rescaled: RefCell<Option<(gdk::Surface, glib::SignalHandlerId)>>,
     }
 
@@ -121,7 +122,8 @@ mod imp {
             if let Some((surface, handler)) = self.rescaled.take() {
                 surface.disconnect(handler);
             }
-            self.drawn.take();
+            // It is the renderer's, which goes with the window.
+            self.drawn.at_once(None, || None);
             self.parent_unrealize();
         }
 
@@ -145,44 +147,26 @@ mod imp {
                 (widget.width() as f32 - SIZE) / 2.0,
                 (widget.height() as f32 - SIZE) / 2.0,
             ));
-            if self.fade.get() < 1.0 || !self.draw_kept(snapshot, &look) {
-                self.draw(snapshot, &look);
+            let drawn = if self.fade.get() < 1.0 {
+                None
+            } else {
+                self.drawn.at_once(Some(look.clone()), || {
+                    let size = SIZE + 2.0 * MARGIN;
+                    let area = graphene::Rect::new(-MARGIN, -MARGIN, size, size);
+                    Picture::take(&*widget, &area, look.scale * FINENESS, |picture| {
+                        self.draw(picture, &look);
+                    })
+                })
+            };
+            match drawn {
+                Some(picture) => picture.draw(snapshot),
+                None => self.draw(snapshot, &look),
             }
             snapshot.restore();
         }
     }
 
     impl Ringed {
-        /// Draws the picture there is of `look`, after making one if need
-        /// be. Returns whether it could.
-        fn draw_kept(&self, snapshot: &gtk::Snapshot, look: &Look) -> bool {
-            let fineness = (look.scale * FINENESS) as f32;
-            let pixels = ((SIZE + 2.0 * MARGIN) * fineness).ceil();
-            let mut drawn = self.drawn.borrow_mut();
-            if drawn.as_ref().is_none_or(|(of, _)| of != look) {
-                let widget = self.obj();
-                let picture = gtk::Snapshot::new();
-                picture.scale(fineness, fineness);
-                picture.translate(&graphene::Point::new(MARGIN, MARGIN));
-                self.draw(&picture, look);
-                let texture = widget
-                    .native()
-                    .and_then(|native| native.renderer())
-                    .zip(picture.to_node())
-                    .map(|(renderer, node)| {
-                        let bounds = graphene::Rect::new(0.0, 0.0, pixels, pixels);
-                        renderer.render_texture(node, Some(&bounds))
-                    });
-                *drawn = texture.map(|texture| (look.clone(), texture));
-            }
-            let Some((_, texture)) = &*drawn else {
-                return false;
-            };
-            let size = pixels / fineness;
-            snapshot.append_texture(texture, &graphene::Rect::new(-MARGIN, -MARGIN, size, size));
-            true
-        }
-
         fn draw(&self, snapshot: &gtk::Snapshot, look: &Look) {
             let (art, foreground) = (&look.art, look.foreground);
             let fade = self.fade.get();

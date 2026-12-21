@@ -10,8 +10,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use async_channel::{Receiver, Sender};
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
+use gniri_services::bus::{PATIENCE, within};
 use gniri_services::polkit::backend::{self, Options, PATH};
 use gniri_services::polkit::helper::Helper;
 use gniri_services::polkit::{self, Command, Notice, try_again};
@@ -38,6 +40,64 @@ case "$answer" in
     *) echo FAILURE ;;
 esac
 "#;
+
+/// polkit, as far as an agent registers with it.
+struct Authority {
+    registered: Sender<String>,
+    answer: Answer,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Answer {
+    Takes,
+    Refuses,
+    Never,
+}
+
+#[zbus::interface(name = "org.freedesktop.PolicyKit1.Authority")]
+impl Authority {
+    async fn register_authentication_agent(
+        &self,
+        _subject: (String, HashMap<String, zbus::OwnedVariant>),
+        _locale: String,
+        path: String,
+    ) -> zbus::fdo::Result<()> {
+        let _ = self.registered.send(path).await;
+        match self.answer {
+            Answer::Takes => Ok(()),
+            Answer::Refuses => {
+                let reason = "An authentication agent already exists for the given subject";
+                Err(zbus::fdo::Error::Failed(reason.to_owned()))
+            }
+            Answer::Never => std::future::pending().await,
+        }
+    }
+}
+
+/// A connection that is polkit, and the agents that register with it.
+fn authority(bus: &MockBus, answer: Answer) -> (zbus::Connection, Receiver<String>) {
+    let (registered, agents) = async_channel::unbounded();
+    let connection = bus.connection();
+    let authority = Authority { registered, answer };
+    block_on(async {
+        let server = connection.object_server();
+        server.at(AUTHORITY_PATH, authority).await.unwrap();
+        connection.request_name(AUTHORITY_NAME).await.unwrap();
+    });
+    (connection, agents)
+}
+
+fn options(helper: &std::path::Path) -> Options {
+    Options {
+        session_id: Some("c1".to_owned()),
+        user: User::current().name,
+        locale: "en_US.UTF-8".to_owned(),
+        helper: Helper {
+            socket: None,
+            program: helper.to_owned(),
+        },
+    }
+}
 
 struct Setup {
     bus: MockBus,
@@ -70,16 +130,8 @@ fn setup(test: &str) -> Option<Setup> {
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
     let _ = std::fs::remove_file(log_of(&helper));
 
-    let user = User::current().name;
-    let options = Options {
-        session_id: Some("c1".to_owned()),
-        user: user.clone(),
-        locale: "en_US.UTF-8".to_owned(),
-        helper: Helper {
-            socket: None,
-            program: helper.clone(),
-        },
-    };
+    let options = options(&helper);
+    let user = options.user.clone();
     // The agent's own connection, so the test knows where to call it.
     let connection = bus.connection();
     let agent_name = connection.unique_name().expect("a unique name").to_string();
@@ -328,5 +380,85 @@ fn a_request_nobody_can_answer_fails_at_once() {
     assert_eq!(
         error_name(call.join().unwrap()),
         "org.freedesktop.PolicyKit1.Error.Failed"
+    );
+}
+
+#[test]
+fn a_polkit_that_restarts_hears_of_the_agent_again() {
+    let Some(mut setup) = setup("restart") else {
+        return;
+    };
+    let call = setup.begin("cookie-1", &[own_uid()]);
+    setup.wait_for_prompt();
+    setup.bus.stop_templates();
+    setup.agent.wait("the request to go with polkit", |state| {
+        state.request.is_none()
+    });
+    assert_eq!(
+        error_name(call.join().unwrap()),
+        "org.freedesktop.PolicyKit1.Error.Failed"
+    );
+
+    let (_polkit, agents) = authority(&setup.bus, Answer::Takes);
+    let agent = block_on(within(TIMEOUT, agents.recv()));
+    assert_eq!(agent.expect("the agent registers in time").unwrap(), PATH);
+}
+
+#[test]
+fn a_polkit_that_restarts_slowly_is_answered_meanwhile() {
+    let Some(mut setup) = setup("slow-restart") else {
+        return;
+    };
+    setup.bus.stop_templates();
+    let (_polkit, agents) = authority(&setup.bus, Answer::Never);
+    let agent = block_on(within(TIMEOUT, agents.recv()));
+    assert_eq!(agent.expect("the agent registers in time").unwrap(), PATH);
+    let asked = Instant::now();
+    let _call = setup.begin("cookie-1", &[own_uid()]);
+    setup.wait_for_prompt();
+    assert!(
+        asked.elapsed() < PATIENCE / 2,
+        "the request waited for the registration"
+    );
+}
+
+#[test]
+fn an_agent_that_polkit_refuses_ends() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let _polkit = authority(&bus, Answer::Refuses);
+    let link = bus.run::<polkit::State, _, _>(|connection, events, commands| {
+        backend::run(connection, events, commands, options("no-helper".as_ref()))
+    });
+    let event = block_on(within(TIMEOUT, link.events.recv()));
+    assert!(event.expect("the agent ends in time").is_err());
+}
+
+#[test]
+fn an_agent_goes_on_while_polkit_does_not_answer_its_registration() {
+    let Some(bus) = MockBus::start_empty() else {
+        return;
+    };
+    let _polkit = authority(&bus, Answer::Never);
+    let connection = bus.connection();
+    let agent_name = connection.unique_name().expect("a unique name").to_string();
+    let (link, events, commands) = gniri_services::Link::new();
+    std::thread::spawn(move || {
+        let options = options("no-helper".as_ref());
+        let _ = block_on(backend::run(connection, events, commands, options));
+    });
+    let setup = Setup {
+        bus,
+        agent: Follower::new(link),
+        agent_name,
+        helper: PathBuf::from("no-helper"),
+        user: User::current().name,
+    };
+    let _call = setup.begin("cookie-1", &[own_uid()]);
+    let event = block_on(within(TIMEOUT, setup.agent.link.events.recv()));
+    assert!(
+        matches!(event, Some(Ok(polkit::Event::Begin(_)))),
+        "{event:?}"
     );
 }

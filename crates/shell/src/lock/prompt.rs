@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The password prompt of the lock screen. Port of `AuthPrompt` in
-//! `js/gdm/authPrompt.js` and `UserWidget` in `js/ui/userWidget.js`, as the
-//! unlock dialog uses them: one user, one password entry.
+//! The password prompt of the lock screen: one user, one password entry.
 
 use gniri_core::tr;
 use std::rc::Rc;
@@ -13,17 +11,15 @@ use gtk::prelude::*;
 use super::{Lock, Notice};
 use crate::widgets::avatar;
 use crate::widgets::password_entry::{PasswordEntry, caps_lock_warning, wiggle};
+use crate::widgets::set_class;
 
 pub struct Prompt {
-    /// `.login-dialog-prompt-layout`
     pub root: gtk::Box,
     pub entry: PasswordEntry,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Room as wide as the cancel button GDM's login screen has beside the
-/// entry, and its twin on the other side. The unlock dialog has neither
-/// button, but keeps their room.
+/// Empty room beside the entry, as wide as a button, on both sides.
 fn button_room() -> gtk::Box {
     gtk::Box::builder()
         .css_classes(["login-dialog-button-room"])
@@ -31,7 +27,6 @@ fn button_room() -> gtk::Box {
 }
 
 pub fn build(lock: &Rc<Lock>) -> Prompt {
-    // `UserWidget` in its vertical layout.
     let user = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .css_classes(["user-widget", "vertical"])
@@ -49,9 +44,15 @@ pub fn build(lock: &Rc<Lock>) -> Prompt {
     entry.widget.set_halign(gtk::Align::Fill);
     entry.widget.set_hexpand(true);
     entry.set_hint(&tr("Password"));
+    // What was copied before the screen locked is the user's: the eye would
+    // show it to whoever pasted it.
+    entry
+        .text
+        .connect_paste_clipboard(|text| text.stop_signal_emission_by_name("paste-clipboard"));
+    entry.text.settings().set_gtk_enable_primary_paste(false);
 
-    // `_defaultButtonWell`: the arrow that submits, inside the entry's
-    // right end, and the spinner that takes its place while PAM works.
+    // The arrow that submits, inside the entry's right end, and the
+    // spinner that takes its place while PAM works.
     let next = gtk::Button::builder()
         .css_classes(["login-dialog-button", "next-button"])
         .child(&gtk::Image::from_icon_name("go-next-symbolic"))
@@ -106,10 +107,10 @@ pub fn build(lock: &Rc<Lock>) -> Prompt {
     root.append(&input_well);
 
     let submit = {
-        let (lock, entry) = (Rc::downgrade(lock), entry.clone());
+        let (lock, text) = (Rc::downgrade(lock), entry.text.downgrade());
         move || {
-            if let Some(lock) = lock.upgrade() {
-                lock.submit(entry.password());
+            if let (Some(lock), Some(text)) = (lock.upgrade(), text.upgrade()) {
+                lock.submit(text.text().to_string());
             }
         }
     };
@@ -141,11 +142,7 @@ pub fn build(lock: &Rc<Lock>) -> Prompt {
                 None => ("", false),
             };
             message.set_label(text);
-            if warning {
-                message.add_css_class("login-dialog-message-warning");
-            } else {
-                message.remove_css_class("login-dialog-message-warning");
-            }
+            set_class(&message, "login-dialog-message-warning", warning);
         },
     ));
     // A wrong password: the entry empties and shakes.

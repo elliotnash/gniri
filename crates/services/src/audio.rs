@@ -2,14 +2,9 @@
 
 //! Sound: the default output and input, and the devices to choose from.
 //!
-//! [`backend`] talks to the PulseAudio server (pipewire-pulse on Fedora) and
-//! `mixer` turns what the server says into the [`State`] here. The logic in
-//! this file is what GNOME Shell's `status/volume.js` does with that state.
-//!
-//! The commands are the server's primitives: setting the volume does not
-//! touch the mute switch. What a slider or its icon does on top of that
-//! (the bottom of the slider mutes) is in [`State::slide_output`] and
-//! friends, which return the commands to send.
+//! The commands are the server's own: setting the volume leaves the mute
+//! switch alone. What a slider or its icon does on top of that is in
+//! [`State::slide_output`] and the like, which return the commands to send.
 
 pub mod backend;
 mod mixer;
@@ -18,46 +13,28 @@ use serde::Deserialize;
 
 use crate::model::Model;
 
-/// How far one press of a volume key moves the volume
-/// (gnome-settings-daemon's `VOLUME_STEP`, 6%).
 pub const VOLUME_STEP: f64 = 0.06;
 
-/// The loudest an amplified volume goes: PulseAudio's `PA_VOLUME_UI_MAX`
-/// (+11 dB, about 153%), which is gvc's `get_vol_max_amplified`. The backend
-/// never sets more.
+/// PulseAudio's `PA_VOLUME_UI_MAX` (+11 dB, about 153%). The backend never
+/// sets more.
 pub const MAX_AMPLIFIED_VOLUME: f64 = 99957.0 / 65536.0;
 
-/// What unmuting a silent device sets it to (`UNMUTE_DEFAULT_VOLUME` in
-/// `status/volume.js`).
+/// What unmuting a silent device sets it to.
 pub const UNMUTE_DEFAULT_VOLUME: f64 = 0.25;
 
-/// The server counts volume in 65536ths (`PA_VOLUME_NORM`); upstream treats
-/// less than one of them as silence.
+/// The server counts volume in 65536ths (`PA_VOLUME_NORM`); less than one of
+/// them is silence.
 const VOLUME_UNIT: f64 = 1.0 / 65536.0;
-
-/// Where a volume slider ends. Port of `StreamSlider.getMaxLevel`:
-/// `allow_amplified` is `allow-volume-above-100-percent` in
-/// `org.gnome.desktop.sound`, which also puts a mark on the slider at 1.0.
-pub fn max_volume(allow_amplified: bool) -> f64 {
-    if allow_amplified {
-        MAX_AMPLIFIED_VOLUME
-    } else {
-        1.0
-    }
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct State {
-    /// The default output, if there is one.
     pub output: Option<Output>,
     /// Every output device, for the menu beside the slider.
     pub outputs: Vec<Device>,
-    /// The default input, if there is one.
     pub input: Option<Input>,
     pub inputs: Vec<Device>,
-    /// Some application is recording from an input. GNOME shows the input
-    /// slider and the microphone indicator only then.
+    /// Some application records from an input.
     pub recording: bool,
 }
 
@@ -68,8 +45,7 @@ pub struct Output {
     pub volume: f64,
     #[serde(default)]
     pub muted: bool,
-    /// The sound comes out of headphones or a headset: GNOME swaps the
-    /// slider icon.
+    /// The sound comes out of headphones or a headset.
     #[serde(default)]
     pub headphones: bool,
 }
@@ -116,9 +92,8 @@ pub enum Command {
     SelectInput(String),
 }
 
-/// Port of `StreamSlider.getIcon`: the first icon is for silence, the next
-/// three share out the volume in thirds, and a fifth, where there is one, is
-/// for volumes above 100%.
+/// The first icon is for silence, the next three share out the volume in
+/// thirds, and a fifth, where there is one, is for volumes above 100%.
 fn level_icon(icons: &[&'static str], volume: f64, muted: bool) -> &'static str {
     if muted || volume <= 0.0 {
         return icons[0];
@@ -127,14 +102,12 @@ fn level_icon(icons: &[&'static str], volume: f64, muted: bool) -> &'static str 
     icons[step.clamp(1, icons.len() - 1)]
 }
 
-/// Port of `StreamSlider._updateVolume`: a muted stream shows an empty
-/// slider, whatever its volume.
+/// A muted stream shows an empty slider, whatever its volume.
 fn slider_value(volume: f64, muted: bool) -> f64 {
     if muted { 0.0 } else { volume }
 }
 
-/// Port of `StreamSlider._sliderChanged`: the bottom of the slider mutes and
-/// anywhere else unmutes.
+/// The bottom of the slider mutes and anywhere else unmutes.
 fn slide(
     value: f64,
     muted: bool,
@@ -149,8 +122,8 @@ fn slide(
     commands
 }
 
-/// Port of the `icon-clicked` handler in `StreamSlider`: the mute switch,
-/// except that unmuting a silent stream also makes it audible.
+/// The mute switch, except that unmuting a silent stream also makes it
+/// audible.
 fn click_icon(
     volume: f64,
     muted: bool,
@@ -166,8 +139,7 @@ fn click_icon(
 }
 
 impl Output {
-    /// The panel and OSD icon. Port of `StreamSlider.getIcon` in
-    /// `status/volume.js`.
+    /// The panel and OSD icon.
     pub fn icon_name(&self) -> &'static str {
         const ICONS: [&str; 5] = [
             "audio-volume-muted-symbolic",
@@ -179,9 +151,8 @@ impl Output {
         level_icon(&ICONS, self.volume, self.muted)
     }
 
-    /// The icon on the slider's mute button. Port of
-    /// `OutputStreamSlider._updateIcon`: with headphones it is the
-    /// headphones at any volume, muted or not.
+    /// The icon on the slider's mute button: with headphones, the headphones
+    /// at any volume, muted or not.
     pub fn slider_icon_name(&self) -> &'static str {
         if self.headphones {
             "audio-headphones-symbolic"
@@ -197,7 +168,6 @@ impl Output {
 }
 
 impl Input {
-    /// Port of `InputStreamSlider`'s icons in `status/volume.js`.
     pub fn icon_name(&self) -> &'static str {
         const ICONS: [&str; 4] = [
             "microphone-sensitivity-muted-symbolic",
@@ -215,18 +185,45 @@ impl Input {
 }
 
 impl State {
-    /// The command a volume key sends: one step up or down from the current
-    /// output volume, never above 100%. `None` without an output.
-    pub fn step_output(&self, steps: i32) -> Option<Command> {
+    /// What Volume Up sends: one step up, to 100% at most. A volume above
+    /// that, which another mixer can set, stays. Muted, it unmutes, and
+    /// steps up only from silence. `None` without an output.
+    pub fn raise_output(&self) -> Option<Vec<Command>> {
         let output = self.output.as_ref()?;
-        let volume = (output.volume + f64::from(steps) * VOLUME_STEP).clamp(0.0, 1.0);
-        Some(Command::SetOutputVolume(volume))
+        let mut commands = Vec::new();
+        let silent = output.volume < VOLUME_UNIT;
+        if output.volume < 1.0 && (!output.muted || silent) {
+            let volume = (output.volume + VOLUME_STEP).min(1.0);
+            commands.push(Command::SetOutputVolume(volume));
+        }
+        if output.muted {
+            commands.push(Command::SetOutputMuted(false));
+        }
+        Some(commands)
     }
 
-    /// The command the mute key sends.
-    pub fn toggle_output_mute(&self) -> Option<Command> {
+    /// What Volume Down sends: one step down, muting at 0. Muted, it only
+    /// unmutes, and leaves silence muted. `None` without an output.
+    pub fn lower_output(&self) -> Option<Vec<Command>> {
         let output = self.output.as_ref()?;
-        Some(Command::SetOutputMuted(!output.muted))
+        let volume = output.volume - VOLUME_STEP;
+        Some(if output.muted {
+            if output.volume < VOLUME_UNIT {
+                Vec::new()
+            } else {
+                vec![Command::SetOutputMuted(false)]
+            }
+        } else if volume < VOLUME_UNIT {
+            vec![Command::SetOutputVolume(0.0), Command::SetOutputMuted(true)]
+        } else {
+            vec![Command::SetOutputVolume(volume)]
+        })
+    }
+
+    /// What the mute key sends.
+    pub fn toggle_output_mute(&self) -> Option<Vec<Command>> {
+        let output = self.output.as_ref()?;
+        Some(vec![Command::SetOutputMuted(!output.muted)])
     }
 
     /// The commands for the output slider moving to `value`: its bottom
@@ -279,20 +276,10 @@ impl State {
         })
     }
 
-    /// GNOME shows the input slider and the microphone indicator only while
-    /// something records (`InputStreamSlider._shouldBeVisible`).
+    /// The input slider and the microphone indicator show only while
+    /// something records.
     pub fn shows_input(&self) -> bool {
         self.input.is_some() && self.recording
-    }
-
-    /// A device menu is offered only when there is a choice
-    /// (`StreamSlider._sync`).
-    pub fn has_output_menu(&self) -> bool {
-        self.outputs.len() > 1
-    }
-
-    pub fn has_input_menu(&self) -> bool {
-        self.inputs.len() > 1
     }
 }
 
@@ -384,7 +371,6 @@ mod tests {
         output.headphones = true;
         assert_eq!(output.slider_icon_name(), "audio-headphones-symbolic");
         assert_eq!(output.icon_name(), "audio-volume-medium-symbolic");
-        // Upstream keeps the headphones on the slider even when muted.
         output.muted = true;
         assert_eq!(output.slider_icon_name(), "audio-headphones-symbolic");
         assert_eq!(output.icon_name(), "audio-volume-muted-symbolic");
@@ -401,13 +387,6 @@ mod tests {
             muted: true,
         };
         assert_eq!(input.slider_value(), 0.0);
-    }
-
-    #[test]
-    fn the_slider_ends_at_100_percent_unless_amplified() {
-        assert_eq!(max_volume(false), 1.0);
-        assert_eq!(max_volume(true), MAX_AMPLIFIED_VOLUME);
-        assert!((MAX_AMPLIFIED_VOLUME - 1.5252).abs() < 0.0001);
     }
 
     #[test]
@@ -497,18 +476,11 @@ mod tests {
 
     #[test]
     fn the_input_shows_only_while_something_records() {
-        let device = |name: &str| Device {
-            name: name.to_owned(),
-            description: name.to_owned(),
-            active: false,
-        };
         let mut state = State {
             input: Some(Input {
                 volume: 0.5,
                 muted: false,
             }),
-            inputs: vec![device("mic")],
-            outputs: vec![device("speakers"), device("hdmi")],
             ..State::default()
         };
         assert!(!state.shows_input());
@@ -516,8 +488,6 @@ mod tests {
         assert!(state.shows_input());
         state.input = None;
         assert!(!state.shows_input());
-        assert!(state.has_output_menu());
-        assert!(!state.has_input_menu());
     }
 
     #[test]
@@ -526,14 +496,107 @@ mod tests {
             output: Some(output(0.97, false)),
             ..State::default()
         };
-        assert_eq!(state.step_output(1), Some(Command::SetOutputVolume(1.0)));
-        state.predict(&Command::SetOutputVolume(0.03));
-        assert_eq!(state.step_output(-1), Some(Command::SetOutputVolume(0.0)));
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![Command::SetOutputVolume(1.0)])
+        );
+        state.predict(&Command::SetOutputVolume(1.0));
+        assert_eq!(state.raise_output(), Some(vec![]));
+        state.predict(&Command::SetOutputVolume(0.5));
+        assert_eq!(
+            state.lower_output(),
+            Some(vec![Command::SetOutputVolume(0.5 - VOLUME_STEP)])
+        );
         assert_eq!(
             state.toggle_output_mute(),
-            Some(Command::SetOutputMuted(true))
+            Some(vec![Command::SetOutputMuted(true)])
         );
-        assert_eq!(State::default().step_output(1), None);
+        assert_eq!(State::default().raise_output(), None);
+        assert_eq!(State::default().lower_output(), None);
+    }
+
+    #[test]
+    fn volume_down_mutes_on_reaching_silence() {
+        // Within a step of 0, and less than one of the server's steps above it.
+        for volume in [VOLUME_STEP, 0.03, 0.0, VOLUME_STEP + VOLUME_UNIT / 2.0] {
+            let state = State {
+                output: Some(output(volume, false)),
+                ..State::default()
+            };
+            assert_eq!(
+                state.lower_output(),
+                Some(vec![
+                    Command::SetOutputVolume(0.0),
+                    Command::SetOutputMuted(true)
+                ]),
+                "from {volume}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_volume_key_first_unmutes() {
+        let mut state = State {
+            output: Some(output(0.4, true)),
+            ..State::default()
+        };
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![Command::SetOutputMuted(false)])
+        );
+        assert_eq!(
+            state.lower_output(),
+            Some(vec![Command::SetOutputMuted(false)])
+        );
+        for command in state.raise_output().unwrap() {
+            state.predict(&command);
+        }
+        assert_eq!(state.output, Some(output(0.4, false)));
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![Command::SetOutputVolume(0.4 + VOLUME_STEP)])
+        );
+
+        // Above 100% too.
+        state.output = Some(output(1.3, true));
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![Command::SetOutputMuted(false)])
+        );
+    }
+
+    #[test]
+    fn muted_silence_takes_volume_up_to_be_heard() {
+        let mut state = State {
+            output: Some(output(0.0, true)),
+            ..State::default()
+        };
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![
+                Command::SetOutputVolume(VOLUME_STEP),
+                Command::SetOutputMuted(false)
+            ])
+        );
+        assert_eq!(state.lower_output(), Some(vec![]));
+        for command in state.raise_output().unwrap() {
+            state.predict(&command);
+        }
+        assert_eq!(state.output, Some(output(VOLUME_STEP, false)));
+    }
+
+    #[test]
+    fn volume_up_leaves_a_volume_above_100_percent_alone() {
+        let state = State {
+            output: Some(output(1.3, false)),
+            ..State::default()
+        };
+        assert_eq!(state.raise_output(), Some(vec![]));
+        let lower = 1.3 - VOLUME_STEP;
+        assert_eq!(
+            state.lower_output(),
+            Some(vec![Command::SetOutputVolume(lower)])
+        );
     }
 
     #[test]

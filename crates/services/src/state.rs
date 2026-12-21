@@ -1,48 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the shell itself changes and has to find again when it next
-//! starts: how the applications are arranged, how much each is used and
-//! what it was searched for with, the search categories that were hidden, and the switches GNOME keeps in
-//! settings of its own.
-//!
-//! One TOML file, `$XDG_STATE_HOME/gniri/state.toml`. It is the shell's to
-//! write, where the config file is the user's: nothing in it is meant to
-//! be edited by hand, though nothing breaks if it is, or if it is deleted.
+//! What the shell itself changes and finds again when it next starts. The
+//! file is the shell's to write, where the config file is the user's.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use gniri_core::files;
 use serde::{Deserialize, Serialize};
 
 use crate::apps::{Choices, Layout, Usage};
 use crate::caffeine;
+use crate::thread;
 use crate::tray::Arrangement;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Saved {
-    /// Do Not Disturb is on (GNOME: `show-banners`, the other way round).
     pub do_not_disturb: bool,
-    /// Night Light is on (GNOME: `night-light-enabled`).
     pub night_light: bool,
-    /// Caffeine is on, where the config file has it come back on.
+    /// Only where the config file has it come back on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caffeine: Option<caffeine::On>,
-    /// The arrangement of the app grid and the dash, once anything in it
-    /// has been dragged. Absent, it is GNOME's own.
+    /// Absent until something in the app grid or the dash is dragged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub apps: Option<Layout>,
-    /// Search providers that "Hide Search Category" took out of the
-    /// searches, by desktop entry id.
+    /// Desktop entry ids of the search providers hidden from searches.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub search_hidden: Vec<String>,
-    /// How much each application has been used lately.
     #[serde(skip_serializing_if = "is_unused")]
     pub usage: Usage,
-    /// Which applications were opened from a search, by what was typed.
     #[serde(skip_serializing_if = "Choices::is_empty")]
     pub choices: Choices,
-    /// Where the applications' indicators were dragged to.
     #[serde(skip_serializing_if = "Arrangement::is_empty")]
     pub tray: Arrangement,
 }
@@ -53,28 +42,28 @@ fn is_unused(usage: &Usage) -> bool {
 
 /// `$XDG_STATE_HOME/gniri/state.toml`, falling back to `~/.local/state`.
 pub fn default_path() -> Option<PathBuf> {
-    let base = match std::env::var_os("XDG_STATE_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var_os("HOME")?).join(".local/state"),
-    };
-    Some(base.join("gniri/state.toml"))
+    Some(files::base_dir("XDG_STATE_HOME", ".local/state")?.join("gniri/state.toml"))
 }
 
 /// Reads the file. One that is not there gives the defaults; so does one
-/// that cannot be read or understood, which is first set aside under
-/// another name, so that the next [`save`] does not write over the only
-/// copy of an arrangement someone made.
+/// that cannot be read or understood.
 pub fn load(path: &Path) -> Saved {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Saved::default(),
-        Err(error) => {
-            eprintln!("gniri: cannot read {}: {error}", path.display());
-            return Saved::default();
-        }
+    read(path).unwrap_or_else(|error| {
+        eprintln!("gniri: cannot read {}: {error}", path.display());
+        Saved::default()
+    })
+}
+
+/// Reads the file, setting one that cannot be understood aside under another
+/// name first: [`keep`] must not write over the only copy of an arrangement
+/// someone made. An error means that the file is still there.
+fn read(path: &Path) -> std::io::Result<Saved> {
+    let bytes = match std::fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Saved::default()),
+        bytes => bytes?,
     };
-    match toml::from_str(&text) {
-        Ok(saved) => saved,
+    match toml::from_slice(&bytes) {
+        Ok(saved) => Ok(saved),
         Err(error) => {
             let aside = path.with_extension("toml.unreadable");
             eprintln!(
@@ -83,22 +72,18 @@ pub fn load(path: &Path) -> Saved {
                 error.message(),
                 aside.display()
             );
-            let _ = std::fs::rename(path, aside);
-            Saved::default()
+            std::fs::rename(path, aside)?;
+            Ok(Saved::default())
         }
     }
 }
 
-/// Writes the file, whole or not at all: beside it first, then moved into
-/// its place.
 pub fn save(path: &Path, saved: &Saved) -> std::io::Result<()> {
     let text = toml::to_string(saved).map_err(std::io::Error::other)?;
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    let partial = path.with_extension("toml.partial");
-    std::fs::write(&partial, text)?;
-    std::fs::rename(partial, path)
+    files::replace(path, text)
 }
 
 pub type Change = Box<dyn FnOnce(&mut Saved) + Send>;
@@ -108,10 +93,16 @@ pub type Change = Box<dyn FnOnce(&mut Saved) + Send>;
 pub fn keep(path: PathBuf) -> mpsc::Sender<Change> {
     let (changes, queue) = mpsc::channel::<Change>();
     let write = move || {
-        while let Ok(change) = queue.recv() {
-            let mut saved = load(&path);
-            change(&mut saved);
-            for change in queue.try_iter() {
+        while let Ok(first) = queue.recv() {
+            let changes: Vec<Change> = std::iter::once(first).chain(queue.try_iter()).collect();
+            let mut saved = match read(&path) {
+                Ok(saved) => saved,
+                Err(error) => {
+                    eprintln!("gniri: not writing {}: {error}", path.display());
+                    continue;
+                }
+            };
+            for change in changes {
                 change(&mut saved);
             }
             if let Err(error) = save(&path, &saved) {
@@ -119,10 +110,7 @@ pub fn keep(path: PathBuf) -> mpsc::Sender<Change> {
             }
         }
     };
-    let started = std::thread::Builder::new().name("state".to_owned());
-    if let Err(error) = started.spawn(write) {
-        eprintln!("gniri: cannot start a thread: {error}");
-    }
+    thread::spawn("state", write);
     changes
 }
 
@@ -253,10 +241,38 @@ mod tests {
         let directory = directory("unreadable");
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("state.toml");
-        std::fs::write(&path, "do_not_disturb = \"perhaps\"").unwrap();
-        assert_eq!(load(&path), Saved::default());
-        assert!(!path.exists());
-        assert!(directory.join("state.toml.unreadable").exists());
+        let aside = directory.join("state.toml.unreadable");
+        for nonsense in [&b"do_not_disturb = \"perhaps\""[..], b"apps = \"\xff\""] {
+            std::fs::write(&path, nonsense).unwrap();
+            assert_eq!(load(&path), Saved::default());
+            assert!(!path.exists());
+            assert_eq!(std::fs::read(&aside).unwrap(), nonsense);
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = directory("forbidden");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("state.toml");
+        std::fs::write(&path, "night_light = true\n").unwrap();
+        let permissions = |mode| std::fs::set_permissions(&path, PermissionsExt::from_mode(mode));
+        permissions(0o000).unwrap();
+        if std::fs::read(&path).is_err() {
+            assert_eq!(load(&path), Saved::default());
+            let changes = keep(path.clone());
+            changes
+                .send(Box::new(|saved| saved.do_not_disturb = true))
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            permissions(0o600).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "night_light = true\n"
+            );
+        }
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

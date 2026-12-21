@@ -1,38 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! MPRIS players, over the session bus.
-//!
-//! Two halves run side by side. One only drains the bus's signals and the
-//! shell's commands into a queue; the other works the queue off, asking the
-//! players for their properties. zbus stops reading the socket while a
-//! signal stream is full, so the half that waits for replies must never be
-//! the one that empties the streams (docs/DECISIONS.md, M2).
 
-use std::collections::HashMap;
-use std::sync::mpsc;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
-use futures_lite::StreamExt;
+use futures_lite::future::or;
+use futures_lite::stream::{self, StreamExt};
 use gniri_core::tr;
-use zbus::OwnedVariant;
+use zbus::Variant;
 
 use super::{Command, Event, Image, PREFIX, Player, Position, Status};
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, PATIENCE, PROPERTIES, Wakes};
 use crate::desktop_entry::DesktopEntry;
 use crate::process_app;
+use crate::values::{Properties, flag, integer, non_empty, plain, read};
 
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const ROOT: &str = "org.mpris.MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
 /// Many players announce a new track before their position is the new one's.
 const CHECK_AFTER_CHANGE: Duration = Duration::from_secs(1);
 /// Not every player says when it jumps.
 const CHECK_WHILE_PLAYING: Duration = Duration::from_secs(5);
-
-type Properties = HashMap<String, OwnedVariant>;
 
 enum Work {
     /// A player's bus name has an owner.
@@ -40,7 +32,7 @@ enum Work {
     Vanished(String),
     /// The connection with this unique name changed a property.
     Changed(String),
-    /// Ask the players that play where they are.
+    /// [`Worker::check`]
     Check,
     Command(Command),
 }
@@ -50,28 +42,6 @@ impl Work {
     fn repeats(&self, other: &Self) -> bool {
         matches!((self, other), (Self::Changed(owner), Self::Changed(other)) if owner == other)
     }
-}
-
-/// A thread that queues a [`Work::Check`] once the last wait it was given is
-/// over: the bus thread has no clock of its own.
-fn start_clock(queue: Sender<Work>) -> mpsc::Sender<Duration> {
-    let (set, waits) = mpsc::channel();
-    let spawned = std::thread::Builder::new()
-        .name("mpris-clock".to_owned())
-        .spawn(move || {
-            while let Ok(mut wait) = waits.recv() {
-                while let Ok(other) = waits.recv_timeout(wait) {
-                    wait = other;
-                }
-                if queue.try_send(Work::Check).is_err() {
-                    return;
-                }
-            }
-        });
-    if let Err(error) = spawned {
-        eprintln!("gniri: mpris: no clock: {error}");
-    }
-    set
 }
 
 /// Whether a player is where it was thought to be. Some only count whole
@@ -112,26 +82,13 @@ fn is_browser(bus_name: &str, app: Option<&DesktopEntry>) -> bool {
         || app.is_some_and(|app| app.categories.iter().any(|kind| kind == "WebBrowser"))
 }
 
-fn text(properties: &Properties, name: &str) -> Option<String> {
-    let value: &str = properties.get(name)?.downcast_ref().ok()?;
-    Some(value.to_owned())
-}
-
-fn flag(properties: &Properties, name: &str) -> bool {
-    properties
-        .get(name)
-        .is_some_and(|value| value.downcast_ref::<bool>().unwrap_or(false))
-}
-
 /// A time in microseconds, which players do not agree on the type of.
 fn time(properties: &Properties, name: &str) -> Option<Duration> {
     let value = properties.get(name)?;
-    let micros = value
-        .downcast_ref::<i64>()
-        .ok()
-        .and_then(|micros| u64::try_from(micros).ok())
-        .or_else(|| value.downcast_ref::<u64>().ok())
-        .or_else(|| value.downcast_ref::<f64>().ok().map(|micros| micros as u64))?;
+    let micros = match plain(value) {
+        Variant::F64(micros) => *micros as u64,
+        _ => integer(value)?.try_into().ok()?,
+    };
     Some(Duration::from_micros(micros))
 }
 
@@ -140,17 +97,14 @@ fn position(playback: &Properties, status: Status) -> Position {
     if status != Status::Playing {
         return Position::resting(at);
     }
-    let rate = playback
-        .get("Rate")
-        .and_then(|rate| rate.downcast_ref::<f64>().ok())
+    let rate = read::<f64>(playback, "Rate")
         .filter(|rate| *rate > 0.0)
         .unwrap_or(1.0);
     Position::running(at, Instant::now(), rate)
 }
 
 /// A player from the properties of its two interfaces, and the Flatpak it
-/// runs in, if any. Port of `MprisPlayer._updateState`, including what it
-/// shows for metadata that is missing or of the wrong type.
+/// runs in, if any.
 pub fn player(
     bus_name: &str,
     root: &Properties,
@@ -158,32 +112,20 @@ pub fn player(
     sandbox: Option<&str>,
     find_app: impl Fn(&str) -> Option<DesktopEntry>,
 ) -> Player {
-    let metadata: Properties = playback
-        .get("Metadata")
-        .and_then(|value| value.try_clone().ok())
-        .and_then(|value| Properties::try_from(value).ok())
-        .unwrap_or_default();
-    let artists = metadata
-        .get("xesam:artist")
-        .and_then(|value| value.try_clone().ok())
-        .and_then(|value| Vec::<String>::try_from(value).ok())
-        .unwrap_or_else(|| vec![tr("Unknown artist")]);
-    let title = text(&metadata, "xesam:title").unwrap_or_else(|| tr("Unknown title"));
-    let cover = text(&metadata, "mpris:artUrl")
-        .filter(|url| !url.is_empty())
-        .and_then(|url| {
-            if url.starts_with("file://") {
-                Image::from_hint(&url)
-            } else {
-                Some(Image::Uri(url))
-            }
-        });
-
-    let app = sandbox.and_then(&find_app).or_else(|| {
-        text(root, "DesktopEntry")
-            .filter(|id| !id.is_empty())
-            .and_then(|id| find_app(&id))
+    let metadata: Properties = read(playback, "Metadata").unwrap_or_default();
+    let artists = read(&metadata, "xesam:artist").unwrap_or_else(|| vec![tr("Unknown artist")]);
+    let title = read::<String>(&metadata, "xesam:title").unwrap_or_else(|| tr("Unknown title"));
+    let cover = non_empty(&metadata, "mpris:artUrl").and_then(|url| {
+        if url.starts_with("file://") {
+            Image::from_hint(&url)
+        } else {
+            Some(Image::Uri(url))
+        }
     });
+
+    let app = sandbox
+        .and_then(&find_app)
+        .or_else(|| non_empty(root, "DesktopEntry").and_then(|id| find_app(&id)));
     let browser = is_browser(bus_name, app.as_ref());
     let (name, icon, app) = match app {
         Some(app) => (
@@ -191,10 +133,14 @@ pub fn player(
             app.icon.as_deref().and_then(Image::from_hint),
             Some(app.id),
         ),
-        None => (text(root, "Identity").unwrap_or_default(), None, None),
+        None => (
+            read::<String>(root, "Identity").unwrap_or_default(),
+            None,
+            None,
+        ),
     };
 
-    let status = text(playback, "PlaybackStatus")
+    let status = read::<String>(playback, "PlaybackStatus")
         .map(|status| Status::from_property(&status))
         .unwrap_or_default();
 
@@ -206,7 +152,7 @@ pub fn player(
         status,
         title,
         artists,
-        album: text(&metadata, "xesam:album").filter(|album| !album.trim().is_empty()),
+        album: read::<String>(&metadata, "xesam:album").filter(|album| !album.trim().is_empty()),
         cover,
         length: time(&metadata, "mpris:length").filter(|length| !length.is_zero()),
         position: position(playback, status),
@@ -218,45 +164,45 @@ pub fn player(
     }
 }
 
-async fn get_all(
-    connection: &zbus::Connection,
-    bus_name: &str,
-    interface: &str,
-) -> zbus::Result<Properties> {
-    connection
-        .call_method(
-            Some(bus_name),
-            PATH,
-            Some(PROPERTIES),
-            "GetAll",
-            &(interface),
-        )
-        .await?
-        .body()
-        .deserialize()
-}
-
 struct Worker {
     connection: zbus::Connection,
     events: Sender<Event>,
-    /// Bus name of each known player, by the unique name that owns it.
+    /// The unique name that owns each known player, by bus name. One
+    /// connection may own several.
     owners: HashMap<String, String>,
     /// The Flatpak each sandboxed player runs in, by bus name.
     sandboxes: HashMap<String, String>,
-    /// Where each player that plays is thought to be, by bus name.
+    /// Where each player that plays, and says where it is, is thought to be,
+    /// by bus name.
     playing: HashMap<String, Position>,
-    clock: mpsc::Sender<Duration>,
+    /// The players that did not answer in time, by bus name.
+    late: HashSet<String>,
+    /// The players whose play button was pressed, by bus name. One that did
+    /// nothing says nothing, and the shell has shown what it guessed.
+    commanded: HashSet<String>,
+    /// When to look at the three above again.
+    check_at: Option<Instant>,
+    /// A second after the last change, when a check is due too.
+    settles_at: Option<Instant>,
 }
 
 impl Worker {
-    /// Reads a player and reports it. A player that does not answer is
-    /// reported gone.
+    /// Reads a player and reports it. One that answers with an error is
+    /// reported gone, and so is one that twice does not answer in time.
     async fn read(&mut self, bus_name: &str) -> bool {
-        let root = get_all(&self.connection, bus_name, ROOT).await;
-        let playback = get_all(&self.connection, bus_name, PLAYER).await;
+        let found = self.properties(bus_name).await;
+        let was_late = self.late.remove(bus_name);
+        if let Err(error) = &found
+            && bus::timed_out(error)
+            && !was_late
+        {
+            self.late.insert(bus_name.to_owned());
+            self.check_while_playing();
+            return true;
+        }
         self.playing.remove(bus_name);
-        let event = match (root, playback) {
-            (Ok(root), Ok(playback)) => {
+        let event = match found {
+            Ok((root, playback)) => {
                 let player = player(
                     bus_name,
                     &root,
@@ -264,22 +210,63 @@ impl Worker {
                     self.sandboxes.get(bus_name).map(String::as_str),
                     DesktopEntry::find,
                 );
-                if player.status == Status::Playing {
+                // One that never says where it is has only its start to go by.
+                if player.status == Status::Playing && time(&playback, "Position").is_some() {
                     self.playing.insert(bus_name.to_owned(), player.position);
-                    let _ = self.clock.send(CHECK_AFTER_CHANGE);
+                    self.check_after_change();
                 }
                 Event::Player(Box::new(player))
             }
-            _ => Event::Gone(bus_name.to_owned()),
+            Err(_) => Event::Gone(bus_name.to_owned()),
         };
         self.events.send(event).await.is_ok()
     }
 
-    /// Reports the players that are not where they were thought to be.
+    /// The properties of a player's two interfaces.
+    async fn properties(&self, bus_name: &str) -> zbus::Result<(Properties, Properties)> {
+        let root = bus::properties(&self.connection, (bus_name, PATH, ROOT)).await?;
+        let playback = bus::properties(&self.connection, (bus_name, PATH, PLAYER)).await?;
+        Ok((root, playback))
+    }
+
+    fn check_after_change(&mut self) {
+        let at = Instant::now() + CHECK_AFTER_CHANGE;
+        self.settles_at = Some(at);
+        self.check_by(at);
+    }
+
+    fn check_while_playing(&mut self) {
+        self.check_by(Instant::now() + CHECK_WHILE_PLAYING);
+    }
+
+    /// Unless a check is due sooner: a player that keeps changing must not
+    /// keep putting the others' off.
+    fn check_by(&mut self, at: Instant) {
+        self.check_at = Some(self.check_at.map_or(at, |due| due.min(at)));
+    }
+
+    /// Reads the late and the commanded players once more, and reports those
+    /// that play and are not where they were thought to be.
     async fn check(&mut self) -> bool {
+        self.check_at = self.settles_at.take().filter(|at| *at > Instant::now());
+        let mut again = std::mem::take(&mut self.commanded);
+        again.extend(self.late.iter().cloned());
+        for bus_name in again {
+            if !self.read(&bus_name).await {
+                return false;
+            }
+        }
+        let mut hung = Vec::new();
         for (bus_name, expected) in &mut self.playing {
-            let Ok(playback) = get_all(&self.connection, bus_name, PLAYER).await else {
-                continue;
+            let player = (bus_name.as_str(), PATH, PLAYER);
+            let playback = match bus::properties(&self.connection, player).await {
+                Ok(playback) => playback,
+                Err(error) => {
+                    if bus::timed_out(&error) {
+                        hung.push(bus_name.clone());
+                    }
+                    continue;
+                }
             };
             let found = position(&playback, Status::Playing);
             let now = Instant::now();
@@ -292,8 +279,11 @@ impl Worker {
                 return false;
             }
         }
+        // Every look at one costs the others the time it is waited for:
+        // none until it says something again.
+        self.playing.retain(|bus_name, _| !hung.contains(bus_name));
         if !self.playing.is_empty() {
-            let _ = self.clock.send(CHECK_WHILE_PLAYING);
+            self.check_while_playing();
         }
         true
     }
@@ -302,56 +292,36 @@ impl Worker {
     async fn work(&mut self, work: Work) -> bool {
         match work {
             Work::Appeared(bus_name) => {
-                let owner: zbus::Result<String> = async {
-                    self.connection
-                        .call_method(
-                            Some("org.freedesktop.DBus"),
-                            "/org/freedesktop/DBus",
-                            Some("org.freedesktop.DBus"),
-                            "GetNameOwner",
-                            &(bus_name.as_str()),
-                        )
-                        .await?
-                        .body()
-                        .deserialize()
-                }
-                .await;
                 // Gone again already: its `Vanished` follows.
-                let Ok(owner) = owner else {
+                let Some(owner) = bus::owner(&self.connection, &bus_name).await else {
                     return true;
                 };
-                let pid: zbus::Result<u32> = async {
-                    self.connection
-                        .call_method(
-                            Some("org.freedesktop.DBus"),
-                            "/org/freedesktop/DBus",
-                            Some("org.freedesktop.DBus"),
-                            "GetConnectionUnixProcessID",
-                            &(owner.as_str()),
-                        )
-                        .await?
-                        .body()
-                        .deserialize()
-                }
-                .await;
-                match pid.ok().and_then(process_app::sandboxed) {
+                let pid = bus::process_id(&self.connection, &owner).await;
+                match pid.and_then(process_app::sandboxed) {
                     Some(app) => self.sandboxes.insert(bus_name.clone(), app),
                     None => self.sandboxes.remove(&bus_name),
                 };
-                self.owners.retain(|_, name| *name != bus_name);
-                self.owners.insert(owner, bus_name.clone());
+                self.owners.insert(bus_name.clone(), owner);
                 self.read(&bus_name).await
             }
             Work::Vanished(bus_name) => {
-                self.owners.retain(|_, name| *name != bus_name);
+                self.owners.remove(&bus_name);
                 self.sandboxes.remove(&bus_name);
                 self.playing.remove(&bus_name);
+                self.late.remove(&bus_name);
+                self.commanded.remove(&bus_name);
                 self.events.send(Event::Gone(bus_name)).await.is_ok()
             }
-            Work::Changed(owner) => match self.owners.get(&owner).cloned() {
-                Some(bus_name) => self.read(&bus_name).await,
-                None => true,
-            },
+            Work::Changed(owner) => {
+                let owned = self.owners.iter().filter(|(_, other)| **other == owner);
+                let players: Vec<String> = owned.map(|(name, _)| name.clone()).collect();
+                for bus_name in players {
+                    if !self.read(&bus_name).await {
+                        return false;
+                    }
+                }
+                true
+            }
             Work::Check => self.check().await,
             Work::Command(command) => {
                 let (bus_name, interface, method) = match &command {
@@ -360,14 +330,16 @@ impl Worker {
                     Command::Previous(bus_name) => (bus_name, PLAYER, "Previous"),
                     Command::Raise(bus_name) => (bus_name, ROOT, "Raise"),
                 };
-                let result = self
-                    .connection
-                    .call_method(Some(bus_name.as_str()), PATH, Some(interface), method, &())
-                    .await;
+                let player = (bus_name.as_str(), PATH, interface);
+                let result = bus::call(&self.connection, player, method, &(), PATIENCE).await;
                 if let Err(error) = result {
                     eprintln!("gniri: mpris: {command:?} failed: {error}");
                     // Undo the shell's prediction.
                     return self.read(&bus_name.clone()).await;
+                }
+                if matches!(command, Command::PlayPause(_)) {
+                    self.commanded.insert(bus_name.clone());
+                    self.check_after_change();
                 }
                 true
             }
@@ -380,124 +352,75 @@ pub async fn run(
     events: Sender<Event>,
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
-    // Players coming and going.
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender("org.freedesktop.DBus")
-        .interface("org.freedesktop.DBus")
-        .member("NameOwnerChanged")
-        .arg0ns(ROOT)
-        .build()?;
-    let names = zbus::MessageStream::for_match_rule(rule, &connection, None)
+    let names = bus::owner_changes(&connection, bus::signals().arg0ns(ROOT))
         .await?
-        .filter_map(|message| {
-            let message = message.ok()?;
-            let (name, _old, new): (String, String, String) = message.body().deserialize().ok()?;
-            if !name.starts_with(PREFIX) {
-                return None;
-            }
-            Some(if new.is_empty() {
-                Work::Vanished(name)
-            } else {
-                Work::Appeared(name)
-            })
-        });
-    // Any player changing anything.
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
+        .filter(|(name, _)| name.starts_with(PREFIX));
+    let rule = bus::signals()
         .interface(PROPERTIES)
         .member("PropertiesChanged")
-        .path(PATH)
-        .build()?;
-    let changes = zbus::MessageStream::for_match_rule(rule, &connection, None)
-        .await?
-        .filter_map(|message| {
-            let message = message.ok()?;
-            let sender = message.header().sender()?.to_string();
-            Some(Work::Changed(sender))
-        });
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .interface(PLAYER)
-        .member("Seeked")
-        .path(PATH)
-        .build()?;
-    let jumps = zbus::MessageStream::for_match_rule(rule, &connection, None)
-        .await?
-        .filter_map(|message| {
-            let message = message.ok()?;
-            let sender = message.header().sender()?.to_string();
-            Some(Work::Changed(sender))
-        });
-
-    let (queue, queued) = async_channel::unbounded();
-    // The players that are there already. Queued before any signal is read,
-    // so a player that leaves right now is removed after it was added.
-    let listed: Vec<String> = connection
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "ListNames",
-            &(),
-        )
-        .await?
-        .body()
-        .deserialize()?;
-    for name in listed {
-        if name.starts_with(PREFIX) {
-            let _ = queue.try_send(Work::Appeared(name));
-        }
-    }
-
-    let clock = start_clock(queue.clone());
-    let mut wakes = merge(vec![
-        Box::pin(names) as Wakes<Work>,
-        Box::pin(changes),
-        Box::pin(jumps),
-        Box::pin(commands.map(Work::Command)),
-    ]);
-    let pump = async {
-        while let Some(work) = wakes.next().await {
-            if queue.try_send(work).is_err() {
-                break;
-            }
-        }
+        .path(PATH);
+    let changes = bus::receive(&connection, rule).await?;
+    let rule = bus::signals().interface(PLAYER).member("Seeked").path(PATH);
+    let jumps = bus::receive(&connection, rule).await?;
+    let changed = |message: zbus::Message| {
+        let sender = message.header().sender()?.to_string();
+        Some(Work::Changed(sender))
     };
+    // The players that are there already. Ahead of every signal, so a player
+    // that leaves right now is removed after it was added.
+    let there = bus::names(&connection)
+        .await?
+        .into_iter()
+        .filter(|name| name.starts_with(PREFIX))
+        .map(Work::Appeared);
+    let streams: Vec<Wakes<Work>> = vec![
+        Box::pin(
+            stream::iter(there).chain(names.map(|(name, owner)| match owner {
+                Some(_) => Work::Appeared(name),
+                None => Work::Vanished(name),
+            })),
+        ),
+        Box::pin(changes.filter_map(changed)),
+        Box::pin(jumps.filter_map(changed)),
+        Box::pin(commands.map(Work::Command)),
+    ];
     let mut worker = Worker {
-        connection: connection.clone(),
+        connection,
         events,
         owners: HashMap::new(),
         sandboxes: HashMap::new(),
         playing: HashMap::new(),
-        clock,
+        late: HashSet::new(),
+        commanded: HashSet::new(),
+        check_at: None,
+        settles_at: None,
     };
-    let work = async {
-        while let Ok(first) = queued.recv().await {
+    bus::queued(streams, async |queue| {
+        loop {
+            let check = async {
+                bus::until(worker.check_at).await;
+                Some(vec![Work::Check])
+            };
             // A track that changes comes as several signals, and one look
             // at the player answers them all.
-            let mut batch = vec![first];
-            while let Ok(next) = queued.try_recv() {
-                if !batch.iter().any(|earlier| earlier.repeats(&next)) {
-                    batch.push(next);
-                }
-            }
+            let Some(batch) = or(check, bus::batch(&queue, Work::repeats)).await else {
+                return;
+            };
             for work in batch {
                 if !worker.work(work).await {
                     return; // The shell went away.
                 }
             }
         }
-    };
-    futures_lite::future::or(pump, work).await;
+    })
+    .await;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use zbus::Variant as Value;
-
     use super::*;
+    use zbus::Variant as Value;
 
     fn properties(entries: Vec<(&str, Value<'static>)>) -> Properties {
         entries

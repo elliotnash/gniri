@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A level bar: a rounded trough filled up to a value. Port of
-//! `js/ui/barLevel.js`.
+//! A level bar: a rounded trough filled up to a value.
 //!
-//! St draws these from `-barlevel-*` style properties, which GTK CSS does
-//! not have, so the colours come from the theme's token table instead.
+//! GTK's CSS has no properties for its colours, so they come from the theme's
+//! tokens.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,29 +13,13 @@ use gtk::{gdk, graphene, gsk};
 
 use super::canvas::Canvas;
 
-/// A colour from the token table of the theme in use
-/// (crates/theme/scss/_tokens.scss). Looked up when something is drawn:
-/// the theme can change under a widget.
-pub fn token_colour(name: &str) -> gdk::RGBA {
-    crate::style::token(name)
-        .and_then(|value| gdk::RGBA::parse(value).ok())
-        .unwrap_or_else(|| {
-            eprintln!("gniri: the theme has no colour token {name:?}");
-            gdk::RGBA::WHITE
-        })
-}
-
 #[derive(Clone, Copy)]
 pub struct Colours {
-    /// `-barlevel-background-color`
     pub trough: gdk::RGBA,
-    /// `-barlevel-active-background-color`
     pub active: gdk::RGBA,
-    /// `-barlevel-overdrive-color`
     pub overdrive: gdk::RGBA,
 }
 
-/// What `draw` needs to know.
 #[derive(Clone, Copy)]
 pub struct Level {
     pub value: f64,
@@ -45,9 +28,7 @@ pub struct Level {
     /// Values above this are drawn in the overdrive colour; equal to
     /// `maximum` for none.
     pub overdrive_start: f64,
-    /// `-barlevel-height`
     pub bar_height: f64,
-    /// `-barlevel-overdrive-separator-width`
     pub separator_width: f64,
 }
 
@@ -73,8 +54,7 @@ pub fn fill(
     snapshot.pop();
 }
 
-/// Draws the bar across `width`, centred in `height`. Port of
-/// `BarLevel.vfunc_repaint` (left-to-right only).
+/// Draws the bar across `width`, centred in `height`.
 pub fn draw(
     snapshot: &gtk::Snapshot,
     width: f64,
@@ -149,10 +129,9 @@ pub fn draw(
     }
 }
 
-/// osdWindow.js `LEVEL_ANIMATION_TIME`
 const LEVEL_ANIMATION_TIME: u32 = 100;
 
-/// A level bar that only shows a value: the OSD's `.level`.
+/// A level bar that only shows a value.
 #[derive(Clone)]
 pub struct LevelBar {
     pub widget: Canvas,
@@ -219,8 +198,7 @@ impl LevelBar {
         self.value.jump(value);
     }
 
-    /// The same, the bar gliding there (`OsdWindow.setLevel` while it
-    /// shows).
+    /// The same, the bar gliding there.
     pub fn glide(&self, value: f64, maximum: f64) {
         self.set_maximum(maximum);
         self.value

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The month calendar. Port of `Calendar` in `js/ui/calendar.js`. It asks
-//! the calendar's events for the days it shows, and marks those that have
-//! any.
+//! The month calendar. It asks the calendar's events for the days it
+//! shows, and marks those that have any.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -12,6 +11,7 @@ use gniri_services::events;
 use gtk::prelude::*;
 
 use crate::services::{Services, SystemClock};
+use crate::widgets::set_class;
 
 /// Seconds since the epoch at the start of `date`, in the local time zone.
 pub fn day_start(date: Date) -> i64 {
@@ -38,7 +38,6 @@ struct Inner {
 
 #[derive(Clone)]
 pub struct Calendar {
-    /// `.calendar`
     pub widget: gtk::Grid,
     inner: Rc<Inner>,
 }
@@ -60,7 +59,6 @@ fn pager_button(class: &str, icon_name: &str) -> gtk::Button {
 }
 
 impl Inner {
-    /// `Calendar.setDate`
     fn set_date(self: &Rc<Self>, date: Date) {
         if self.selected.replace(date) == date {
             return;
@@ -72,7 +70,6 @@ impl Inner {
         }
     }
 
-    /// `Calendar._rebuildCalendar`
     fn rebuild(self: &Rc<Self>) {
         for (button, _) in self.days.take() {
             self.grid.remove(&button);
@@ -88,16 +85,8 @@ impl Inner {
                 .label(format!("{:02}", day.date.day))
                 .css_classes(["calendar-day"])
                 .build();
-            button.add_css_class(if day.date.weekday().is_work_day() {
-                "calendar-weekday"
-            } else {
-                "calendar-weekend"
-            });
-            if row == 0 {
-                button.add_css_class("calendar-day-top");
-            }
-            if column == 0 {
-                button.add_css_class("calendar-day-left");
+            if !day.date.weekday().is_work_day() {
+                button.add_css_class("calendar-weekend");
             }
             if day.date == today {
                 button.add_css_class("calendar-today");
@@ -120,7 +109,7 @@ impl Inner {
         self.built
             .set(Some((Date::new(selected.year, selected.month, 1), today)));
 
-        // `requestRange`: the events of the days that show.
+        // The events of the days that show.
         let days = self.days.borrow();
         if let (Some((_, first)), Some((_, last))) = (days.first(), days.last()) {
             let range = (day_start(*first), day_start(last.plus_days(1)));
@@ -139,16 +128,11 @@ impl Inner {
         self.services.events.state.with(|state| {
             for (button, date) in self.days.borrow().iter() {
                 let has = state.any_between(day_start(*date), day_start(date.plus_days(1)));
-                if has {
-                    button.add_css_class("calendar-day-with-events");
-                } else {
-                    button.remove_css_class("calendar-day-with-events");
-                }
+                set_class(button, "calendar-day-with-events", has);
             }
         });
     }
 
-    /// `Calendar._update`
     fn update(self: &Rc<Self>) {
         let (selected, today) = (self.selected.get(), self.today.get());
         self.month_label.set_label(&selected.month_heading(today));
@@ -172,7 +156,6 @@ impl Calendar {
     pub fn new(services: &Rc<Services>, today: Date, week_start: Weekday) -> Self {
         let grid = gtk::Grid::builder().css_classes(["calendar"]).build();
 
-        // `Calendar._buildHeader`
         let back = pager_button("calendar-change-month-back", "pan-start-symbolic");
         let forward = pager_button("calendar-change-month-forward", "pan-end-symbolic");
         let month_label = gtk::Label::builder()
@@ -234,7 +217,6 @@ impl Calendar {
             let step = step(1);
             move |_| step()
         });
-        // `Calendar._onScroll`
         let scroll = gtk::EventControllerScroll::new(
             gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
         );

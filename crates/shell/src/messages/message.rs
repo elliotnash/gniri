@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! One message: a notification or a media player's card. Port of
-//! `MessageHeader` and `Message` in `js/ui/messageList.js`.
+//! One message: a notification or a media player's card.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gniri_services::notifications::{Action, Image, markup};
 use gtk::prelude::*;
+use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, pango};
 
 use crate::widgets::frosted::Frosted;
 use crate::widgets::picture;
+use crate::widgets::set_class;
 
-/// messageList.js `DEFAULT_EXPAND_LINES`.
 const EXPAND_LINES: i32 = 6;
-/// messageList.js `MAX_NOTIFICATION_BUTTONS`.
 const MAX_NOTIFICATION_BUTTONS: usize = 3;
 
 type Callback = RefCell<Option<Rc<dyn Fn()>>>;
@@ -40,7 +39,7 @@ fn call(callback: &Callback) {
 }
 
 pub struct Inner {
-    root: gtk::Box,
+    root: Frosted,
     source_icon: gtk::Image,
     source_title: gtk::Label,
     time: gtk::Label,
@@ -48,7 +47,7 @@ pub struct Inner {
     close_button: gtk::Button,
     icon: gtk::Image,
     title: gtk::Label,
-    body: gtk::Label,
+    body: Body,
     media_controls: gtk::Box,
     action_bin: gtk::Box,
     expanded: Cell<bool>,
@@ -90,7 +89,6 @@ fn header_button(class: &str, icon_name: &str) -> gtk::Button {
 
 impl Message {
     pub fn new() -> Self {
-        // `MessageHeader`
         let source_icon = gtk::Image::builder()
             .css_classes(["message-source-icon"])
             .valign(gtk::Align::Center)
@@ -125,7 +123,6 @@ impl Message {
         header.append(&expand_button);
         header.append(&close_button);
 
-        // `Message`
         // The image is its own frame: it centres what it shows in the
         // size the theme gives it, and cuts a picture to its corners.
         let icon = gtk::Image::builder()
@@ -136,22 +133,19 @@ impl Message {
             .build();
         // A picture read in the background can give way to its fallback.
         icon.connect_icon_name_notify(|icon| {
-            if icon
+            let themed = icon
                 .icon_name()
-                .is_some_and(|name| name.ends_with("-symbolic"))
-            {
-                icon.add_css_class("message-themed-icon");
-            } else {
-                icon.remove_css_class("message-themed-icon");
-            }
+                .is_some_and(|name| name.ends_with("-symbolic"));
+            set_class(icon, "message-themed-icon", themed);
         });
 
         let title = text_label("message-title");
         title.set_valign(gtk::Align::End);
-        let body = text_label("message-body");
-        body.set_wrap(true);
-        body.set_wrap_mode(pango::WrapMode::WordChar);
-        body.set_lines(1);
+        let body_label = text_label("message-body");
+        body_label.set_wrap(true);
+        body_label.set_wrap_mode(pango::WrapMode::WordChar);
+        body_label.set_lines(1);
+        let body = Body::new(&body_label);
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["message-content"])
@@ -180,7 +174,6 @@ impl Message {
         root.set_orientation(gtk::Orientation::Vertical);
         root.set_hexpand(true);
         root.set_focusable(true);
-        let root: gtk::Box = root.upcast();
         root.append(&header);
         root.append(&message_box);
         root.append(&action_bin);
@@ -235,7 +228,7 @@ impl Message {
         });
         self.root.add_controller(click);
 
-        // Return activates; BackSpace and Delete close, as in GNOME.
+        // Return activates; BackSpace and Delete close.
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed({
             let handlers = Rc::clone(&self.handlers);
@@ -276,19 +269,17 @@ impl Message {
                 }
             }
         });
-        // Whether the body is cut off is only known once it is laid out.
-        self.body.connect_map({
+        self.body.connect_laid_out({
             let inner = Rc::downgrade(&self.0);
-            move |_| {
+            move || {
                 if let Some(message) = inner.upgrade().map(Message) {
-                    message.update_expand_button_later();
+                    message.update_expand_button();
                 }
             }
         });
     }
 
-    /// `.message`
-    pub fn root(&self) -> &gtk::Box {
+    pub fn root(&self) -> &Frosted {
         &self.root
     }
 
@@ -314,7 +305,7 @@ impl Message {
 
     /// The application's name and icon in the header.
     pub fn set_source(&self, title: &str, icon: Option<&Image>) {
-        self.source_title.set_label(title);
+        self.source_title.set_markup(&markup::title(title));
         picture::show(&self.source_icon, icon, "application-x-executable-symbolic");
     }
 
@@ -330,9 +321,9 @@ impl Message {
     }
 
     pub fn set_body(&self, text: &str) {
-        self.body.set_markup(&markup::body(text));
+        self.body.label().set_markup(&markup::body(text));
         self.body.set_visible(!text.is_empty());
-        self.update_expand_button_later();
+        self.update_expand_button();
     }
 
     /// The picture beside the text, if any, or the icon called `fallback`
@@ -344,8 +335,7 @@ impl Message {
         }
     }
 
-    /// The buttons under the text, shown while the message is expanded
-    /// (`NotificationMessage._addAction`).
+    /// The buttons under the text, shown while the message is expanded.
     pub fn set_actions(&self, actions: &[Action]) {
         if *self.actions.borrow() == actions {
             return;
@@ -360,7 +350,8 @@ impl Message {
                 .hexpand(true)
                 .child(
                     &gtk::Label::builder()
-                        .label(&action.label)
+                        .label(markup::title(&action.label))
+                        .use_markup(true)
                         .ellipsize(pango::EllipsizeMode::End)
                         .build(),
                 )
@@ -381,7 +372,6 @@ impl Message {
         self.update_expand_button();
     }
 
-    /// `Message.addMediaControl`
     pub fn add_media_control(&self, icon_name: &str, clicked: impl Fn() + 'static) -> gtk::Button {
         let button = gtk::Button::builder()
             .css_classes(["message-media-control"])
@@ -406,12 +396,11 @@ impl Message {
     }
 
     /// Shows the whole body, up to six lines, and the action buttons.
-    /// `Message.expand`, without the animation.
     pub fn expand(&self) {
         if self.expanded.replace(true) {
             return;
         }
-        self.body.set_lines(EXPAND_LINES);
+        self.body.label().set_lines(EXPAND_LINES);
         self.action_bin
             .set_visible(!self.actions.borrow().is_empty());
         self.expand_button.add_css_class("expanded");
@@ -422,31 +411,94 @@ impl Message {
         if !self.expanded.replace(false) {
             return;
         }
-        self.body.set_lines(1);
+        self.body.label().set_lines(1);
         self.action_bin.set_visible(false);
         self.expand_button.remove_css_class("expanded");
-        self.update_expand_button_later();
+        self.update_expand_button();
     }
 
-    /// `Message._updateExpandButton`: the button shows only when there is
-    /// more to see. It keeps its place either way.
+    /// The button shows only when there is more to see, and keeps its place
+    /// either way. Whether the body is cut off is known for sure only once it
+    /// is laid out, so this runs again after each of its allocations.
     fn update_expand_button(&self) {
         let can_expand = self.expanded.get()
             || !self.actions.borrow().is_empty()
-            || self.body.layout().is_ellipsized();
+            || self.body.label().layout().is_ellipsized();
         self.expand_button
             .set_opacity(if can_expand { 1.0 } else { 0.0 });
         self.expand_button.set_can_target(can_expand);
     }
+}
 
-    fn update_expand_button_later(&self) {
-        let inner = Rc::downgrade(&self.0);
-        // After the layout pass that follows the change.
-        glib::idle_add_local_full(glib::Priority::LOW, move || {
-            if let Some(message) = inner.upgrade().map(Message) {
-                message.update_expand_button();
+mod imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Body {
+        pub(super) label: std::cell::OnceCell<gtk::Label>,
+        pub(super) laid_out: RefCell<Option<Box<dyn Fn()>>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Body {
+        const NAME: &'static str = "GniriMessageBody";
+        type Type = super::Body;
+        type ParentType = gtk::Widget;
+    }
+
+    impl Body {
+        pub(super) fn label(&self) -> &gtk::Label {
+            self.label.get().expect("set in `Body::new`")
+        }
+    }
+
+    impl ObjectImpl for Body {
+        fn dispose(&self) {
+            if let Some(label) = self.label.get() {
+                label.unparent();
             }
-            glib::ControlFlow::Break
-        });
+        }
+    }
+
+    impl WidgetImpl for Body {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            self.label().request_mode()
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            self.label().measure(orientation, for_size)
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.label().allocate(width, height, baseline, None);
+            if let Some(laid_out) = &*self.laid_out.borrow() {
+                laid_out();
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    /// The body's label, in a bin that says when it has been laid out.
+    pub struct Body(ObjectSubclass<imp::Body>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Body {
+    fn new(label: &gtk::Label) -> Self {
+        let body: Self = glib::Object::new();
+        label.set_parent(&body);
+        let _ = body.imp().label.set(label.clone());
+        body
+    }
+
+    fn label(&self) -> &gtk::Label {
+        self.imp().label()
+    }
+
+    /// Runs `laid_out` after each allocation of the label.
+    fn connect_laid_out(&self, laid_out: impl Fn() + 'static) {
+        self.imp().laid_out.replace(Some(Box::new(laid_out)));
     }
 }

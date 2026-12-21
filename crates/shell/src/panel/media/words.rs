@@ -445,7 +445,8 @@ impl Words {
                 self.lit
                     .ease(1.0, LIGHT_UP_MS, adw::Easing::EaseOutCubic, || {});
             }
-            (Pace::Goes(_), Pace::Goes(_)) if before.scroll(natural, beyond) == scroll => {}
+            (Pace::Goes(_), Pace::Goes(_)) | (Pace::Round(_), Pace::Round(_))
+                if before.scroll(natural, beyond) == scroll => {}
             _ if before == pace => {}
             _ => self.widget.queue_draw(),
         }

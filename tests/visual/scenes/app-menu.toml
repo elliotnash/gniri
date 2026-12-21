@@ -1,11 +1,6 @@
-# The applications whose icons' menus `cargo xtask check app-menus` opens,
-# and for looking at them: `cargo xtask nest --scene app-menu`, then a
-# right click on an icon. Nothing of GNOME was captured with a menu open.
-#
-# The dash's six favourites, as every scene has them. Files has actions of
-# its own, one of them a new window; Calculator says it has one window
-# only. Settings is on the bus under its name and offers to quit there,
-# and no new window. Ghostty is not on the bus.
+# Files has actions of its own, one of them a new window; Calculator says it
+# has one window only. Settings is on the bus under its name and offers to
+# quit there, and no new window. Ghostty is not on the bus.
 
 [fixture]
 time = "2026-11-14T08:28:00"

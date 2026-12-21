@@ -7,18 +7,9 @@ use std::path::PathBuf;
 
 use crate::desktop_entry::{self, DesktopEntry};
 use crate::model::Link;
+use crate::thread;
 
-use super::{App, Command, Event, State};
-
-/// The applications a list of entries stands for, on a desktop called any
-/// of `desktops`.
-pub fn shown(entries: Vec<DesktopEntry>, desktops: &[String]) -> Vec<App> {
-    entries
-        .into_iter()
-        .filter(|entry| entry.should_show(desktops))
-        .map(App::from)
-        .collect()
-}
+use super::{Command, Event, State};
 
 /// Starts the backend for the directories applications install into.
 pub fn spawn() -> Link<State> {
@@ -29,37 +20,32 @@ pub fn spawn() -> Link<State> {
 }
 
 /// The same for these directories and desktop names.
-pub fn spawn_for(dirs: Vec<PathBuf>, desktops: Vec<String>) -> Link<State> {
+fn spawn_for(dirs: Vec<PathBuf>, desktops: Vec<String>) -> Link<State> {
     let (link, events, commands) = Link::new();
-    let spawned = std::thread::Builder::new()
-        .name("apps".to_owned())
-        .spawn(move || {
-            let mut last = None;
-            loop {
-                let apps = shown(DesktopEntry::all_in(&dirs), &desktops);
-                // Nothing changed, nothing to say: most refreshes.
-                if last.as_ref() != Some(&apps) {
-                    last = Some(apps.clone());
-                    if events.send_blocking(Event::Installed(apps)).is_err() {
-                        return;
-                    }
+    thread::spawn("apps", move || {
+        let mut last = None;
+        loop {
+            let mut apps = DesktopEntry::all_in(&dirs);
+            apps.retain(|app| app.should_show(&desktops));
+            // Nothing changed, nothing to say: most refreshes.
+            if last.as_ref() != Some(&apps) {
+                last = Some(apps.clone());
+                if events.send_blocking(Event::Installed(apps)).is_err() {
+                    return;
                 }
-                // Whatever is asked, the answer is another look; several
-                // requests may have queued up, and one look answers all.
-                // (How the applications are arranged is not kept here.)
-                loop {
-                    match commands.recv_blocking() {
-                        Ok(Command::Refresh) => break,
-                        Ok(Command::Arrange(_)) => {}
-                        Err(_) => return,
-                    }
-                }
-                while commands.try_recv().is_ok() {}
             }
-        });
-    if let Err(error) = spawned {
-        eprintln!("gniri: cannot start the applications thread: {error}");
-    }
+            // Whatever is asked, the answer is another look; several
+            // requests may have queued up, and one look answers all.
+            loop {
+                match commands.recv_blocking() {
+                    Ok(Command::Refresh) => break,
+                    Ok(Command::Arrange(_)) => {}
+                    Err(_) => return,
+                }
+            }
+            while commands.try_recv().is_ok() {}
+        }
+    });
     link
 }
 

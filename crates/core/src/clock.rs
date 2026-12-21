@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Wall-clock time, behind a trait so tests and screenshots can freeze it.
-//!
-//! The shell supplies a clock backed by the system's local time; tests and
-//! fixture scenes use [`FixedClock`].
-
 use std::fmt;
 
-use crate::calendar::days_in_month;
+use crate::calendar::{Weekday, days_in_month};
 use crate::i18n::{format_time, tr, tr_clock};
 
 /// A date and time of day in the user's time zone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LocalTime {
     pub year: i32,
     /// 1 to 12.
@@ -22,17 +17,6 @@ pub struct LocalTime {
     pub hour: u8,
     pub minute: u8,
     pub second: u8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Weekday {
-    Sunday,
-    Monday,
-    Tuesday,
-    Wednesday,
-    Thursday,
-    Friday,
-    Saturday,
 }
 
 /// A string that is not a `YYYY-MM-DDTHH:MM:SS` time.
@@ -97,56 +81,11 @@ impl LocalTime {
     }
 
     pub fn weekday(&self) -> Weekday {
-        // Sakamoto's method.
-        const OFFSETS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-        let year = if self.month < 3 {
-            self.year - 1
-        } else {
-            self.year
-        };
-        let index = (year + year / 4 - year / 100
-            + year / 400
-            + OFFSETS[usize::from(self.month) - 1]
-            + i32::from(self.day))
-        .rem_euclid(7);
-        [
-            Weekday::Sunday,
-            Weekday::Monday,
-            Weekday::Tuesday,
-            Weekday::Wednesday,
-            Weekday::Thursday,
-            Weekday::Friday,
-            Weekday::Saturday,
-        ][index as usize]
+        self.date().weekday()
     }
 }
 
-/// A source of the current local time.
-pub trait Clock {
-    fn now(&self) -> LocalTime;
-
-    /// Whether time passes. A frozen clock needs no update timer.
-    fn ticks(&self) -> bool {
-        true
-    }
-}
-
-/// A clock stopped at one moment.
-#[derive(Clone, Copy, Debug)]
-pub struct FixedClock(pub LocalTime);
-
-impl Clock for FixedClock {
-    fn now(&self) -> LocalTime {
-        self.0
-    }
-
-    fn ticks(&self) -> bool {
-        false
-    }
-}
-
-/// What the panel clock shows. Mirrors GNOME's `clock-format`,
-/// `clock-show-date`, `clock-show-weekday` and `clock-show-seconds` settings.
+/// What the panel clock shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockFormat {
     pub hour12: bool,
@@ -155,9 +94,8 @@ pub struct ClockFormat {
     pub show_seconds: bool,
 }
 
-/// The format GNOME's wall clock (gnome-desktop's `gnome-wall-clock.c`)
-/// writes the time in: one of sixteen, each of which has translations. The
-/// underscore divides the date from the time.
+/// gnome-desktop's formats, letter for letter: that is what its translations
+/// are found by. The underscore divides the date from the time.
 fn wall_clock_format(format: &ClockFormat) -> &'static str {
     match (
         format.hour12,
@@ -184,20 +122,13 @@ fn wall_clock_format(format: &ClockFormat) -> &'static str {
     }
 }
 
-/// The panel clock text, as GNOME's wall clock writes it.
-///
-/// Two details matter for the width staying put: the date and the time are
-/// separated by an en space (U+2002), and a one-digit 12-hour hour is
-/// padded with a figure space (U+2007), which is as wide as a digit.
 pub fn panel_clock_text(time: &LocalTime, format: &ClockFormat) -> String {
     const EN_SPACE: &str = "\u{2002}";
     format_time(&tr_clock(wall_clock_format(format)), time).replace('_', EN_SPACE)
 }
 
-/// The time on the lock screen: the wall clock without the date, as
-/// `UnlockDialogClock._updateClock` shows it. The hours and minutes are
-/// divided by a ratio sign (U+2236), which sits at the height of the digits
-/// where a colon would hang low.
+/// The time on the lock screen. A ratio sign divides the hours and minutes:
+/// it sits at the height of the digits, where a colon would hang low.
 pub fn lock_clock_time(time: &LocalTime, hour12: bool) -> String {
     const RATIO: &str = "\u{2236}";
     let format = ClockFormat {
@@ -208,12 +139,12 @@ pub fn lock_clock_time(time: &LocalTime, hour12: bool) -> String {
     };
     format_time(&tr_clock(wall_clock_format(&format)), time)
         .replace(':', RATIO)
-        // The padding of a one-digit hour: nothing stands in a column here.
+        // The padding of a one-digit hour.
         .trim()
         .to_owned()
 }
 
-/// The date under it: "Friday November 13".
+/// "Friday November 13".
 pub fn lock_clock_date(time: &LocalTime) -> String {
     format_time(&tr("%A %B %-d"), time)
 }
@@ -262,16 +193,7 @@ mod tests {
         assert!(LocalTime::parse("2028-02-29T00:00:00").is_ok());
     }
 
-    #[test]
-    fn weekdays() {
-        assert_eq!(time("2026-11-14T00:00:00").weekday(), Weekday::Saturday);
-        assert_eq!(time("2026-01-15T00:00:00").weekday(), Weekday::Thursday);
-        assert_eq!(time("2000-02-29T00:00:00").weekday(), Weekday::Tuesday);
-        assert_eq!(time("2024-01-01T00:00:00").weekday(), Weekday::Monday);
-    }
-
-    /// The exact strings GNOME Shell 51.1 showed in the reference captures
-    /// (tests/visual/reference/gnome-51.1/metrics/panel.json).
+    /// The texts in tests/visual/reference/gnome-51.1/metrics/panel.json.
     #[test]
     fn matches_gnome_reference_text() {
         assert_eq!(

@@ -1,31 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Claude Code's sessions in the shell. The service
-//! (`gniri_services::claude`) reads what they are doing when told that
-//! something changed; this tells it, and says when the user has seen a
-//! session.
+//! Claude Code's sessions in the shell. The service reads them when told that
+//! something changed; this tells it, says when the user has seen a session, and
+//! marks the windows of those that want the user urgent.
 
+mod ask;
 pub mod card;
 pub mod menu;
 pub mod peek;
 pub mod place;
+mod popup;
 pub mod window;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use adw::prelude::*;
 use gniri_core::Subscription;
 use gniri_services::claude::{self, Attention, Command, Part};
-use gtk::gio::prelude::*;
-use gtk::{gio, glib};
+use gtk::gio;
 
 use crate::services::Services;
+use crate::timer::Timer;
 
 /// How long a burst of changes to the session records takes to settle.
 const SETTLE: Duration = Duration::from_millis(100);
+/// How often the ages shown are brought up to date.
+const AGES: Duration = Duration::from_secs(30);
 
 /// Keeps the service told while it lives.
 pub struct Watch {
@@ -43,6 +47,14 @@ pub fn start(services: &Rc<Services>) -> Watch {
             _subscriptions: subscriptions,
         };
     }
+    subscriptions.push(services.config.select(|config| config.claude.enabled, {
+        let services = Rc::downgrade(services);
+        move |enabled| {
+            if let Some(services) = services.upgrade() {
+                services.claude.send(Command::Follow(*enabled));
+            }
+        }
+    }));
     let mut monitors = Vec::new();
     if let Some(dir) = claude::claude_dir() {
         monitors.extend(watch(services, &dir.join("sessions"), Part::Sessions));
@@ -56,22 +68,22 @@ pub fn start(services: &Rc<Services>) -> Watch {
     }
 }
 
+fn enabled(services: &Services) -> bool {
+    services.config.with(|config| config.claude.enabled)
+}
+
 /// Has `part` read again after `dir` changes, once the changes settle.
 fn watch(services: &Rc<Services>, dir: &Path, part: Part) -> Option<gio::FileMonitor> {
     let monitor = gio::File::for_path(dir)
         .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
         .inspect_err(|error| eprintln!("gniri: cannot watch {}: {error}", dir.display()))
         .ok()?;
-    let pending: Rc<Cell<u64>> = Rc::default();
+    let settle = Timer::default();
     let services = Rc::downgrade(services);
     monitor.connect_changed(move |_, _, _, _| {
-        let number = pending.get() + 1;
-        pending.set(number);
-        let (services, pending) = (services.clone(), Rc::clone(&pending));
-        glib::timeout_add_local_once(SETTLE, move || {
-            if pending.get() == number
-                && let Some(services) = services.upgrade()
-            {
+        let services = services.clone();
+        settle.set(SETTLE, move || {
+            if let Some(services) = services.upgrade().filter(|it| enabled(it)) {
                 services.claude.send(Command::Refresh(part));
             }
         });
@@ -149,6 +161,7 @@ fn mark_wanting(services: &Rc<Services>) -> Vec<Subscription> {
                         state
                             .queue()
                             .into_iter()
+                            .filter(|_| enabled(&services))
                             .map(|session| {
                                 let window = window::find(session, niri, &learned);
                                 (session.id.clone(), (session.attention(), window))
@@ -205,11 +218,16 @@ fn mark_wanting(services: &Rc<Services>) -> Vec<Subscription> {
             move |_| check()
         },
     );
-    let on_sessions = services.claude.state.subscribe(move |_| check());
-    vec![on_niri, on_sessions]
+    let on_sessions = services.claude.state.subscribe({
+        let check = check.clone();
+        move |_| check()
+    });
+    let on_config = services
+        .config
+        .select(|config| config.claude.enabled, move |_| check());
+    vec![on_niri, on_sessions, on_config]
 }
 
-/// What was learned of a window goes with it.
 fn forget_closed(services: &Rc<Services>) -> Subscription {
     let learned = services.claude_windows.clone();
     services.niri.select(
@@ -226,4 +244,49 @@ fn forget_closed(services: &Rc<Services>) -> Subscription {
             }
         },
     )
+}
+
+/// "now", "4 min", "2 h", "3 d": how long ago `since` (in milliseconds
+/// since the epoch) was.
+pub fn age(since_ms: i64, now: i64) -> String {
+    let seconds = (now - since_ms / 1000).max(0);
+    match seconds {
+        0..60 => "now".to_owned(),
+        60..3600 => format!("{} min", seconds / 60),
+        3600..86_400 => format!("{} h", seconds / 3600),
+        _ => format!("{} d", seconds / 86_400),
+    }
+}
+
+fn two_lines(name_class: &str, detail_class: &str) -> (gtk::Box, gtk::Label, gtk::Label) {
+    let line = |class: &str| {
+        gtk::Label::builder()
+            .css_classes([class])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build()
+    };
+    let (name, detail) = (line(name_class), line(detail_class));
+    let lines = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
+    lines.append(&name);
+    lines.append(&detail);
+    (lines, name, detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ages_are_short() {
+        let now = 100_000;
+        assert_eq!(age(now * 1000 - 5_000, now), "now");
+        assert_eq!(age((now - 240) * 1000, now), "4 min");
+        assert_eq!(age((now - 7300) * 1000, now), "2 h");
+        assert_eq!(age((now - 3 * 86_400) * 1000, now), "3 d");
+    }
 }

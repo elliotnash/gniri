@@ -15,6 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use futures_lite::future::block_on;
+use gniri_services::bus::within;
 use gniri_services::{Link, Model};
 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
@@ -300,16 +301,9 @@ impl<M: Model + Default + std::fmt::Debug> Follower<M> {
         let deadline = Instant::now() + TIMEOUT;
         while !done(&self.state) {
             let left = deadline.saturating_duration_since(Instant::now());
-            let event = block_on(futures_lite::future::or(
-                async { self.link.events.recv().await.ok() },
-                async {
-                    async_io_timer(left).await;
-                    None
-                },
-            ));
-            match event {
-                Some(event) => self.state.apply(event),
-                None => panic!("timed out waiting for {what}; state: {:#?}", self.state),
+            match block_on(within(left, self.link.events.recv())) {
+                Some(Ok(event)) => self.state.apply(event),
+                _ => panic!("timed out waiting for {what}; state: {:#?}", self.state),
             }
         }
     }
@@ -320,14 +314,4 @@ impl<M: Model + Default + std::fmt::Debug> Follower<M> {
             .send_blocking(command)
             .expect("the backend is running");
     }
-}
-
-/// A timer without an async runtime: a thread that sleeps.
-async fn async_io_timer(duration: Duration) {
-    let (sender, receiver) = async_channel::bounded::<()>(1);
-    std::thread::spawn(move || {
-        std::thread::sleep(duration);
-        let _ = sender.send_blocking(());
-    });
-    let _ = receiver.recv().await;
 }

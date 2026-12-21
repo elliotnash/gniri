@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A slider row: an icon button, the slider and optionally a menu button.
-//! Port of `QuickSlider` in `js/ui/quickSettings.js`.
 
 use gtk::prelude::*;
 
@@ -22,9 +21,9 @@ impl SliderRow {
         let icon_button = gtk::Button::builder()
             .css_classes(["icon-button", "flat"])
             .child(&icon)
-            // `icon-reactive` is off until someone listens for clicks. St
-            // shows the icon as usual then, not greyed out, so the button
-            // stays sensitive and only ignores the pointer.
+            // The icon is no button until someone listens for clicks. It
+            // looks as usual then, not greyed out, so the button stays
+            // sensitive and only ignores the pointer.
             .can_target(false)
             .focusable(false)
             .build();
@@ -60,14 +59,14 @@ impl SliderRow {
         self.icon.set_icon_name(Some(icon_name));
     }
 
-    /// Makes the icon a button (`icon-reactive`).
+    /// Makes the icon a button.
     pub fn connect_icon_clicked(&self, clicked: impl Fn() + 'static) {
         self.icon_button.set_can_target(true);
         self.icon_button.set_focusable(true);
         self.icon_button.connect_clicked(move |_| clicked());
     }
 
-    /// Shows or hides the menu button (`menu-enabled`).
+    /// Shows or hides the menu button.
     pub fn set_menu_enabled(&self, enabled: bool) {
         self.menu_button.set_visible(enabled);
     }

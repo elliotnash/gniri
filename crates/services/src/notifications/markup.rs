@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The text of a notification, made safe to show.
-//!
-//! Applications may send a little markup in a body: `<b>`, `<i>`, `<u>` and
-//! the five XML entities. Anything else is shown as the characters it is.
-//! Ports of `fixMarkup` (`js/misc/util.js`) and of the trimming in
-//! `Message` (`js/ui/messageList.js`).
+//! The text of a notification, made safe to show. A body may hold `<b>`,
+//! `<i>`, `<u>` and the five XML entities; anything else is shown as the
+//! characters it is.
 
-/// messageList.js `MAX_TITLE_LENGTH`.
 pub const MAX_TITLE_LENGTH: usize = 150;
-/// messageList.js `MAX_BODY_LENGTH`.
 pub const MAX_BODY_LENGTH: usize = 850;
 
 const ENTITIES: [&str; 5] = ["amp;", "quot;", "apos;", "lt;", "gt;"];
@@ -54,25 +49,40 @@ fn well_formed(text: &str) -> bool {
     open.is_empty()
 }
 
+/// `text` as [`fix`] reads it: the tags and entities it knows, and single
+/// characters.
+fn pieces(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let first = rest.chars().next()?;
+        let after = &rest[first.len_utf8()..];
+        let known: &[&str] = match first {
+            '&' => &ENTITIES,
+            '<' => &TAGS,
+            _ => &[],
+        };
+        let name = known
+            .iter()
+            .find(|known| after.starts_with(**known))
+            .map_or(0, |known| known.len());
+        let (piece, next) = rest.split_at(first.len_utf8() + name);
+        rest = next;
+        Some(piece)
+    })
+}
+
 /// Pango markup that shows `text`: with its `<b>`, `<i>`, `<u>` and
 /// entities kept if `allow_markup` and they are well formed, and as plain
 /// characters otherwise.
 pub fn fix(text: &str, allow_markup: bool) -> String {
     if allow_markup {
-        let mut fixed = String::with_capacity(text.len());
-        let mut rest = text;
-        while let Some(start) = rest.find(['&', '<']) {
-            fixed.push_str(&rest[..start]);
-            let (mark, after) = rest[start..].split_at(1);
-            let known: &[&str] = if mark == "&" { &ENTITIES } else { &TAGS };
-            if known.iter().any(|known| after.starts_with(known)) {
-                fixed.push_str(mark);
-            } else {
-                fixed.push_str(if mark == "&" { "&amp;" } else { "&lt;" });
-            }
-            rest = after;
-        }
-        fixed.push_str(rest);
+        let fixed: String = pieces(text)
+            .map(|piece| match piece {
+                "&" => "&amp;",
+                "<" => "&lt;",
+                piece => piece,
+            })
+            .collect();
         if well_formed(&fixed) {
             return fixed;
         }
@@ -80,22 +90,71 @@ pub fn fix(text: &str, allow_markup: bool) -> String {
     escape(text)
 }
 
-/// At most `limit` characters of `text`, on one line.
-fn one_line(text: &str, limit: usize) -> String {
-    text.chars()
-        .take(limit)
-        .map(|character| if character == '\n' { ' ' } else { character })
+/// The tags open after `piece`, given those open before it; `None` once one
+/// closes out of order, as [`fix`] then shows the markup as typed.
+fn open_after<'a>(open: Option<Vec<&'a str>>, piece: &'a str) -> Option<Vec<&'a str>> {
+    let mut open = open?;
+    match piece.strip_prefix('<') {
+        None | Some("") => {}
+        Some(tag) => match tag.strip_prefix('/') {
+            Some(name) => {
+                if open.pop() != Some(name) {
+                    return None;
+                }
+            }
+            None => open.push(tag),
+        },
+    }
+    Some(open)
+}
+
+/// At most `limit` characters of a body: cut between the pieces [`fix`]
+/// reads, with the tags left open closed, so that it shows as the start of
+/// the whole.
+pub fn shorten(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let mut kept = String::new();
+    let mut length = 0;
+    let mut open = Some(Vec::new());
+    for piece in pieces(text) {
+        let next = open_after(open.clone(), piece);
+        let size = piece.chars().count();
+        let closing = next.as_ref().map_or(0, |tags| tags.len() * "</b>".len());
+        if length + size + closing > limit {
+            break;
+        }
+        kept.push_str(piece);
+        length += size;
+        open = next;
+    }
+    for name in open.into_iter().flatten().rev() {
+        kept.push_str("</");
+        kept.push_str(name);
+    }
+    kept
+}
+
+/// `text` on one line.
+fn one_line(text: impl Iterator<Item = char>) -> String {
+    text
+        // Pango starts a new line at each of these.
+        .map(|character| match character {
+            '\n' | '\r' | '\u{2028}' | '\u{2029}' => ' ',
+            other => other,
+        })
         .collect()
 }
 
-/// A notification's title as markup (`Message.title`).
+/// A notification's title as markup.
 pub fn title(text: &str) -> String {
-    escape(&one_line(text, MAX_TITLE_LENGTH))
+    escape(&one_line(text.chars().take(MAX_TITLE_LENGTH)))
 }
 
-/// A notification's body as markup (`Message.body`).
+/// A notification's body as markup.
 pub fn body(text: &str) -> String {
-    fix(&one_line(text, MAX_BODY_LENGTH), true)
+    fix(&one_line(shorten(text, MAX_BODY_LENGTH).chars()), true)
 }
 
 #[cfg(test)]
@@ -135,9 +194,58 @@ mod tests {
     }
 
     #[test]
+    fn a_short_body_is_not_cut() {
+        assert_eq!(shorten("<b>never closed", 15), "<b>never closed");
+    }
+
+    #[test]
+    fn a_long_body_is_cut_between_characters() {
+        let text = "é".repeat(2000);
+        assert_eq!(shorten(&text, 850), "é".repeat(850));
+        // What the list shows is the same as before.
+        let text = format!("<b>Hi</b> {}", "x".repeat(1000));
+        assert_eq!(body(&shorten(&text, MAX_BODY_LENGTH)), body(&text));
+    }
+
+    #[test]
+    fn a_body_too_long_to_show_keeps_its_markup() {
+        let text = format!("{}<b>bold</b>", "x".repeat(MAX_BODY_LENGTH - 10));
+        let kept = format!("{}<b>bol</b>", "x".repeat(MAX_BODY_LENGTH - 10));
+        assert_eq!(body(&text), kept);
+    }
+
+    #[test]
+    fn a_cut_keeps_entities_whole() {
+        let text = format!("{}&amp;{}", "a".repeat(8), "b".repeat(10));
+        assert_eq!(shorten(&text, 10), "a".repeat(8));
+        // Not one `fix` knows: a character like any other.
+        let text = format!("{}&nbsp;", "a".repeat(8));
+        assert_eq!(shorten(&text, 10), "aaaaaaaa&n");
+    }
+
+    #[test]
+    fn a_cut_keeps_tags_whole_and_closes_them() {
+        let text = format!("{}<b>bold <i>both</i></b>", "a".repeat(8));
+        let cut = shorten(&text, 20);
+        assert_eq!(cut, "aaaaaaaa<b>bold </b>");
+        assert_eq!(fix(&cut, true), cut);
+        assert_eq!(shorten(&text, 27), "aaaaaaaa<b>bold <i></i></b>");
+        // A tag goes in only with room to close it.
+        assert_eq!(shorten(&text, 14), "aaaaaaaa");
+    }
+
+    #[test]
+    fn broken_markup_is_cut_as_typed() {
+        // `fix` shows it as typed, so nothing is closed for it.
+        let text = format!("</i><b>{}", "x".repeat(20));
+        assert_eq!(shorten(&text, 10), "</i><b>xxx");
+    }
+
+    #[test]
     fn titles_and_bodies_are_one_trimmed_line() {
         assert_eq!(title("Two\nlines <b>"), "Two lines &lt;b&gt;");
         assert_eq!(body("Two\n<b>lines</b>"), "Two <b>lines</b>");
+        assert_eq!(title("a\r\nb\u{2028}c\u{2029}d"), "a  b c d");
         assert_eq!(title(&"x".repeat(400)).len(), MAX_TITLE_LENGTH);
         assert_eq!(body(&"é".repeat(2000)).chars().count(), MAX_BODY_LENGTH);
     }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `gniri lock`: the lock screen, a process of its own. Port of
-//! `js/ui/screenShield.js` and `js/ui/unlockDialog.js`.
+//! `gniri lock`: the lock screen, a process of its own.
 //!
 //! The compositor does the locking (`ext-session-lock`): from the moment it
 //! confirms, nothing of the session is shown or takes input, on any output,
@@ -27,11 +26,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
-use gniri_core::{FixedClock, LocalTime, Store};
+use gniri_core::{LocalTime, Store};
 use gniri_services::auth::{self, Authenticator, Message, Outcome};
 use gniri_services::session::locker::{LOCKED_LINE, REFUSED_STATUS};
 use gniri_services::user::User;
-use gniri_services::{Bus, logind, mpris};
+use gniri_services::{Bus, logind, mpris, thread};
 use gtk::{gdk, glib};
 
 use crate::Cli;
@@ -58,9 +57,9 @@ pub struct Notice {
     pub warning: bool,
 }
 
-/// What a wrong password is answered with (`gdm/util.js`).
+/// What a wrong password is answered with.
 const TRY_AGAIN: &str = "Sorry, that didn’t work. Please try again.";
-/// gniri's own, for when PAM cannot be asked at all.
+/// For when PAM cannot be asked at all.
 const CANNOT_CHECK: &str = "Passwords cannot be checked right now";
 
 /// What the worker threads tell the main loop.
@@ -104,7 +103,10 @@ pub struct Lock {
     pub notifications: Store<Vec<notifications::Listed>>,
     /// The media players, whose cards come first in that list.
     pub mpris: Service<mpris::State>,
-    unlocking: Cell<bool>,
+    /// An unlock was asked for. One asked for before the compositor has
+    /// locked does nothing, so it is asked for again then.
+    unlock_wanted: Cell<bool>,
+    _ticker: Option<services::Ticker>,
 }
 
 impl Lock {
@@ -118,17 +120,14 @@ impl Lock {
             status.message = None;
         });
         let (authenticator, reports) = (Arc::clone(&self.authenticator), self.reports.clone());
-        let spawned = std::thread::Builder::new()
-            .name("authenticate".to_owned())
-            .spawn(move || {
-                let tell = |message: Message| {
-                    let _ = reports.send_blocking(Report::Say(message));
-                };
-                let outcome = authenticator.check(&password, &tell);
-                let _ = reports.send_blocking(Report::Checked(outcome));
-            });
-        if let Err(error) = spawned {
-            eprintln!("gniri: lock: cannot start a thread: {error}");
+        let checking = thread::spawn("authenticate", move || {
+            let tell = |message: Message| {
+                let _ = reports.send_blocking(Report::Say(message));
+            };
+            let outcome = authenticator.check(&password, &tell);
+            let _ = reports.send_blocking(Report::Checked(outcome));
+        });
+        if !checking {
             self.status.update(|status| status.checking = false);
         }
     }
@@ -151,9 +150,7 @@ impl Lock {
     }
 
     fn unlock(&self) {
-        if self.unlocking.replace(true) {
-            return;
-        }
+        self.unlock_wanted.set(true);
         match &self.mode {
             // Its `unlocked` signal ends the process.
             Mode::Session(instance) => instance.unlock(),
@@ -216,33 +213,28 @@ fn watch_fingerprint(
     wake: async_channel::Receiver<()>,
     reports: async_channel::Sender<Report>,
 ) {
-    let spawned = std::thread::Builder::new()
-        .name("fingerprint".to_owned())
-        .spawn(move || {
-            while wake.recv_blocking().is_ok() {
-                while wanted.load(Ordering::SeqCst) {
-                    let tell = |message: Message| {
-                        if wanted.load(Ordering::SeqCst) {
-                            let _ = reports.send_blocking(Report::Say(message));
-                        }
-                    };
-                    match auth::fingerprint(&user, &tell) {
-                        Outcome::Granted => {
-                            let _ = reports.send_blocking(Report::Unlock);
-                            return;
-                        }
-                        // Not recognised, or nobody tried in time: again,
-                        // after a breath, for as long as a prompt shows.
-                        Outcome::Denied => std::thread::sleep(std::time::Duration::from_secs(1)),
-                        // No reader, or no finger enrolled.
-                        Outcome::Unavailable(_) => return,
+    thread::spawn("fingerprint", move || {
+        while wake.recv_blocking().is_ok() {
+            while wanted.load(Ordering::SeqCst) {
+                let tell = |message: Message| {
+                    if wanted.load(Ordering::SeqCst) {
+                        let _ = reports.send_blocking(Report::Say(message));
                     }
+                };
+                match auth::fingerprint(&user, &tell) {
+                    Outcome::Granted => {
+                        let _ = reports.send_blocking(Report::Unlock);
+                        return;
+                    }
+                    // Not recognised, or nobody tried in time: again,
+                    // after a breath, for as long as a prompt shows.
+                    Outcome::Denied => std::thread::sleep(std::time::Duration::from_secs(1)),
+                    // No reader, or no finger enrolled.
+                    Outcome::Unavailable(_) => return,
                 }
             }
-        });
-    if let Err(error) = spawned {
-        eprintln!("gniri: lock: cannot start a thread: {error}");
-    }
+        }
+    });
 }
 
 /// Tells whoever started this process that the screen is covered.
@@ -271,31 +263,31 @@ pub fn run(cli: Cli) -> glib::ExitCode {
         }
 
         let scheduler = services::scheduler();
-        let (user, authenticator, time): (User, Arc<dyn Authenticator>, Store<LocalTime>) =
-            match fixture {
-                Some(fixture) => {
-                    let now = fixture.clock().ok().flatten().map_or_else(
-                        || gniri_core::Clock::now(&SystemClock),
-                        |FixedClock(now)| now,
-                    );
-                    (
-                        fixture.user.clone(),
-                        Arc::new(auth::Fake {
-                            password: fixture.lock.password.clone(),
-                        }),
-                        Store::new(now, Rc::clone(&scheduler)),
-                    )
-                }
-                None => {
-                    let user = User::current();
-                    let authenticator = Arc::new(auth::Pam::password(&user.name));
-                    let time =
-                        Store::new(gniri_core::Clock::now(&SystemClock), Rc::clone(&scheduler));
-                    // It runs for as long as the process does.
-                    let _ = services::Ticker::start(time.clone(), false);
-                    (user, authenticator, time)
-                }
-            };
+        let authenticator: Arc<dyn Authenticator>;
+        let (user, time, ticker) = match fixture {
+            Some(fixture) => {
+                let now = fixture
+                    .clock()
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(SystemClock::now);
+                authenticator = Arc::new(auth::Fake {
+                    password: fixture.lock.password.clone(),
+                });
+                (
+                    fixture.user.clone(),
+                    Store::new(now, Rc::clone(&scheduler)),
+                    None,
+                )
+            }
+            None => {
+                let user = User::current();
+                authenticator = Arc::new(auth::Pam::password(&user.name));
+                let time = Store::new(SystemClock::now(), Rc::clone(&scheduler));
+                let ticker = services::Ticker::start(time.clone(), false);
+                (user, time, Some(ticker))
+            }
+        };
 
         let (reports, incoming) = async_channel::unbounded();
         let fingerprint_wanted = Arc::new(AtomicBool::new(false));
@@ -357,7 +349,8 @@ pub fn run(cli: Cli) -> glib::ExitCode {
             fingerprint_wanted,
             fingerprint_wake,
             screens: RefCell::new(Vec::new()),
-            unlocking: Cell::new(false),
+            unlock_wanted: Cell::new(false),
+            _ticker: ticker,
         });
 
         glib::spawn_future_local({
@@ -397,7 +390,16 @@ pub fn run(cli: Cli) -> glib::ExitCode {
             return Some(Box::new(lock));
         };
 
-        instance.connect_locked(|_| announce_locked());
+        instance.connect_locked({
+            let lock = Rc::downgrade(&lock);
+            move |_| {
+                announce_locked();
+                // From the main loop: this is inside the compositor's event.
+                if let Some(lock) = lock.upgrade().filter(|lock| lock.unlock_wanted.get()) {
+                    let _ = lock.reports.try_send(Report::Unlock);
+                }
+            }
+        });
         // Another locker has the session, or the compositor will not lock.
         instance.connect_failed({
             let app = app.clone();

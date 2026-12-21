@@ -3,9 +3,9 @@
 //! The network backend against python-dbusmock's NetworkManager.
 //!
 //! The template leaves out some of what the real service has: the
-//! `PrimaryConnection`, `ActivatingConnection`, `ActiveAccessPoint` and
-//! `LastScan` properties and the device's `Disconnect` method. The tests add
-//! them to the mock where they need them.
+//! `PrimaryConnection`, `ActivatingConnection` and `ActiveAccessPoint`
+//! properties and the device's `Disconnect` method. The tests add them to the
+//! mock where they need them.
 
 mod common;
 
@@ -74,13 +74,6 @@ fn wifi_device(bus: &MockBus, state: i32) -> String {
         MOCK,
         "AddProperty",
         &(WIRELESS, "ActiveAccessPoint", path("/")),
-    );
-    bus.call(
-        NM,
-        &device,
-        MOCK,
-        "AddProperty",
-        &(WIRELESS, "LastScan", Variant::from(1000i64)),
     );
     disconnectable(bus, &device);
     device
@@ -210,7 +203,6 @@ fn the_networks_in_range_are_listed_as_the_menu_has_them() {
     let wifi = network.state.wifi.clone().unwrap();
     assert!(wifi.enabled);
     assert!(wifi.hardware_enabled);
-    assert!(!wifi.scanning);
     // The known network first although the open one is stronger; its two
     // access points are one row with the strength of the nearer.
     assert_eq!(ssids(&network.state), ["home", "cafe"]);
@@ -357,22 +349,10 @@ fn a_network_is_joined_unless_it_needs_setting_up() {
     network.wait("the networks", |state| ssids(state).len() == 4);
 
     // A user name, a certificate: nothing a password dialog can ask for,
-    // so nothing is asked of NetworkManager. The scan after it shows the
-    // command has been dealt with.
+    // so nothing is asked of NetworkManager. Commands are carried out in
+    // order, so once the cafe is joined the two before it are done.
     network.send(Command::ConnectWifi("campus".to_owned()));
     network.send(Command::ScanWifi);
-    network.wait("the scan", |state| state.wifi.as_ref().unwrap().scanning);
-    assert_eq!(calls(&bus, &device, "RequestScan").len(), 1);
-    assert!(calls(&bus, MANAGER, "ActivateConnection").is_empty());
-    assert!(calls(&bus, MANAGER, "AddAndActivateConnection").is_empty());
-    assert_eq!(network.state.wifi.as_ref().unwrap().current(), None);
-
-    // The scan ends when the adapter says when it last finished one.
-    bus.set_property(NM, &device, WIRELESS, "LastScan", 2000i64);
-    network.wait("the scan to end", |state| {
-        !state.wifi.as_ref().unwrap().scanning
-    });
-
     network.send(Command::ConnectWifi("cafe".to_owned()));
     network.wait("the cafe connected", |state| {
         state
@@ -381,6 +361,8 @@ fn a_network_is_joined_unless_it_needs_setting_up() {
             .and_then(|wifi| wifi.current())
             .is_some_and(|current| current.ssid == "cafe" && current.status == Status::Connected)
     });
+    assert_eq!(calls(&bus, &device, "RequestScan").len(), 1);
+    assert!(calls(&bus, MANAGER, "ActivateConnection").is_empty());
     let joins = calls(&bus, MANAGER, "AddAndActivateConnection");
     assert_eq!(joins.len(), 1);
     assert_eq!(text(&joins[0][1]), device);
@@ -448,7 +430,7 @@ fn a_command_that_fails_undoes_the_prediction() {
 fn the_panel_follows_the_primary_connection() {
     let Some(bus) = start() else { return };
     let wifi = neighbourhood(&bus);
-    // No cable yet: GNOME shows no wired toggle.
+    // No cable yet: no wired toggle.
     let wired = wired_device(&bus, UNAVAILABLE);
     let mut network = follow(&bus);
     network.wait("the networks", |state| ssids(state).len() == 2);
@@ -586,7 +568,7 @@ fn the_panel_follows_the_primary_connection() {
     bus.set_property(NM, MANAGER, NM, "PrimaryConnection", path("/"));
     network.wait("no icon", |state| state.primary.is_none());
 
-    // NetworkManager is online through something GNOME has no toggle for.
+    // NetworkManager is online through something without a toggle.
     bus.call(
         NM,
         MAIN,

@@ -2,12 +2,10 @@
 
 //! Short names for keyboard layouts, as shown in the panel ("en", "de").
 //!
-//! niri reports layouts by their XKB description ("English (US)"). The short
-//! form comes from the XKB registry file, which is where GNOME's input-source
-//! indicator gets it too.
+//! niri reports layouts by their XKB description ("English (US)"); the short
+//! form comes from the XKB registry file.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 const REGISTRY: &str = "/usr/share/X11/xkb/rules/evdev.xml";
 
@@ -22,11 +20,10 @@ impl LayoutNames {
     /// result is empty and [`LayoutNames::short_names`] falls back to
     /// guessing.
     pub fn load_system() -> Self {
-        Self::load(Path::new(REGISTRY)).unwrap_or_default()
-    }
-
-    fn load(path: &Path) -> Option<Self> {
-        Self::parse(&std::fs::read_to_string(path).ok()?)
+        std::fs::read_to_string(REGISTRY)
+            .ok()
+            .and_then(|xml| Self::parse(&xml))
+            .unwrap_or_default()
     }
 
     fn parse(xml: &str) -> Option<Self> {
@@ -83,8 +80,7 @@ impl LayoutNames {
 
     /// The panel text for each of `layouts`.
     ///
-    /// Layouts that share a short name get a subscript number, as in GNOME:
-    /// "en₁", "en₂".
+    /// Layouts that share a short name get a subscript number: "en₁", "en₂".
     pub fn short_names(&self, layouts: &[String]) -> Vec<String> {
         let plain: Vec<String> = layouts
             .iter()
@@ -126,6 +122,8 @@ fn subscript(number: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     const SAMPLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

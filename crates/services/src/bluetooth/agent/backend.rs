@@ -8,22 +8,19 @@
 //! the PIN stays up until the device is paired, the link drops, or the
 //! user gives up.
 
-use std::collections::HashMap;
-
 use async_channel::{Receiver, Sender};
-use futures_lite::{StreamExt, future};
-use zbus::fdo::DBusProxy;
-use zbus::message::{Header, Type};
-use zbus::names::BusName;
+use futures_lite::StreamExt;
+use zbus::message::Header;
 use zbus::proxy::CacheProperties;
-use zbus::{MatchRule, Message, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant};
+use zbus::{Message, ObjectPath, OwnedObjectPath};
 
 use super::{Answer, Command, Event, Kind, Request, passkey_text};
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, PROPERTIES, Wakes};
+use crate::object_manager::{self, Change};
+use crate::values::{flag, non_empty, read};
 
 const BLUEZ: &str = "org.bluez";
 const DEVICE: &str = "org.bluez.Device1";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// Where the agent's object is. BlueZ is told the path, so any would do.
 pub const PATH: &str = "/dev/gniri/BluetoothAgent";
 /// What the agent can do for a pairing: show a PIN and take one. BlueZ
@@ -36,7 +33,7 @@ pub const CAPABILITY: &str = "KeyboardDisplay";
     default_path = "/org/bluez"
 )]
 trait AgentManager {
-    /// Asking must not start BlueZ: see the Bluetooth backend.
+    /// Asking must not start BlueZ.
     #[zbus(no_autostart)]
     fn register_agent(&self, agent: &ObjectPath<'_>, capability: &str) -> zbus::Result<()>;
     #[zbus(no_autostart)]
@@ -264,35 +261,18 @@ impl Runner {
     }
 
     async fn device(&self, path: &str) -> DeviceInfo {
-        let properties: HashMap<String, OwnedVariant> = match self
-            .connection
-            .call_method(Some(BLUEZ), path, Some(PROPERTIES), "GetAll", &(DEVICE))
+        let object = (BLUEZ, path, DEVICE);
+        let properties = bus::properties(&self.connection, object)
             .await
-        {
-            Ok(reply) => reply.body().deserialize().unwrap_or_default(),
-            Err(_) => HashMap::new(),
-        };
-        let text = |name: &str| {
-            properties
-                .get(name)
-                .and_then(|value| value.try_clone().ok())
-                .and_then(|value| String::try_from(value).ok())
-                .filter(|text| !text.is_empty())
-        };
-        let flag = |name: &str| {
-            properties
-                .get(name)
-                .and_then(|value| value.try_clone().ok())
-                .and_then(|value| bool::try_from(value).ok())
-                .unwrap_or(false)
-        };
+            .unwrap_or_default();
+        let text = |name: &str| non_empty(&properties, name);
         DeviceInfo {
             name: text("Alias")
                 .or_else(|| text("Name"))
                 .or_else(|| text("Address"))
                 .unwrap_or_else(|| address_from_path(path)),
             keyboard: text("Icon").as_deref() == Some("input-keyboard"),
-            paired: flag("Paired"),
+            paired: flag(&properties, "Paired"),
         }
     }
 
@@ -319,9 +299,8 @@ impl Runner {
         }
         let info = self.device(&device).await;
         // A device that was paired is let in without asking: it is one
-        // the user set up. (gnome-bluetooth's agent lets in paired input
-        // devices only, and marks them trusted; whether to trust a device
-        // for good is left to the user here.)
+        // the user set up. Unlike gnome-bluetooth, this does not mark it
+        // trusted for good.
         if kind == Kind::Connect && info.paired {
             if let Some(reply) = reply {
                 let _ = reply.send(Ok(Answer::Accepted)).await;
@@ -380,31 +359,22 @@ impl Runner {
 
     /// A shown PIN goes when its device is paired or the link is gone.
     async fn signal(&mut self, message: &Message) {
-        let header = message.header();
-        if header.sender().map(|sender| sender.as_str()) != self.owner.as_deref() {
-            return;
-        }
         let Some(active) = &self.active else { return };
-        if active.reply.is_some() || header.path().map(|path| path.as_str()) != Some(&active.device)
-        {
+        if active.reply.is_some() || !bus::is_from(message, self.owner.as_deref()) {
             return;
         }
-        let body = message.body();
-        let Ok((interface, changed, _)) =
-            body.deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>()
+        let Some(Change::Properties {
+            path,
+            interface,
+            properties: changed,
+        }) = object_manager::change(message)
         else {
             return;
         };
-        if interface != DEVICE {
+        if path != active.device || interface != DEVICE {
             return;
         }
-        let flag = |name: &str| {
-            changed
-                .get(name)
-                .and_then(|value| value.try_clone().ok())
-                .and_then(|value| bool::try_from(value).ok())
-        };
-        if flag("Paired") == Some(true) || flag("Connected") == Some(false) {
+        if read(&changed, "Paired") == Some(true) || read(&changed, "Connected") == Some(false) {
             self.end(Ok(Answer::Accepted)).await;
         }
     }
@@ -436,69 +406,13 @@ impl Runner {
             Wake::Command(command) => self.command(command).await,
             Wake::Signal(message) => self.signal(&message).await,
             Wake::Owner(owner) => {
-                if owner != self.owner {
-                    self.end(Err(AgentError::Canceled("BlueZ went away".to_owned())))
-                        .await;
-                    self.owner = owner;
-                    self.register().await;
-                }
+                self.end(Err(AgentError::Canceled("BlueZ went away".to_owned())))
+                    .await;
+                self.owner = owner;
+                self.register().await;
             }
         }
     }
-}
-
-async fn serve(
-    connection: zbus::Connection,
-    events: Sender<Event>,
-    commands: Receiver<Command>,
-    signals: Receiver<Message>,
-) -> zbus::Result<()> {
-    let (calls, incoming) = async_channel::unbounded();
-    connection.object_server().at(PATH, Agent { calls }).await?;
-
-    let bus = DBusProxy::new(&connection).await?;
-    let owners = bus
-        .receive_name_owner_changed_with_args(&[(0, BLUEZ)])
-        .await?
-        .filter_map(|signal| {
-            let arguments = signal.args().ok()?;
-            let owner = arguments.new_owner().as_ref().map(ToString::to_string);
-            Some(Wake::Owner(owner))
-        });
-    let manager = AgentManagerProxy::builder(&connection)
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
-
-    let mut runner = Runner {
-        connection,
-        manager,
-        events,
-        // No BlueZ is an ordinary answer: it is not installed, or only
-        // started when an adapter appears.
-        owner: bus
-            .get_name_owner(BusName::try_from(BLUEZ)?)
-            .await
-            .ok()
-            .map(|owner| owner.to_string()),
-        active: None,
-    };
-    runner.register().await;
-
-    let mut wakes = merge(vec![
-        Box::pin(incoming.map(Wake::Call)) as Wakes<Wake>,
-        Box::pin(commands.map(Wake::Command)),
-        Box::pin(signals.map(Wake::Signal)),
-        Box::pin(owners),
-    ]);
-    while let Some(wake) = wakes.next().await {
-        // The shell closing its end means it is shutting down.
-        if runner.events.is_closed() {
-            break;
-        }
-        runner.handle(wake).await;
-    }
-    Ok(())
 }
 
 pub async fn run(
@@ -506,31 +420,43 @@ pub async fn run(
     events: Sender<Event>,
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
+    let (calls, incoming) = async_channel::unbounded();
+    connection.object_server().at(PATH, Agent { calls }).await?;
+    let manager = AgentManagerProxy::builder(&connection)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    let owners = bus::follow_owner(&connection, BLUEZ).await?;
+    let rule = bus::signals()
         .sender(BLUEZ)
         .interface(PROPERTIES)
         .member("PropertiesChanged")
-        .arg(0, DEVICE)
-        .build()?;
-    let mut stream = MessageStream::for_match_rule(rule, &connection, None).await?;
-
-    // The loop below waits for BlueZ's replies, and zbus stops reading the
-    // connection while a stream's queue is full (docs/DECISIONS.md, M2):
-    // devices in range report their signal strength all the time. So the
-    // stream is drained into a queue without a bound.
-    let (queue, signals) = async_channel::unbounded();
-    let drain = async move {
-        while let Some(message) = stream.next().await {
-            if let Ok(message) = message
-                && queue.send(message).await.is_err()
-            {
-                break;
-            }
-        }
-        Ok(())
+        .arg(0, DEVICE);
+    let signals = bus::receive(&connection, rule).await?;
+    let streams: Vec<Wakes<Wake>> = vec![
+        Box::pin(owners.map(Wake::Owner)),
+        Box::pin(incoming.map(Wake::Call)),
+        Box::pin(commands.map(Wake::Command)),
+        Box::pin(signals.map(Wake::Signal)),
+    ];
+    let mut runner = Runner {
+        connection,
+        manager,
+        events,
+        owner: None,
+        active: None,
     };
-    future::or(drain, serve(connection, events, commands, signals)).await
+    bus::queued(streams, async |queue| {
+        while let Ok(wake) = queue.recv().await {
+            // The shell closing its end means it is shutting down.
+            if runner.events.is_closed() {
+                return;
+            }
+            runner.handle(wake).await;
+        }
+    })
+    .await;
+    Ok(())
 }
 
 #[cfg(test)]

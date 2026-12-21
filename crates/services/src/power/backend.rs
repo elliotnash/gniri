@@ -9,7 +9,7 @@ use futures_lite::StreamExt;
 use zbus::OwnedVariant;
 
 use super::{Battery, Charge, Command, Event, Profile};
-use crate::bus::{merge, wake};
+use crate::bus::{PATIENCE, limited, merge, wake, within};
 
 /// The display device is UPower's summary of every battery in the machine.
 #[zbus::proxy(
@@ -47,7 +47,6 @@ const CHARGING: u32 = 1;
 const FULLY_CHARGED: u32 = 4;
 const PENDING_CHARGE: u32 = 5;
 
-/// Port of the state handling in `PowerToggle._sync` (`status/system.js`).
 pub fn charge(state: u32, threshold_enabled: bool) -> Charge {
     match state {
         CHARGING => Charge::Charging,
@@ -130,25 +129,28 @@ pub async fn run(
 
     // The property streams also yield each property's first value, so the
     // initial state arrives through the loop like any later change.
+    // A daemon that does not answer leaves things as they were.
     while let Some(wake) = wakes.next().await {
-        let sent = match wake {
-            Wake::Battery => {
-                events
-                    .send(Event::Battery(read_battery(&device).await))
-                    .await
-            }
-            Wake::Profiles => events.send(read_profiles(&profiles).await).await,
+        let event = match wake {
+            Wake::Battery => within(PATIENCE, read_battery(&device))
+                .await
+                .map(Event::Battery),
+            Wake::Profiles => within(PATIENCE, read_profiles(&profiles)).await,
             Wake::Command(Command::SetProfile(profile)) => {
-                if let Err(error) = profiles.set_active_profile(profile.id()).await {
-                    eprintln!("gniri: power: cannot set the profile: {error}");
-                    // Undo the shell's prediction.
-                    events.send(read_profiles(&profiles).await).await
-                } else {
-                    Ok(())
+                let set = limited(PATIENCE, profiles.set_active_profile(profile.id()));
+                match set.await {
+                    Ok(()) => None,
+                    Err(error) => {
+                        eprintln!("gniri: power: cannot set the profile: {error}");
+                        // Undo the shell's prediction.
+                        within(PATIENCE, read_profiles(&profiles)).await
+                    }
                 }
             }
         };
-        if sent.is_err() {
+        if let Some(event) = event
+            && events.send(event).await.is_err()
+        {
             break; // The shell went away.
         }
     }

@@ -1,17 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Showing the pictures notifications and media players come with: an icon
-//! name, an image file, an address on the web or one GIO reads, or raw
-//! pixels.
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
-use gniri_services::notifications::{Image, Pixels};
+use gniri_services::picture::{Image, Pixels};
 use gniri_services::web;
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
+
+/// The icon of an application or a result without one of its own.
+pub const UNKNOWN_APP: &str = "application-x-executable";
+
+/// What was read from each file, and when that was written.
+type Files = HashMap<PathBuf, (SystemTime, glib::WeakRef<gdk::Texture>)>;
+
+thread_local! {
+    static FILES: RefCell<Files> = RefCell::default();
+}
+
+/// The picture in the file at `path`, which all that show it share.
+pub fn read_file(path: &Path) -> Option<gdk::Texture> {
+    let written = std::fs::metadata(path).and_then(|file| file.modified());
+    let written = written.ok()?;
+    FILES.with_borrow_mut(|files| {
+        let kept = files.get(path).filter(|(then, _)| *then == written);
+        if let Some(texture) = kept.and_then(|(_, texture)| texture.upgrade()) {
+            return Some(texture);
+        }
+        let texture = gdk::Texture::from_filename(path).ok()?;
+        files.retain(|_, (_, texture)| texture.upgrade().is_some());
+        files.insert(path.to_owned(), (written, texture.downgrade()));
+        Some(texture)
+    })
+}
 
 fn texture(pixels: &Pixels) -> gdk::Texture {
     let format = if pixels.has_alpha {
@@ -29,7 +52,7 @@ fn texture(pixels: &Pixels) -> gdk::Texture {
     .upcast()
 }
 
-/// Pictures read from addresses, as St's texture cache keeps them.
+/// Pictures read from addresses.
 #[derive(Default)]
 struct Addresses {
     /// Each picture lives as long as an image shows it.
@@ -68,8 +91,7 @@ impl Failed {
 type Done = Box<dyn FnOnce(Option<&gdk::Texture>)>;
 
 struct Waiting {
-    /// The image it is for, if it is for one: it waits for one picture at a
-    /// time.
+    /// An image waits for one picture at a time.
     image: Option<glib::WeakRef<gtk::Image>>,
     uri: String,
     done: Done,
@@ -79,9 +101,8 @@ thread_local! {
     static ADDRESSES: RefCell<Addresses> = RefCell::default();
 }
 
-/// Shows the picture at `uri` in `image` once it is read, keeping what
-/// `image` shows until then, as `StIcon` does, or the icon called
-/// `fallback` if it cannot be read.
+/// Shows the picture at `uri` in `image` once it is read. Until then `image`
+/// keeps what it shows.
 fn show_uri(image: &gtk::Image, uri: &str, fallback: &str) {
     let (weak, fallback) = (image.downgrade(), fallback.to_owned());
     let done = move |texture: Option<&gdk::Texture>| {
@@ -185,10 +206,9 @@ pub fn read(picture: &Image, done: impl FnOnce(Option<gdk::Texture>) + 'static) 
     }
 }
 
-/// Shows `picture` in `image`, or the icon called `fallback` if there is
-/// none or it cannot be loaded. Returns whether what is shown is a symbolic
-/// icon, which GNOME styles differently from a picture. A picture at an
-/// address is shown once it is read, so what `image` shows can change later.
+/// Shows `picture` in `image`, or the icon called `fallback` if there is none or
+/// it cannot be loaded. Returns whether what is shown is a symbolic icon. A
+/// picture at an address is shown once it is read.
 pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool {
     ADDRESSES.with_borrow_mut(|addresses| {
         addresses.waiting.retain(|waiting| match &waiting.image {
@@ -196,43 +216,69 @@ pub fn show(image: &gtk::Image, picture: Option<&Image>, fallback: &str) -> bool
             None => true,
         });
     });
-    match picture {
-        Some(Image::Name(name)) => {
-            let known = gtk::IconTheme::for_display(&image.display()).has_icon(name);
-            let name = if known { name.as_str() } else { fallback };
+    let texture = match picture {
+        Some(Image::Name(name)) if has_icon(image, name) => {
             image.set_icon_name(Some(name));
-            name.ends_with("-symbolic")
+            return is_symbolic(name);
         }
-        Some(Image::File(path)) => match gdk::Texture::from_filename(path) {
-            Ok(texture) => {
-                image.set_paintable(Some(&texture));
-                false
-            }
-            Err(_) => {
-                image.set_icon_name(Some(fallback));
-                fallback.ends_with("-symbolic")
-            }
-        },
         Some(Image::Uri(uri)) => {
             show_uri(image, uri, fallback);
-            image
-                .icon_name()
-                .is_some_and(|name| name.ends_with("-symbolic"))
+            return image.icon_name().is_some_and(|name| is_symbolic(&name));
         }
-        Some(Image::Pixels(pixels)) => {
-            image.set_paintable(Some(&texture(pixels)));
-            false
-        }
-        None => {
-            image.set_icon_name(Some(fallback));
-            fallback.ends_with("-symbolic")
-        }
+        Some(Image::File(path)) => read_file(path),
+        Some(Image::Pixels(pixels)) => Some(texture(pixels)),
+        Some(Image::Name(_)) | None => None,
+    };
+    if let Some(texture) = texture {
+        image.set_paintable(Some(&texture));
+        return false;
     }
+    image.set_icon_name(Some(fallback));
+    is_symbolic(fallback)
+}
+
+fn has_icon(image: &gtk::Image, name: &str) -> bool {
+    gtk::IconTheme::for_display(&image.display()).has_icon(name)
+}
+
+fn is_symbolic(name: &str) -> bool {
+    name.ends_with("-symbolic")
+}
+
+/// Shows an application's icon in `image`: a name from the icon theme or the
+/// path of a picture, as a desktop entry's `Icon` key is.
+pub fn show_app(image: &gtk::Image, icon: Option<&str>) {
+    show(image, icon.and_then(Image::from_hint).as_ref(), UNKNOWN_APP);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_forgotten_once_nothing_shows_it() {
+        let directory = std::env::temp_dir().join(format!("gniri-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let pixel = gdk::MemoryTexture::new(
+            1,
+            1,
+            gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_static(&[0, 0, 0, 255]),
+            4,
+        );
+        let [first, second] = ["first.png", "second.png"].map(|name| directory.join(name));
+        for path in [&first, &second] {
+            pixel.save_to_png(path).unwrap();
+        }
+
+        let shown = read_file(&first).unwrap();
+        assert_eq!(read_file(&first), Some(shown.clone()), "shared while shown");
+        drop(shown);
+        let _shown = read_file(&second).unwrap();
+        let kept: Vec<PathBuf> = FILES.with_borrow(|files| files.keys().cloned().collect());
+        assert_eq!(kept, [second]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn an_address_that_fails_is_left_alone_for_longer_each_time() {

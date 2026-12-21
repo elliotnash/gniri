@@ -16,20 +16,19 @@ use std::collections::{HashMap, VecDeque};
 
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
-use zbus::fdo::DBusProxy;
 use zbus::message::Header;
-use zbus::names::BusName;
 use zbus::{OwnedObjectPath, OwnedVariant, Variant, proxy::CacheProperties};
 
 use super::keyring::{self, Keyring};
-use super::{ALLOW_INTERACTION, Command, Event, REQUEST_NEW, Request, Settings, request, secrets};
-use crate::bus::{Wakes, merge};
+use super::{
+    ALLOW_INTERACTION, Command, Event, REQUEST_NEW, Request, Settings, request, secrets, text,
+};
+use crate::bus::{self, PATIENCE, Wakes, merge};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 /// Where NetworkManager looks for an agent: the path is not negotiable.
 pub const PATH: &str = "/org/freedesktop/NetworkManager/SecretAgent";
-/// What tells this agent from others of the same user. GNOME Shell's is
-/// `org.gnome.Shell.NetworkAgent`.
+/// What tells this agent from others of the same user.
 pub const IDENTIFIER: &str = "dev.gniri.NetworkAgent";
 
 #[zbus::proxy(
@@ -216,7 +215,8 @@ impl Asking {
 }
 
 struct Runner {
-    manager: AgentManagerProxy<'static>,
+    /// Asks [`register`] to tell NetworkManager about this agent.
+    registering: Sender<()>,
     events: Sender<Event>,
     /// NetworkManager's unique name: who may ask.
     owner: Option<String>,
@@ -230,20 +230,19 @@ struct Runner {
     found: Sender<Wake>,
 }
 
+fn denied() -> AgentError {
+    AgentError::PermissionDenied("only NetworkManager may ask".to_owned())
+}
+
 impl Runner {
     async fn tell(&self, event: Event) {
         let _ = self.events.send(event).await;
     }
 
-    /// Tells the NetworkManager that now owns the name, if any, about this
-    /// agent.
-    async fn register(&self) {
-        if self.owner.is_none() {
-            return;
-        }
-        if let Err(error) = self.manager.register(IDENTIFIER).await {
-            eprintln!("gniri: network agent: NetworkManager will not have it: {error}");
-        }
+    /// Whoever gets an answer gets a password: only NetworkManager may ask,
+    /// as in libnm's `verify_sender`.
+    fn is_network_manager(&self, sender: &Option<String>) -> bool {
+        sender.is_some() && *sender == self.owner
     }
 
     async fn begin(&mut self, asking: Asking) {
@@ -289,17 +288,11 @@ impl Runner {
         }
     }
 
-    /// Port of `shell_network_agent_get_secrets`.
     async fn get(&mut self, get: Get) {
-        // Whoever gets an answer gets a password: only NetworkManager may
-        // ask, as in libnm's `verify_sender`.
-        if get.sender.is_none() || get.sender != self.owner {
-            let denied = AgentError::PermissionDenied("only NetworkManager may ask".to_owned());
-            let _ = get.reply.send(Err(denied)).await;
+        if !self.is_network_manager(&get.sender) {
+            let _ = get.reply.send(Err(denied())).await;
             return;
         }
-        // "We already have a request pending for this (connection, setting).
-        // Cancel it before starting the new one."
         self.withdraw(&get.path, &get.setting_name, "replaced by a newer request")
             .await;
         // What is kept did not work, or nothing is ever kept: the user is
@@ -313,7 +306,7 @@ impl Runner {
             let finder = keyring.clone();
             self.looked_up += 1;
             let number = self.looked_up;
-            let uuid = keyring::text(&get.settings, "connection", "uuid").unwrap_or_default();
+            let uuid = text(&get.settings, "connection", "uuid");
             let setting_name = get.setting_name.clone();
             let found = self.found.clone();
             keyring.spawn(async move {
@@ -332,8 +325,8 @@ impl Runner {
         self.ask(get).await;
     }
 
-    /// `get_secrets_keyring_cb`: what the keyring had is the answer;
-    /// with nothing there, the user is asked if they may be.
+    /// What the keyring had is the answer; with nothing there, the user is
+    /// asked if they may be.
     async fn found(&mut self, number: u64, secrets: HashMap<String, String>) {
         let Some(index) = self.looking.iter().position(|(other, _)| *other == number) else {
             // Withdrawn meanwhile.
@@ -387,10 +380,8 @@ impl Runner {
                 settings,
                 reply,
             }) => {
-                if sender.is_none() || sender != self.owner {
-                    let denied =
-                        AgentError::PermissionDenied("only NetworkManager may ask".to_owned());
-                    let _ = reply.send(Err(denied)).await;
+                if !self.is_network_manager(&sender) {
+                    let _ = reply.send(Err(denied())).await;
                     return;
                 }
                 let Some(keyring) = self.keyring.clone() else {
@@ -409,19 +400,16 @@ impl Runner {
                 settings,
                 reply,
             }) => {
-                if sender.is_none() || sender != self.owner {
-                    let denied =
-                        AgentError::PermissionDenied("only NetworkManager may ask".to_owned());
-                    let _ = reply.send(Err(denied)).await;
+                if !self.is_network_manager(&sender) {
+                    let _ = reply.send(Err(denied())).await;
                     return;
                 }
                 let Some(keyring) = self.keyring.clone() else {
                     let _ = reply.send(Ok(())).await;
                     return;
                 };
-                let uuid = keyring::text(&settings, "connection", "uuid").unwrap_or_default();
+                let uuid = text(&settings, "connection", "uuid");
                 keyring.clone().spawn(async move {
-                    // "The request could not be completed. Keyring result: …"
                     let deleted = keyring.delete(&uuid).await.map_err(|error| {
                         AgentError::Failed(format!(
                             "The request could not be completed.  Keyring result: {error}"
@@ -435,7 +423,7 @@ impl Runner {
                 path,
                 setting_name,
             }) => {
-                if sender.is_some() && sender == self.owner {
+                if self.is_network_manager(&sender) {
                     self.withdraw(&path, &setting_name, "NetworkManager withdrew the request")
                         .await;
                 }
@@ -454,8 +442,7 @@ impl Runner {
                     return;
                 }
                 let answer = secrets(&active.get.setting_name, &active.request.fields, &values);
-                // "Save any updated secrets": those left to the agent go
-                // to the keyring.
+                // Those left to the agent go to the keyring.
                 if let Some(keyring) = self.keyring.clone() {
                     let settings = keyring::with_secrets(&active.get.settings, &answer);
                     keyring.clone().spawn(async move {
@@ -469,9 +456,6 @@ impl Runner {
                 self.end(Ok(answer)).await;
             }
             Wake::Owner(owner) => {
-                if owner == self.owner {
-                    return;
-                }
                 // Its requests went with it.
                 let gone = || AgentError::AgentCanceled("NetworkManager went away".to_owned());
                 for waiting in std::mem::take(&mut self.waiting) {
@@ -481,8 +465,10 @@ impl Runner {
                     let _ = get.reply.send(Err(gone())).await;
                 }
                 self.end(Err(gone())).await;
+                if owner.is_some() {
+                    let _ = self.registering.send(()).await;
+                }
                 self.owner = owner;
-                self.register().await;
             }
         }
     }
@@ -514,30 +500,17 @@ pub async fn run_with(
     let (found, founds) = async_channel::unbounded();
     connection.object_server().at(PATH, Agent { calls }).await?;
 
-    let bus = DBusProxy::new(&connection).await?;
-    let owners = bus
-        .receive_name_owner_changed_with_args(&[(0, SERVICE)])
-        .await?
-        .filter_map(|signal| {
-            let arguments = signal.args().ok()?;
-            let owner = arguments.new_owner().as_ref().map(ToString::to_string);
-            Some(Wake::Owner(owner))
-        });
+    let owners = bus::follow_owner(&connection, SERVICE).await?;
     let manager = AgentManagerProxy::builder(&connection)
         .cache_properties(CacheProperties::No)
         .build()
         .await?;
 
+    let (registering, registrations) = async_channel::unbounded();
     let mut runner = Runner {
-        manager,
+        registering,
         events,
-        // Asking does not start NetworkManager, so this fails while it is
-        // not running.
-        owner: bus
-            .get_name_owner(BusName::try_from(SERVICE)?)
-            .await
-            .ok()
-            .map(|owner| owner.to_string()),
+        owner: None,
         active: None,
         waiting: VecDeque::new(),
         keyring,
@@ -545,20 +518,32 @@ pub async fn run_with(
         looked_up: 0,
         found,
     };
-    runner.register().await;
 
     let mut wakes = merge(vec![
         Box::pin(incoming.map(Wake::Call)) as Wakes<Wake>,
         Box::pin(commands.map(Wake::Command)),
-        Box::pin(owners),
+        Box::pin(owners.map(Wake::Owner)),
         Box::pin(founds),
     ]);
-    while let Some(wake) = wakes.next().await {
-        // The shell closing its end means it is shutting down.
-        if runner.events.is_closed() {
-            break;
+    let follow = async {
+        while let Some(wake) = wakes.next().await {
+            // The shell closing its end means it is shutting down.
+            if runner.events.is_closed() {
+                break;
+            }
+            runner.handle(wake).await;
         }
-        runner.handle(wake).await;
-    }
+    };
+    futures_lite::future::or(follow, register(&manager, registrations)).await;
     Ok(())
+}
+
+/// Tells each NetworkManager that takes the name about this agent, beside
+/// the loop: NetworkManager may be slow to answer while it starts.
+async fn register(manager: &AgentManagerProxy<'_>, registrations: Receiver<()>) {
+    while registrations.recv().await.is_ok() {
+        if let Err(error) = bus::limited(PATIENCE, manager.register(IDENTIFIER)).await {
+            eprintln!("gniri: network agent: cannot register with NetworkManager: {error}");
+        }
+    }
 }

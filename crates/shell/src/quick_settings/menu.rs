@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The menu a quick settings item opens under its row. Port of
-//! `QuickToggleMenu` in `js/ui/quickSettings.js`, with the few kinds of item
-//! from `js/ui/popupMenu.js` those menus use.
+//! The menu a quick settings item opens under its row, with the few kinds
+//! of item those menus use.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,21 +10,26 @@ use adw::prelude::*;
 
 use crate::widgets::motion::Eased;
 use crate::widgets::popup_menu::{self, item, switch};
+use crate::widgets::set_class;
 
 /// One row of a menu's list.
 #[derive(Clone)]
 pub struct Entry {
-    /// Icon before the label (`PopupImageMenuItem`); `None` for none.
+    /// Icon before the label.
     pub icon: Option<String>,
     pub label: String,
-    /// A second, dimmer text after the label, such as a battery level.
+    /// A second, dimmer text at the end, such as what a click does.
     pub detail: Option<String>,
     /// Small icon after the label, such as a network's padlock.
     pub badge: Option<&'static str>,
+    /// A device's charge in percent, after the label.
+    pub battery: Option<u8>,
     /// Draw the check mark ornament.
     pub checked: bool,
     /// A switch at the end, on or off, in place of the ornament.
     pub switch: Option<bool>,
+    /// What a screen reader calls the row, when its texts would not say.
+    pub accessible_name: Option<String>,
     pub activate: Rc<dyn Fn()>,
 }
 
@@ -36,8 +40,10 @@ impl Entry {
             label: label.to_owned(),
             detail: None,
             badge: None,
+            battery: None,
             checked: false,
             switch: None,
+            accessible_name: None,
             activate: Rc::new(activate),
         }
     }
@@ -64,11 +70,22 @@ impl Entry {
                 label,
                 detail,
                 badge,
+                battery,
                 checked,
                 switch,
+                accessible_name,
                 activate: _,
             } = entry.clone();
-            (icon, label, detail, badge, checked, switch)
+            (
+                icon,
+                label,
+                detail,
+                badge,
+                battery,
+                checked,
+                switch,
+                accessible_name,
+            )
         };
         look(self) == look(other)
     }
@@ -81,17 +98,17 @@ struct Row {
     button: gtk::Button,
 }
 
-/// quickSettings.js `POPUP_ANIMATION_TIME / 2`: a submenu unfolds for this
-/// long, then its contents fade in for as long (and the other way round).
+/// A submenu unfolds for this long, then its contents fade in for as long
+/// (and the other way round).
 const UNFOLD_TIME: u32 = 200;
 
 #[derive(Clone)]
 pub struct ToggleMenu {
-    /// `.quick-toggle-menu-container`: what the grid places under the row.
+    /// What the grid places under the row.
     pub root: gtk::Box,
     /// Its height, unfolding.
     revealer: gtk::Revealer,
-    /// `.quick-toggle-menu`, whose opacity follows the unfolding.
+    /// The menu's opacity, which follows the unfolding.
     opacity: Rc<Eased>,
     header_icon: gtk::Image,
     /// The list of entries.
@@ -134,8 +151,11 @@ fn row(entry: &Entry) -> Row {
                 .upcast(),
         );
     }
-    // `PopupMenu.Ornament.CHECK`: after the label, and keeping its place
-    // when not shown. A row with a switch has none (`Ornament.HIDDEN`).
+    if let Some(level) = entry.battery {
+        children.push(battery(level).upcast());
+    }
+    // The check mark: after the label, and keeping its place when not
+    // shown. A row with a switch has none.
     if entry.switch.is_none() {
         let ornament = gtk::Image::builder()
             .css_classes(["popup-menu-ornament"])
@@ -163,6 +183,9 @@ fn row(entry: &Entry) -> Row {
     }
 
     let button = item(&children);
+    if let Some(name) = &entry.accessible_name {
+        button.update_property(&[gtk::accessible::Property::Label(name)]);
+    }
     let entry = Rc::new(RefCell::new(entry.clone()));
     button.connect_clicked({
         let entry = Rc::clone(&entry);
@@ -174,8 +197,22 @@ fn row(entry: &Entry) -> Row {
     Row { entry, button }
 }
 
+/// A battery's level, as an icon and a percentage.
+fn battery(level: u8) -> gtk::Box {
+    let level = level.min(100);
+    let icon = gtk::Image::builder()
+        .icon_name(format!("battery-level-{}-symbolic", level / 10 * 10))
+        .valign(gtk::Align::Center)
+        .build();
+    let text = gtk::Label::new(Some(&format!("{level}%")));
+    let battery = gtk::Box::builder().css_classes(["device-battery"]).build();
+    battery.append(&icon);
+    battery.append(&text);
+    battery
+}
+
 impl ToggleMenu {
-    /// A menu with `setHeader(icon, title)` called on it.
+    /// A menu headed by `icon_name` and `title`.
     pub fn new(icon_name: &str, title: &str) -> Self {
         let header_icon = gtk::Image::builder()
             .icon_name(icon_name)
@@ -197,8 +234,7 @@ impl ToggleMenu {
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["popup-menu-section"])
             .build();
-        // A `PopupMenuItem` with `reactive: false`: an item to look at
-        // that does not light up under the pointer (popup_menu::separator).
+        // An item to look at, which does not light up under the pointer.
         let placeholder = gtk::Label::builder()
             .css_classes(["popup-menu-item", "bt-menu-placeholder"])
             .can_target(false)
@@ -239,7 +275,7 @@ impl ToggleMenu {
                 }
             }
         }));
-        // `open`'s and `close`'s second halves.
+        // The second halves of opening and closing.
         revealer.connect_child_revealed_notify({
             let (root, opacity) = (root.downgrade(), Rc::clone(&opacity));
             move |revealer| {
@@ -266,8 +302,7 @@ impl ToggleMenu {
         }
     }
 
-    /// Unfolds and then shows its contents, or hides them and then folds
-    /// (`QuickToggleMenu.open` and `close`).
+    /// Unfolds and then shows its contents, or hides them and then folds.
     pub fn set_open(&self, open: bool) {
         if open {
             if self.revealer.reveals_child() && self.root.is_visible() {
@@ -286,7 +321,7 @@ impl ToggleMenu {
                 return;
             }
             let revealer = self.revealer.downgrade();
-            // "duration * (opacity / 255)"
+            // A fade in under way goes back as fast as it came.
             let duration = (f64::from(UNFOLD_TIME) * self.opacity.value()).round() as u32;
             self.opacity
                 .ease(0.0, duration, adw::Easing::EaseOutQuad, move || {
@@ -297,14 +332,17 @@ impl ToggleMenu {
         }
     }
 
+    /// Folds away at once.
+    pub fn shut(&self) {
+        self.opacity.jump(0.0);
+        self.root.set_visible(false);
+        self.revealer.set_reveal_child(false);
+    }
+
     /// The header icon is drawn on the accent colour while the menu's item
-    /// is switched on (`_syncChecked`).
+    /// is switched on.
     pub fn set_active(&self, active: bool) {
-        if active {
-            self.header_icon.add_css_class("active");
-        } else {
-            self.header_icon.remove_css_class("active");
-        }
+        set_class(&self.header_icon, "active", active);
     }
 
     /// Shows `entries` as the list.
@@ -353,12 +391,12 @@ impl ToggleMenu {
             .set_visible(self.section.first_child().is_none() && !text.is_empty());
     }
 
-    /// `PopupSeparatorMenuItem`, below the list.
+    /// A line below the list.
     pub fn add_separator(&self) {
         self.footer.append(&popup_menu::separator(None));
     }
 
-    /// A plain entry below the list (`addAction`, `addSettingsAction`).
+    /// A plain entry below the list.
     /// Returns its button so the caller can hide or disable it.
     pub fn add_action(&self, label: &str, activate: impl Fn() + 'static) -> gtk::Button {
         let button = item(&[gtk::Label::new(Some(label)).upcast()]);

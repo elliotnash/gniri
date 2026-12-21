@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A bin whose size and look are its child's, scaled about the middle:
-//! what a message takes up grows from nothing as it is drawn growing.
-//! Port of `ScaleLayout` (messageList.js) with Clutter's actor scale, and
-//! the actor's `translation_x` with it, for Clear's sweep.
+//! A bin whose size and look are its child's, scaled about the middle and
+//! moved.
 //!
 //! Only for what is not blurred by the compositor: GTK's blur region would
 //! not follow a scale.
@@ -24,12 +22,11 @@ mod imp {
     pub struct ScaleBin {
         pub(super) child: std::cell::RefCell<Option<gtk::Widget>>,
         pub(super) scale: Cell<f64>,
-        /// How far right the child is drawn, in pixels.
+        /// How far right the child is drawn.
         pub(super) shift: Cell<f64>,
         /// How far down.
         pub(super) shift_y: Cell<f64>,
-        /// Whether the scale changes what this takes up (`ScaleLayout`),
-        /// or only how it looks (an actor's scale).
+        /// Whether the scale changes what this takes up, or only how it looks.
         pub(super) resizes: Cell<bool>,
     }
 
@@ -74,7 +71,6 @@ mod imp {
             if scale >= 1.0 || !self.resizes.get() {
                 return (min, natural, -1, -1);
             }
-            // "Math.floor(min * container.scale_y)"
             (
                 (f64::from(min) * scale).floor() as i32,
                 (f64::from(natural) * scale).floor() as i32,

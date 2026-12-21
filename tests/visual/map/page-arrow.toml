@@ -1,7 +1,3 @@
-# The arrow that turns the app grid's page: gniri's widgets against GNOME
-# Shell's actors. Read by `cargo xtask diff page-arrow`
-# (crates/xtask/src/diff.rs).
-
 surface = "gniri-overview"
 # The arrow to the page before is not shown on the first page.
 root = ".page-navigation-arrow"

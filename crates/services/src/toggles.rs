@@ -1,21 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The quick settings toggles that are a single on/off value: dark style,
-//! night light and do not disturb.
-//!
-//! Their backends are small and live with what they act on (the shell's
-//! `GSettings` for dark style, the Wayland gamma protocol for night light,
-//! the notification server for do not disturb), so each is only a model
-//! here.
+//! night light and do not disturb. Their backends live with what they act on.
 
 use serde::Deserialize;
 
 use crate::model::Model;
 
-/// The desktop's colour scheme: what applications are asked to prefer
-/// (`org.gnome.desktop.interface color-scheme`). The Dark Style toggle
-/// switches between the first two; GNOME Shell's own look only changes
-/// for the third.
+/// What applications are asked to prefer (`org.gnome.desktop.interface
+/// color-scheme`). The Dark Style toggle switches between the first two.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ColorScheme {
@@ -25,17 +18,14 @@ pub enum ColorScheme {
     PreferLight,
 }
 
-/// One on/off setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct State {
-    /// The setting exists on this system. GNOME hides a toggle that would
-    /// do nothing.
+    /// Without it the toggle is hidden.
     pub available: bool,
     pub on: bool,
 }
 
-/// What the backend reports.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     State(State),

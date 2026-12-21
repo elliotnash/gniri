@@ -1,7 +1,3 @@
-# The date menu with a media player's card above the notifications, and a
-# notification that has a picture and buttons. GNOME was not captured with a
-# player running; the scene is for looking at.
-
 extends = "date-menu"
 
 [[fixture.mpris.players]]

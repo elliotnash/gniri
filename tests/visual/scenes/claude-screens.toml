@@ -1,6 +1,5 @@
-# The `claude` scene's sessions on a desk with more screens: one waits on
-# the screen to the left, one has finished a turn on the screen to the
-# right. The arrows beside the workspace dots point at them.
+# One session waits on the screen to the left, one has finished a turn on the
+# screen to the right.
 
 extends = "claude"
 

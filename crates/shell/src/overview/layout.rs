@@ -1,32 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The overview's arithmetic: where its parts go for a given screen, how
-//! many icons fit a page of the app grid and how large the dash's icons
-//! are. Ports of `ControlsManagerLayout` (overviewControls.js),
-//! `IconGridLayout` and `IconGrid` (iconGrid.js), `BaseAppViewGridLayout`
-//! (appDisplay.js) and `Dash._adjustIconSize` (dash.js).
-//!
-//! Everything here depends on the size of the screen, and the nested
-//! session the visual tests run in is smaller than the screen GNOME was
-//! captured on. So these are plain functions, checked against the boxes
-//! GNOME Shell 51.1 gave its own actors on that screen.
+//! Where the overview's parts go and how large its icons are, for a given
+//! screen: plain functions, so that the tests can check them against GNOME's
+//! boxes on a screen larger than the nested session's.
 
-/// overviewControls.js `VERTICAL_SPACING_RATIO`.
 const VERTICAL_SPACING_RATIO: f64 = 0.02;
-/// overviewControls.js `DASH_MAX_HEIGHT_RATIO`.
 const DASH_MAX_HEIGHT_RATIO: f64 = 0.16;
-/// overviewControls.js `SMALL_WORKSPACE_RATIO`: the height GNOME keeps for
-/// its strip of workspaces above the app grid. gniri has no such strip
-/// (docs/FIDELITY.md) and leaves the room empty, so the grid is where
-/// GNOME's is.
+/// The height GNOME keeps for its strip of workspaces above the app grid.
+/// gniri has no strip (docs/FIDELITY.md) and leaves the room empty.
 const SMALL_WORKSPACE_RATIO: f64 = 0.15;
 
-/// `Math.round`: halves go up.
+/// Halves go up, below zero too.
 fn round(value: f64) -> i32 {
     (value + 0.5).floor() as i32
 }
 
-/// A vertical span: where it starts and how tall it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub y: i32,
@@ -36,23 +24,18 @@ pub struct Span {
 /// Where the overview's parts go, in a surface that starts under the panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Controls {
-    /// The tallest the dash may be; its icons shrink to fit.
-    pub max_dash_height: i32,
     pub dash: Span,
     pub app_display: Span,
     pub search_results: Span,
 }
 
-/// `ControlsManagerLayout.vfunc_allocate` for a surface `height` tall, a
-/// search entry asking for `search_height` and a dash asking for
-/// `dash_height`.
+/// For a surface `height` tall, a search entry asking for `search_height`
+/// and a dash asking for `dash_height`.
 pub fn controls(height: i32, search_height: i32, dash_height: i32) -> Controls {
     let spacing = round(f64::from(height) * VERTICAL_SPACING_RATIO);
-    let max_dash_height = max_dash_height(height);
-    let dash_height = dash_height.min(max_dash_height);
+    let dash_height = dash_height.min(max_dash_height(height));
     let workspaces = round(f64::from(height) * SMALL_WORKSPACE_RATIO);
     Controls {
-        max_dash_height,
         dash: Span {
             y: height - dash_height,
             height: dash_height,
@@ -80,7 +63,6 @@ pub fn max_dash_height(height: i32) -> i32 {
     round(f64::from(height) * DASH_MAX_HEIGHT_RATIO)
 }
 
-/// dash.js `baseIconSizes`.
 const DASH_ICON_SIZES: [i32; 6] = [16, 22, 24, 32, 48, 64];
 
 /// What surrounds the icons of the dash, from the theme.
@@ -96,9 +78,8 @@ pub struct DashMetrics {
     pub button_extra_height: i32,
 }
 
-/// `Dash._adjustIconSize`: the largest of the dash's icon sizes at which
-/// `items` icons (the show-apps button included) fit `max_width` by
-/// `max_height`.
+/// The largest of the dash's icon sizes at which `items` icons (the
+/// show-apps button included) fit `max_width` by `max_height`.
 pub fn dash_icon_size(max_width: i32, max_height: i32, items: usize, metrics: DashMetrics) -> i32 {
     let items = items.max(1) as i32;
     let available_width =
@@ -113,17 +94,15 @@ pub fn dash_icon_size(max_width: i32, max_height: i32, items: usize, metrics: Da
         .unwrap_or(DASH_ICON_SIZES[0])
 }
 
-/// iconGrid.js `IconSize`, largest first.
+/// Largest first.
 pub const GRID_ICON_SIZES: [i32; 6] = [96, 64, 48, 32, 24, 16];
 
-/// iconGrid.js `defaultGridModes`: (columns, rows).
+/// (columns, rows)
 const GRID_MODES: [(usize, usize); 4] = [(3, 8), (4, 6), (6, 4), (8, 3)];
-/// `FolderGrid`'s one mode.
 const FOLDER_MODES: [(usize, usize); 1] = [(3, 3)];
 
-/// Which of GNOME's two icon grids: the app grid, which spreads its icons
-/// over the page (`page_halign` and `page_valign` FILL), or a folder's,
-/// three by three in the middle of the page (CENTER).
+/// The app grid, which spreads its icons over the page, or a folder's, three
+/// by three in the middle of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GridKind {
     #[default]
@@ -140,7 +119,6 @@ impl GridKind {
     }
 }
 
-/// appDisplay.js `PAGE_PREVIEW_RATIO`.
 const PAGE_PREVIEW_RATIO: f64 = 0.20;
 
 /// `.icon-grid`'s lengths, from the theme.
@@ -171,11 +149,10 @@ pub struct Grid {
     row_step: f64,
 }
 
-/// iconGrid.js `LEFT_DIVIDER_LEEWAY` and `RIGHT_DIVIDER_LEEWAY`: how far
-/// into an icon its edge reaches, for a drop.
+/// How far into an icon its edge reaches, for a drop.
 const DIVIDER_LEEWAY: f64 = 20.0;
 
-/// Where on an icon something dragged is (iconGrid.js `DragLocation`).
+/// Where on an icon something dragged is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragLocation {
     /// Its left edge: the place before it.
@@ -207,8 +184,7 @@ impl Grid {
         items.div_ceil(self.per_page()).max(1)
     }
 
-    /// Where the item at `position` of a page goes, relative to the page
-    /// (`IconGridLayout.vfunc_allocate`).
+    /// Where the item at `position` of a page goes, relative to the page.
     pub fn origin(&self, position: usize) -> (i32, i32) {
         let (row, column) = (position / self.columns, position % self.columns);
         (
@@ -217,8 +193,7 @@ impl Grid {
         )
     }
 
-    /// What is at `(x, y)` of a page that shows `count` items
-    /// (`IconGridLayout.getDropTarget`).
+    /// What is at `(x, y)` of a page that shows `count` items.
     pub fn drop_target(&self, (x, y): (f64, f64), count: usize) -> DropTarget {
         let child = self.child_size;
         let (column_spacing, row_spacing) = (self.column_step - child, self.row_step - child);
@@ -259,11 +234,10 @@ impl Grid {
 }
 
 /// Where in the grid's order an item dragged from `source` ends up when it
-/// is let go over the item at `target`, both counted through every page
-/// (`AppDisplay._getDropTarget` and `_moveItem`, with pages that are always
-/// full). `source` is `None` for an item from elsewhere, which comes in
-/// after everything. The item is taken out first and put in at the place
-/// this returns.
+/// is let go over the item at `target`, both counted through every page.
+/// `source` is `None` for an item from elsewhere, which comes in after
+/// everything. The item is taken out first and put in at the place this
+/// returns.
 pub fn reorder_target(
     source: Option<usize>,
     target: usize,
@@ -289,14 +263,12 @@ pub fn reorder_target(
     }
 }
 
-/// `BaseAppViewGridLayout._getIndicatorsWidth`: a tenth of the width, or
-/// what an arrow needs if that is more.
+/// A tenth of the width, or what an arrow needs if that is more.
 fn indicators_width(width: f64, arrow_width: f64) -> f64 {
     (width * PAGE_PREVIEW_RATIO / 2.0).max(arrow_width)
 }
 
-/// `IconGrid._findBestModeForSize`: the mode whose shape is nearest the
-/// page's, the page's padding left out.
+/// The mode whose shape is nearest the page's, the page's padding left out.
 fn grid_mode(
     width: f64,
     height: f64,
@@ -345,9 +317,8 @@ fn empty_space(
     )
 }
 
-/// `IconGridLayout._findBestIconSize`: the largest icon size whose items
-/// fit the page. `item_size` says how large an item with an icon of a
-/// given size is.
+/// The largest icon size whose items fit the page. `item_size` says how
+/// large an item with an icon of a given size is.
 pub fn grid_icon_size(
     size: (f64, f64),
     style: &GridStyle,
@@ -367,9 +338,8 @@ pub fn grid_icon_size(
         .unwrap_or(GRID_ICON_SIZES[GRID_ICON_SIZES.len() - 1])
 }
 
-/// Lays a page of `size` out for items `child_size` wide and tall
-/// (`IconGridLayout._calculateSpacing`, with the page filled both ways as
-/// the app grid has it). `arrow_width` is what a page-turning arrow needs.
+/// Lays a page of `size` out for items `child_size` wide and tall.
+/// `arrow_width` is what a page-turning arrow needs.
 pub fn grid(
     size: (f64, f64),
     style: &GridStyle,
@@ -381,7 +351,7 @@ pub fn grid(
     let mode = grid_mode(size.0, size.1, style, indicators, kind);
     let (empty_horizontal, empty_vertical) = empty_space(size, mode, child_size, style, indicators);
     if kind == GridKind::Folder {
-        // CENTER both ways: the spacing stays, the room goes around.
+        // A folder's: the spacing stays, the room goes around.
         return Grid {
             columns: mode.0,
             rows: mode.1,
@@ -430,8 +400,7 @@ pub fn grid(
     }
 }
 
-/// `GridSearchResultsLayout.columnsForWidth`: how many application results
-/// `item_width` wide fit one row.
+/// How many application results `item_width` wide fit one row.
 pub fn search_columns(width: i32, item_width: i32, spacing: i32) -> usize {
     if item_width <= 0 {
         return 0;
@@ -480,7 +449,7 @@ mod tests {
     #[test]
     fn the_parts_go_where_gnome_puts_them() {
         let layout = controls(1088, 55, 114);
-        assert_eq!(layout.max_dash_height, 174);
+        assert_eq!(max_dash_height(1088), 174);
         assert_eq!(
             layout.dash,
             Span {

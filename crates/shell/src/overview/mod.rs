@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What gniri adds to niri's overview: the search entry, the dash, the app
-//! grid and the search results. Port of `ControlsManager`
-//! (overviewControls.js) and `SearchController` (searchController.js).
-//!
-//! niri owns the overview: it zooms the workspaces out, and says when it
-//! has done so. This module only keeps what is shown on top of that.
+//! The search entry, the dash, the app grid and the search results that gniri
+//! shows on niri's overview. niri zooms the workspaces out itself.
 
 pub mod app_grid;
 pub mod behind;
@@ -20,37 +16,35 @@ pub mod search_results;
 
 use std::rc::Rc;
 
-use gniri_services::apps::{self, App, DashItem};
 use gniri_services::search;
+use gtk::graphene;
+use gtk::prelude::*;
 
 use crate::services::Services;
 
-/// What the overview shows beside the dash and the search entry. One piece
-/// of state for every output: niri opens its overview on all of them.
+/// One piece of state for every output: niri opens its overview on all of
+/// them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Overview {
     /// The app grid shows in place of the windows.
     pub apps: bool,
-    /// What is typed in the search entry.
     pub query: String,
-    /// The page of the app grid that shows.
     pub page: usize,
-    /// The folder whose dialog is open over the app grid.
     pub folder: Option<String>,
-    /// The page of its applications that shows.
     pub folder_page: usize,
-    /// The item the arrow keys have moved to: an index into the search
-    /// results, or into the app grid when nothing is searched for.
+    /// The icon the arrow keys have moved to in the app grid or the open
+    /// folder.
     pub selected: Option<usize>,
+    /// What the arrow keys have moved to among what a search found. It stays
+    /// chosen as answers come in and move it.
+    pub selected_result: Option<Found>,
     /// The search was set by a script and nobody is typing: the entry looks
-    /// as it does without the keyboard focus and no result is highlighted,
-    /// which is how GNOME Shell shows a search that its own scripting
-    /// interface started. The reference captures were taken that way.
+    /// unfocused and no result is highlighted, as in GNOME's reference
+    /// captures.
     pub quiet: bool,
 }
 
 impl Overview {
-    /// The terms of the search, as `getTermsForSearchString` splits them.
     pub fn terms(&self) -> Vec<String> {
         self.query.split_whitespace().map(str::to_owned).collect()
     }
@@ -69,6 +63,7 @@ impl Overview {
         if self.query != query {
             query.clone_into(&mut self.query);
             self.selected = None;
+            self.selected_result = None;
             self.quiet = false;
         }
     }
@@ -83,6 +78,7 @@ impl Overview {
         self.query.clear();
         self.quiet = false;
         self.selected = None;
+        self.selected_result = None;
         self.close_folder();
         if self.apps != apps {
             self.apps = apps;
@@ -90,7 +86,6 @@ impl Overview {
         }
     }
 
-    /// Opens a folder's dialog (`FolderIcon.open`), on its first page.
     pub fn open_folder(&mut self, id: &str) {
         self.folder = Some(id.to_owned());
         self.folder_page = 0;
@@ -104,9 +99,9 @@ impl Overview {
         }
     }
 
-    /// What Escape does (`SearchController._onStageKeyPress`): closes a
-    /// folder, or ends the search, or else leaves the app grid. False if
-    /// there was none of them, which is when Escape closes the overview.
+    /// What Escape does: closes a folder, or ends the search, or else leaves
+    /// the app grid. False if there was none of them, which is when Escape
+    /// closes the overview.
     pub fn back(&mut self) -> bool {
         if self.folder.is_some() {
             self.close_folder();
@@ -123,14 +118,12 @@ impl Overview {
     }
 }
 
-/// One thing a search found, in the order the arrow keys go through them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
     App(String),
     Result { provider: String, result: String },
 }
 
-/// Which arrow key was pressed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Left,
@@ -139,58 +132,52 @@ pub enum Direction {
     Down,
 }
 
-/// Everything a search found that is on screen: the applications, at most
-/// `app_columns` of them, those chosen for it before and then the best
-/// matches first, then each provider's results.
-pub fn found(
-    apps: &apps::State,
-    habits: apps::Habits<'_>,
-    search: &search::State,
-    terms: &[String],
-    app_columns: usize,
-) -> Vec<Found> {
-    let app_terms = apps::terms(&terms.join(" "));
-    let mut found: Vec<Found> = apps
-        .search_used(&app_terms, habits)
-        .into_iter()
-        .take(app_columns)
-        .map(|app| Found::App(app.id.clone()))
-        .collect();
-    for provider in search.shown() {
-        found.extend(provider.results.iter().map(|result| Found::Result {
-            provider: provider.id.clone(),
-            result: result.id.clone(),
-        }));
-    }
+/// Whether `(x, y)` of `relative_to` is on `widget`, its edges included.
+pub fn over(
+    widget: &impl IsA<gtk::Widget>,
+    relative_to: &impl IsA<gtk::Widget>,
+    (x, y): (f64, f64),
+) -> bool {
+    let widget = widget.as_ref();
+    relative_to
+        .as_ref()
+        .compute_point(widget, &graphene::Point::new(x as f32, y as f32))
+        .is_some_and(|point| {
+            point.x() >= 0.0
+                && point.y() >= 0.0
+                && point.x() <= widget.width() as f32
+                && point.y() <= widget.height() as f32
+        })
+}
+
+/// What Enter takes among `found`: `selected` while it is there, else the
+/// first.
+pub fn chosen(found: &[Found], selected: Option<&Found>) -> Option<usize> {
     found
+        .iter()
+        .position(|found| Some(found) == selected)
+        .or_else(|| (!found.is_empty()).then_some(0))
 }
 
 /// Where an arrow key takes the selection among what a search found. The
 /// applications are one row; under it the other results are one column.
 pub fn move_among_results(
     found: &[Found],
-    selected: Option<usize>,
+    selected: Option<&Found>,
     direction: Direction,
 ) -> Option<usize> {
-    if found.is_empty() {
-        return None;
-    }
+    let current = chosen(found, selected)?;
     let apps = found
         .iter()
         .take_while(|found| matches!(found, Found::App(_)))
         .count();
     let last = found.len() - 1;
-    // Nothing chosen yet: the first result is the one Enter would take,
-    // and an arrow moves on from it.
-    let current = selected.unwrap_or(0).min(last);
     Some(match direction {
         Direction::Left if current < apps => current.saturating_sub(1),
         Direction::Right if current < apps => (current + 1).min(apps.saturating_sub(1)),
         Direction::Left | Direction::Right => current,
-        // Down from the row of applications: the first of the others.
         Direction::Down if current < apps => apps.min(last),
         Direction::Down => (current + 1).min(last),
-        // Up from the first of the others: back to the row.
         Direction::Up if current <= apps => 0,
         Direction::Up => current - 1,
     })
@@ -233,23 +220,9 @@ pub fn move_in_grid(
     Some(if target < count { target } else { current })
 }
 
-/// Opens the application's window that was used last, or starts it, and
-/// leaves the overview (`AppIcon.activate`).
-pub fn activate_dash_item(services: &Rc<Services>, item: &DashItem) {
-    services.note_used(&item.id);
-    match item.windows.first() {
-        Some(&window) => services.focus_window(window),
-        None => {
-            services.launch_app(&item.id);
-        }
-    }
-    services.close_overview();
-}
-
-/// Starts an application, or shows it if it is running, and leaves the
-/// overview.
-pub fn activate_app(services: &Rc<Services>, app: &App) {
-    open_app(services, &app.id);
+/// [`open_app`], and leaves the overview.
+pub fn activate_app(services: &Services, id: &str) {
+    open_app(services, id);
     services.close_overview();
 }
 
@@ -277,8 +250,8 @@ pub fn open_app(services: &Services, id: &str) {
     }
 }
 
-/// Opens a provider's result (`SearchResult.activate`): the provider is
-/// told, and what the result says to copy goes to the clipboard.
+/// Opens a provider's result: the provider is told, and what the result says
+/// to copy goes to the clipboard.
 pub fn activate_result(services: &Services, provider: &str, result: &str, terms: &[String]) {
     services.search.send(search::Command::Activate {
         provider: provider.to_owned(),
@@ -305,10 +278,9 @@ pub fn activate_result(services: &Services, provider: &str, result: &str, terms:
 pub fn activate_found(services: &Rc<Services>, found: &Found, terms: &[String]) {
     match found {
         Found::App(id) => {
-            let app = services.apps.state.with(|apps| apps.app(id).cloned());
-            if let Some(app) = app {
+            if services.apps.state.with(|apps| apps.app(id).is_some()) {
                 services.note_chosen(&terms.join(" "), id);
-                activate_app(services, &app);
+                activate_app(services, id);
             }
         }
         Found::Result { provider, result } => {
@@ -381,13 +353,17 @@ mod tests {
         let mut overview = Overview {
             query: "cal".to_owned(),
             selected: Some(3),
+            selected_result: Some(Found::App("a".to_owned())),
             quiet: true,
             ..Overview::default()
         };
         overview.set_query("cal");
         assert!(overview.quiet, "nothing changed");
         overview.set_query("calc");
-        assert_eq!((overview.selected, overview.quiet), (None, false));
+        assert_eq!(
+            (overview.selected, overview.selected_result, overview.quiet),
+            (None, None, false)
+        );
     }
 
     fn sample() -> Vec<Found> {
@@ -402,7 +378,9 @@ mod tests {
     #[test]
     fn arrows_go_along_the_applications_and_down_the_list() {
         let found = sample();
-        let step = |selected, direction| move_among_results(&found, selected, direction);
+        let step = |selected: Option<usize>, direction| {
+            move_among_results(&found, selected.map(|index| &found[index]), direction)
+        };
         assert_eq!(step(None, Direction::Right), Some(1));
         assert_eq!(step(Some(2), Direction::Right), Some(2), "end of the row");
         assert_eq!(step(Some(0), Direction::Left), Some(0));
@@ -418,6 +396,23 @@ mod tests {
             move_among_results(&found[3..], None, Direction::Down),
             Some(1)
         );
+    }
+
+    #[test]
+    fn what_the_keys_chose_stays_chosen_wherever_it_moves() {
+        let mut found = sample();
+        let chose = found[4].clone();
+        assert_eq!(chosen(&found, Some(&chose)), Some(4));
+        found.insert(3, Found::App("d".to_owned()));
+        assert_eq!(chosen(&found, Some(&chose)), Some(5));
+        assert_eq!(
+            move_among_results(&found, Some(&chose), Direction::Up),
+            Some(4)
+        );
+        found.retain(|found| *found != chose);
+        assert_eq!(chosen(&found, Some(&chose)), Some(0), "then the first");
+        assert_eq!(chosen(&found, None), Some(0));
+        assert_eq!(chosen(&[], Some(&chose)), None);
     }
 
     #[test]

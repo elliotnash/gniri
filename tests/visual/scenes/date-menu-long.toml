@@ -1,6 +1,4 @@
-# The date menu with more notifications than fit: the list scrolls, and
-# fades where there is more. For looking at: GNOME was not captured with
-# so many.
+# More notifications than fit.
 
 extends = "date-menu"
 

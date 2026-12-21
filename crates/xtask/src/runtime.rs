@@ -2,13 +2,10 @@
 
 //! An `XDG_RUNTIME_DIR` of a test session's own.
 //!
-//! A private session bus is not enough to keep a nested session apart from
-//! the user's. What is started on that bus still finds its files through
-//! `XDG_RUNTIME_DIR`, and the document portal mounts its file system there,
-//! at `doc`: one started by a test took the place of the user's, and took
-//! the mount away when the test ended, so that their Flatpak applications
-//! could no longer open files. In a directory of its own it mounts beside
-//! the user's.
+//! A private session bus is not enough: what is started on it finds its files
+//! through `XDG_RUNTIME_DIR`. A document portal started by a test mounted its
+//! file system over the user's and took it away at the end, so that their
+//! Flatpak applications could no longer open files.
 
 use std::fs::{self, DirBuilder};
 use std::io::ErrorKind;
@@ -20,7 +17,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 
-/// The runtime directory of the session around this process.
 fn of_the_user() -> Result<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|dir| !dir.is_empty())
@@ -28,30 +24,27 @@ fn of_the_user() -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("XDG_RUNTIME_DIR is not set"))
 }
 
-/// The Wayland socket of the session around this process, as a path: a
-/// name alone is looked for in the runtime directory of whoever reads it.
-/// `None` if `WAYLAND_DISPLAY` is not set.
+/// As a path: a name alone is looked for in the runtime directory of whoever
+/// reads it.
 pub fn user_wayland_socket() -> Result<Option<PathBuf>> {
     let Some(display) = std::env::var_os("WAYLAND_DISPLAY").filter(|name| !name.is_empty()) else {
         return Ok(None);
     };
-    // The display may itself be a path already, which `join` keeps.
+    // It may be a path already, which `join` keeps.
     Ok(Some(of_the_user()?.join(display)))
 }
 
-/// What the directories are called, before the process that made them and a
-/// number.
+/// Followed by the ID of the process that made the directory, and a number.
 const PREFIX: &str = "gniri-test-";
 
-/// A runtime directory for one session. Dropping it removes it, so it has
-/// to outlive the session's processes.
+/// Removed when dropped, so it has to outlive the session's processes.
 pub struct RuntimeDir {
     path: PathBuf,
 }
 
 impl RuntimeDir {
-    /// Creates one inside the user's: that is on a tmpfs, goes at logout
-    /// whatever happens, and is a short path, as those of sockets have to be.
+    /// Inside the user's: that is on a tmpfs, goes at logout whatever
+    /// happens, and has a short path, as sockets need.
     pub fn create() -> Result<Self> {
         let parent = of_the_user()?;
         remove_abandoned(&parent);
@@ -76,9 +69,8 @@ impl RuntimeDir {
         &self.path
     }
 
-    /// Makes `command` run in this directory, with the user's sound server
-    /// still within its reach: that is found through `XDG_RUNTIME_DIR` too,
-    /// and a session without a fixture shows the real volume.
+    /// The user's sound server, which is found through `XDG_RUNTIME_DIR` too,
+    /// stays within reach: a session without a fixture shows the real volume.
     pub fn apply(&self, command: &mut Command) {
         command.env("XDG_RUNTIME_DIR", &self.path);
         let Ok(user) = of_the_user() else {
@@ -96,8 +88,8 @@ impl RuntimeDir {
 
 impl Drop for RuntimeDir {
     fn drop(&mut self) {
-        // What ran on the session's bus ends when the bus does, a moment
-        // after the session, and may still be taking its files away.
+        // What ran on the session's bus ends a moment after the session, and
+        // may still be taking its files away.
         let mut result = Ok(());
         for _ in 0..20 {
             result = remove(&self.path);
@@ -112,28 +104,39 @@ impl Drop for RuntimeDir {
     }
 }
 
-/// Removes the directories of runs that were killed, or stopped with a
-/// Ctrl-C, before they could do it themselves.
+/// Those of runs that were killed before they could do it themselves.
 fn remove_abandoned(parent: &Path) {
+    remove_of(parent, |process| {
+        !Path::new(&format!("/proc/{process}")).exists()
+    });
+}
+
+/// Whoever still holds one.
+pub fn remove_own() {
+    if let Ok(parent) = of_the_user() {
+        remove_of(&parent, |process| process == std::process::id());
+    }
+}
+
+fn remove_of(parent: &Path, of: impl Fn(u32) -> bool) {
     for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let process = name
             .to_str()
             .and_then(|name| name.strip_prefix(PREFIX)?.split_once('-'))
-            .and_then(|(process, _)| process.parse::<u32>().ok());
-        if process.is_some_and(|process| !Path::new(&format!("/proc/{process}")).exists()) {
+            .and_then(|(process, _)| process.parse().ok());
+        if process.is_some_and(&of) {
             let _ = remove(&entry.path());
         }
     }
 }
 
-/// Removes a directory and what is in it, but never what is mounted in it.
-///
-/// Not `fs::remove_dir_all`: that goes into mounts, and behind the document
-/// portal's are the user's own files.
+/// Removes a directory, but never what is mounted in it. `fs::remove_dir_all`
+/// goes into mounts, and behind the document portal's are the user's own
+/// files.
 fn remove(directory: &Path) -> std::io::Result<()> {
-    // An empty directory goes at once, and one that something is mounted
-    // on does not, so a mount point is never read as a plain directory.
+    // One that something is mounted on is never removed here, so a mount
+    // point is not read as a plain directory below.
     match fs::remove_dir(directory) {
         Ok(()) => return Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
@@ -162,8 +165,8 @@ fn remove(directory: &Path) -> std::io::Result<()> {
     fs::remove_dir(directory)
 }
 
-/// Whether another file system is mounted on `directory`. One that cannot
-/// be looked at counts: so it is with a FUSE mount whose process was killed.
+/// One that cannot be looked at counts: so it is with a FUSE mount whose
+/// process was killed.
 fn is_mount_point(directory: &Path) -> bool {
     let device = |path: &Path| fs::symlink_metadata(path).map(|metadata| metadata.dev());
     match (device(directory), directory.parent().map(device)) {

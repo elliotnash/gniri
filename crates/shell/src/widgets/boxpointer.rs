@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Where a menu goes that opens from something on screen. Port of the
-//! arithmetic of `BoxPointer` in `js/ui/boxpointer.js`: `_reposition` and
-//! `_calculateArrowSide`.
-//!
-//! GNOME's theme has had no arrow for years: its length (`-arrow-base`),
-//! border and corner radius are not set and count as nothing. What is left
-//! of the pointer is its rise, the gap between a menu and what it opened
-//! from, and between a menu and the edge of the screen.
+//! Where a menu goes that opens from something on screen.
 
 use serde::{Deserialize, Serialize};
 
@@ -30,9 +23,8 @@ impl Rect {
     }
 }
 
-/// The side of a menu that what it opened from is on: `St.Side`, as
-/// `BoxPointer` is given it. A menu with its source at its bottom is above
-/// the source.
+/// The side of a menu that what it opened from is on: a menu with its source at
+/// its bottom is above the source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Side {
     Top,
@@ -47,9 +39,8 @@ impl Side {
         matches!(self, Self::Top | Self::Bottom)
     }
 
-    /// The side as a menu takes it in a text direction: one that opens
-    /// beside its source opens on the other side of it where text runs
-    /// right to left (`AppMenu`'s constructor).
+    /// A menu beside its source opens on the other side of it where text runs
+    /// right to left.
     pub fn in_direction(self, rtl: bool) -> Self {
         match self {
             Self::Left if rtl => Self::Right,
@@ -91,14 +82,13 @@ pub fn place(
     work_area: Rect,
     rise: i32,
 ) -> Placement {
-    // `BoxPointer`'s own size: the box, and the rise on the source's side.
+    // With the rise on the source's side.
     let (box_width, box_height) = if side.vertical() {
         (width, height + rise)
     } else {
         (width + rise, height)
     };
 
-    // `_calculateArrowSide`
     let side = match side {
         Side::Top
             if source.bottom() + box_height > work_area.bottom()
@@ -127,13 +117,11 @@ pub fn place(
         side => side,
     };
 
-    // `_reposition`: the pointer's place, then the box's in it.
     let centre_x = f64::from(source.x) + f64::from(source.width) / 2.0;
     let centre_y = f64::from(source.y) + f64::from(source.height) / 2.0;
     let along = |centre: f64, length: i32, start: i32, end: i32| {
         let wanted = centre - f64::from(length) / 2.0;
-        // The far edge wins over the near one, as in the two lines of the
-        // JavaScript.
+        // The far edge wins over the near one.
         wanted
             .max(f64::from(start + rise))
             .min(f64::from(end - rise - length))

@@ -1,11 +1,7 @@
-# The date menu: gniri's widgets against GNOME Shell's actors.
-# Read by `cargo xtask diff date-menu` (crates/xtask/src/diff.rs).
-
 surface = "gniri-stage"
 root = ".datemenu-popover"
-# It hangs from the middle of the panel, under the clock.
 attach = "center"
-# Its shadow is compared too.
+# With its shadow.
 margin = 12
 wallpaper = "/usr/share/backgrounds/f45/default/f45-01-night.jxl"
 
@@ -17,12 +13,9 @@ reference = "date-menu"
 name = "menu"
 anchor = "stretch"
 
-# Selectors: crates/xtask/src/tree.rs. GNOME lists the groups of the message
-# view in the order it made them, oldest first; gniri in the order they
-# show. So our first group is their second.
-#
-# Pairs that depend on the size of a piece of text allow one pixel, as in
-# panel.toml.
+# GNOME lists the groups of the message view in the order it made them, oldest
+# first; gniri in the order they show. So our first group is their second.
+# Text measures up to a pixel differently (panel.toml).
 
 [[pairs]]
 name = "area"
@@ -184,8 +177,6 @@ ours_box = "text"
 theirs = ".message-list-clear-button ClutterText"
 anchor = "left"
 tolerance_px = 1.1
-
-# The calendar column.
 
 [[pairs]]
 name = "calendar column"

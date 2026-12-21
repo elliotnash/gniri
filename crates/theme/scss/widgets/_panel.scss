@@ -1,42 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Top bar. Upstream: widgets/_panel.scss.
-//
-// Widget tree (crates/shell/src/panel/), with the upstream selector each
-// node stands in for:
-//
-//   .gniri-panel                              #panel
-//     button.panel-button#panelActivities     .panel-button#panelActivities
-//       box.workspace-indicators                StBoxLayout
-//         widget.workspace-dot                  .workspace-dot (.active)
-//     box.panel-button.media-button           (none: GNOME has nothing like it)
-//     button.panel-button.clock-display       .panel-button.clock-display
-//       box.clock-display-box                   .clock-display-box
-//         label.clock                           .clock
-//     button.panel-button                     .panel-button (quick settings)
-//       box.panel-status-indicators-box         .panel-status-indicators-box
-//         box.panel-status-indicators-box       one per indicator
-//           image.system-status-icon            .system-status-icon
-
 $privacy_indicator_color: if($variant == 'light', $orange_4, $orange_3);
-$recording_indicator_color: $red_4;
 
-$transparent_panel_fg_color: $light_1;    // always white for transparent lock screens
-$system_panel_fg_color: $system_fg_color; // always light for lockscreen, overview
+// Light in both styles, over the overview.
+$system_panel_fg_color: $system_fg_color;
 
-// Upstream: 2.2em, which is 32.27px at the 11pt base font and which St rounds
-// to 32px. GTK rounds a minimum size up, to 33px, so this is the largest
-// three-decimal em value that is not above 32px.
-$panel_height: 2.181em;
-$panel_transition_duration: 250ms; // same as the overview transition duration
+$panel_height: em_at_most(32px);
+$panel_tint: bms-pick(rgba(30, 30, 33, 0.5), rgba(255, 255, 255, 0.58));
+$panel_transition_duration: 500ms;
 
-// St's `border` on a panel button is part of its 12px natural padding.
+// Part of the button's padding.
 $panel_button_border: 3px;
 $panel_button_hpadding: $base_padding * 2;
 
-// An indicator with a button of its own (the tray's, Claude's) at GNOME's
-// -minimum-hpadding: 28px wide, the pitch of the system status icons, with
-// a round highlight.
+// An indicator with a button of its own: as far from the next as the system's
+// status icons are, with a round highlight.
 @mixin compact_panel_button {
     border-left-width: 1px;
     border-right-width: 1px;
@@ -46,24 +24,19 @@ $panel_button_hpadding: $base_padding * 2;
 }
 
 .gniri-panel {
-    background-color: $panel_bg_color;
+    background-color: bms-fold($panel_tint);
     color: $panel_fg_color;
     font-weight: bold;
     min-height: $panel_height;
-    font-feature-settings: "tnum"; // upstream %numeric
+    font-feature-settings: "tnum";
     transition: background-color $panel_transition_duration $st_transition_easing;
 
-    // panel menus
     .panel-button {
-        // Drop everything libadwaita gives a button.
         all: unset;
         @include panel_button();
-        // -natural-hpadding, less the border St counts inside it
         padding: 0 ($panel_button_hpadding - $panel_button_border);
 
-        // St gives a panel button's child the button's full height, over
-        // the transparent border. Negative margins do the same here, so
-        // children sit exactly where GNOME's do.
+        // A child has the button's full height, over the transparent border.
         > * {
             margin-top: -$panel_button_border;
             margin-bottom: -$panel_button_border;
@@ -71,42 +44,31 @@ $panel_button_hpadding: $base_padding * 2;
             min-height: $panel_button_border * 2;
         }
 
-        // St measures a line of the interface font one pixel taller than
-        // Pango does under GTK (19px against 18px at the base size) and
-        // centres that, which leaves its glyphs one pixel higher in the bar
-        // than ours. Two pixels of padding below a label move its centre up
-        // by that one pixel.
+        // St centres a line one pixel taller than GTK's: two pixels below a
+        // label move it up by the same one.
         label {
             padding-bottom: 2px;
         }
 
-        // status area icons
         .system-status-icon {
             -gtk-icon-size: $scalable_icon_size;
-            // Upstream pads these by $base_padding, then removes it again
-            // for icons in an indicators box, which is every icon we have.
             padding: 0;
             margin: 0 $base_margin;
         }
 
-        // The battery percentage, like the time left on Caffeine's timer, is
-        // centred beside its icon, which Pango's line does by itself. Lifted
-        // to where St draws it, its digits sat a pixel and a half above the
-        // icon's middle and looked too high.
+        // Centred beside their icon, where St's height is too high.
         .power-status label,
         .caffeine-status label {
             padding-bottom: 0;
         }
 
-        // The keyboard layout's short name is a status "icon" on its own,
-        // outside any indicators box, so it keeps upstream's padding.
         .keyboard-layout {
             padding: 0 $base_padding;
         }
 
         &#panelActivities {
             .workspace-indicators {
-                padding: 0 to_em(3px); // upstream $scaled_padding * 0.5
+                padding: 0 to_em(3px);
             }
 
             .workspace-dot {
@@ -114,29 +76,20 @@ $panel_button_hpadding: $base_padding * 2;
             }
         }
 
-        // screen activity indicators
-        &.screen-recording-indicator,
         &.screen-sharing-indicator {
+            @include panel_button($bg: $privacy_indicator_color, $fg: $_base_color_light, $style: filled);
+
             > box { border-spacing: $scaled_padding; }
 
             image { -gtk-icon-size: $scalable_icon_size; }
         }
 
-        &.screen-recording-indicator {
-            @include panel_button($bg: $recording_indicator_color, $fg: $_base_color_light, $style: filled);
-        }
-
-        &.screen-sharing-indicator {
-            @include panel_button($bg: $privacy_indicator_color, $fg: $_base_color_light, $style: filled);
-        }
-
-        // what is playing
         &.media-button {
             $hover_transition: 180ms ease-out;
 
             padding: 0;
-            // Over the clock's padding, to its pill, and as much on the
-            // other side for the two to stay in the middle together.
+            // Over the clock's padding, to its pill, and as much on the other
+            // side for the two to stay in the middle together.
             margin: 0 (-$panel_button_hpadding) 0 $panel_button_hpadding;
             transition:
                 background-color 150ms $st_transition_easing,
@@ -147,7 +100,6 @@ $panel_button_hpadding: $base_padding * 2;
 
             &.paused { opacity: .55; }
 
-            // As in the clock's pill.
             .media-words label { padding-bottom: 0; }
 
             button { all: unset; }
@@ -176,10 +128,8 @@ $panel_button_hpadding: $base_padding * 2;
             }
         }
 
-        // clock
         &.clock-display {
-            // The background is on .clock, not the button, to leave the
-            // do-not-disturb indicator outside it.
+            // The fill is .clock's, to leave the do-not-disturb icon outside it.
             @include panel_button($highlighted_child: true, $child_class: '.clock');
             padding: 0 $panel_button_hpadding;
 
@@ -189,21 +139,17 @@ $panel_button_hpadding: $base_padding * 2;
                 margin-bottom: 0;
             }
 
-            // The clock's text sits in a pill of its own, so it is centred
-            // in it, which Pango's line does by itself: without the padding
-            // above that lifts panel labels to where St draws them, which
-            // left the text a pixel high in the pill.
+            // Centred in its pill.
             .clock {
                 padding-bottom: 0;
             }
         }
     }
 
-    // transparent panel on overview
+    // Clear over the overview, which gniri does not blur again behind it.
     &.overview {
         background-color: transparent;
 
-        // use system text styles for overview panel
         .panel-button {
             @include panel_button($fg: $system_panel_fg_color);
 
@@ -215,36 +161,30 @@ $panel_button_hpadding: $base_padding * 2;
                 @include panel_button($fg: $system_panel_fg_color, $highlighted_child: true, $child_class: '.clock');
             }
 
-            // keep indicator style in this state
-            &.screen-recording-indicator {
-                @include panel_button($bg: $recording_indicator_color, $fg: $_base_color_light, $style: filled);
-            }
-
             &.screen-sharing-indicator {
                 @include panel_button($bg: $privacy_indicator_color, $fg: $_base_color_light, $style: filled);
             }
         }
     }
 
-    // important privacy related indicators
     .privacy-indicator { color: $privacy_indicator_color; }
 }
 
-// Clock
 .clock-display-box {
     .clock {
-        padding-left: to_em(12px); // upstream $scaled_padding * 2
+        padding-left: to_em(12px);
         padding-right: to_em(12px);
     }
 }
 
 :root {
     --gniri-panel-height: #{$panel_height};
+    --gniri-bms-surface-color: #{bms-fold($panel_tint)};
+    --gniri-bms-panel-tint: #{$panel_tint};
+    --gniri-bms-panel-transition-duration: #{$panel_transition_duration};
     --gniri-panel-button-border: #{$panel_button_border};
     --gniri-panel-button-hpadding: #{$panel_button_hpadding};
     --gniri-panel-overview-fg-color: #{$system_panel_fg_color};
-    --gniri-panel-button-hover-fill: #{transparentize($panel_fg_color, .83)};
-    --gniri-panel-button-active-fill: #{transparentize($panel_fg_color, .72)};
     --gniri-panel-overview-button-active-fill: #{transparentize($system_panel_fg_color, .72)};
     --gniri-panel-clock-padding: #{to_em(12px)};
     --gniri-panel-clock-spacing: 2px;
@@ -254,5 +194,4 @@ $panel_button_hpadding: $base_padding * 2;
     --gniri-workspace-indicators-padding: #{to_em(3px)};
     --gniri-workspace-indicators-spacing: 5px;
     --gniri-workspace-dot-size: #{$scalable_icon_size * 0.5};
-    --gniri-screen-sharing-color: #{$privacy_indicator_color};
 }

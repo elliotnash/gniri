@@ -2,15 +2,13 @@
 
 //! The notifications the lock screen lists: for each application with
 //! notifications nobody has seen yet, its icon, its name and how many.
-//! Port of `NotificationsBox` (unlockDialog.js).
 //!
 //! The lock screen is a process of its own and the notifications are the
 //! shell's: it asks the shell with what it already shows, and the shell
 //! answers when that is no longer what there is ([`Request::LockNotifications`]).
 //!
-//! As in GNOME, only notifications about the system
-//! (`x-gnome-privacy-scope` "system") are shown in full; of the others
-//! only that they are there.
+//! Only notifications about the system (`x-gnome-privacy-scope` "system")
+//! are shown in full; of the others only that they are there.
 //!
 //! [`Request::LockNotifications`]: crate::ipc::Request::LockNotifications
 
@@ -20,13 +18,15 @@ use std::time::Duration;
 
 use gniri_services::mpris::{self, Player};
 use gniri_services::notifications::{self, Image, Urgency, markup};
+use gniri_services::thread;
 use gtk::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{glib, pango};
 use serde::{Deserialize, Serialize};
 
 use crate::ipc::{self, Request, Role};
 use crate::messages::media::MediaCard;
 use crate::services::Services;
+use crate::widgets::picture;
 
 /// One application's line on the lock screen.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,8 +42,8 @@ pub struct Listed {
     pub details: Option<Vec<(String, String)>>,
 }
 
-/// What the lock screen lists (`NotificationsBox._sourceAdded` and
-/// `_showSource`), in the order the notification list has the sources.
+/// What the lock screen lists, in the order the notification list has the
+/// sources.
 pub fn listed(state: &notifications::State) -> Vec<Listed> {
     state
         .sources
@@ -57,8 +57,7 @@ pub fn listed(state: &notifications::State) -> Vec<Listed> {
             if unseen.is_empty() {
                 return None;
             }
-            // `_shouldShowDetails`: every notification of it is about the
-            // system.
+            // Every notification of it is about the system.
             let details = source
                 .notifications
                 .iter()
@@ -66,12 +65,7 @@ pub fn listed(state: &notifications::State) -> Vec<Listed> {
                 .then(|| {
                     unseen
                         .iter()
-                        .map(|notification| {
-                            (
-                                notification.title.replace('\n', " "),
-                                notification.body.replace('\n', " "),
-                            )
-                        })
+                        .map(|notification| (notification.title.clone(), notification.body.clone()))
                         .collect()
                 });
             Some(Listed {
@@ -100,76 +94,43 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 /// not `known`.
 pub async fn answer(services: Rc<Services>, known: Option<Vec<Listed>>) -> ipc::Reply {
     let now = || services.notifications.state.with(listed);
-    if known.as_ref() != Some(&now()) {
-        return serde_json::to_value(now()).map_err(|error| error.to_string());
-    }
-    let (changed, change) = async_channel::unbounded::<()>();
-    let subscription = services.notifications.state.subscribe(move |_| {
+    let (changed, change) = async_channel::bounded::<()>(1);
+    let _subscription = services.notifications.state.subscribe(move |_| {
         let _ = changed.try_send(());
     });
-    let timeout = glib::timeout_future(LONGEST_WAIT);
-    let mut timeout = std::pin::pin!(timeout);
-    loop {
-        let changed = futures_or(change.recv(), &mut timeout).await;
-        if !changed || known.as_ref() != Some(&now()) {
-            break;
-        }
-    }
-    drop(subscription);
-    serde_json::to_value(now()).map_err(|error| error.to_string())
-}
-
-/// Waits for `first`, true, or `second`, false.
-async fn futures_or<A, B>(first: A, second: &mut std::pin::Pin<&mut B>) -> bool
-where
-    A: std::future::Future,
-    B: std::future::Future,
-{
-    use std::task::Poll;
-    let mut first = std::pin::pin!(first);
-    std::future::poll_fn(|context| {
-        if first.as_mut().poll(context).is_ready() {
-            Poll::Ready(true)
-        } else if second.as_mut().poll(context).is_ready() {
-            Poll::Ready(false)
-        } else {
-            Poll::Pending
-        }
+    let _ = glib::future_with_timeout(LONGEST_WAIT, async {
+        while known.as_ref() == Some(&now()) && change.recv().await.is_ok() {}
     })
-    .await
+    .await;
+    serde_json::to_value(now()).map_err(|error| error.to_string())
 }
 
 /// Keeps asking the shell for what to list, on a thread of its own, and
 /// hands each change to the main loop.
 pub fn follow() -> async_channel::Receiver<Vec<Listed>> {
     let (sender, receiver) = async_channel::unbounded();
-    let spawned = std::thread::Builder::new()
-        .name("lock-notifications".to_owned())
-        .spawn(move || {
-            let mut known: Option<Vec<Listed>> = None;
-            loop {
-                let request = Request::LockNotifications(known.clone());
-                match ipc::send(Role::Shell, &request)
-                    .ok()
-                    .and_then(|value| serde_json::from_value::<Vec<Listed>>(value).ok())
-                {
-                    Some(listed) => {
-                        if known.as_ref() != Some(&listed) {
-                            if sender.send_blocking(listed.clone()).is_err() {
-                                return;
-                            }
-                            known = Some(listed);
+    thread::spawn("lock-notifications", move || {
+        let mut known: Option<Vec<Listed>> = None;
+        loop {
+            let request = Request::LockNotifications(known.clone());
+            match ipc::send(Role::Shell, &request)
+                .ok()
+                .and_then(|value| serde_json::from_value::<Vec<Listed>>(value).ok())
+            {
+                Some(listed) => {
+                    if known.as_ref() != Some(&listed) {
+                        if sender.send_blocking(listed.clone()).is_err() {
+                            return;
                         }
+                        known = Some(listed);
                     }
-                    // No shell to ask (a lock screen started by hand), or
-                    // one that went: ask again later.
-                    None => std::thread::sleep(Duration::from_secs(5)),
                 }
+                // No shell to ask (a lock screen started by hand), or
+                // one that went: ask again later.
+                None => std::thread::sleep(Duration::from_secs(5)),
             }
-        });
-    if let Err(error) = spawned {
-        eprintln!("gniri: lock: cannot start a thread: {error}");
-    }
+        }
+    });
     receiver
 }
 
@@ -209,13 +170,12 @@ impl NotificationsBox {
         }
     }
 
-    /// Shows `listed` (`_sourceAdded` and `_showSource`).
     pub fn show(&self, listed: &[Listed]) {
         *self.rows.borrow_mut() = listed.iter().map(source_box).collect();
         self.arrange();
     }
 
-    /// Shows a card for each of `players` (`_addPlayer`, `_removePlayer`).
+    /// Shows a card for each of `players`.
     pub fn show_players(&self, players: &[Player]) {
         let order = || -> Vec<String> {
             let cards = self.cards.borrow();
@@ -233,11 +193,10 @@ impl NotificationsBox {
                     Some(index) => index,
                     None => {
                         let send = Rc::clone(&self.send);
-                        // `MediaMessage.vfunc_clicked`: nothing to raise
-                        // while the session is locked.
+                        // Nothing to raise while the session is locked.
                         let card =
                             MediaCard::new(&player.bus_name, move |command| send(command), |_| {});
-                        // The newest player first, as `insert_child_at_index(…, 0)`.
+                        // The newest player first.
                         cards.insert(0, (player.bus_name.clone(), card));
                         0
                     }
@@ -250,8 +209,7 @@ impl NotificationsBox {
         }
     }
 
-    /// The players, then the applications; nothing to show hides the box
-    /// (`_updateVisibility`).
+    /// The players, then the applications; nothing to show hides the box.
     fn arrange(&self) {
         while let Some(child) = self.container.first_child() {
             self.container.remove(&child);
@@ -271,18 +229,28 @@ fn icon(name: Option<&str>) -> gtk::Image {
     let image = gtk::Image::builder()
         .css_classes(["unlock-dialog-notification-icon"])
         .build();
-    match name {
-        Some(path) if path.starts_with('/') => match gdk::Texture::from_filename(path) {
-            Ok(texture) => image.set_paintable(Some(&texture)),
-            Err(_) => image.set_icon_name(Some("application-x-executable")),
-        },
-        Some(name) => image.set_icon_name(Some(name)),
-        None => image.set_icon_name(Some("application-x-executable")),
-    }
+    picture::show_app(&image, name);
     image
 }
 
-/// `_makeNotificationSource` and `_makeNotificationDetailedSource`.
+/// A label as wide as its place, however long what an application sent.
+fn label(class: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .css_classes([class])
+        .xalign(0.0)
+        .hexpand(true)
+        .max_width_chars(1)
+        .build()
+}
+
+/// A notification about the system: its title in bold, then its body, each
+/// as the list shows it.
+fn detail(title: &str, body: &str) -> String {
+    format!("<b>{}</b> {}", markup::title(title), markup::body(body))
+}
+
+/// One application's line: its icon and name, then how many or, about the
+/// system, what each says.
 fn source_box(source: &Listed) -> gtk::Box {
     let row = gtk::Box::builder()
         .css_classes(["unlock-dialog-notification-source"])
@@ -292,11 +260,9 @@ fn source_box(source: &Listed) -> gtk::Box {
         row.add_css_class("critical");
     }
     row.append(&icon(source.icon.as_deref()));
-    let title = gtk::Label::builder()
-        .label(source.title.replace('\n', " "))
-        .css_classes(["unlock-dialog-notification-label"])
-        .xalign(0.0)
-        .build();
+    let title = label("unlock-dialog-notification-label");
+    title.set_markup(&markup::title(&source.title));
+    title.set_ellipsize(pango::EllipsizeMode::End);
     match &source.details {
         Some(details) => {
             let text = gtk::Box::builder()
@@ -304,13 +270,10 @@ fn source_box(source: &Listed) -> gtk::Box {
                 .build();
             text.append(&title);
             for (summary, body) in details {
-                let line = gtk::Label::builder()
-                    .css_classes(["unlock-dialog-notification-count-text"])
-                    .xalign(0.0)
-                    .wrap(true)
-                    .build();
-                let summary = glib::markup_escape_text(summary);
-                line.set_markup(&format!("<b>{summary}</b> {}", markup::fix(body, true)));
+                let line = label("unlock-dialog-notification-count-text");
+                line.set_wrap(true);
+                line.set_wrap_mode(pango::WrapMode::WordChar);
+                line.set_markup(&detail(summary, body));
                 text.append(&line);
             }
             row.append(&text);
@@ -320,7 +283,6 @@ fn source_box(source: &Listed) -> gtk::Box {
                 .hexpand(true)
                 .valign(gtk::Align::Center)
                 .build();
-            title.set_hexpand(true);
             text.append(&title);
             let count = gtk::Label::builder()
                 .label(source.count.to_string())
@@ -391,7 +353,20 @@ mod tests {
         // About the system only: what it says, of what was not seen.
         assert_eq!(
             listed[1].details,
-            Some(vec![("Title 4".to_owned(), "Line break".to_owned())])
+            Some(vec![("Title 4".to_owned(), "Line\nbreak".to_owned())])
+        );
+    }
+
+    #[test]
+    fn a_body_is_shown_as_the_list_shows_it() {
+        assert_eq!(
+            detail("Disk <full>", "Line\nbreak in <b>bold</b>"),
+            "<b>Disk &lt;full&gt;</b> Line break in <b>bold</b>"
+        );
+        let long = detail("", &"x".repeat(2000));
+        assert_eq!(
+            long.chars().filter(|&c| c == 'x').count(),
+            markup::MAX_BODY_LENGTH
         );
     }
 }

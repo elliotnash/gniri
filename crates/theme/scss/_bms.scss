@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The blur-my-shell layer: what the extension changes on top of stock GNOME
-// Shell, restated for niri's blur.
+// Colours of what is blurred behind, and of what lies on it. They began as
+// blur-my-shell's, which the name is from.
 //
-// blur-my-shell draws a blurred copy of the background dimmed to
-// `brightness` (0.6 by default) and puts a translucent tint over it. niri's
-// blur has no brightness control, so the dimming is folded into the tint:
+// The extension dims what it blurs to `brightness` and puts a translucent tint
+// over it. niri's blur has no brightness, so the dimming is folded into the
+// tint:
 //
 //     extension:  out = a * T + (1 - a) * b * B
 //     gniri:      out = a' * T' + (1 - a') * B
 //     therefore   a' = 1 - (1 - a) * b   and   T' = a * T / a'
 //
-// with T, a the extension's tint colour and alpha, b its brightness and B the
-// blurred backdrop.
+// with T, a the tint's colour and alpha, b the brightness and B what is
+// blurred.
 
 $bms_brightness: 0.6;
 
-// $backdrop is how bright the blurred backdrop is drawn: the extension's
-// brightness, times anything else St puts between the blur and the tint.
 @function bms-fold($tint, $backdrop: $bms_brightness) {
     $a: alpha($tint);
     $folded_alpha: 1 - (1 - $a) * $backdrop;
@@ -25,52 +23,97 @@ $bms_brightness: 0.6;
     @return rgba(red($tint) * $scale, green($tint) * $scale, blue($tint) * $scale, $folded_alpha);
 }
 
-// The extension styles each component "automatically" by default: light
-// where the shell's stylesheet is the light one, else dark. Its blur stays
-// the same either way (a pipeline of its own for the light style exists,
-// and is off by default), so only the tints and what is drawn on them
-// change.
 $bms_light: $variant == 'light';
 
-// What is drawn on a tint: white on a dark one, black on a light one. The
-// extension's light.css is its dark.css with the one swapped for the
-// other nearly everywhere, at the same strength.
-@function bms-ink($alpha) {
-    @return if($bms_light, rgba(0, 0, 0, $alpha), rgba(255, 255, 255, $alpha));
-}
-
-// Either of two values, by the variant.
 @function bms-pick($dark, $light) {
     @return if($bms_light, $light, $dark);
 }
 
-// A state of something in the accent colour: brighter on the dark style,
-// darker on the light one.
-@function bms-accent-state($color, $amount) {
-    @return if($bms_light, st-darken($color, $amount), st-lighten($color, $amount));
+// What is drawn on a tint: white on the dark style, black on the light one.
+@function bms-ink($alpha) {
+    @return bms-pick(rgba(255, 255, 255, $alpha), rgba(0, 0, 0, $alpha));
 }
 
-// panel.css: `#panel.dark-panel { background-color: rgba(30,30,33,0.5);
-// transition-duration: 500ms }` and `#panel.light-panel { background-color:
-// rgba(255,255,255,0.58) }`
-$bms_dark_tint: rgba(30, 30, 33, 0.5);
-$bms_light_tint: rgba(255, 255, 255, 0.58);
-$bms_panel_tint: bms-pick($bms_dark_tint, $bms_light_tint);
-$bms_panel_transition_duration: 500ms;
+@function bms-accent-state($color, $amount) {
+    @return bms-pick(st-lighten($color, $amount), st-darken($color, $amount));
+}
 
-.gniri-panel {
-    background-color: bms-fold($bms_panel_tint);
-    transition-duration: $bms_panel_transition_duration;
+// Menus, dialogs, banners and the on-screen display.
+$bms_popup_tint: bms-pick(rgba(30, 30, 33, 0.5), rgba(255, 255, 255, 0.65));
+$bms_popup_border_color: bms-pick(rgba(255, 255, 255, 0.06), rgba(0, 0, 0, 0.1));
+$bms_popup_fg_color: bms-pick(rgba(255, 255, 255, 0.9), rgba(0, 0, 0, 0.85));
+$bms_dim_fg_color: bms-pick(rgba(255, 255, 255, 0.68), rgba(0, 0, 0, 0.62));
+$bms_disabled_fg_color: bms-ink(bms-pick(0.5, 0.4));
+$bms_dialog_border_color: bms-ink(0.1);
 
-    // stylesheet.css `#panel.transparent-panel`: with the default "unblur
-    // in overview" the extension removes the panel blur while the overview
-    // is open, leaving the bar clear over the overview's own background.
-    // The blur itself is the shell's (crates/shell/src/surfaces/panel.rs).
-    &.overview { background-color: transparent; }
+// St paints a menu's shadow under the menu too, which darkens what is blurred
+// there by the shadow's alpha.
+$bms_menu_backdrop: $bms_brightness * (1 - alpha($shadow_color));
+
+// A sheet of white on a popup, such as a message in the list.
+$bms_card_color: rgba(255, 255, 255, bms-pick(0.07, 0.58));
+$bms_card_border_color: bms-pick(rgba(255, 255, 255, 0.05), rgba(0, 0, 0, 0.1));
+$bms_card_hover_color: rgba(255, 255, 255, bms-pick(0.12, 0.4));
+$bms_card_active_color: rgba(255, 255, 255, bms-pick(0.15, 0.7));
+
+// A part of a menu that unfolds.
+$bms_sub_menu_box_color: bms-ink(0.11);
+
+// St mixes two colours to an opaque one, where CSS `color-mix` would carry a
+// translucent white's alpha over: hence the opaque white.
+$bms_focus_ring_color: bms-pick(
+    st-transparentize(st-mix(-st-accent-color, #ffffff, 60%), 0.2),
+    st-transparentize(-st-accent-color, 0.2)
+);
+
+@mixin bms-focus-ring {
+    &:focus-visible {
+        box-shadow: inset 0 0 0 2px $bms_focus_ring_color;
+    }
+}
+
+// A button on a popup: translucent ink, stronger when pointed at or pressed.
+@mixin bms-button($normal, $hover, $active) {
+    color: $bms_popup_fg_color;
+    background-color: bms-ink($normal);
+
+    &:hover, &:focus-visible { background-color: bms-ink($hover); }
+    &:active { background-color: bms-ink($active); }
+}
+
+@mixin bms-button-disabled {
+    color: bms-ink(0.35);
+    background-color: bms-ink(0.05);
+}
+
+@mixin bms-entry {
+    color: $bms_popup_fg_color;
+    background-color: bms-ink(0.1);
+
+    &:focus-within { box-shadow: inset 0 0 0 2px $bms_focus_ring_color; }
+
+    > text > placeholder { color: $bms_disabled_fg_color; }
+}
+
+// What is on, or chosen.
+@mixin bms-accent {
+    color: st-transparentize(-st-accent-fg-color, 0);
+    background-color: st-transparentize(-st-accent-color, 0);
+}
+
+@mixin bms-accent-button {
+    @include bms-accent;
+
+    &:hover { background-color: bms-accent-state(-st-accent-color, 4%); }
+    &:active { background-color: bms-accent-state(-st-accent-color, 9%); }
 }
 
 :root {
-    --gniri-bms-surface-color: #{bms-fold($bms_panel_tint)};
-    --gniri-bms-panel-tint: #{$bms_panel_tint};
-    --gniri-bms-panel-transition-duration: #{$bms_panel_transition_duration};
+    --gniri-bms-popup-tint: #{$bms_popup_tint};
+    --gniri-bms-popup-border-color: #{$bms_popup_border_color};
+    --gniri-bms-popup-fg-color: #{$bms_popup_fg_color};
+    --gniri-bms-popup-button-color: #{bms-ink(0.1)};
+    --gniri-bms-dim-fg-color: #{$bms_dim_fg_color};
+    --gniri-bms-card-color: #{$bms_card_color};
+    --gniri-bms-card-border-color: #{$bms_card_border_color};
 }

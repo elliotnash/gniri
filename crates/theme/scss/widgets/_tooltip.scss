@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What something says while the pointer rests on it
-// (crates/shell/src/surfaces/tooltip.rs): the dash's label (_dash.scss) in
-// shape and timing, in a popup's colours (_bms-popup.scss).
-//
-//   box.gniri-tooltip                  .open while it shows
-//     label
+// Clearer than a menu, as it mostly lies on the quick search's card, which is
+// dimmed already. Over white its text still has a contrast of 4.5 to 1.
+$tooltip_backdrop: 0.75;
 
 .gniri-tooltip {
+    color: $bms_popup_fg_color;
+    background-color: bms-fold($bms_popup_tint, $tooltip_backdrop);
+    border: 1px solid $bms_dialog_border_color;
     border-radius: $forced_circular_radius;
     padding: $base_padding ($base_padding * 2);
-
-    // dash.js DASH_ITEM_LABEL_SHOW_TIME and DASH_ITEM_LABEL_HIDE_TIME
     opacity: 0;
     transition: opacity 100ms $ease_out_quad;
 

@@ -10,8 +10,8 @@ desktop. This script copies out only what a component's tests need:
   shots/<name>-<wallpaper>.png
                         the component's rectangle from that state's screenshots
 
-Add an entry to EXTRACTS when a milestone needs a new component, run this,
-look at every new file, and commit them.
+For a new component, add an entry to EXTRACTS, run this, look at every new
+file, and commit them.
 
 Usage: extract.py [name ...]     (default: all)
 """
@@ -271,10 +271,7 @@ def find(node, match):
 
 def find_all(node, match):
     """Every actor at or below `node` that matches."""
-    found = [node] if matches(node, match) else []
-    for child in node.get("children", []):
-        found += find_all(child, match)
-    return found
+    return [path[-1] for path in find_paths(node, match)]
 
 
 def redact(node):

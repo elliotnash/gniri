@@ -1,26 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! An entry for a password, with the eye that shows what was typed. Port of
-//! `St.PasswordEntry` and of `CapsLockWarning` in `js/ui/shellEntry.js`.
+//! An entry for a password, with the eye that shows what was typed.
 
 use gniri_core::tr;
 use std::cell::Cell;
-use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 
-/// What St hides each character behind.
 const PASSWORD_CHAR: char = '\u{25cf}';
 
 #[derive(Clone)]
 pub struct PasswordEntry {
-    /// `.st-entry`: the frame, with the text and the eye in it.
+    /// The frame, with the text and the eye in it.
     pub widget: gtk::Box,
+    /// GTK wipes what was typed as this is freed, so whatever the entry's
+    /// window owns must hold it weakly.
     pub text: gtk::Text,
     peek: gtk::Image,
-    /// The text is shown as typed.
-    shown: Rc<Cell<bool>>,
 }
 
 impl PasswordEntry {
@@ -31,8 +28,7 @@ impl PasswordEntry {
             .visibility(false)
             .invisible_char(u32::from(PASSWORD_CHAR))
             .input_purpose(gtk::InputPurpose::Password)
-            // No emoji picker, no remembering: this is a password, and on
-            // the lock screen nothing may open beside the prompt.
+            // On the lock screen nothing may open beside the prompt.
             .input_hints(gtk::InputHints::NO_EMOJI | gtk::InputHints::PRIVATE)
             .enable_emoji_completion(false)
             .hexpand(true)
@@ -53,36 +49,43 @@ impl PasswordEntry {
         widget.append(&text);
         widget.append(&peek);
 
-        let entry = Self {
-            widget,
-            text,
-            peek,
-            shown: Rc::default(),
-        };
-
-        // A click on the eye shows or hides the text.
+        text.connect_visibility_notify({
+            let peek = peek.clone();
+            move |text| {
+                peek.set_icon_name(Some(if text.is_visible() {
+                    "view-conceal-symbolic"
+                } else {
+                    "view-reveal-symbolic"
+                }));
+            }
+        });
         let click = gtk::GestureClick::new();
         click.connect_released({
-            let entry = entry.clone();
-            move |_, _, _, _| entry.set_shown(!entry.shown.get())
+            let text = text.downgrade();
+            move |_, _, _, _| {
+                if let Some(text) = text.upgrade() {
+                    text.set_visibility(!text.is_visible());
+                }
+            }
         });
-        entry.peek.add_controller(click);
+        peek.add_controller(click);
 
         // A click anywhere in the frame puts the cursor in the text.
         let focus = gtk::GestureClick::new();
         focus.connect_pressed({
-            let text = entry.text.clone();
+            let text = text.downgrade();
             move |_, _, _, _| {
-                text.grab_focus_without_selecting();
+                if let Some(text) = text.upgrade() {
+                    text.grab_focus_without_selecting();
+                }
             }
         });
-        entry.widget.add_controller(focus);
-        entry
+        widget.add_controller(focus);
+        Self { widget, text, peek }
     }
 
     /// The same frame for a text that is no secret: shown as typed, and
-    /// without the eye. Port of `St.Entry`, beside the password entries of
-    /// a dialog.
+    /// without the eye.
     pub fn plain(class: &str) -> Self {
         let entry = Self::new(class);
         entry.set_shown(true);
@@ -91,8 +94,7 @@ impl PasswordEntry {
         entry
     }
 
-    /// Shows a text that cannot be changed or focused: St's entry that is
-    /// not `reactive`.
+    /// Shows a text that cannot be changed or focused.
     pub fn set_fixed(&self, text: &str) {
         self.text.set_text(text);
         self.text.set_editable(false);
@@ -100,24 +102,13 @@ impl PasswordEntry {
         self.widget.set_can_target(false);
     }
 
-    /// Shows the text as typed, or as dots. `StPasswordEntry`'s
-    /// `password-visible`.
+    /// Shows the text as typed, or as dots.
     pub fn set_shown(&self, shown: bool) {
-        self.shown.set(shown);
         self.text.set_visibility(shown);
-        self.peek.set_icon_name(Some(if shown {
-            "view-conceal-symbolic"
-        } else {
-            "view-reveal-symbolic"
-        }));
     }
 
     pub fn set_hint(&self, hint: &str) {
         self.text.set_placeholder_text(Some(hint));
-    }
-
-    pub fn password(&self) -> String {
-        self.text.text().to_string()
     }
 
     pub fn clear(&self) {
@@ -128,8 +119,6 @@ impl PasswordEntry {
         self.text.grab_focus_without_selecting();
     }
 
-    /// Shakes the entry: the answer was wrong. `wiggle` in
-    /// `js/misc/animationUtils.js`.
     pub fn wiggle(&self) {
         wiggle(&self.widget);
     }
@@ -137,7 +126,7 @@ impl PasswordEntry {
 
 /// Shakes `widget` from side to side once.
 pub fn wiggle(widget: &impl IsA<gtk::Widget>) {
-    // The theme's animation, which lasts 455ms.
+    // As long as the theme's animation.
     const WIGGLE: std::time::Duration = std::time::Duration::from_millis(455);
     let widget = widget.as_ref().clone();
     widget.remove_css_class("wiggle");
@@ -145,7 +134,7 @@ pub fn wiggle(widget: &impl IsA<gtk::Widget>) {
     glib::timeout_add_local_once(WIGGLE, move || widget.remove_css_class("wiggle"));
 }
 
-/// The line that says Caps Lock is on, shown only while it is.
+/// Shown only while Caps Lock is on.
 pub fn caps_lock_warning() -> gtk::Label {
     let label = gtk::Label::builder()
         .label(tr("Caps lock is on"))
@@ -165,7 +154,7 @@ pub fn caps_lock_warning() -> gtk::Label {
                 }
             }
         });
-        // The keyboard outlives the label; stop telling it.
+        // The keyboard outlives the label.
         let handler = Cell::new(Some(handler));
         label.connect_destroy(move |_| {
             if let Some(handler) = handler.take() {

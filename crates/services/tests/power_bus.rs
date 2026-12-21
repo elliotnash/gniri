@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The power backend against python-dbusmock's UPower and power-profiles
-//! daemon.
+//! daemon, and a daemon of its own that hangs.
 
 mod common;
 
+use std::collections::HashMap;
+
 use common::{Follower, MockBus};
+use futures_lite::future::block_on;
 use gniri_services::power::{self, Charge, Command, Profile};
+use zbus::OwnedVariant;
 
 const UPOWER: &str = "org.freedesktop.UPower";
 const UPOWER_PATH: &str = "/org/freedesktop/UPower";
@@ -85,5 +89,54 @@ fn battery_and_profiles_follow_the_bus() {
     );
     power.wait("the power-saver profile", |state| {
         state.profile == Some(Profile::PowerSaver)
+    });
+}
+
+/// A power-profiles daemon that never answers a change of profile.
+struct Stuck;
+
+#[zbus::interface(name = "org.freedesktop.UPower.PowerProfiles")]
+impl Stuck {
+    #[zbus(property)]
+    fn active_profile(&self) -> String {
+        "balanced".to_owned()
+    }
+
+    #[zbus(property)]
+    async fn set_active_profile(&mut self, _profile: String) {
+        std::future::pending::<()>().await;
+    }
+
+    #[zbus(property)]
+    fn profiles(&self) -> Vec<HashMap<String, OwnedVariant>> {
+        Vec::new()
+    }
+}
+
+#[test]
+fn a_profiles_daemon_that_hangs_does_not_stop_the_battery() {
+    let Some(mut bus) = MockBus::start() else {
+        return;
+    };
+    bus.template("upower", UPOWER, "{}");
+    display_device(&bus, 2, 64.2, true);
+    let stuck = bus.connection();
+    block_on(async {
+        stuck
+            .object_server()
+            .at(PROFILES_PATH, Stuck)
+            .await
+            .unwrap();
+        stuck.request_name(PROFILES).await.unwrap();
+    });
+
+    let mut power: Follower<power::State> = Follower::new(bus.run(power::backend::run));
+    power.wait("the profile", |state| {
+        state.profile == Some(Profile::Balanced)
+    });
+    power.send(Command::SetProfile(Profile::Performance));
+    display_device(&bus, 1, 65.0, true);
+    power.wait("charging", |state| {
+        state.battery.as_ref().map(|battery| battery.charge) == Some(Charge::Charging)
     });
 }

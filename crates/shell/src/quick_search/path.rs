@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A path pasted or typed into the quick search, and the file or folder it
-//! leads to.
-//!
-//! Only a path that says where it starts is one: from the root, from the
+//! A path pasted or typed into the quick search, and the file or folder it leads
+//! to. Only a path that says where it starts is one: from the root, from the
 //! home folder (`~`) or as a `file://` address.
 
 use std::path::{Path, PathBuf};

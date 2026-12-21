@@ -7,11 +7,12 @@
 mod common;
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
+use gniri_services::bus::{PATIENCE, within};
 use gniri_services::network::agent::backend::{self, IDENTIFIER, PATH};
 use gniri_services::network::agent::keyring::Keyring;
 use gniri_services::network::agent::{
@@ -28,12 +29,16 @@ const ERROR: &str = "org.freedesktop.NetworkManager.SecretAgent";
 /// NetworkManager's agent manager, as far as the agent uses it.
 struct Manager {
     registered: Sender<String>,
+    answers: bool,
 }
 
 #[zbus::interface(name = "org.freedesktop.NetworkManager.AgentManager")]
 impl Manager {
     async fn register(&self, identifier: String) {
         let _ = self.registered.send(identifier).await;
+        if !self.answers {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -50,14 +55,19 @@ struct Setup {
     agent_name: String,
 }
 
-/// A connection that owns NetworkManager's name and takes registrations.
-fn network_manager(bus: &MockBus) -> (zbus::Connection, Receiver<String>) {
+/// A connection that owns NetworkManager's name and takes registrations,
+/// and answers them if `answers`.
+fn network_manager(bus: &MockBus, answers: bool) -> (zbus::Connection, Receiver<String>) {
     let (sender, registered) = async_channel::unbounded();
     let connection = bus.connection();
+    let manager = Manager {
+        registered: sender,
+        answers,
+    };
     block_on(async {
         connection
             .object_server()
-            .at(AGENT_MANAGER, Manager { registered: sender })
+            .at(AGENT_MANAGER, manager)
             .await
             .unwrap();
         connection.request_name(NM).await.unwrap();
@@ -66,19 +76,9 @@ fn network_manager(bus: &MockBus) -> (zbus::Connection, Receiver<String>) {
 }
 
 fn next_registration(registered: &Receiver<String>) -> String {
-    block_on(futures_lite::future::or(
-        async { registered.recv().await.ok() },
-        async {
-            let (sender, receiver) = async_channel::bounded::<()>(1);
-            std::thread::spawn(move || {
-                std::thread::sleep(TIMEOUT);
-                let _ = sender.send_blocking(());
-            });
-            let _ = receiver.recv().await;
-            None
-        },
-    ))
-    .expect("the agent registers")
+    block_on(within(TIMEOUT, registered.recv()))
+        .expect("the agent registers in time")
+        .expect("the manager is there")
 }
 
 fn setup() -> Option<Setup> {
@@ -94,7 +94,7 @@ fn start(keyring: bool) -> Option<Setup> {
     } else {
         None
     };
-    let (manager, registered) = network_manager(&bus);
+    let (manager, registered) = network_manager(&bus, true);
 
     // The agent's own connection, so the test knows where to call it.
     let connection = bus.connection();
@@ -357,7 +357,7 @@ fn a_new_network_manager_is_registered_with_and_the_old_one_s_requests_end() {
     setup.wait_for_no_request();
     assert_eq!(error_of(call), format!("{ERROR}.AgentCanceled"));
 
-    let (manager, registered) = network_manager(&setup.bus);
+    let (manager, registered) = network_manager(&setup.bus, true);
     assert_eq!(next_registration(&registered), IDENTIFIER);
     // The old one is no longer listened to, the new one is.
     let stale = get_secrets(
@@ -454,6 +454,27 @@ impl Setup {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+}
+
+#[test]
+fn a_network_manager_slow_to_answer_the_registration_is_answered_meanwhile() {
+    let Some(mut setup) = setup() else { return };
+    block_on(setup.manager.release_name(NM)).unwrap();
+    let (manager, registered) = network_manager(&setup.bus, false);
+    assert_eq!(next_registration(&registered), IDENTIFIER);
+    let asked = Instant::now();
+    let _call = get_secrets(
+        &manager,
+        &setup.agent_name,
+        "home",
+        "/profile/1",
+        ALLOW_INTERACTION,
+    );
+    setup.wait_for_request("home");
+    assert!(
+        asked.elapsed() < PATIENCE / 2,
+        "the request waited for the registration"
+    );
 }
 
 #[test]

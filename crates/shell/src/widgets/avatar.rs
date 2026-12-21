@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A user's picture in a circle. Port of `Avatar` in `js/ui/userWidget.js`.
+//! A user's picture in a circle.
 //!
-//! The theme gives it its size, which differs between the authentication
-//! dialog and the lock screen. As in GNOME the picture is the widget's
-//! background, scaled to cover it: a child picture would bring a size of
-//! its own.
+//! The picture is the widget's background because the theme sets the size, and a
+//! child would bring one of its own.
 
 use gniri_services::user::User;
 use gtk::gio;
@@ -13,7 +11,6 @@ use gtk::prelude::*;
 
 use crate::style;
 
-/// A style class for the picture of the user called `name`.
 fn picture_class(name: &str) -> String {
     let safe: String = name
         .chars()
@@ -28,8 +25,6 @@ fn picture_class(name: &str) -> String {
     format!("user-avatar-of-{safe}")
 }
 
-/// Builds the avatar of `user`: the picture, or the icon GNOME shows for a
-/// user without one.
 pub fn build(user: &User) -> gtk::Box {
     let avatar = gtk::Box::builder()
         .css_classes(["user-icon", "user-avatar"])
@@ -38,19 +33,20 @@ pub fn build(user: &User) -> gtk::Box {
         // Said outright, so that nothing inside can make it grow.
         .hexpand(false)
         .vexpand(false)
-        // The picture is cut to the circle the theme rounds the box to.
         .overflow(gtk::Overflow::Hidden)
         .build();
     match user.avatar.as_ref().filter(|path| path.is_file()) {
         Some(path) => {
-            // `Avatar.update`: `background-image: url(...); background-size:
-            // cover`. The file's address is escaped by GIO.
+            // GIO escapes the address.
             let class = picture_class(&user.name);
             let address = gio::File::for_path(path).uri();
-            style::add_rule(&format!(
-                ".user-avatar.{class} {{ background-image: url(\"{address}\"); \
-                 background-size: cover; background-position: center; }}"
-            ));
+            style::set_rule(
+                &class,
+                &format!(
+                    ".user-avatar.{class} {{ background-image: url(\"{address}\"); \
+                     background-size: cover; background-position: center; }}"
+                ),
+            );
             avatar.add_css_class(&class);
         }
         None => {

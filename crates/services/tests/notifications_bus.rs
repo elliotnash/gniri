@@ -7,12 +7,13 @@ mod common;
 
 use std::collections::HashMap;
 use std::process::Command as Process;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 use gniri_core::LocalTime;
+use gniri_services::bus::within;
 use gniri_services::notifications::backend::{NAME, PATH, run};
 use gniri_services::notifications::{Command, Image, State, Urgency};
 use zbus::Variant;
@@ -65,21 +66,9 @@ impl Signals {
     {
         let deadline = Instant::now() + TIMEOUT;
         loop {
-            assert!(Instant::now() < deadline, "no {member} signal arrived");
-            let message = block_on(futures_lite::future::or(
-                async { self.0.next().await.and_then(Result::ok) },
-                async {
-                    let (sender, receiver) = async_channel::bounded::<()>(1);
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(200));
-                        let _ = sender.send_blocking(());
-                    });
-                    let _ = receiver.recv().await;
-                    None
-                },
-            ));
-            let Some(message) = message else {
-                continue;
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Some(Some(Ok(message))) = block_on(within(left, self.0.next())) else {
+                panic!("no {member} signal arrived");
             };
             let header = message.header();
             if header.message_type() == zbus::message::Type::Signal
@@ -185,6 +174,22 @@ fn replacing_closing_and_the_signals_back() {
     // The user dismisses the other.
     notifications.send(Command::Dismiss(other));
     assert_eq!(signals.next::<(u32, u32)>("NotificationClosed"), (other, 2));
+}
+
+#[test]
+fn a_picture_comes_with_its_pixels() {
+    let Some((bus, mut notifications)) = start() else {
+        return;
+    };
+    let picture = Variant::from((1i32, 1i32, 4i32, true, 8i32, 4i32, vec![1u8, 2, 3, 4]));
+    let hints = HashMap::from([("image-data", picture)]);
+    let id = notify(&bus, 0, "Face", &[], hints);
+    notifications.wait("the picture", |state| state.find(id).is_some());
+    let image = &notifications.state.find(id).unwrap().1.image;
+    let Some(Image::Pixels(pixels)) = image else {
+        panic!("{image:?}");
+    };
+    assert_eq!(pixels.data, [1, 2, 3, 4]);
 }
 
 #[test]

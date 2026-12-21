@@ -2,38 +2,30 @@
 
 //! The wallpaper: two surfaces on the background layer.
 //!
-//! - `gniri-wallpaper` is the sharp image. niri zooms background-layer
-//!   surfaces together with each workspace in the overview, and its default
-//!   ("xray") blur samples them, so this is what the panel's blur shows.
-//! - `gniri-backdrop` is a blurred, dimmed copy. `data/niri/gniri.kdl` places
-//!   it behind the zoomed-out workspaces in the overview, where blur-my-shell
-//!   shows the same thing.
+//! - `gniri-wallpaper` is the sharp image. niri zooms it with each workspace in
+//!   the overview, and its default ("xray") blur shows it behind the panel.
+//! - `gniri-backdrop` is a blurred, dimmed copy, which `data/niri/gniri.kdl`
+//!   places behind the workspaces in the overview.
 //!
-//! Both are rendered once at the output's pixel size and the full-size image
-//! is dropped: wallpapers are often far larger than the screen (Fedora's is
-//! 5120x5120, 105 MB uncompressed).
-//!
-//! The lock screen shows the blurred copy too ([`backdrop`]): blur-my-shell
-//! blurs the lock screen's background the way it does the overview's. So
-//! does the overview's own surface, in front of niri's workspaces, while
-//! the app grid or a search shows ([`Wallpaper::cover`]).
+//! Both are rendered once at the output's pixel size and the image is dropped:
+//! wallpapers are often far larger than the screen (Fedora's is 5120x5120,
+//! 105 MB uncompressed).
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
-use std::thread::JoinHandle;
+use std::sync::mpsc;
 
 use adw::prelude::*;
+use gniri_services::thread;
 use gtk::{gdk, glib, graphene, gsk};
 use gtk4_layer_shell::Layer;
 
 use super::layer::{self, Anchor, Zone};
 use crate::style;
 
-/// blur-my-shell's default blur as a Gaussian sigma, in logical pixels
-/// (`unscaled_radius` 30 / 4; docs/DECISIONS.md, S5).
+/// In logical pixels (docs/DECISIONS.md, S5).
 const BACKDROP_SIGMA: f64 = 7.5;
-/// blur-my-shell's default brightness.
 const BACKDROP_BRIGHTNESS: f32 = 0.6;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,29 +49,23 @@ impl WallpaperSource {
     }
 }
 
-/// The style class of a cover that is one flat colour.
 const FLAT_COVER_CLASS: &str = "overview-cover-flat";
-/// The name of the style rule that paints a flat-coloured wallpaper.
 const COLOUR_RULE: &str = "wallpaper-colour";
 
-/// Takes the style of a flat-coloured wallpaper away again: the wallpaper
-/// is now a picture, or none.
+/// For a wallpaper that is now a picture, or none.
 pub fn forget_colour() {
     style::set_rule(COLOUR_RULE, "");
 }
 
-/// One output's wallpaper.
 pub struct Wallpaper {
-    /// The wallpaper and backdrop surfaces.
     pub windows: [gtk::ApplicationWindow; 2],
     /// The backdrop's picture, for an image wallpaper.
     blurred: Option<gtk::Picture>,
 }
 
 impl Wallpaper {
-    /// A widget that shows what the backdrop surface shows, to be laid out
-    /// at the output's size: the same pixels in the same place, so that
-    /// something drawn over the compositor's workspaces can look as if
+    /// A widget that shows what the backdrop surface shows, to be laid out at
+    /// the output's size: drawn over the compositor's workspaces, it looks as if
     /// they were not there.
     pub fn cover(&self) -> gtk::Widget {
         match &self.blurred {
@@ -100,8 +86,7 @@ impl Wallpaper {
     }
 }
 
-/// The cover where gniri draws no wallpaper: the flat colour GNOME's own
-/// overview has without blur-my-shell, from the theme.
+/// The cover where gniri draws no wallpaper.
 pub fn cover_without_wallpaper() -> gtk::Widget {
     gtk::Box::builder()
         .css_classes(["overview-cover-plain"])
@@ -109,7 +94,6 @@ pub fn cover_without_wallpaper() -> gtk::Widget {
         .upcast()
 }
 
-/// Builds and maps the wallpaper and backdrop surfaces for `monitor`.
 pub fn build(
     app: &adw::Application,
     monitor: &gdk::Monitor,
@@ -130,13 +114,7 @@ pub fn build(
 
     let blurred = match source {
         WallpaperSource::Colour(colour) => {
-            // A blurred flat colour is the same colour, so only dim it.
-            let dimmed = gdk::RGBA::new(
-                colour.red() * BACKDROP_BRIGHTNESS,
-                colour.green() * BACKDROP_BRIGHTNESS,
-                colour.blue() * BACKDROP_BRIGHTNESS,
-                1.0,
-            );
+            let dimmed = dimmed(colour);
             // One rule for every output, replaced when the colour changes.
             style::set_rule(
                 COLOUR_RULE,
@@ -149,18 +127,11 @@ pub fn build(
             None
         }
         WallpaperSource::Image(path) => {
-            let sharp = picture();
-            let image = Rc::new(Image {
-                path: path.clone(),
-                sharp: Some(sharp.clone()),
-                blurred: picture(),
-                rendered_for: Cell::new(None),
-                original: RefCell::new(Some(Original::of(path))),
-            });
+            let (sharp, blurred) = (picture(), picture());
             wallpaper.set_child(Some(&sharp));
-            backdrop.set_child(Some(&image.blurred));
-            image.follow(&wallpaper);
-            Some(image.blurred.clone())
+            backdrop.set_child(Some(&blurred));
+            Image::follow(&wallpaper, path, Some(sharp), blurred.clone());
+            Some(blurred)
         }
     };
 
@@ -182,28 +153,30 @@ pub fn backdrop(
 ) -> gtk::Widget {
     match source {
         WallpaperSource::Colour(colour) => {
-            let dimmed = gdk::RGBA::new(
-                colour.red() * BACKDROP_BRIGHTNESS,
-                colour.green() * BACKDROP_BRIGHTNESS,
-                colour.blue() * BACKDROP_BRIGHTNESS,
-                1.0,
+            let dimmed = dimmed(colour);
+            style::set_rule(
+                class,
+                &format!(".{class} {{ background-color: {dimmed}; }}"),
             );
-            style::add_rule(&format!(".{class} {{ background-color: {dimmed}; }}"));
             gtk::Box::builder().css_classes([class]).build().upcast()
         }
         WallpaperSource::Image(path) => {
-            let image = Rc::new(Image {
-                path: path.clone(),
-                sharp: None,
-                blurred: picture(),
-                rendered_for: Cell::new(None),
-                original: RefCell::new(Some(Original::of(path))),
-            });
-            image.blurred.add_css_class(class);
-            image.follow(window);
-            image.blurred.clone().upcast()
+            let blurred = picture();
+            blurred.add_css_class(class);
+            Image::follow(window, path, None, blurred.clone());
+            blurred.upcast()
         }
     }
+}
+
+/// What the blurred copy of a flat `colour` looks like.
+fn dimmed(colour: &gdk::RGBA) -> gdk::RGBA {
+    gdk::RGBA::new(
+        colour.red() * BACKDROP_BRIGHTNESS,
+        colour.green() * BACKDROP_BRIGHTNESS,
+        colour.blue() * BACKDROP_BRIGHTNESS,
+        1.0,
+    )
 }
 
 /// A picture showing a texture that already has the output's pixel size.
@@ -218,13 +191,11 @@ thread_local! {
     static ORIGINAL: RefCell<Weak<Original>> = const { RefCell::new(Weak::new()) };
 }
 
-type Reading = JoinHandle<Result<gdk::Texture, glib::Error>>;
-
 /// What the wallpaper's file holds: read on a thread of its own, and once for
 /// all the outputs that have yet to show it.
 struct Original {
     path: PathBuf,
-    reading: Cell<Option<Reading>>,
+    reading: mpsc::Receiver<Result<gdk::Texture, glib::Error>>,
     texture: OnceCell<Option<gdk::Texture>>,
 }
 
@@ -233,13 +204,16 @@ impl Original {
         ORIGINAL.with_borrow_mut(|last| {
             let shared = last.upgrade().filter(|original| original.path == path);
             shared.unwrap_or_else(|| {
-                let reading = std::thread::spawn({
+                let (read, reading) = mpsc::channel();
+                thread::spawn("wallpaper", {
                     let path = path.to_owned();
-                    move || gdk::Texture::from_filename(path)
+                    move || {
+                        let _ = read.send(gdk::Texture::from_filename(path));
+                    }
                 });
                 let original = Rc::new(Self {
                     path: path.to_owned(),
-                    reading: Cell::new(Some(reading)),
+                    reading,
                     texture: OnceCell::new(),
                 });
                 *last = Rc::downgrade(&original);
@@ -253,8 +227,7 @@ impl Original {
         self.texture
             .get_or_init(|| {
                 self.reading
-                    .take()?
-                    .join()
+                    .recv()
                     .ok()?
                     .inspect_err(|error| report_load_error(&self.path, error))
                     .ok()
@@ -263,7 +236,6 @@ impl Original {
     }
 }
 
-/// An image wallpaper and the pictures showing it.
 struct Image {
     path: PathBuf,
     /// Absent where only the blurred copy is shown.
@@ -276,10 +248,21 @@ struct Image {
 }
 
 impl Image {
-    /// Renders the pictures when `window`'s size and scale are known, and
-    /// again whenever either changes.
-    fn follow(self: &Rc<Self>, window: &gtk::ApplicationWindow) {
-        let image = Rc::clone(self);
+    /// Renders the file at `path` into the pictures when `window`'s size and
+    /// scale are known, and again whenever either changes.
+    fn follow(
+        window: &gtk::ApplicationWindow,
+        path: &Path,
+        sharp: Option<gtk::Picture>,
+        blurred: gtk::Picture,
+    ) {
+        let image = Rc::new(Self {
+            path: path.to_owned(),
+            sharp,
+            blurred,
+            rendered_for: Cell::new(None),
+            original: RefCell::new(Some(Original::of(path))),
+        });
         window.connect_realize(move |window| {
             let surface = window.surface().expect("a realized window has a surface");
             let on_layout = {
@@ -295,7 +278,6 @@ impl Image {
         });
     }
 
-    /// Re-renders both pictures if the output's pixel size changed.
     fn update(&self, window: &gtk::ApplicationWindow) {
         let Some(surface) = window.surface() else {
             return;
@@ -347,7 +329,7 @@ fn render(renderer: &gsk::Renderer, snapshot: gtk::Snapshot, size: (u32, u32)) -
 }
 
 /// Scales `original` to cover `size`, cropping the excess equally on both
-/// sides. This is GNOME's "zoom" picture option.
+/// sides.
 fn render_sharp(
     renderer: &gsk::Renderer,
     original: &gdk::Texture,
@@ -382,8 +364,7 @@ fn render_backdrop(
     let area = bounds(size);
     let (width, height) = (area.width(), area.height());
     // The blur must see image, not transparency, beyond the edges, or the
-    // screen edges come out dark. Mirrored copies around the image stand in
-    // for the clamp-to-edge sampling blur-my-shell uses.
+    // screen edges come out dark: hence the mirrored copies.
     let reach = (sigma * 4.0).ceil() as f32;
 
     let snapshot = gtk::Snapshot::new();

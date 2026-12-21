@@ -1,28 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `cargo xtask install`: puts gniri and what it comes with where a system
-//! expects them.
+//! `cargo xtask install`.
 //!
-//! ```text
-//! <prefix>/bin/gniri
-//! <prefix>/share/gniri/gniri.kdl             the fragment niri's config includes
-//! <prefix>/share/doc/gniri/                  README, CONFIG, FIDELITY, the example config
-//! <prefix>/share/licenses/gniri/COPYING
-//! <prefix>/lib/systemd/user/gniri.service    (share/systemd/user below a home directory)
-//! /etc/pam.d/gniri, gniri-fingerprint        (not below a home directory)
-//! ```
-//!
-//! The default prefix is `~/.local`, which needs no privileges. For the
-//! system, stage it and copy the result as root, so that cargo never runs
-//! as root:
-//!
-//! ```text
-//! cargo xtask install --prefix /usr --destdir target/stage
-//! sudo cp -a target/stage/. /
-//! ```
-//!
-//! The fragment and the unit are installed with the binary's path written
-//! in, so neither depends on what `PATH` is when niri or systemd start.
+//! The fragment, the unit and the plugin are installed with the binary's path
+//! written in, so that none depends on `PATH`.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -36,23 +17,19 @@ use crate::session::workspace_root;
 /// Where the PAM service files go. PAM reads no other place.
 const PAM_DIR: &str = "/etc/pam.d";
 
-/// What one installed file is made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// The release build of gniri.
     Binary,
-    /// A file of the repository, as it is.
     Copy(&'static str),
-    /// The niri fragment, with the installed paths written in.
+    /// The niri fragment, with the installed paths written in. The two below
+    /// likewise.
     Fragment,
-    /// The systemd unit, likewise.
     Unit,
-    /// A file of the Claude Code plugin (below `data/claude`), likewise.
+    /// A file below `data/claude`.
     Plugin(&'static str),
 }
 
-/// The Claude Code plugin's files, below `data/claude`: a marketplace of
-/// one plugin, which Claude Code installs from there.
+/// Below `data/claude`: a marketplace of one plugin, as Claude Code wants it.
 const PLUGIN: [&str; 4] = [
     ".claude-plugin/marketplace.json",
     "plugins/gniri/.claude-plugin/plugin.json",
@@ -63,11 +40,9 @@ const PLUGIN: [&str; 4] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub source: Source,
-    /// Where it goes on the installed system.
     pub target: PathBuf,
 }
 
-/// Where everything goes.
 pub struct Layout {
     pub items: Vec<Item>,
     pub binary: PathBuf,
@@ -75,19 +50,16 @@ pub struct Layout {
     pub unit: PathBuf,
     /// The Claude Code plugin's marketplace.
     pub plugin: PathBuf,
-    /// Below the user's home directory: nothing there needs privileges,
-    /// and nothing outside it is touched.
+    /// Below the user's home directory, where nothing needs privileges.
     pub personal: bool,
 }
 
-/// The files of an installation under `prefix`. `home` is the home
-/// directory of whoever installs.
 pub fn layout(prefix: &Path, home: Option<&Path>) -> Layout {
     let personal = home.is_some_and(|home| prefix.starts_with(home));
     let binary = prefix.join("bin/gniri");
     let fragment = prefix.join("share/gniri/gniri.kdl");
-    // systemd looks for a user's own units under its data directory, and
-    // for everybody's under lib.
+    // systemd looks for a user's own units under its data directory, and for
+    // everybody's under lib.
     let unit = prefix
         .join(if personal {
             "share/systemd/user"
@@ -152,8 +124,7 @@ pub fn layout(prefix: &Path, home: Option<&Path>) -> Layout {
     }
 }
 
-/// The niri fragment as it is installed: its binds start gniri by its
-/// installed path, and its first lines name the fragment's own.
+/// Its first lines name its own path.
 pub fn render_fragment(text: &str, layout: &Layout) -> String {
     text.replace(
         "spawn \"gniri\"",
@@ -165,8 +136,6 @@ pub fn render_fragment(text: &str, layout: &Layout) -> String {
     )
 }
 
-/// The systemd unit as it is installed: it starts gniri by its installed
-/// path.
 pub fn render_unit(text: &str, layout: &Layout) -> String {
     text.replace(
         "ExecStart=gniri",
@@ -174,8 +143,6 @@ pub fn render_unit(text: &str, layout: &Layout) -> String {
     )
 }
 
-/// A file of the Claude Code plugin as it is installed: its hook and its
-/// mod start gniri by its installed path.
 pub fn render_plugin(text: &str, layout: &Layout) -> String {
     let binary = layout.binary.display();
     text.replace(
@@ -190,11 +157,9 @@ pub fn render_plugin(text: &str, layout: &Layout) -> String {
 
 pub struct Options {
     pub prefix: Option<PathBuf>,
-    /// A directory to install into as if it were `/`.
+    /// Stands in for `/`.
     pub destdir: Option<PathBuf>,
-    /// Use the release build there is instead of building.
     pub no_build: bool,
-    /// Take away what an installation put there.
     pub uninstall: bool,
 }
 
@@ -204,7 +169,6 @@ fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `target` below `destdir`, if there is one.
 fn staged(destdir: Option<&Path>, target: &Path) -> PathBuf {
     match destdir {
         Some(destdir) => destdir.join(target.strip_prefix("/").unwrap_or(target)),
@@ -246,8 +210,8 @@ pub fn run(options: &Options) -> Result<bool> {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => bail!("cannot remove {}: {error}", path.display()),
             }
-            // The directories that were gniri's alone go too; one that
-            // holds anything else stays, since removing it fails.
+            // The directories that were gniri's alone go too; removing one
+            // that holds anything else fails.
             let own = staged(destdir, &prefix.join("share/gniri"));
             for parent in path.ancestors().skip(1) {
                 let ours =
@@ -277,8 +241,7 @@ pub fn run(options: &Options) -> Result<bool> {
         };
         let (written, mode) = match item.source {
             Source::Binary => {
-                // Removed first: a running gniri keeps the old file, where
-                // writing into it would fail.
+                // Removed first, as a running binary can't be written to.
                 let _ = fs::remove_file(&path);
                 (fs::copy(&binary, &path).map(drop), 0o755)
             }
@@ -456,8 +419,6 @@ mod tests {
         assert!(rendered.contains("const GNIRI = '/opt/gniri/bin/gniri'"));
     }
 
-    /// The plan's rule for the fragment, kept by a test: whatever is
-    /// shipped must be a config niri takes.
     #[test]
     fn niri_takes_the_fragment_as_written_and_as_installed() {
         let has_niri = Command::new("niri")

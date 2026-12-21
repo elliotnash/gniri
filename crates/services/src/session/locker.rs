@@ -1,26 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The screen locker as the session backend sees it: something that can be
-//! started and then says when it has locked the screen and when it is gone.
-//!
-//! The real one is `gniri lock`, a process of its own, so that nothing that
-//! goes wrong in the shell can take the lock screen down with it. It prints
-//! `locked` on its standard output once the compositor has confirmed the
-//! lock, and its exit status says how it ended.
+//! The screen locker: `gniri lock`, a process of its own, so that nothing
+//! that goes wrong in the shell can take the lock screen down with it. It
+//! prints `locked` once the compositor has confirmed the lock, and its exit
+//! status says how it ended.
 
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use async_channel::Sender;
 
-/// The line the locker prints once the screen is covered.
+use crate::{program, thread};
+
 pub const LOCKED_LINE: &str = "locked";
 /// Exit status of a locker the compositor would not give the lock: another
 /// locker has it, or the compositor has no session lock.
 pub const REFUSED_STATUS: i32 = 3;
 
-/// How a locker ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
     /// The user unlocked.
@@ -40,12 +38,13 @@ pub enum Report {
 }
 
 pub trait Locker: Send + 'static {
-    /// Starts a locker, which reports on `reports` until it is gone.
-    fn start(&self, reports: Sender<Report>) -> std::io::Result<()>;
+    /// Starts a locker, which reports on `reports` until it is gone. One
+    /// that cannot start is gone at once, as [`Exit::Failed`].
+    fn start(&self, reports: Sender<Report>);
 }
 
-/// A locker that is a program.
 pub struct Process {
+    /// This program's path at startup ([`program::file`]).
     pub program: PathBuf,
     pub arguments: Vec<String>,
 }
@@ -56,8 +55,7 @@ impl Process {
     pub fn this_program(mut arguments: Vec<String>) -> Self {
         arguments.push("lock".to_owned());
         Self {
-            // If the kernel will not say, whatever `gniri` is on PATH.
-            program: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("gniri")),
+            program: program::path(),
             arguments,
         }
     }
@@ -73,31 +71,42 @@ pub fn exit(status: Option<i32>) -> Exit {
 }
 
 impl Locker for Process {
-    fn start(&self, reports: Sender<Report>) -> std::io::Result<()> {
-        let mut child = Command::new(&self.program)
+    fn start(&self, reports: Sender<Report>) {
+        let mut command = Command::new(program::file(&self.program));
+        command
+            // What `ps` shows, the running copy's too.
+            .arg0(&self.program)
             .args(&self.arguments)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let output = child.stdout.take().expect("stdout is piped");
-        std::thread::Builder::new()
-            .name("locker".to_owned())
-            .spawn(move || {
-                for line in BufReader::new(output).lines() {
-                    match line {
-                        Ok(line) if line.trim() == LOCKED_LINE => {
-                            let _ = reports.send_blocking(Report::Locked);
-                        }
-                        Ok(_) => {}
-                        Err(_) => break,
+            .stdout(Stdio::piped());
+        let watch = {
+            let reports = reports.clone();
+            move || {
+                let exit = match command.spawn() {
+                    Ok(child) => follow(child, &reports),
+                    Err(error) => {
+                        eprintln!("gniri: session: cannot start the screen locker: {error}");
+                        Exit::Failed
                     }
-                }
-                // Its output closed: it is ending or has ended.
-                let status = child.wait().ok().and_then(|status| status.code());
-                let _ = reports.send_blocking(Report::Gone(exit(status)));
-            })?;
-        Ok(())
+                };
+                let _ = reports.send_blocking(Report::Gone(exit));
+            }
+        };
+        if !thread::spawn("locker", watch) {
+            let _ = reports.send_blocking(Report::Gone(Exit::Failed));
+        }
     }
+}
+
+/// Reports the lock, and returns once the locker has ended.
+fn follow(mut child: Child, reports: &Sender<Report>) -> Exit {
+    let output = child.stdout.take().expect("stdout is piped");
+    for line in BufReader::new(output).lines().map_while(Result::ok) {
+        if line.trim() == LOCKED_LINE {
+            let _ = reports.send_blocking(Report::Locked);
+        }
+    }
+    exit(child.wait().ok().and_then(|status| status.code()))
 }
 
 #[cfg(test)]
@@ -105,13 +114,15 @@ mod tests {
     use super::*;
 
     fn run(script: &str) -> Vec<Report> {
-        let (sender, receiver) = async_channel::unbounded();
-        Process {
-            program: "sh".into(),
+        reports_of(Process {
+            program: "/bin/sh".into(),
             arguments: vec!["-c".to_owned(), script.to_owned()],
-        }
-        .start(sender)
-        .unwrap();
+        })
+    }
+
+    fn reports_of(locker: Process) -> Vec<Report> {
+        let (sender, receiver) = async_channel::unbounded();
+        locker.start(sender);
         let mut reports = Vec::new();
         while let Ok(report) = receiver.recv_blocking() {
             reports.push(report);
@@ -131,5 +142,24 @@ mod tests {
             [Report::Locked, Report::Gone(Exit::Failed)]
         );
         assert_eq!(run("exit 1"), [Report::Gone(Exit::Failed)]);
+    }
+
+    #[test]
+    fn a_locker_that_cannot_start_has_failed() {
+        let not_a_program = Process {
+            program: "/dev/null".into(),
+            arguments: Vec::new(),
+        };
+        assert_eq!(reports_of(not_a_program), [Report::Gone(Exit::Failed)]);
+    }
+
+    #[test]
+    fn a_locker_whose_file_is_gone_is_the_copy_that_runs() {
+        // Here that is the test binary, which lists its tests and ends.
+        let moved = Process {
+            program: "/gniri-moved-away".into(),
+            arguments: vec!["--list".to_owned()],
+        };
+        assert_eq!(reports_of(moved), [Report::Gone(Exit::Unlocked)]);
     }
 }

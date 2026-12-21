@@ -2,8 +2,7 @@
 
 //! The applications' indicators: which application each belongs to, which
 //! show in the bar and which in the overflow's menu, and how their icons
-//! are drawn. GNOME Shell has no tray; this follows its AppIndicator
-//! extension, in gniri's dress (docs/FIDELITY.md, "App indicators").
+//! are drawn.
 //!
 //! The bar shows them (`panel/tray.rs`); the stage shows their menus
 //! ([`menu`]).
@@ -12,7 +11,10 @@ pub mod menu;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ptr;
+use std::rc::{Rc, Weak};
 
+use gniri_core::{Store, Subscription};
 use gniri_services::apps;
 use gniri_services::niri::Window;
 use gniri_services::tray::{self, Item, Placed};
@@ -20,6 +22,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::services::Services;
+use crate::widgets::{picture, set_class};
 
 /// `.system-status-icon { icon-size }`: an indicator is drawn this large.
 pub const ICON_SIZE: i32 = 16;
@@ -47,7 +50,7 @@ pub fn app_of(item: &Item, apps: &apps::State, windows: &[Window]) -> String {
 
 /// The indicators that show, each with the id it is arranged by: its
 /// application's, and a number after it for an application's second.
-pub fn identify(services: &Services) -> Vec<(String, Item)> {
+fn identify(services: &Services) -> Vec<(String, Item)> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut identified = |item: &Item, apps: &apps::State, windows: &[Window]| {
         let app = app_of(item, apps, windows);
@@ -72,22 +75,18 @@ pub fn identify(services: &Services) -> Vec<(String, Item)> {
     })
 }
 
-/// Where the indicators that show go, as items, and the ids they were
-/// placed by.
+/// Where the indicators that show go, each with the id it is arranged by.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Placement {
     pub bar: Vec<(String, Item)>,
     pub overflow: Vec<(String, Item)>,
 }
 
-impl Placement {
-    /// The ids alone, as the arrangement takes them.
-    pub fn ids(&self) -> Placed {
-        Placed {
-            bar: self.bar.iter().map(|(id, _)| id.clone()).collect(),
-            overflow: self.overflow.iter().map(|(id, _)| id.clone()).collect(),
-        }
-    }
+/// A place among the other indicators of the bar, or of the overflow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Bar(usize),
+    Overflow(usize),
 }
 
 /// How many indicators the bar has room for.
@@ -99,7 +98,6 @@ pub fn room(services: &Services) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-/// Where the indicators that show go now.
 pub fn place(services: &Services) -> Placement {
     let shown = identify(services);
     let ids: Vec<String> = shown.iter().map(|(id, _)| id.clone()).collect();
@@ -117,8 +115,136 @@ pub fn place(services: &Services) -> Placement {
     }
 }
 
-/// A token the application may raise a window with
-/// (`AppIndicator.provideActivationToken`).
+thread_local! {
+    static FOLLOWED: RefCell<Weak<Followed>> = RefCell::default();
+}
+
+/// Where the indicators go, worked out once however many bars follow it, for
+/// as long as something does.
+struct Followed {
+    services: Weak<Services>,
+    placement: Store<Placement>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Followed {
+    fn new(services: &Rc<Services>) -> Self {
+        let placement = Store::new(place(services), crate::services::scheduler());
+        let update = Rc::new({
+            let (services, placement) = (Rc::downgrade(services), placement.clone());
+            move || {
+                if let Some(services) = services.upgrade() {
+                    placement.set(place(&services));
+                }
+            }
+        });
+        Self {
+            services: Rc::downgrade(services),
+            placement,
+            _subscriptions: vec![
+                services.tray.state.subscribe(calls_back(&update)),
+                services.tray_arrangement.subscribe(calls_back(&update)),
+                services
+                    .config
+                    .select(|config| config.tray.clone(), calls_back(&update)),
+                services
+                    .apps
+                    .state
+                    .select(|apps| apps.installed.clone(), calls_back(&update)),
+                services.niri.select(
+                    |niri| {
+                        niri.windows
+                            .iter()
+                            .map(|window| (window.pid, window.app_id.clone()))
+                            .collect::<Vec<_>>()
+                    },
+                    calls_back(&update),
+                ),
+            ],
+        }
+    }
+}
+
+fn calls_back<T, F: Fn() + 'static>(update: &Rc<F>) -> impl Fn(&T) + use<T, F> {
+    let update = Rc::clone(update);
+    move |_| update()
+}
+
+/// Calls `changed` with where the indicators go, now and whenever that, or
+/// something about one of them but its menu, changes.
+pub fn follow(services: &Rc<Services>, changed: impl Fn(&Placement) + 'static) -> Subscription {
+    let followed = followed(services);
+    followed.placement.clone().select(
+        |placement| Placement {
+            bar: without_menus(&placement.bar),
+            overflow: without_menus(&placement.overflow),
+        },
+        move |placement| {
+            // What is followed is kept by what follows it.
+            let _kept = &followed;
+            changed(placement);
+        },
+    )
+}
+
+/// As [`follow`], and also when a menu changes.
+pub fn follow_with_menus(
+    services: &Rc<Services>,
+    changed: impl Fn(&Placement) + 'static,
+) -> Subscription {
+    let followed = followed(services);
+    followed.placement.clone().observe(move |placement| {
+        let _kept = &followed;
+        changed(placement);
+    })
+}
+
+fn without_menus(placed: &[(String, Item)]) -> Vec<(String, Item)> {
+    placed
+        .iter()
+        .map(|(id, item)| {
+            let item = Item {
+                menu: None,
+                ..item.clone()
+            };
+            (id.clone(), item)
+        })
+        .collect()
+}
+
+fn followed(services: &Rc<Services>) -> Rc<Followed> {
+    FOLLOWED.with(|followed| {
+        let known = followed
+            .borrow()
+            .upgrade()
+            .filter(|known| ptr::eq(known.services.as_ptr(), Rc::as_ptr(services)));
+        known.unwrap_or_else(|| {
+            let new = Rc::new(Followed::new(services));
+            followed.replace(Rc::downgrade(&new));
+            new
+        })
+    })
+}
+
+/// Writes down that the indicator arranged as `id` was let go of at `spot`.
+pub fn move_to(services: &Services, id: &str, spot: Spot) {
+    let placement = place(services);
+    let ids = |placed: &[(String, Item)]| placed.iter().map(|(id, _)| id.clone()).collect();
+    let placed = Placed {
+        bar: ids(&placement.bar),
+        overflow: ids(&placement.overflow),
+    };
+    let (to_bar, index) = match spot {
+        Spot::Bar(index) => (true, index),
+        Spot::Overflow(index) => (false, index),
+    };
+    let room = room(services);
+    services.tray_arrangement.update(|arrangement| {
+        *arrangement = arrangement.moved(&placed, id, to_bar, index, room);
+    });
+}
+
+/// A token the application may raise a window with.
 pub fn activation_token() -> Option<String> {
     let context = gdk::Display::default()?.app_launch_context();
     context
@@ -190,17 +316,62 @@ fn texture(pixmap: &tray::Pixmap) -> gdk::Texture {
     .upcast()
 }
 
-/// Shows `item`'s icon in `image`: its icon theme name, as the symbolic
-/// icon of that name where the theme has one, so that it is drawn as the
-/// bar's own icons are; else the picture it sent. Returns whether what is
-/// shown is symbolic.
-pub fn show_icon(image: &gtk::Image, item: &Item) -> bool {
-    let icon = item.shown_icon();
+/// What an indicator's icon is chosen from: its icon, and its own directory
+/// of icons.
+type Source = (tray::Icon, Option<String>);
+
+/// An indicator's icon. It is chosen anew when the scale it is drawn at
+/// changes, as a picture is too small or too large then: a widget that is not
+/// in a window yet goes by the scale of the first output.
+pub struct Icon {
+    pub image: gtk::Image,
+    shown: Rc<RefCell<Option<Source>>>,
+}
+
+impl Icon {
+    pub fn new(classes: &[&str]) -> Self {
+        let image = gtk::Image::builder().css_classes(classes).build();
+        let shown: Rc<RefCell<Option<Source>>> = Rc::default();
+        image.connect_scale_factor_notify({
+            let shown = Rc::clone(&shown);
+            move |image| {
+                if let Some((icon, directory)) = shown.borrow().as_ref() {
+                    show_icon(image, icon, directory.as_deref());
+                }
+            }
+        });
+        Self { image, shown }
+    }
+
+    pub fn show(&self, item: &Item) {
+        let (icon, directory) = (item.shown_icon(), &item.icon_theme_path);
+        let same = self
+            .shown
+            .borrow()
+            .as_ref()
+            .is_some_and(|shown| shown.0 == *icon && shown.1 == *directory);
+        if !same {
+            show_icon(&self.image, icon, directory.as_deref());
+            self.shown.replace(Some((icon.clone(), directory.clone())));
+        }
+    }
+}
+
+/// Shows `icon` in `image`: its icon theme name, as the symbolic icon of that
+/// name where the theme has one, so that it is drawn as the bar's own icons
+/// are; else the picture it has.
+fn show_icon(image: &gtk::Image, icon: &tray::Icon, directory: Option<&str>) {
+    let symbolic = set_icon(image, icon, directory);
+    set_class(image, "symbolic", symbolic);
+}
+
+/// Returns whether the icon is a symbolic one.
+fn set_icon(image: &gtk::Image, icon: &tray::Icon, directory: Option<&str>) -> bool {
     let display = image.display();
     let size = ICON_SIZE * image.scale_factor();
     if let Some(name) = icon.name.as_deref() {
         if name.starts_with('/') {
-            if let Ok(texture) = gdk::Texture::from_filename(name) {
+            if let Some(texture) = picture::read_file(name.as_ref()) {
                 image.set_paintable(Some(&texture));
                 return false;
             }
@@ -212,7 +383,7 @@ pub fn show_icon(image: &gtk::Image, item: &Item) -> bool {
             };
             let theme = gtk::IconTheme::for_display(&display);
             // Its own directory first: that is where it means to be found.
-            if let Some(directory) = item.icon_theme_path.as_deref() {
+            if let Some(directory) = directory {
                 let own = theme_with(&display, directory);
                 for (candidate, symbolic) in [(symbolic.as_str(), true), (name, false)] {
                     if own.has_icon(candidate) && !theme.has_icon(candidate) {

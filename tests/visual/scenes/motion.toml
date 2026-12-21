@@ -1,6 +1,5 @@
-# The date menu's scene with animations on, for watching things move: the
-# shell of any other scene shows the end of every animation at once, as
-# screenshots need. Not compared with anything.
+# Any other scene shows the end of every animation at once, as screenshots
+# need.
 
 extends = "date-menu"
 

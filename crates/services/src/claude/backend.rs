@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Reads the session records when the shell says they changed, serves the
-//! plugin's socket, and keeps what neither the records nor the plugin keep:
-//! which finished turns nobody looked at.
-//!
-//! One worker thread owns all of it. The socket's threads only read: each
-//! connection's lines go to the worker as [`Work`], and the worker writes
-//! the answers.
+//! One worker thread owns everything. The socket's threads only read: each
+//! connection's lines go to the worker as `Work`, and the worker writes the
+//! answers.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -26,6 +22,7 @@ use super::{
     history,
 };
 use crate::model::Link;
+use crate::thread;
 
 /// Where the backend looks and listens.
 #[derive(Clone, Debug, Default)]
@@ -81,6 +78,7 @@ struct Pending {
 struct Worker {
     places: Places,
     events: Sender<Event>,
+    following: bool,
     records: Vec<Session>,
     unread: HashSet<String>,
     answers: HashMap<u32, String>,
@@ -95,6 +93,9 @@ struct Worker {
 }
 
 const WRITE_PATIENCE: Duration = Duration::from_secs(1);
+/// What keeps the socket from taking a connection, such as too many open
+/// files, mostly keeps it from taking the next.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
 /// A process that ends or stops changes no file.
 const LIVENESS: Duration = Duration::from_secs(5);
 const HISTORY: Duration = Duration::from_secs(60);
@@ -106,11 +107,13 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-pub fn spawn() -> Link<State> {
-    spawn_with(Places::of_this_session())
+/// `following`: whether to read the sessions from the start
+/// ([`Command::Follow`]).
+pub fn spawn(following: bool) -> Link<State> {
+    spawn_with(Places::of_this_session(), following)
 }
 
-pub fn spawn_with(places: Places) -> Link<State> {
+pub fn spawn_with(places: Places, following: bool) -> Link<State> {
     let (link, events, commands) = Link::new();
     let (work, queue) = mpsc::channel();
 
@@ -119,12 +122,7 @@ pub fn spawn_with(places: Places) -> Link<State> {
             Ok(listener) => {
                 let _ = events.try_send(Event::Available(true));
                 let work = work.clone();
-                let started = std::thread::Builder::new()
-                    .name("claude-socket".to_owned())
-                    .spawn(move || accept(listener, work));
-                if let Err(error) = started {
-                    eprintln!("gniri: claude: cannot start a thread: {error}");
-                }
+                thread::spawn("claude-socket", move || accept(listener, work));
             }
             Err(error) => eprintln!(
                 "gniri: claude: cannot listen on {}: {error}",
@@ -133,43 +131,32 @@ pub fn spawn_with(places: Places) -> Link<State> {
         }
     }
 
-    let forwarded = std::thread::Builder::new()
-        .name("claude-commands".to_owned())
-        .spawn({
-            let work = work.clone();
-            move || {
-                while let Ok(command) = commands.recv_blocking() {
-                    if work.send(Work::Command(command)).is_err() {
-                        return;
-                    }
-                }
+    thread::spawn("claude-commands", move || {
+        while let Ok(command) = commands.recv_blocking() {
+            if work.send(Work::Command(command)).is_err() {
+                return;
             }
-        });
-    let worked = std::thread::Builder::new()
-        .name("claude".to_owned())
-        .spawn(move || {
-            let mut worker = Worker {
-                places,
-                events,
-                records: Vec::new(),
-                unread: HashSet::new(),
-                answers: HashMap::new(),
-                pending: Vec::new(),
-                bridges: HashMap::new(),
-                index: history::Index::default(),
-                history: None,
-                sent: None,
-                usage: Vec::new(),
-                lease: None,
-            };
-            worker.refresh(Part::Sessions);
-            worker.refresh(Part::ComputerUse);
-            worker.read_history();
-            worker.run(&queue);
-        });
-    if let Err(error) = forwarded.and(worked) {
-        eprintln!("gniri: claude: cannot start a thread: {error}");
-    }
+        }
+    });
+    thread::spawn("claude", move || {
+        let mut worker = Worker {
+            places,
+            events,
+            following: false,
+            records: Vec::new(),
+            unread: HashSet::new(),
+            answers: HashMap::new(),
+            pending: Vec::new(),
+            bridges: HashMap::new(),
+            index: history::Index::default(),
+            history: None,
+            sent: None,
+            usage: Vec::new(),
+            lease: None,
+        };
+        worker.follow(following);
+        worker.run(&queue);
+    });
     link
 }
 
@@ -191,13 +178,14 @@ fn listen(path: &PathBuf) -> std::io::Result<UnixListener> {
 fn accept(listener: UnixListener, work: mpsc::Sender<Work>) {
     let mut next = 0;
     for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
+        let Ok(stream) = stream else {
+            std::thread::sleep(ACCEPT_PAUSE);
+            continue;
+        };
         next += 1;
         let connection = next;
         let work = work.clone();
-        let _ = std::thread::Builder::new()
-            .name("claude-connection".to_owned())
-            .spawn(move || read(connection, stream, &work));
+        thread::spawn("claude-connection", move || read(connection, stream, &work));
     }
 }
 
@@ -241,7 +229,7 @@ impl Worker {
         let mut read = Instant::now() + HISTORY;
         loop {
             // Without a session nothing can end, and nothing writes history.
-            let work = if self.records.is_empty() && self.pending.is_empty() {
+            let work = if !self.following || (self.records.is_empty() && self.pending.is_empty()) {
                 queue.recv().map_err(mpsc::RecvTimeoutError::from)
             } else {
                 let now = Instant::now();
@@ -266,6 +254,9 @@ impl Worker {
     fn work(&mut self, work: Work) {
         match work {
             Work::Command(command) => self.command(command),
+            Work::Ask { writer, .. } if !self.following => {
+                let _ = writer.shutdown(Shutdown::Both);
+            }
             Work::Ask {
                 connection,
                 input,
@@ -302,7 +293,7 @@ impl Worker {
                     return;
                 };
                 match report {
-                    Report::Turn { answer, .. } => {
+                    Report::Turn { answer } => {
                         if let Some(answer) = answer.filter(|answer| !answer.trim().is_empty()) {
                             self.answers.insert(pid, answer);
                             self.publish();
@@ -331,7 +322,9 @@ impl Worker {
 
     fn command(&mut self, command: Command) {
         match command {
-            Command::Refresh(part) => self.refresh(part),
+            Command::Follow(following) => self.follow(following),
+            Command::Refresh(part) if self.following => self.refresh(part),
+            Command::Refresh(_) => {}
             Command::Seen(id) => {
                 if self.unread.remove(&id) {
                     self.publish();
@@ -346,19 +339,29 @@ impl Worker {
                     self.publish();
                 }
             }
-            Command::Dismiss(ask) => {
-                if let Some(at) = self.pending.iter().position(|pending| pending.id == ask) {
-                    let pending = self.pending.remove(at);
-                    let _ = pending.writer.shutdown(Shutdown::Both);
-                    self.publish();
-                }
-            }
             Command::Reply { session, text } => {
                 self.order(&session, &Order::Submit(text));
                 self.unread.remove(&session);
                 self.publish();
             }
             Command::Fill { session, text } => self.order(&session, &Order::Fill(text)),
+        }
+    }
+
+    fn follow(&mut self, following: bool) {
+        if following == self.following {
+            return;
+        }
+        self.following = following;
+        if following {
+            self.refresh(Part::Sessions);
+            self.refresh(Part::ComputerUse);
+            self.read_history();
+        } else {
+            for pending in self.pending.drain(..) {
+                let _ = pending.writer.shutdown(Shutdown::Both);
+            }
+            self.publish();
         }
     }
 
@@ -446,8 +449,7 @@ impl Worker {
     /// Lets go of the asks the terminal answered, or whose session ended.
     fn close_answered(&mut self) {
         let records = &self.records;
-        let mut closed = Vec::new();
-        for pending in &mut self.pending {
+        self.pending.retain_mut(|pending| {
             let record = records.iter().find(|record| record.id == pending.session);
             let answered = match record {
                 None => now_ms() - pending.since > 5_000,
@@ -458,15 +460,10 @@ impl Worker {
                 Some(record) => pending.seen_waiting || record.since > pending.since + 500,
             };
             if answered {
-                closed.push(pending.id);
-            }
-        }
-        for id in closed {
-            if let Some(at) = self.pending.iter().position(|pending| pending.id == id) {
-                let pending = self.pending.remove(at);
                 let _ = pending.writer.shutdown(Shutdown::Both);
             }
-        }
+            !answered
+        });
     }
 
     fn publish(&mut self) {
@@ -509,11 +506,14 @@ mod tests {
     fn a_turn_that_ends_is_unread_until_seen() {
         let fake = Fake::new("unread");
         fake.claude(100, "a", "busy");
-        let link = spawn_with(Places {
-            claude_dir: Some(fake.root.clone()),
-            proc: fake.proc(),
-            ..Places::default()
-        });
+        let link = spawn_with(
+            Places {
+                claude_dir: Some(fake.root.clone()),
+                proc: fake.proc(),
+                ..Places::default()
+            },
+            true,
+        );
         let sessions = |link: &Link<State>| loop {
             if let Event::Sessions(sessions) = link.events.recv_blocking().unwrap() {
                 return sessions;
@@ -541,11 +541,14 @@ mod tests {
         fake.claude(100, "a", "idle");
         fake.claude(200, "stopped", "idle");
         fake.process(200, "claude", 'T', 101);
-        let link = spawn_with(Places {
-            claude_dir: Some(fake.root.clone()),
-            proc: fake.proc(),
-            ..Places::default()
-        });
+        let link = spawn_with(
+            Places {
+                claude_dir: Some(fake.root.clone()),
+                proc: fake.proc(),
+                ..Places::default()
+            },
+            true,
+        );
         let sessions = loop {
             if let Event::Sessions(sessions) = link.events.recv_blocking().unwrap() {
                 break sessions;
@@ -563,16 +566,30 @@ mod tests {
 
     impl Bench {
         fn new(name: &str) -> Self {
+            Self::following(name, true)
+        }
+
+        fn following(name: &str, following: bool) -> Self {
             let fake = Fake::new(name);
             fake.claude(100, "s1", "waiting");
             let socket = fake.root.join("claude.sock");
-            let link = spawn_with(Places {
-                claude_dir: Some(fake.root.clone()),
-                socket: Some(socket.clone()),
-                proc: fake.proc(),
-                ..Places::default()
-            });
+            let link = spawn_with(
+                Places {
+                    claude_dir: Some(fake.root.clone()),
+                    socket: Some(socket.clone()),
+                    proc: fake.proc(),
+                    ..Places::default()
+                },
+                following,
+            );
             Self { fake, link, socket }
+        }
+
+        fn follow(&self, following: bool) {
+            self.link
+                .commands
+                .send_blocking(Command::Follow(following))
+                .unwrap();
         }
 
         fn connect(&self, hello: &Hello) -> UnixStream {
@@ -656,6 +673,27 @@ mod tests {
         bench.refresh();
         bench.wait(|state| state.sessions[0].asks.is_empty());
         assert_eq!(line(&hook), None);
+    }
+
+    #[test]
+    fn nothing_is_read_unless_followed_and_questions_are_left_to_the_terminal() {
+        let bench = Bench::following("follow", false);
+        let hook = bench.connect(&question());
+        let asked = Instant::now();
+        assert_eq!(line(&hook), None);
+        assert!(asked.elapsed() < Duration::from_secs(2), "let go at once");
+        bench.refresh();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(bench.link.events.try_recv(), Ok(Event::Available(true)));
+        assert!(bench.link.events.is_empty(), "nothing is read");
+
+        bench.follow(true);
+        bench.wait(|state| !state.sessions.is_empty());
+        let hook = bench.connect(&question());
+        bench.wait(|state| state.sessions.first().is_some_and(|s| !s.asks.is_empty()));
+        bench.follow(false);
+        assert_eq!(line(&hook), None);
+        bench.wait(|state| state.sessions[0].asks.is_empty());
     }
 
     #[test]

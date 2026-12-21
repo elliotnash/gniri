@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! polkit's helper: the privileged program that runs PAM on the agent's
-//! behalf and reports the result to polkit itself.
-//!
-//! It is reached in one of two ways, tried in the order libpolkit-agent
-//! tries them: through a socket systemd listens on (polkit 126 and later,
-//! where the distribution enables it), or by running the setuid program.
-//! Either way the conversation is lines of text: the helper writes
-//! `PAM_PROMPT_ECHO_OFF Password: ` and the like, the agent writes one line
-//! per answer, and the helper ends with `SUCCESS` or `FAILURE`.
+//! polkit's helper, which runs PAM and tells polkit the result itself:
+//! through systemd's socket where there is one (polkit 126 on), else the
+//! setuid program. It writes `PAM_PROMPT_ECHO_OFF Password: ` and the like,
+//! takes a line per answer, and ends with `SUCCESS` or `FAILURE`.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -19,7 +14,6 @@ use async_channel::Sender;
 
 use super::Prompt;
 
-/// One line from the helper.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
     Prompt(Prompt),
@@ -95,10 +89,9 @@ pub fn parse(line: &str) -> Option<Line> {
     }
 }
 
-/// Where the helper is.
 #[derive(Clone, Debug)]
 pub struct Helper {
-    /// The socket of the systemd-activated helper, tried first.
+    /// Tried first.
     pub socket: Option<PathBuf>,
     /// The setuid program.
     pub program: PathBuf,
@@ -125,14 +118,14 @@ impl Helper {
     }
 
     /// Starts a helper that authenticates `user` for the request polkit
-    /// calls `cookie`. Every line it writes arrives on `lines`, tagged
-    /// with `tag`, and [`Line::Closed`] after the last.
-    pub fn start<T: Clone + Send + 'static>(
+    /// calls `cookie`. Every line it writes arrives on `lines` with `number`,
+    /// and [`Line::Closed`] after the last.
+    pub fn start(
         &self,
         user: &str,
         cookie: &str,
-        lines: Sender<(T, Line)>,
-        tag: T,
+        lines: Sender<(u64, Line)>,
+        number: u64,
     ) -> std::io::Result<Session> {
         let connected = self
             .socket
@@ -170,12 +163,12 @@ impl Helper {
                 for line in BufReader::new(output).lines() {
                     let Ok(line) = line else { break };
                     if let Some(line) = parse(&line)
-                        && lines.send_blocking((tag.clone(), line)).is_err()
+                        && lines.send_blocking((number, line)).is_err()
                     {
                         return;
                     }
                 }
-                let _ = lines.send_blocking((tag, Line::Closed));
+                let _ = lines.send_blocking((number, Line::Closed));
             })?;
         Ok(session)
     }
@@ -186,14 +179,12 @@ enum Process {
     Socket(UnixStream),
 }
 
-/// A running helper.
 pub struct Session {
     input: Box<dyn Write + Send>,
     process: Process,
 }
 
 impl Session {
-    /// Answers the helper's prompt.
     pub fn respond(&mut self, answer: &str) -> std::io::Result<()> {
         self.input.write_all(answer.as_bytes())?;
         self.input.write_all(b"\n")?;

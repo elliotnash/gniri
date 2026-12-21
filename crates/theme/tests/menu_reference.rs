@@ -1,34 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Tier 0 of the visual checks for the quick settings menu and the
-//! on-screen display: theme tokens against the values GNOME Shell 51.1
-//! (with blur-my-shell) computed for its own, as captured in
-//! `tests/visual/reference/gnome-51.1/metrics/`.
-//!
-//! Needs no display. Whether GTK lays the widgets out the same way is tier
-//! 1 (`cargo xtask diff quick-settings`, `cargo xtask diff osd`).
+//! The theme's tokens against what GNOME Shell computed for its own, as captured
+//! in `tests/visual/reference/gnome-51.1/metrics/`.
 
 mod common;
 
 use common::*;
-
-/// A token of several lengths, such as a padding, each as GTK lays it out.
-fn lengths(name: &str, em: f64) -> Vec<f64> {
-    let value = gniri_theme::token(name).unwrap_or_else(|| panic!("no token {name}"));
-    value
-        .split_whitespace()
-        .map(|part| {
-            let pixels = match part.strip_suffix("em") {
-                Some(ems) => ems.parse::<f64>().expect("a number") * em,
-                None => part
-                    .strip_suffix("px")
-                    .and_then(|pixels| pixels.parse().ok())
-                    .unwrap_or_else(|| panic!("token {name} is not lengths: {value}")),
-            };
-            pixels.floor()
-        })
-        .collect()
-}
 
 #[test]
 fn quick_settings_menu() {
@@ -56,25 +33,14 @@ fn quick_settings_menu() {
     // A plain toggle: its size, and the extension's button colour.
     let toggle = by_type(&reference["tree"], "Gjs_status_nightLight_NightLightToggle");
     assert_eq!(
-        toggle["style"]["min_width"].as_f64().unwrap(),
+        number(&toggle["style"]["min_width"]),
         length("quick-toggle-width", em).round()
     );
     assert_eq!(
-        toggle["style"]["min_height"].as_f64().unwrap(),
+        number(&toggle["style"]["min_height"]),
         pixels("quick-toggle-height", em)
     );
-    // An alpha of 0.1 is 25.5 of 255; St keeps 25 where the token rounds up.
-    let (theirs, ours) = (
-        numbers(&toggle["style"]["bg"]),
-        colour("bms-popup-button-color"),
-    );
-    assert!(
-        theirs
-            .iter()
-            .zip(&ours)
-            .all(|(theirs, ours)| (theirs - ours).abs() <= 1.0),
-        "{theirs:?} against {ours:?}"
-    );
+    assert_colour(&toggle["style"]["bg"], "bms-popup-button-color");
 
     // The round buttons of the first row, and the flat ones beside a slider.
     let lock = by_type(&reference["tree"], "Gjs_status_system_LockItem");
@@ -97,8 +63,7 @@ fn quick_settings_submenu() {
     let em = em(menu);
     let style = &menu["style"];
 
-    // The white the extension lays over its own blur; gniri folds it into
-    // one colour (`bms-submenu-color`).
+    // Before it is folded into one colour with what is under it.
     assert_eq!(numbers(&style["bg"]), colour("bms-submenu-white"));
     assert_eq!(
         numbers(&style["border_color"][0]),
@@ -124,9 +89,8 @@ fn quick_settings_submenu() {
     );
 
     let item = by_class(menu, "popup-menu-item");
-    let padding = numbers(&item["style"]["padding"]);
     assert_eq!(
-        vec![padding[0], padding[1]],
+        top_right(&item["style"]["padding"]),
         lengths("popup-menu-item-padding", em)
     );
     assert_eq!(
@@ -134,7 +98,7 @@ fn quick_settings_submenu() {
         pixels("popup-menu-item-radius", em)
     );
     assert_eq!(
-        item["style"]["spacing"].as_f64().unwrap(),
+        number(&item["style"]["spacing"]),
         pixels("popup-menu-item-spacing", em)
     );
 }
@@ -149,12 +113,11 @@ fn on_screen_display() {
     assert_eq!(numbers(&style["bg"]), colour("bms-popup-tint"));
     assert_eq!(numbers(&style["fg"]), colour("bms-popup-fg-color"));
     assert_eq!(numbers(&style["radius"])[0], pixels("bms-osd-radius", em));
-    let padding = numbers(&style["padding"]);
-    assert_eq!(vec![padding[0], padding[1]], lengths("osd-padding", em));
+    assert_eq!(top_right(&style["padding"]), lengths("osd-padding", em));
 
     let level = by_class(osd, "level");
     assert_eq!(
-        level["style"]["min_width"].as_f64().unwrap(),
+        number(&level["style"]["min_width"]),
         pixels("osd-level-width", em)
     );
 }

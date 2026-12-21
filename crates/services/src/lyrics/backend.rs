@@ -16,6 +16,7 @@ use super::cache::{self, Cache};
 use super::providers::{Failure, Web};
 use super::{Command, Event, Hosts, Lyrics, Provider, Song, State};
 use crate::model::Link;
+use crate::thread;
 
 /// How long a provider that wants to be asked less is left alone.
 const LEAVE_ALONE: Duration = Duration::from_secs(10 * 60);
@@ -75,37 +76,30 @@ pub fn spawn() -> Link<State> {
 pub fn spawn_with(options: Options) -> Link<State> {
     let (link, events, commands) = Link::new();
     let (queue, work) = mpsc::channel();
-    let forwarded = std::thread::Builder::new()
-        .name("lyrics-commands".to_owned())
-        .spawn({
-            let queue = queue.clone();
-            move || {
-                while let Ok(command) = commands.recv_blocking() {
-                    if queue.send(Work::Command(command)).is_err() {
-                        return;
-                    }
+    thread::spawn("lyrics-commands", {
+        let queue = queue.clone();
+        move || {
+            while let Ok(command) = commands.recv_blocking() {
+                if queue.send(Work::Command(command)).is_err() {
+                    return;
                 }
             }
-        });
-    let worked = std::thread::Builder::new()
-        .name("lyrics".to_owned())
-        .spawn(move || {
-            let mut worker = Worker {
-                events,
-                queue,
-                web: Web::new(options.hosts),
-                cache: Cache(options.cache),
-                settle: options.settle,
-                search: None,
-                left_alone: HashMap::new(),
-                told: HashSet::new(),
-            };
-            worker.cache.forget_unused(SystemTime::now());
-            worker.run(&work);
-        });
-    if let Err(error) = forwarded.and(worked) {
-        eprintln!("gniri: lyrics: cannot start a thread: {error}");
-    }
+        }
+    });
+    thread::spawn("lyrics", move || {
+        let mut worker = Worker {
+            events,
+            queue,
+            web: Web::new(options.hosts),
+            cache: Cache(options.cache),
+            settle: options.settle,
+            search: None,
+            left_alone: HashMap::new(),
+            told: HashSet::new(),
+        };
+        worker.cache.forget_unused(SystemTime::now());
+        worker.run(&work);
+    });
     link
 }
 
@@ -167,18 +161,17 @@ impl Worker {
                 continue;
             }
             let (web, queue, song) = (self.web.clone(), self.queue.clone(), search.song.clone());
-            let started = std::thread::Builder::new()
-                .name("lyrics-provider".to_owned())
-                .spawn(move || {
-                    let mut found = |lyrics| {
-                        let _ = queue.send(Work::Found(song.clone(), lyrics));
-                    };
-                    let result = provider.ask(&web, &song, &mut found);
-                    let _ = queue.send(Work::Done(song, provider, result));
-                });
-            match started {
-                Ok(_) => search.waiting += 1,
-                Err(_) => search.failed = true,
+            let started = thread::spawn("lyrics-provider", move || {
+                let mut found = |lyrics| {
+                    let _ = queue.send(Work::Found(song.clone(), lyrics));
+                };
+                let result = provider.ask(&web, &song, &mut found);
+                let _ = queue.send(Work::Done(song, provider, result));
+            });
+            if started {
+                search.waiting += 1;
+            } else {
+                search.failed = true;
             }
         }
     }

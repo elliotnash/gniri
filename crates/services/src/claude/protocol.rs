@@ -1,22 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What goes over the socket between gniri and its plugin for Claude Code:
-//! one JSON object a line, both ways.
-//!
-//! A connection opens with a [`Hello`]:
-//!
-//! - **The hook** (`gniri claude hook`) runs as Claude Code's
-//!   `PermissionRequest` hook while a question, plan or permission prompt
-//!   shows, and sends what Claude Code gave it. gniri answers, at most
-//!   once, with the line the hook is to print: the hook's decision. Closing
-//!   without one leaves the decision to the terminal, which asks at the
-//!   same time; whichever answers first wins.
-//! - **The bridge** (`gniri claude bridge`) runs in each session for as
-//!   long as it does, started by the plugin's mod. It sends what the
-//!   session reports ([`Report`]) and receives what to do ([`Order`]).
+//! The socket between gniri and its plugin for Claude Code: a JSON object a
+//! line, opening with a [`Hello`]. The hook (`gniri claude hook`) gets at most
+//! one line, its decision; without one the terminal's own prompt decides. The
+//! bridge (`gniri claude bridge`) sends [`Report`]s and gets [`Order`]s.
 
 use std::path::Path;
 
+use gniri_core::LocalTime;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -36,13 +27,10 @@ pub enum Hello {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Report {
-    /// A turn ended: what Claude said last, and why it ended (`answer`,
-    /// `aborted`, `refusal`, `error`).
+    /// A turn ended: what Claude said last.
     Turn {
         #[serde(default)]
         answer: Option<String>,
-        #[serde(default)]
-        reason: Option<String>,
     },
     Measure {
         #[serde(default, rename = "rateLimits")]
@@ -82,44 +70,24 @@ impl RateLimit {
 
 /// An ISO 8601 time with an offset, in seconds since the epoch.
 pub fn parse_time(text: &str) -> Option<i64> {
-    let (date, time) = text.split_once('T')?;
-    let mut date = date.split('-').map(str::parse::<i64>);
-    let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
-    let (clock, offset) = match time.find(['Z', '+', '-']) {
-        Some(at) => time.split_at(at),
-        None => (time, "Z"),
+    let clock = text.find('T')?;
+    let offset = text[clock..].find(['Z', '+', '-']);
+    let (local, offset) = text.split_at(offset.map_or(text.len(), |at| clock + at));
+    let (local, _fraction) = local.split_once('.').unwrap_or((local, ""));
+    let time = LocalTime::parse(local).ok()?;
+    let seconds = |hours: u8, minutes: u8, seconds: u8| {
+        i64::from(hours) * 3600 + i64::from(minutes) * 60 + i64::from(seconds)
     };
-    let mut clock = clock.split(':');
-    let hour: i64 = clock.next()?.parse().ok()?;
-    let minute: i64 = clock.next()?.parse().ok()?;
-    let second: f64 = clock.next().unwrap_or("0").parse().ok()?;
-    let offset = match offset {
-        "Z" | "" => 0,
-        sign_and_time => {
-            let sign = if sign_and_time.starts_with('-') {
-                -1
-            } else {
-                1
-            };
-            let mut parts = sign_and_time[1..].split(':');
-            let hours: i64 = parts.next()?.parse().ok()?;
-            let minutes: i64 = parts.next().unwrap_or("0").parse().ok()?;
-            sign * (hours * 3600 + minutes * 60)
+    let ahead = match offset.split_at_checked(1) {
+        None | Some(("Z", "")) => 0,
+        Some((sign, offset)) => {
+            let (hours, minutes) = offset.split_once(':')?;
+            let ahead = seconds(hours.parse().ok()?, minutes.parse().ok()?, 0);
+            if sign == "-" { -ahead } else { ahead }
         }
     };
-    let days = days_from_civil(year, month, day);
-    Some(days * 86400 + hour * 3600 + minute * 60 + second as i64 - offset)
-}
-
-/// Days since 1970-01-01 (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month_index = (month + 9) % 12;
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+    let days = time.date().day_number();
+    Some(days * 86_400 + seconds(time.hour, time.minute, time.second) - ahead)
 }
 
 /// What the hook's input asks of the user.
@@ -331,7 +299,15 @@ mod tests {
         assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_time("2026-12-17T10:00:00.5Z"), Some(1_797_501_600));
         assert_eq!(parse_time("2026-12-17T12:00:00+02:00"), Some(1_797_501_600));
-        assert_eq!(parse_time("nonsense"), None);
+        assert_eq!(parse_time("2026-12-17T05:30:00-04:30"), Some(1_797_501_600));
+        for bad in [
+            "nonsense",
+            "T",
+            "2026-12-17T10:00:00+x",
+            "2026-12-17T99:00:00Z",
+        ] {
+            assert_eq!(parse_time(bad), None, "{bad}");
+        }
     }
 
     #[test]

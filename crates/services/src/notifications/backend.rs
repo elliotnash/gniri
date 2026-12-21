@@ -1,33 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `org.freedesktop.Notifications`, served on the session bus. Port of
-//! `FdoNotificationDaemon` in gnome-shell's `js/ui/notificationDaemon.js`.
-//!
-//! The backend keeps a copy of the state the shell has and runs the same
-//! events and commands through it. That copy answers the two questions the
-//! protocol asks: whether a `replaces_id` still exists, and which
-//! notifications an event or a command removed, so that their senders are
-//! told with `NotificationClosed`.
+//! `org.freedesktop.Notifications`, served on the session bus. The backend
+//! runs the events and commands through a copy of the shell's state, which
+//! says whether a `replaces_id` still exists and which notifications are gone
+//! and to be announced with `NotificationClosed`.
 
 use std::collections::HashMap;
 
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
 use gniri_core::LocalTime;
-use zbus::OwnedVariant;
-use zbus::fdo::{DBusProxy, RequestNameFlags, RequestNameReply};
+use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use zbus::message::Header;
 use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
 
+use super::hints::{Hints, PICTURES};
+use super::markup::{self, MAX_BODY_LENGTH, MAX_TITLE_LENGTH};
 use super::{
-    Action, ClosedReason, Command, Event, Image, Incoming, Notification, Pixels, Sound, State,
-    Urgency,
+    Action, ClosedReason, Command, Event, Image, Incoming, Notification, Sound, State, Urgency,
 };
-use crate::bus::{Wakes, merge};
+use crate::bus::{self, Wakes, merge};
 use crate::desktop_entry::DesktopEntry;
 use crate::model::Model;
 use crate::process_app;
+use crate::values::{Properties, flag, integer, non_empty};
 
 pub const NAME: &str = "org.freedesktop.Notifications";
 pub const PATH: &str = "/org/freedesktop/Notifications";
@@ -45,7 +42,7 @@ pub struct NotifyCall {
     pub summary: String,
     pub body: String,
     pub actions: Vec<String>,
-    pub hints: HashMap<String, OwnedVariant>,
+    pub hints: Hints,
 }
 
 enum Request {
@@ -71,17 +68,14 @@ impl Server {
         summary: String,
         body: String,
         actions: Vec<String>,
-        hints: HashMap<String, OwnedVariant>,
+        hints: Hints,
         _expire_timeout: i32,
     ) -> zbus::fdo::Result<u32> {
         let sender = header.sender().map(|sender| sender.to_string());
         // Asked here, not in `run`: that loop must never wait for the bus.
-        let pid = match (&sender, DBusProxy::new(connection).await) {
-            (Some(sender), Ok(bus)) => match BusName::try_from(sender.as_str()) {
-                Ok(name) => bus.get_connection_unix_process_id(name).await.ok(),
-                Err(_) => None,
-            },
-            _ => None,
+        let pid = match &sender {
+            Some(sender) => bus::process_id(connection, sender).await,
+            None => None,
         };
         let (reply, id) = async_channel::bounded(1);
         let call = NotifyCall {
@@ -108,7 +102,6 @@ impl Server {
         let _ = self.requests.send(Request::Close(id)).await;
     }
 
-    /// What `FdoNotificationDaemon.GetCapabilities` lists.
     fn get_capabilities(&self) -> Vec<&'static str> {
         vec![
             "actions",
@@ -147,66 +140,22 @@ impl Server {
     ) -> zbus::Result<()>;
 }
 
-fn hint_bool(hints: &HashMap<String, OwnedVariant>, name: &str) -> bool {
-    hints
-        .get(name)
-        .is_some_and(|value| value.downcast_ref::<bool>().unwrap_or(false))
-}
-
-fn hint_string(hints: &HashMap<String, OwnedVariant>, name: &str) -> Option<String> {
-    let text: &str = hints.get(name)?.downcast_ref().ok()?;
-    Some(text.to_owned()).filter(|text| !text.is_empty())
-}
-
 /// The `urgency` hint is a byte, but not every client sends one.
-fn hint_urgency(hints: &HashMap<String, OwnedVariant>) -> Urgency {
-    let Some(value) = hints.get("urgency") else {
-        return Urgency::Normal;
-    };
-    let level = value
-        .downcast_ref::<u8>()
-        .ok()
-        .or_else(|| value.downcast_ref::<i32>().ok().map(|level| level as u8))
-        .or_else(|| value.downcast_ref::<u32>().ok().map(|level| level as u8));
-    level.map_or(Urgency::Normal, Urgency::from_hint)
+fn hint_urgency(hints: &Properties) -> Urgency {
+    hints
+        .get("urgency")
+        .and_then(|value| integer(value)?.try_into().ok())
+        .map_or(Urgency::Normal, Urgency::from_hint)
 }
 
-/// The `image-data` hint: width, height, rowstride, has-alpha, bits per
-/// sample, channels and the pixels. `None` for anything GdkPixbuf's RGB
-/// format could not hold.
-fn hint_pixels(value: &OwnedVariant) -> Option<Pixels> {
-    let (width, height, rowstride, has_alpha, bits_per_sample, channels, data) =
-        <(i32, i32, i32, bool, i32, i32, Vec<u8>)>::try_from(value.try_clone().ok()?).ok()?;
-    let expected_channels = if has_alpha { 4 } else { 3 };
-    if width <= 0 || height <= 0 || bits_per_sample != 8 || channels != expected_channels {
-        return None;
-    }
-    // The last row may stop at its last pixel, short of the rowstride.
-    let needed = i64::from(height - 1) * i64::from(rowstride) + i64::from(width * channels);
-    if rowstride < width * channels || (data.len() as i64) < needed {
-        return None;
-    }
-    Some(Pixels {
-        width,
-        height,
-        rowstride,
-        has_alpha,
-        data,
-    })
-}
-
-/// `FdoNotificationDaemon._imageForNotificationData`, with the older names
-/// the hints had in versions 1.1 and 1.0 of the specification.
-fn hint_image(hints: &HashMap<String, OwnedVariant>) -> Option<Image> {
-    let path = hint_string(hints, "image-path").or_else(|| hint_string(hints, "image_path"));
-    let data = hints
-        .get("image-data")
-        .or_else(|| hints.get("image_data"))
-        .or_else(|| hints.get("icon_data").filter(|_| path.is_none()));
-    if let Some(pixels) = data.and_then(hint_pixels) {
-        return Some(Image::Pixels(std::sync::Arc::new(pixels)));
-    }
-    path.as_deref().and_then(Image::from_hint)
+fn hint_image(hints: &Hints) -> Option<Image> {
+    let values = &hints.values;
+    let path = non_empty(values, "image-path").or_else(|| non_empty(values, "image_path"));
+    let [data, older, oldest] = PICTURES.map(|name| hints.pictures.get(name));
+    let pixels = data.or(older).or_else(|| oldest.filter(|_| path.is_none()));
+    pixels
+        .map(|pixels| Image::Pixels(pixels.clone()))
+        .or_else(|| Image::from_hint(&path?))
 }
 
 /// What a `Notify` call asks for, as an event for the shell. `id` is the
@@ -217,12 +166,13 @@ pub fn incoming(
     time: LocalTime,
     find_app: impl Fn(&str) -> Option<DesktopEntry>,
 ) -> Incoming {
-    // `_getApp`, with the caller's sandbox for its lookup by process.
+    let hints = &call.hints.values;
+    // The sandbox first: it cannot pass for another application.
     let app = call
         .sandbox
         .as_deref()
         .and_then(&find_app)
-        .or_else(|| hint_string(&call.hints, "desktop-entry").and_then(|id| find_app(&id)))
+        .or_else(|| non_empty(hints, "desktop-entry").and_then(|id| find_app(&id)))
         .or_else(|| find_app(&call.app_name));
 
     // Pairs of key and label; "default" is the notification itself.
@@ -247,7 +197,7 @@ pub fn incoming(
             Some(app.id),
         ),
         None => {
-            // `_getSourceForPidAndName`: one source per process and name.
+            // One source per process and name.
             let process = match (call.pid, &call.sender) {
                 (Some(pid), _) => format!("pid:{pid}"),
                 (None, Some(sender)) => format!("sender:{sender}"),
@@ -265,23 +215,20 @@ pub fn incoming(
     Incoming {
         notification: Notification {
             id,
-            title: call.summary.clone(),
-            body: call.body.clone(),
+            title: call.summary.chars().take(MAX_TITLE_LENGTH).collect(),
+            body: markup::shorten(&call.body, MAX_BODY_LENGTH),
             image: hint_image(&call.hints),
-            urgency: hint_urgency(&call.hints),
+            urgency: hint_urgency(hints),
             actions,
             default_action,
-            resident: hint_bool(&call.hints, "resident"),
-            transient: hint_bool(&call.hints, "transient"),
+            resident: flag(hints, "resident"),
+            transient: flag(hints, "transient"),
             acknowledged: false,
-            system: hint_string(&call.hints, "x-gnome-privacy-scope").as_deref() == Some("system"),
-            // A sound of the theme wins over a file, as in
-            // `MessageTray.Sound.play`.
-            sound: hint_string(&call.hints, "sound-name")
+            system: non_empty(hints, "x-gnome-privacy-scope").as_deref() == Some("system"),
+            // A sound of the theme wins over a file.
+            sound: non_empty(hints, "sound-name")
                 .map(Sound::Name)
-                .or_else(|| {
-                    hint_string(&call.hints, "sound-file").map(|path| Sound::File(path.into()))
-                }),
+                .or_else(|| non_empty(hints, "sound-file").map(|path| Sound::File(path.into()))),
             time,
         },
         source_key,
@@ -387,7 +334,6 @@ impl Daemon {
             .await;
     }
 
-    /// `_emitActivationToken` and `_emitActionInvoked`.
     async fn invoke(&self, id: u32, key: &str, token: Option<&str>) {
         let Some(emitter) = self.emitter(id) else {
             return;
@@ -424,20 +370,13 @@ pub async fn run(
         )));
     }
 
-    let bus = DBusProxy::new(&connection).await?;
-    let vanished = bus
-        .receive_name_owner_changed()
+    let vanished = bus::owner_changes(&connection, bus::signals())
         .await?
-        .filter_map(|signal| {
-            let arguments = signal.args().ok()?;
-            let name = arguments.name().to_string();
-            (name.starts_with(':') && arguments.new_owner().is_none())
-                .then_some(Wake::Vanished(name))
-        });
+        .filter(|(name, owner)| name.starts_with(':') && owner.is_none());
     let mut wakes = merge(vec![
         Box::pin(incoming_requests.map(Wake::Request)) as Wakes<Wake>,
         Box::pin(commands.map(Wake::Command)),
-        Box::pin(vanished),
+        Box::pin(vanished.map(|(name, _)| Wake::Vanished(name))),
     ]);
 
     let mut daemon = Daemon {
@@ -467,7 +406,6 @@ pub async fn run(
             }
             Wake::Command(command) => daemon.command(command).await,
             Wake::Vanished(name) => {
-                // `FdoNotificationDaemonSource._onNameVanished`
                 let keys: Vec<String> = daemon
                     .app_senders
                     .iter()
@@ -494,9 +432,12 @@ pub async fn run(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use zbus::Variant as Value;
 
     use super::*;
+    use crate::picture::Pixels;
 
     fn call(app_name: &str, actions: &[&str], hints: Vec<(&str, Value<'static>)>) -> NotifyCall {
         NotifyCall {
@@ -509,10 +450,13 @@ mod tests {
             summary: "Summary".to_owned(),
             body: "Body".to_owned(),
             actions: actions.iter().map(|text| (*text).to_owned()).collect(),
-            hints: hints
-                .into_iter()
-                .map(|(name, value)| (name.to_owned(), value.try_into().unwrap()))
-                .collect(),
+            hints: Hints {
+                values: hints
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), value.try_into().unwrap()))
+                    .collect(),
+                ..Hints::default()
+            },
         }
     }
 
@@ -541,6 +485,17 @@ mod tests {
         assert_eq!(notification.image, None, "the app icon is the source's");
         assert!(!notification.default_action && notification.actions.is_empty());
         assert_eq!(notification.time, time());
+    }
+
+    #[test]
+    fn a_long_title_and_body_are_cut_as_they_arrive() {
+        let mut long = call("notify-send", &[], vec![]);
+        long.summary = "t".repeat(400);
+        long.body = format!("<b>{}</b>", "b".repeat(1000));
+        let notification = incoming(&long, 1, time(), no_apps).notification;
+        assert_eq!(notification.title, "t".repeat(MAX_TITLE_LENGTH));
+        let kept = MAX_BODY_LENGTH - "<b></b>".len();
+        assert_eq!(notification.body, format!("<b>{}</b>", "b".repeat(kept)));
     }
 
     #[test]
@@ -592,6 +547,23 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_wins_over_a_path_but_the_oldest_name_does_not() {
+        let pixels = Pixels::new((1, 1, 3, false, 8, 3, vec![0; 3])).map(Arc::new);
+        let image = |picture: &str| {
+            let mut call = call("", &[], vec![("image-path", Value::from("/tmp/face.png"))]);
+            call.hints
+                .pictures
+                .insert(picture.to_owned(), pixels.clone().unwrap());
+            incoming(&call, 1, time(), no_apps).notification.image
+        };
+        assert_eq!(image("image_data"), pixels.clone().map(Image::Pixels));
+        assert_eq!(
+            image("icon_data"),
+            Some(Image::File("/tmp/face.png".into()))
+        );
+    }
+
+    #[test]
     fn an_installed_application_names_the_source() {
         let find = |id: &str| {
             (id == "org.example.Chat").then(|| DesktopEntry {
@@ -635,32 +607,13 @@ mod tests {
     }
 
     #[test]
-    fn image_data() {
-        let pixels = |width: i32, height: i32, rowstride: i32, alpha: bool, bytes: usize| {
-            let channels = if alpha { 4 } else { 3 };
-            let value: OwnedVariant = Value::from((
-                width,
-                height,
-                rowstride,
-                alpha,
-                8i32,
-                channels,
-                vec![0u8; bytes],
-            ))
-            .try_into()
-            .unwrap();
-            hint_pixels(&value)
+    fn an_urgency_is_any_kind_of_number() {
+        let urgency = |value: Value<'static>| {
+            hint_urgency(&call("", &[], vec![("urgency", value)]).hints.values)
         };
-        assert!(pixels(2, 2, 8, true, 16).is_some());
-        assert!(
-            pixels(2, 2, 8, false, 14).is_some(),
-            "a short last row is fine"
-        );
-        assert!(pixels(2, 2, 8, true, 12).is_none(), "too few bytes");
-        assert!(pixels(2, 2, 4, true, 16).is_none(), "rows overlap");
-        assert!(pixels(0, 2, 8, true, 16).is_none());
-
-        let value: OwnedVariant = Value::from("not pixels").try_into().unwrap();
-        assert!(hint_pixels(&value).is_none());
+        assert_eq!(urgency(Value::U8(2)), Urgency::Critical);
+        assert_eq!(urgency(Value::I32(0)), Urgency::Low);
+        assert_eq!(urgency(Value::I32(258)), Urgency::Normal, "no such level");
+        assert_eq!(urgency(Value::from("2")), Urgency::Normal);
     }
 }

@@ -1,19 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Claude Code sessions: which run, what each is doing, what each asks.
-//!
-//! Every running session keeps a record in `~/.claude/sessions/<pid>.json`
-//! with its name, folder and status ([`registry`]). gniri's plugin for
-//! Claude Code adds what the record lacks: a hook hands over each question,
-//! plan and permission prompt as it is shown, and a small program the
-//! plugin keeps running in each session reports finished turns and plan
-//! limits, and takes replies back ([`protocol`]). Both talk to the backend
-//! over a socket of its own. Without the plugin the records alone still say
-//! which session waits and which finished.
-//!
-//! niri-computer-use, when installed, says which session drives the desktop
-//! ([`computer_use`]); transcripts give the past sessions to resume
-//! ([`history`]).
+//! Claude Code sessions: which run, what each is doing and asks. Each keeps
+//! a record ([`registry`]); gniri's plugin adds its asks, finished turns and
+//! limits over a socket ([`protocol`]). Without the plugin the records alone
+//! still say which session waits and which finished.
 
 pub mod backend;
 pub mod client;
@@ -24,6 +14,7 @@ pub mod registry;
 
 use std::path::{Path, PathBuf};
 
+use gniri_core::files;
 use serde::{Deserialize, Serialize};
 
 use crate::model::Model;
@@ -187,12 +178,7 @@ impl Session {
         folder_name(&self.cwd)
     }
 
-    /// Wants something of the user: an answer, or a look at what it did.
-    pub fn needs_you(&self) -> bool {
-        self.status == Status::Waiting
-    }
-
-    /// The asks the shell can show and answer.
+    /// The ask the shell shows: the oldest.
     pub fn open_ask(&self) -> Option<&Ask> {
         self.asks.first()
     }
@@ -219,7 +205,7 @@ pub enum Attention {
 
 impl Session {
     pub fn attention(&self) -> Attention {
-        if self.needs_you() {
+        if self.status == Status::Waiting {
             Attention::Waiting
         } else if self.unread {
             Attention::Finished
@@ -279,7 +265,6 @@ pub enum Event {
     },
 }
 
-/// What a refresh reads again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Sessions,
@@ -288,6 +273,9 @@ pub enum Part {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    /// Reads the sessions and goes on reading them while true. While false
+    /// nothing is read, and a question is left to the terminal.
+    Follow(bool),
     Refresh(Part),
     /// The user looked at the session (by its id): its turn is read.
     Seen(String),
@@ -295,8 +283,6 @@ pub enum Command {
         ask: u64,
         answer: Answer,
     },
-    /// The card was put away: the terminal asks on its own.
-    Dismiss(u64),
     /// Sends the session a prompt, as if typed and sent there.
     Reply {
         session: String,
@@ -328,13 +314,13 @@ impl Model for State {
 
     fn predict(&mut self, command: &Command) {
         match command {
-            Command::Refresh(_) | Command::Fill { .. } => {}
+            Command::Follow(_) | Command::Refresh(_) | Command::Fill { .. } => {}
             Command::Seen(id) => {
                 if let Some(session) = self.sessions.iter_mut().find(|session| &session.id == id) {
                     session.unread = false;
                 }
             }
-            Command::Answer { ask, .. } | Command::Dismiss(ask) => {
+            Command::Answer { ask, .. } => {
                 for session in &mut self.sessions {
                     session.asks.retain(|open| open.id != *ask);
                 }
@@ -371,13 +357,13 @@ pub fn socket_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("GNIRI_CLAUDE_SOCKET").filter(|path| !path.is_empty()) {
         return Some(PathBuf::from(path));
     }
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let runtime = files::runtime_dir()?;
     let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".to_owned());
     let display = Path::new(&display)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or(display);
-    Some(PathBuf::from(runtime).join(format!("gniri-claude.{display}.sock")))
+    Some(runtime.join(format!("gniri-claude.{display}.sock")))
 }
 
 #[cfg(test)]

@@ -1,5 +1,3 @@
-# Pass marks for `cargo xtask diff` (crates/xtask/src/diff.rs).
-
 # Tier 1, layout: largest difference of any box edge, in logical pixels.
 layout_px = 0.5
 

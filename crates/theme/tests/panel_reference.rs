@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Tier 0 of the visual checks for the panel: theme tokens against the
-//! values GNOME Shell 51.1 computed for its own panel, as captured in
-//! `tests/visual/reference/gnome-51.1/metrics/`.
-//!
-//! Needs no display. It checks the theme's arithmetic; whether GTK lays the
-//! widgets out the same way is tier 1 (`cargo xtask diff panel`).
+//! The theme's tokens against what GNOME Shell computed for its own, as captured
+//! in `tests/visual/reference/gnome-51.1/metrics/`.
 
 mod common;
 
@@ -21,16 +17,10 @@ fn panel_on_the_desktop() {
     // blur-my-shell's tint, before it is folded for niri's undimmed blur.
     assert_eq!(numbers(&style["bg"]), colour("bms-panel-tint"));
     assert_eq!(numbers(&style["fg"]), colour("panel-fg-color"));
+    assert_eq!(number(&style["height"]), minimum_pixels("panel-height", em));
     assert_eq!(
-        style["height"].as_f64(),
-        Some(minimum_pixels("panel-height", em))
-    );
-    assert_eq!(
-        style["transition_ms"]
-            .as_f64()
-            .map(|ms| format!("{ms}ms"))
-            .as_deref(),
-        token("bms-panel-transition-duration")
+        number(&style["transition_ms"]),
+        milliseconds("bms-panel-transition-duration")
     );
 
     let activities = by_name(panel, "panelActivities");
@@ -48,14 +38,14 @@ fn panel_on_the_desktop() {
         [0.0, padding, 0.0, padding]
     );
     assert_eq!(
-        indicators["style"]["spacing"].as_f64(),
-        Some(pixels("workspace-indicators-spacing", em))
+        number(&indicators["style"]["spacing"]),
+        pixels("workspace-indicators-spacing", em)
     );
 
     let dot = by_class(activities, "workspace-dot");
     assert_eq!(
-        dot["style"]["min_width"].as_f64(),
-        Some(pixels("workspace-dot-size", em))
+        number(&dot["style"]["min_width"]),
+        pixels("workspace-dot-size", em)
     );
     assert_eq!(numbers(&dot["style"]["bg"]), colour("panel-fg-color"));
 
@@ -81,8 +71,8 @@ fn panel_on_the_desktop() {
     let quick_settings = by_type(panel, "Gjs_ui_panel_QuickSettings");
     let status_box = by_class(quick_settings, "panel-status-indicators-box");
     assert_eq!(
-        status_box["style"]["spacing"].as_f64(),
-        Some(pixels("panel-status-spacing", em))
+        number(&status_box["style"]["spacing"]),
+        pixels("panel-status-spacing", em)
     );
 }
 

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Loads the compiled theme into GTK.
-
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gniri_config::Style;
@@ -12,10 +11,6 @@ use gniri_theme::Variant;
 use gtk::prelude::*;
 use gtk::{gdk, gio};
 
-/// The stylesheet the shell has for a style setting and the desktop's
-/// colour scheme. GNOME Shell's `getStyleVariant` (main.js), whose session
-/// modes have the same four settings; an ordinary session's is
-/// "prefer-dark", and gniri's default is GNOME Classic's "prefer-light".
 pub fn variant(style: Style, scheme: ColorScheme) -> Variant {
     match style {
         Style::Dark => Variant::Dark,
@@ -32,15 +27,24 @@ thread_local! {
     static THEME: RefCell<Option<(Variant, gtk::CssProvider)>> = const { RefCell::new(None) };
 }
 
-/// A design token of the theme in use (of the dark one before any is).
-/// The token `name`, a length in pixels.
+/// The length `name` of the theme. Both themes have the same lengths.
 pub fn pixels(name: &str) -> i32 {
-    gniri_theme::token(name)
-        .and_then(|value| value.strip_suffix("px"))
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0)
+    token(name).and_then(length).unwrap_or(0)
 }
 
+fn length(token: &str) -> Option<i32> {
+    token.strip_suffix("px")?.parse().ok()
+}
+
+/// The colour `name` of the theme in use. The theme can change under a
+/// widget, so this is for when something is drawn.
+pub fn colour(name: &str) -> gdk::RGBA {
+    token(name)
+        .and_then(|value| gdk::RGBA::parse(value).ok())
+        .unwrap_or(gdk::RGBA::WHITE)
+}
+
+/// A design token of the theme in use (of the dark one before any is).
 pub fn token(name: &str) -> Option<&'static str> {
     match THEME.with_borrow(|theme| theme.as_ref().map(|(variant, _)| *variant)) {
         Some(Variant::Light) => gniri_theme::light_token(name),
@@ -49,10 +53,8 @@ pub fn token(name: &str) -> Option<&'static str> {
 }
 
 fn provider(variant: Variant) -> gtk::CssProvider {
-    // CSS that GTK cannot parse is reported on stderr with its location.
-    // With `GNIRI_STRICT_CSS=1` (set by the test harness) it aborts
-    // instead, so a bad rule cannot slip through as a silently unstyled
-    // widget.
+    // Set by the test harness, where a bad rule must not slip through as a
+    // widget without its style.
     let strict = std::env::var_os("GNIRI_STRICT_CSS").is_some_and(|value| value == "1");
 
     let provider = gtk::CssProvider::new();
@@ -126,10 +128,9 @@ fn read_scheme(settings: &gio::Settings) -> ColorScheme {
 /// colour scheme ask for, for as long as it lives.
 pub struct Follower {
     style: Rc<Cell<Style>>,
-    /// The desktop's setting; absent in a scene, and where GNOME's
-    /// settings are not installed.
+    /// Absent in a scene, and where GNOME's settings are not installed.
     settings: Option<gio::Settings>,
-    /// What a scene says the colour scheme is.
+    /// The colour scheme without those.
     fixed: ColorScheme,
 }
 
@@ -142,16 +143,14 @@ impl Follower {
         self.settings.as_ref().map_or(self.fixed, read_scheme)
     }
 
-    /// Takes a changed style setting into use.
     pub fn set_style(&self, style: Style) {
         self.style.set(style);
         Self::apply(style, self.scheme());
     }
 }
 
-/// Chooses the stylesheet now and whenever the desktop's colour scheme
-/// changes. A scene's colour scheme is the scene's: nothing of the
-/// desktop's is read there.
+/// Chooses the stylesheet now and whenever the desktop's colour scheme changes.
+/// In a scene, nothing of the desktop's is read.
 pub fn follow(style: Style, fixture: Option<&Fixture>) -> Follower {
     let style = Rc::new(Cell::new(style));
     let follower = match fixture {
@@ -188,31 +187,17 @@ pub fn follow(style: Style, fixture: Option<&Fixture>) -> Follower {
     follower
 }
 
-/// Adds one extra rule for the default display, above the theme.
-pub fn add_rule(css: &str) {
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(css);
-    gtk::style_context_add_provider_for_display(
-        &gdk::Display::default().expect("GTK is initialised, so there is a display"),
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-    );
-}
-
 thread_local! {
-    /// The rules [`set_rule`] has in place, by name.
-    static NAMED_RULES: RefCell<Vec<(&'static str, gtk::CssProvider)>> =
-        const { RefCell::new(Vec::new()) };
+    /// What [`set_rule`] has in place, by name.
+    static RULES: RefCell<HashMap<String, gtk::CssProvider>> = RefCell::default();
 }
 
-/// Like [`add_rule`] for a rule that changes: the rule called `name`
-/// replaces the one of that name from before. Empty `css` only takes that
-/// one away.
-pub fn set_rule(name: &'static str, css: &str) {
+/// Adds the rule `css` above the theme, in place of the one that was called
+/// `name` before. Empty `css` only takes that one away.
+pub fn set_rule(name: &str, css: &str) {
     let display = gdk::Display::default().expect("GTK is initialised, so there is a display");
-    NAMED_RULES.with_borrow_mut(|rules| {
-        if let Some(index) = rules.iter().position(|(other, _)| *other == name) {
-            let (_, old) = rules.swap_remove(index);
+    RULES.with_borrow_mut(|rules| {
+        if let Some(old) = rules.remove(name) {
             gtk::style_context_remove_provider_for_display(&display, &old);
         }
         if css.is_empty() {
@@ -225,13 +210,56 @@ pub fn set_rule(name: &'static str, css: &str) {
             &provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
         );
-        rules.push((name, provider));
+        rules.insert(name.to_owned(), provider);
     });
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+
+    fn read_sources(directory: &Path, sources: &mut String) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                read_sources(&path, sources);
+            } else {
+                sources.push_str(&std::fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn the_themes_have_every_length_and_colour_the_code_names() {
+        let mut sources = String::new();
+        read_sources(
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            &mut sources,
+        );
+        let names_given_to = |function: &str| -> Vec<&str> {
+            let names: Vec<&str> = sources
+                .split(&format!("{function}("))
+                .skip(1)
+                .filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next())
+                .collect();
+            assert!(!names.is_empty(), "nothing calls {function}");
+            names
+        };
+        for name in names_given_to("pixels") {
+            let dark = gniri_theme::token(name).and_then(length);
+            let light = gniri_theme::light_token(name).and_then(length);
+            assert!(dark.is_some(), "no length {name}");
+            assert_eq!(dark, light, "{name}");
+        }
+        for name in names_given_to("colour") {
+            for token in [gniri_theme::token(name), gniri_theme::light_token(name)] {
+                let colour = token.map(gdk::RGBA::parse);
+                assert!(matches!(colour, Some(Ok(_))), "no colour {name}");
+            }
+        }
+    }
 
     #[test]
     fn the_shell_follows_the_style_setting_and_the_colour_scheme() {

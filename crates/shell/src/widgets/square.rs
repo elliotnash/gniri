@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A container that is as wide as it is tall. Port of `ShellSquareBin`
-//! (src/shell-square-bin.c), which GNOME's `BaseIcon` is: an icon with its
-//! label under it asks for a square as large as its longer side.
+//! A container that asks for a square as large as its child's longer side.
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -33,8 +31,6 @@ mod imp {
 
     impl WidgetImpl for SquareBin {
         fn measure(&self, _orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
-            // `shell_square_bin_get_preferred_width`: the larger of the
-            // child's two sizes, whichever way is asked.
             let Some(child) = self.child.borrow().clone() else {
                 return (0, 0, -1, -1);
             };

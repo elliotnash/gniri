@@ -1,30 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The app grid: every installed application and folder, a page at a time,
-//! and the same for the inside of a folder. Port of `AppDisplay`,
-//! `FolderView`, `BaseAppView` and `AppGrid` (appDisplay.js), `IconGrid`
-//! (iconGrid.js) and `PageIndicators` (pageIndicators.js), without the
-//! icons' menus.
-//!
-//! Widget tree, with the actors it stands for:
-//!
-//! ```text
-//! box.app-display                       AppDisplay, or a FolderView
-//!   GniriIconGrid.icon-grid             the scroll view and its AppGrid
-//!     button.overview-tile ...            AppIcon, FolderIcon (overview/icon.rs)
-//!     button.page-navigation-arrow        the arrow to the page before
-//!     button.page-navigation-arrow        and to the page after
-//!   box.page-indicators                 PageIndicators
-//!     button.page-indicator
-//!       box.page-indicator-icon
-//! ```
-//!
-//! What is shown comes from the applications' arrangement
-//! (`gniri_services::apps::layout`); dragging an icon changes it
-//! (`overview/drag.rs`), and while a drag is under way the grid shows the
-//! icons where they would be after it ([`AppView::preview`]).
-
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -35,9 +11,11 @@ use gniri_services::niri;
 use gtk::glib;
 use gtk::subclass::prelude::*;
 
-use super::icon::{Tile, set_class};
+use super::icon::Tile;
 use super::layout::{self, DropTarget, Grid, GridKind, GridStyle};
 use crate::services::Services;
+use crate::widgets::motion::{self, Eased};
+use crate::widgets::set_class;
 use crate::widgets::snap;
 
 /// `.icon-grid` in the theme (crates/theme/scss/widgets/_app-grid.scss).
@@ -52,17 +30,12 @@ const STYLE: GridStyle = GridStyle {
     page_padding_left: 18.0,
     page_padding_right: 18.0,
 };
-/// iconGrid.js `PAGE_SWITCH_TIME`.
 const PAGE_SWITCH_TIME_MS: u32 = 300;
-/// appDisplay.js `SCROLL_TIMEOUT_TIME`: at most one page per this long.
+/// At most one page per this long.
 const SCROLL_INTERVAL: Duration = Duration::from_millis(150);
-/// The largest of iconGrid.js `IconSize`, which the grid starts from.
 const LARGEST_ICON: i32 = layout::GRID_ICON_SIZES[0];
-/// How long an icon takes to move to another place: Clutter's default
-/// easing time, which `animateIconPosition` keeps.
 const ICON_MOVE_TIME_MS: f64 = 250.0;
-/// iconGrid.js `ICON_POSITION_DELAY`: each icon that moves starts this
-/// much after the one before.
+/// Each icon that moves starts this much after the one before.
 const ICON_POSITION_DELAY_MS: f64 = 10.0;
 
 /// Where an icon that is moving set out from, and how many milliseconds
@@ -91,16 +64,14 @@ mod imp {
         /// The page that shows, or is being turned to.
         pub(super) page: Cell<usize>,
         /// Where the turning is: `page` once it has arrived.
-        pub(super) position: Cell<f64>,
-        pub(super) animation: RefCell<Option<adw::TimedAnimation>>,
+        pub(super) position: OnceCell<Eased>,
         /// Where each icon was last put, through every page.
         pub(super) placed: RefCell<Vec<Option<(f64, f64)>>>,
         /// Where each icon that is moving set out from, and how long after
         /// the start it sets out.
         pub(super) moving: RefCell<Vec<Departure>>,
         /// Milliseconds since the icons started moving.
-        pub(super) moved_for: Cell<f64>,
-        pub(super) move_animation: RefCell<Option<adw::TimedAnimation>>,
+        pub(super) moved_for: OnceCell<Eased>,
         pub(super) icon_size: Cell<i32>,
         /// How the last layout came out.
         pub(super) geometry: Cell<Option<Grid>>,
@@ -119,8 +90,19 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
             self.icon_size.set(LARGEST_ICON);
+            let obj = self.obj();
             // A page being turned is cut off at the grid's edge.
-            self.obj().set_overflow(gtk::Overflow::Hidden);
+            obj.set_overflow(gtk::Overflow::Hidden);
+            let relayout = || {
+                let obj = obj.downgrade();
+                move |_| {
+                    if let Some(obj) = obj.upgrade() {
+                        obj.queue_allocate();
+                    }
+                }
+            };
+            let _ = self.position.set(Eased::new(&*obj, 0.0, relayout()));
+            let _ = self.moved_for.set(Eased::new(&*obj, 0.0, relayout()));
         }
 
         fn dispose(&self) {
@@ -136,6 +118,25 @@ mod imp {
     }
 
     impl IconGrid {
+        pub(super) fn position(&self) -> f64 {
+            self.position.get().map_or(0.0, Eased::value)
+        }
+
+        /// Where icon `index` is drawn on its way to `target`.
+        pub(super) fn on_its_way(&self, index: usize, target: (f64, f64)) -> (f64, f64) {
+            match self.moving.borrow().get(index).copied().flatten() {
+                Some((from, delay)) => {
+                    let moved_for = self.moved_for.get().map_or(0.0, Eased::value);
+                    let done = ease((moved_for - delay) / ICON_MOVE_TIME_MS);
+                    (
+                        from.0 + (target.0 - from.0) * done,
+                        from.1 + (target.1 - from.1) * done,
+                    )
+                }
+                None => target,
+            }
+        }
+
         /// The side of an item's square as it is now.
         fn child_size(&self) -> Option<i32> {
             let tiles = self.tiles.borrow();
@@ -182,8 +183,8 @@ mod imp {
             let icon = self.icon_size.get();
             let child = self.child_size().unwrap_or(icon);
 
-            // `IconGridLayout._findBestIconSize`: the largest icons whose
-            // items fit. An item is this much larger than its icon.
+            // The largest icons whose items fit. An item is this much larger
+            // than its icon.
             let extra = child - icon;
             let best = layout::grid_icon_size(size, &STYLE, f64::from(arrow), kind, |icon| {
                 f64::from(icon + extra)
@@ -208,9 +209,7 @@ mod imp {
 
             let grid = layout::grid(size, &STYLE, f64::from(arrow), f64::from(child), kind);
             let tiles = self.tiles.borrow();
-            let position = self.position.get();
-            let moved_for = self.moved_for.get();
-            let moving = self.moving.borrow();
+            let position = self.position();
             let mut placed = vec![None; tiles.len()];
             let mut laid_out = vec![false; tiles.len()];
             let scale = snap::scale(&*obj).unwrap_or(1.0);
@@ -227,14 +226,8 @@ mod imp {
                 // Through every page, as if they lay side by side.
                 let target = (f64::from(x) + page as f64 * size.0, f64::from(y));
                 placed[index] = Some(target);
-                // How far it still is from there.
-                let away = match moving.get(index).copied().flatten() {
-                    Some((from, delay)) => {
-                        let left = 1.0 - ease((moved_for - delay) / ICON_MOVE_TIME_MS);
-                        ((from.0 - target.0) * left, (from.1 - target.1) * left)
-                    }
-                    None => (0.0, 0.0),
-                };
+                let now = self.on_its_way(index, target);
+                let away = (now.0 - target.0, now.1 - target.1);
                 let turned = (page as f64 - position) * size.0;
                 let x = f64::from(x) + snap::whole(turned + away.0, scale);
                 let y = f64::from(y) + snap::whole(away.1, scale);
@@ -252,11 +245,9 @@ mod imp {
                     tile.button.set_child_visible(false);
                 }
             }
-            drop(moving);
             self.placed.replace(placed);
 
-            // The arrows are centred in the bands at the sides
-            // (`BaseAppViewGridLayout.vfunc_allocate`).
+            // The arrows are centred in the bands at the sides.
             if let Some([previous, next]) = self.arrows.borrow().as_ref() {
                 let band = grid.indicators_width;
                 let inset = ((band - f64::from(arrow)) / 2.0).max(0.0);
@@ -330,48 +321,31 @@ impl IconGrid {
     }
 
     /// Lays the icons out in `order` (`None`: their own), moving each that
-    /// changes place to its new one (`animateIconPosition`).
+    /// changes place to its new one.
     fn set_order(&self, order: Option<Vec<Slot>>) {
         let imp = self.imp();
         if *imp.order.borrow() == order {
             return;
         }
-        let animated =
-            gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations());
+        let animated = motion::animated();
         // Where each icon is drawn now, mid-move or not: where it sets out
         // from.
-        let now: Vec<Option<(f64, f64)>> = {
-            let placed = imp.placed.borrow();
-            let moving = imp.moving.borrow();
-            let moved_for = imp.moved_for.get();
-            placed
-                .iter()
-                .enumerate()
-                .map(|(index, target)| {
-                    let target = (*target)?;
-                    Some(match moving.get(index).copied().flatten() {
-                        Some((from, delay)) => {
-                            let progress = (moved_for - delay) / ICON_MOVE_TIME_MS;
-                            let progress = 1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(2);
-                            (
-                                from.0 + (target.0 - from.0) * progress,
-                                from.1 + (target.1 - from.1) * progress,
-                            )
-                        }
-                        None => target,
-                    })
-                })
-                .collect()
-        };
+        let now: Vec<Option<(f64, f64)>> = imp
+            .placed
+            .borrow()
+            .iter()
+            .enumerate()
+            .map(|(index, target)| Some(imp.on_its_way(index, (*target)?)))
+            .collect();
         let old_slots = imp.slots();
         imp.order.replace(order);
         let new_slots = imp.slots();
-        if let Some(animation) = imp.move_animation.take() {
-            animation.pause();
-        }
+        let Some(moved_for) = imp.moved_for.get() else {
+            return;
+        };
         if !animated || !self.is_mapped() {
             imp.moving.replace(Vec::new());
-            self.queue_allocate();
+            moved_for.jump(0.0);
             return;
         }
         // Those whose place changed set out, one a little after another.
@@ -389,41 +363,18 @@ impl IconGrid {
             }
         }
         imp.moving.replace(moving);
-        imp.moved_for.set(0.0);
+        moved_for.jump(0.0);
         if changed == 0 {
-            self.queue_allocate();
             return;
         }
         let total = ICON_MOVE_TIME_MS + (changed - 1) as f64 * ICON_POSITION_DELAY_MS;
         let grid = self.downgrade();
-        let target = adw::CallbackAnimationTarget::new(move |value| {
+        moved_for.ease(total, total as u32, adw::Easing::Linear, move || {
             if let Some(grid) = grid.upgrade() {
-                grid.imp().moved_for.set(value);
+                grid.imp().moving.replace(Vec::new());
                 grid.queue_allocate();
             }
         });
-        let animation = adw::TimedAnimation::builder()
-            .widget(self)
-            .value_from(0.0)
-            .value_to(total)
-            .duration(total as u32)
-            .easing(adw::Easing::Linear)
-            .target(&target)
-            .build();
-        animation.connect_done({
-            let grid = self.downgrade();
-            move |_| {
-                if let Some(grid) = grid.upgrade() {
-                    grid.imp().moving.replace(Vec::new());
-                    grid.imp().move_animation.take();
-                    grid.queue_allocate();
-                }
-            }
-        });
-        animation.play();
-        if animation.state() == adw::AnimationState::Playing {
-            imp.move_animation.replace(Some(animation));
-        }
     }
 
     /// The columns and rows of a page, once the grid has been laid out.
@@ -442,56 +393,32 @@ impl IconGrid {
             .map_or(1, |grid| grid.pages(count))
     }
 
-    /// Turns to `page` (`IconGrid.goToPage`).
     fn set_page(&self, page: usize) {
         let imp = self.imp();
-        if imp.page.replace(page) == page && imp.animation.borrow().is_none() {
-            return;
-        }
-        if let Some(animation) = imp.animation.take() {
-            animation.pause();
-        }
         let target = page as f64;
-        if imp.position.get() == target {
+        if imp.page.replace(page) == page && !self.turning() {
             return;
         }
-        let grid = self.downgrade();
-        let callback = adw::CallbackAnimationTarget::new(move |value| {
-            if let Some(grid) = grid.upgrade() {
-                grid.imp().position.set(value);
-                grid.queue_allocate();
-            }
-        });
-        let animation = adw::TimedAnimation::builder()
-            .widget(self)
-            .value_from(imp.position.get())
-            .value_to(target)
-            .duration(PAGE_SWITCH_TIME_MS)
-            .easing(adw::Easing::EaseOutCubic)
-            .target(&callback)
-            .build();
-        animation.connect_done({
-            let grid = self.downgrade();
-            move |_| {
-                if let Some(grid) = grid.upgrade() {
-                    grid.imp().animation.take();
-                }
-            }
-        });
-        animation.play();
-        // With animations off it is done already, and `done` has run.
-        if animation.state() == adw::AnimationState::Playing {
-            imp.animation.replace(Some(animation));
+        let Some(position) = imp.position.get() else {
+            return;
+        };
+        if position.value() == target {
+            position.jump(target);
+        } else {
+            position.ease(
+                target,
+                PAGE_SWITCH_TIME_MS,
+                adw::Easing::EaseOutCubic,
+                || {},
+            );
         }
     }
 
-    /// Whether a page is being turned.
     fn turning(&self) -> bool {
-        self.imp().animation.borrow().is_some()
+        self.imp().position() != self.imp().page.get() as f64
     }
 }
 
-/// Which grid a view is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     /// Every application and folder.
@@ -585,6 +512,15 @@ fn programs(niri: &niri::State) -> Vec<(Option<String>, Option<String>)> {
     programs.sort_unstable();
     programs.dedup();
     programs
+}
+
+/// The icon the arrow keys are on in `view`, while it shows.
+fn selected_in(view: View, overview: &super::Overview) -> Option<usize> {
+    let shows = match view {
+        View::Apps => overview.apps && !overview.searching() && overview.folder.is_none(),
+        View::Folder => overview.folder.is_some(),
+    };
+    overview.selected.filter(|_| shows)
 }
 
 /// The applications of folder `id` as the grid has them.
@@ -697,11 +633,15 @@ impl Inner {
                     if let Shown::App { running, .. } = item {
                         tile.set_running(*running);
                     }
-                    tile.set_selected(false);
                     tile
                 })
                 .collect();
             self.grid.set_tiles(tiles);
+            let selected = self
+                .services
+                .overview
+                .with(|overview| selected_in(self.view, overview));
+            self.select(selected);
         }
         self.shown.replace(wanted);
         self.pages_changed();
@@ -715,8 +655,7 @@ impl Inner {
         }
     }
 
-    /// A folder's icon is not there while its dialog is open
-    /// (`FolderIcon._ensureFolderDialog`).
+    /// A folder's icon is not there while its dialog is open.
     fn hide_open_folder(&self) {
         if self.view != View::Apps {
             return;
@@ -731,7 +670,7 @@ impl Inner {
                 // Faded out as the dialog opens, and back in as it
                 // closes (the theme's transitions).
                 let hidden = open.as_deref() == Some(id.as_str());
-                super::icon::set_class(&tile.button, "folder-open", hidden);
+                set_class(&tile.button, "folder-open", hidden);
             }
         }
     }
@@ -745,9 +684,8 @@ impl Inner {
                 tile.button.connect_clicked({
                     let (services, id) = (Rc::clone(&self.services), id.clone());
                     move |_| {
-                        let app = services.apps.state.with(|apps| apps.app(&id).cloned());
-                        if let Some(app) = app {
-                            super::activate_app(&services, &app);
+                        if services.apps.state.with(|apps| apps.app(&id).is_some()) {
+                            super::activate_app(&services, &id);
                         }
                     }
                 });
@@ -830,7 +768,7 @@ impl Inner {
             self.indicators.append(&indicator);
             count += 1;
         }
-        // `PageIndicators.setNPages`: one page needs no dots.
+        // One page needs no dots.
         self.indicators
             .set_opacity(if pages > 1 { 1.0 } else { 0.0 });
         self.show_page(page.min(pages - 1));
@@ -902,7 +840,6 @@ impl AppView {
         )
     }
 
-    /// The item at `index`.
     pub fn item_at(&self, index: usize) -> Option<Shown> {
         self.inner.shown.borrow().get(index).cloned()
     }
@@ -912,7 +849,6 @@ impl AppView {
         self.inner.grid.clone().upcast()
     }
 
-    /// The tile at `index`.
     pub fn tile(&self, index: usize) -> Option<Tile> {
         self.inner.grid.imp().tiles.borrow().get(index).cloned()
     }
@@ -984,7 +920,6 @@ impl AppView {
         }
     }
 
-    /// The columns of a page.
     pub fn columns(&self) -> usize {
         self.inner.grid.shape().map_or(1, |(columns, _)| columns)
     }
@@ -1089,7 +1024,7 @@ pub fn build(services: &Rc<Services>, view: View) -> AppView {
         move |_| turn()
     });
 
-    // Scrolling turns the page (`BaseAppView._onScroll`).
+    // Scrolling turns the page.
     let scroll = gtk::EventControllerScroll::new(
         gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
     );
@@ -1132,13 +1067,6 @@ pub fn build(services: &Rc<Services>, view: View) -> AppView {
                 inner.sync();
             }
         }
-    };
-    let selected_here = move |overview: &super::Overview| {
-        let shows = match view {
-            View::Apps => overview.apps && !overview.searching() && overview.folder.is_none(),
-            View::Folder => overview.folder.is_some(),
-        };
-        overview.selected.filter(|_| shows)
     };
     let subscriptions = vec![
         services
@@ -1187,14 +1115,16 @@ pub fn build(services: &Rc<Services>, view: View) -> AppView {
                 }
             },
         ),
-        services.overview.select(selected_here, {
-            let inner = Rc::downgrade(&inner);
-            move |selected| {
-                if let Some(inner) = inner.upgrade() {
-                    inner.select(*selected);
+        services
+            .overview
+            .select(move |overview| selected_in(view, overview), {
+                let inner = Rc::downgrade(&inner);
+                move |selected| {
+                    if let Some(inner) = inner.upgrade() {
+                        inner.select(*selected);
+                    }
                 }
-            }
-        }),
+            }),
     ];
 
     super::icon::on_theme_changed(&widget, {
@@ -1218,8 +1148,7 @@ mod tests {
     use super::*;
 
     /// The grid's lengths are in the code because GTK has no style
-    /// properties for them; the theme lists the same ones, from the same
-    /// variables as the rest of GNOME's stylesheet.
+    /// properties for them; the theme lists the same ones.
     #[test]
     fn the_grid_lengths_are_the_themes() {
         let lengths = |name: &str| -> Vec<f64> {

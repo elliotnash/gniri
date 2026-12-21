@@ -3,16 +3,16 @@
 //! One set of surfaces per output, kept in step with outputs coming and
 //! going and with the settings changing.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gniri_config::Config;
 use gniri_core::Subscription;
 use gniri_services::niri::Screen;
-use gtk::{gdk, gio};
+use gtk::gdk;
 
-use crate::ready::ReadyTracker;
+use crate::monitors;
 use crate::services::Services;
 use crate::surfaces::banner::{self, Banner, Tray};
 use crate::surfaces::osd::{self, Osd};
@@ -130,14 +130,6 @@ impl Changes {
     }
 }
 
-/// Whether the compositor has said what `monitor` is. GTK lists an output
-/// that is plugged in before that, and an output's connector name comes
-/// before its geometry.
-fn described(monitor: &gdk::Monitor) -> bool {
-    let geometry = monitor.geometry();
-    geometry.width() > 0 && geometry.height() > 0
-}
-
 fn screen(monitor: &gdk::Monitor) -> Option<Screen> {
     let geometry = monitor.geometry();
     Some(Screen {
@@ -165,20 +157,17 @@ pub struct Outputs {
     outputs: RefCell<Vec<Output>>,
     /// Shows notification banners on the focused output.
     tray: RefCell<Option<Tray>>,
+    watch: RefCell<Option<monitors::Watch>>,
     config: RefCell<Option<Subscription>>,
-    /// Set by a test: behave as if every output had been unplugged.
-    unplugged: Cell<bool>,
 }
 
 impl Outputs {
     /// Builds the surfaces for every output there is now and keeps doing so
-    /// as outputs appear and disappear. `ready` hears about the surfaces of
-    /// the outputs present at the start.
+    /// as outputs appear and disappear.
     pub fn start(
         app: &adw::Application,
         services: &Rc<Services>,
         wallpaper_for: impl Fn(&Config) -> Option<WallpaperSource> + 'static,
-        ready: &ReadyTracker,
     ) -> Rc<Self> {
         let config = services.config.get();
         let outputs = Rc::new(Self {
@@ -189,42 +178,25 @@ impl Outputs {
             applied: RefCell::new(config),
             outputs: RefCell::new(Vec::new()),
             tray: RefCell::new(None),
+            watch: RefCell::new(None),
             config: RefCell::new(None),
-            unplugged: Cell::new(false),
         });
 
-        let monitors = gdk::Display::default()
-            .expect("GTK is initialised, so there is a display")
-            .monitors();
-        for monitor in monitors.iter::<gdk::Monitor>().filter_map(Result::ok) {
-            outputs.watch(&monitor);
-        }
-        outputs.sync(&monitors);
-        for output in outputs.outputs.borrow().iter() {
-            for window in output.windows() {
-                ready.watch(window);
-            }
-        }
+        outputs.sync();
 
         outputs.tray.replace(Some(Tray::start(services, {
             let outputs = Rc::downgrade(&outputs);
             move || outputs.upgrade().and_then(|outputs| outputs.banner())
         })));
 
-        monitors.connect_items_changed({
+        outputs.watch.replace(Some(monitors::watch({
             let outputs = Rc::downgrade(&outputs);
-            move |monitors, position, _, added| {
-                let Some(outputs) = outputs.upgrade() else {
-                    return;
-                };
-                for index in position..position + added {
-                    if let Some(monitor) = monitors.item(index).and_downcast::<gdk::Monitor>() {
-                        outputs.watch(&monitor);
-                    }
+            move || {
+                if let Some(outputs) = outputs.upgrade() {
+                    outputs.sync();
                 }
-                outputs.sync(monitors);
             }
-        });
+        })));
         outputs.config.replace(Some(services.config.subscribe({
             let outputs = Rc::downgrade(&outputs);
             move |config| {
@@ -236,26 +208,14 @@ impl Outputs {
         outputs
     }
 
-    fn watch(self: &Rc<Self>, monitor: &gdk::Monitor) {
-        let outputs = Rc::downgrade(self);
-        monitor.connect_geometry_notify(move |monitor| {
-            if let Some(outputs) = outputs.upgrade() {
-                outputs.sync(&monitor.display().monitors());
-            }
-        });
+    /// The surfaces that are mapped from the start.
+    pub fn windows(&self) -> Vec<gtk::ApplicationWindow> {
+        let outputs = self.outputs.borrow();
+        outputs.iter().flat_map(Output::windows).cloned().collect()
     }
 
-    fn sync(&self, monitors: &gio::ListModel) {
-        let present: Vec<gdk::Monitor> = if self.unplugged.get() {
-            Vec::new()
-        } else {
-            monitors
-                .iter::<gdk::Monitor>()
-                .filter_map(Result::ok)
-                .filter(described)
-                .collect()
-        };
-
+    fn sync(&self) {
+        let present = monitors::present();
         self.services
             .set_screens(present.iter().filter_map(screen).collect());
 
@@ -296,16 +256,6 @@ impl Outputs {
         // Nor has a banner that was up there.
         if let Some(tray) = &*self.tray.borrow() {
             tray.outputs_changed();
-        }
-    }
-
-    /// For tests, which have one output that cannot be unplugged: with
-    /// `true`, takes every output's surfaces away as if all outputs had
-    /// gone; with `false`, builds them again for the outputs there are.
-    pub fn set_unplugged(&self, unplugged: bool) {
-        self.unplugged.set(unplugged);
-        if let Some(display) = gdk::Display::default() {
-            self.sync(&display.monitors());
         }
     }
 
@@ -435,42 +385,41 @@ impl Outputs {
         self.outputs.replace(outputs);
     }
 
-    /// Shows `content` on every output's on-screen display, as GNOME does
-    /// for the volume and brightness keys.
+    /// Shows `content` on every output's on-screen display.
     pub fn show_osd(&self, content: &osd::Content) {
         for output in self.outputs.borrow().iter() {
             output.osd.show(content);
         }
     }
 
-    /// The banner surface of the output the user is looking at: the one
-    /// with niri's focused workspace, or else the first with a panel. GNOME
-    /// shows banners on its primary monitor, which niri does not have.
-    fn banner(&self) -> Option<Banner> {
+    /// The output the user is looking at, of those that `fit`: the one with
+    /// niri's focused workspace, else the first with a panel. niri has no
+    /// primary output.
+    fn focused(&self, fit: impl Fn(&Output) -> bool) -> Option<Ref<'_, Output>> {
         let focused = self.services.niri.with(|niri| niri.focused_output.clone());
-        let outputs = self.outputs.borrow();
-        let output = outputs
-            .iter()
-            .find(|output| {
-                focused.is_some() && output.monitor.connector().as_deref() == focused.as_deref()
-            })
-            .or_else(|| outputs.iter().find(|output| output.panel.is_some()))
-            .or(outputs.first())?;
-        Some(output.banner.clone())
+        let focused = focused.as_deref();
+        Ref::filter_map(self.outputs.borrow(), |outputs| {
+            let fitting = || outputs.iter().filter(|output| fit(output));
+            fitting()
+                .find(|output| focused.is_some() && output.name().as_deref() == focused)
+                .or_else(|| fitting().find(|output| output.panel.is_some()))
+                .or_else(|| fitting().next())
+        })
+        .ok()
     }
 
-    /// The Claude indicator of the output the user is looking at that has
-    /// a panel: what the Claude menu and its cards open under. The output
-    /// with niri's focused workspace, else the first with a panel.
+    /// Connector name of the output the user is looking at.
+    pub fn focused_output(&self) -> Option<String> {
+        self.focused(|_| true)?.name()
+    }
+
+    fn banner(&self) -> Option<Banner> {
+        Some(self.focused(|_| true)?.banner.clone())
+    }
+
+    /// The Claude indicator the Claude menu and its cards open under.
     pub fn claude_indicator(&self) -> Option<ClaudeSpot> {
-        let focused = self.services.niri.with(|niri| niri.focused_output.clone());
-        let outputs = self.outputs.borrow();
-        let with_panel = |output: &&Output| output.panel.is_some();
-        let output = outputs
-            .iter()
-            .filter(with_panel)
-            .find(|output| focused.is_some() && output.name() == focused)
-            .or_else(|| outputs.iter().find(with_panel))?;
+        let output = self.focused(|output| output.panel.is_some())?;
         let panel = output.panel.as_ref()?;
         Some(ClaudeSpot {
             output: output.name(),
@@ -480,15 +429,10 @@ impl Outputs {
         })
     }
 
-    /// Connector name of the first output that has a panel: where a menu
-    /// opens when nobody says which output.
-    pub fn default_output(&self) -> Option<String> {
-        let outputs = self.outputs.borrow();
-        let output = outputs
-            .iter()
-            .find(|output| output.panel.is_some())
-            .or(outputs.first())?;
-        output.name()
+    /// Connector name of the output the user is looking at, of those with a
+    /// panel.
+    pub fn focused_panel(&self) -> Option<String> {
+        self.focused(|output| output.panel.is_some())?.name()
     }
 }
 

@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What kind of security an access point asks for.
-//!
-//! GNOME Shell takes the strongest security type that libnm considers valid
-//! for the access point and the adapter together
-//! (`WirelessNetwork._getApSecurityType` in `status/network.js`). The check is
-//! libnm's `nm_utils_security_valid`, ported here for the case the shell uses
-//! (an access point is given).
+//! What kind of security an access point asks for: the strongest type that
+//! libnm's `nm_utils_security_valid` takes for the access point and the
+//! adapter together.
 
 /// `NM80211ApFlags`.
 const PRIVACY: u32 = 0x1;
@@ -90,20 +86,19 @@ impl Security {
             .find(|security| security.is_valid(access_point, capabilities))
     }
 
-    /// The menu shows a lock. Port of `WirelessNetwork.secure`: opportunistic
-    /// encryption needs no credentials, so it does not count.
+    /// The menu shows a lock. Opportunistic encryption needs no
+    /// credentials, so it does not count.
     pub fn is_secure(self) -> bool {
         !matches!(self, Self::None | Self::Owe)
     }
 
-    /// A password is all it takes to join. Port of
-    /// `WirelessNetwork.canAutoconnect`: enterprise networks need settings
-    /// that only the Settings application can ask for.
+    /// A password is all it takes to join. Enterprise networks need
+    /// settings that only the Settings application can ask for.
     pub fn can_autoconnect(self) -> bool {
         !matches!(self, Self::WpaEnterprise | Self::Wpa2Enterprise)
     }
 
-    /// Port of `nm_utils_security_valid` with `have_ap` true.
+    /// `nm_utils_security_valid` with `have_ap` true.
     fn is_valid(self, access_point: Flags, capabilities: u32) -> bool {
         let Flags {
             flags,
@@ -176,8 +171,8 @@ impl Security {
 }
 
 /// The adapter has a pairwise and a group cipher the access point offers.
-/// Port of libnm's `device_supports_ap_ciphers`; static WEP uses group
-/// ciphers only.
+/// As libnm's `device_supports_ap_ciphers`; static WEP uses group ciphers
+/// only.
 fn supports_ciphers(capabilities: u32, advertised: u32, static_wep: bool) -> bool {
     let both =
         |capability: u32, cipher: u32| capabilities & capability != 0 && advertised & cipher != 0;

@@ -1,73 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Tier 0 of the visual checks for the overview: theme tokens against the
-//! values GNOME Shell 51.1 (with blur-my-shell) computed for its dash,
-//! search entry, app grid and search results, as captured in
-//! `tests/visual/reference/gnome-51.1/metrics/`.
-//!
-//! Needs no display. Whether GTK lays the widgets out the same way is tier
-//! 1 (`cargo xtask diff dash`, `search-entry`, `page-indicators`,
-//! `page-arrow`, `search-apps`, `search-list`).
+//! The theme's tokens against what GNOME Shell computed for its own, as captured
+//! in `tests/visual/reference/gnome-51.1/metrics/`.
 
 mod common;
 
 use common::*;
-use serde_json::Value;
-
-/// A token of several lengths, such as a padding, each as GTK lays it out.
-fn lengths(name: &str, em: f64) -> Vec<f64> {
-    let value = gniri_theme::token(name).unwrap_or_else(|| panic!("no token {name}"));
-    value
-        .split_whitespace()
-        .map(|part| {
-            let pixels = match part.strip_suffix("em") {
-                Some(ems) => ems.parse::<f64>().expect("a number") * em,
-                None => part
-                    .strip_suffix("px")
-                    .unwrap_or(part)
-                    .parse()
-                    .unwrap_or_else(|_| panic!("token {name} is not lengths: {value}")),
-            };
-            pixels.floor()
-        })
-        .collect()
-}
-
-/// A colour of the reference against a token. An alpha such as 0.07 is
-/// 17.85 of 255: St keeps 17 where the token rounds up, so the two may be
-/// one apart.
-fn assert_colour(theirs: &Value, token: &str) {
-    let (theirs, ours) = (numbers(theirs), colour(token));
-    assert!(
-        theirs
-            .iter()
-            .zip(&ours)
-            .all(|(theirs, ours)| (theirs - ours).abs() <= 1.0),
-        "{token}: GNOME has {theirs:?}, the theme {ours:?}"
-    );
-}
-
-/// The top and right of a four-sided value, which is how the theme's
-/// two-length tokens are written.
-fn top_right(value: &Value) -> Vec<f64> {
-    let sides = numbers(value);
-    vec![sides[0], sides[1]]
-}
-
-fn number(value: &Value) -> f64 {
-    value
-        .as_f64()
-        .unwrap_or_else(|| panic!("expected a number, got {value}"))
-}
-
-/// A token that is a time, in milliseconds.
-fn milliseconds(name: &str) -> f64 {
-    let value = gniri_theme::token(name).unwrap_or_else(|| panic!("no token {name}"));
-    value
-        .strip_suffix("ms")
-        .and_then(|number| number.parse().ok())
-        .unwrap_or_else(|| panic!("token {name} is not a time: {value}"))
-}
 
 #[test]
 fn dash() {

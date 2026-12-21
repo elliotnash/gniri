@@ -1,29 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! NetworkManager, over the system bus.
-//!
-//! NetworkManager exports an object per device, access point and connection,
-//! and they come and go. Like libnm, the backend reads them all once through
-//! the object manager and then follows the service's signals, in the one
-//! order they were sent in, into [`System`]. What the shell sees is computed
-//! from that copy; only a saved connection's settings take a further call.
+//! NetworkManager, over the system bus. Its objects are read once and then
+//! followed through its signals, in the order they were sent, into
+//! [`System`]; only a saved connection's settings take a further call.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
-use futures_lite::{StreamExt, future};
-use zbus::fdo::{DBusProxy, ObjectManagerProxy};
-use zbus::message::Type;
-use zbus::names::{BusName, OwnedUniqueName};
+use futures_lite::StreamExt;
+use futures_lite::future::or;
 use zbus::proxy::CacheProperties;
-use zbus::{MatchRule, Message, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
+use zbus::{Message, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use super::system::{PROFILE, Profile, Request, System};
 use super::{Command, Event, State};
-use crate::bus::{merge, wake};
+use crate::bus::{self, Wakes};
+use crate::object_manager::{self, Change};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
+const OBJECTS: &str = "/org/freedesktop";
 
 /// How long changes collect before the shell hears of them. Access points
 /// arrive in bursts after a scan and their strengths change all the time;
@@ -78,27 +74,7 @@ trait SavedConnection {
     fn get_settings(&self) -> zbus::Result<HashMap<String, HashMap<String, OwnedVariant>>>;
 }
 
-/// Wakes the loop [`SETTLE`] after it asks. There is no runtime here to keep
-/// a timer, so a thread sleeps; it ends when the backend does.
-fn settle_timer() -> std::io::Result<(Sender<()>, Receiver<()>)> {
-    // One request can wait while another is slept on: a change that comes
-    // during the sleep may come after the report it leads to was made.
-    let (ask, asked) = async_channel::bounded::<()>(1);
-    let (tell, told) = async_channel::bounded::<()>(1);
-    std::thread::Builder::new()
-        .name("network-settle".to_owned())
-        .spawn(move || {
-            while asked.recv_blocking().is_ok() {
-                std::thread::sleep(SETTLE);
-                if tell.send_blocking(()).is_err() {
-                    break;
-                }
-            }
-        })?;
-    Ok((ask, told))
-}
-
-/// The name GNOME gives a profile's permission entry (`g_get_user_name`).
+/// The name a profile's permission entry is for.
 fn user_name() -> Option<String> {
     ["USER", "LOGNAME"]
         .into_iter()
@@ -121,10 +97,9 @@ fn describe(command: &Command) -> &'static str {
     }
 }
 
-#[derive(Clone)]
 enum Wake {
     /// NetworkManager came, went or was replaced; its new unique name.
-    Owner(Option<OwnedUniqueName>),
+    Owner(Option<String>),
     Signal(Message),
     Settled,
     Command(Command),
@@ -133,35 +108,29 @@ enum Wake {
 struct Backend {
     connection: zbus::Connection,
     manager: ManagerProxy<'static>,
-    objects: ObjectManagerProxy<'static>,
     events: Sender<Event>,
-    settle: Sender<()>,
+    /// When the shell is to hear of what changed.
+    settled: Option<Instant>,
     system: System,
     /// NetworkManager's unique name, which is what its signals carry.
-    owner: Option<OwnedUniqueName>,
+    owner: Option<String>,
     /// What the shell was last told.
     sent: Option<State>,
 }
 
 impl Backend {
     /// Starts over with the NetworkManager that now owns the name, if any.
-    async fn restart(&mut self, owner: Option<OwnedUniqueName>) {
+    async fn restart(&mut self, owner: Option<String>) {
         self.system = System::default();
         self.owner = owner;
-        if self.owner.is_none() {
-            return;
-        }
+        let Some(owner) = &self.owner else { return };
         // Signals sent since are waiting in the queue and are applied on
         // top of this, in order, so the copy ends up current.
-        match self.objects.get_managed_objects().await {
+        match object_manager::objects(&self.connection, owner, OBJECTS).await {
             Ok(objects) => {
                 self.system.running = true;
                 for (path, interfaces) in &objects {
-                    for (interface, properties) in interfaces {
-                        for (name, value) in properties {
-                            self.system.set(path, interface, name, value);
-                        }
-                    }
+                    self.system.add(path.as_str(), interfaces);
                 }
             }
             Err(error) => {
@@ -173,68 +142,37 @@ impl Backend {
     /// Folds a signal into the copy; says whether the shell could see a
     /// difference.
     fn signal(&mut self, message: &Message) -> bool {
-        let header = message.header();
-        // The stream's rule names the service, which zbus cannot check
-        // against a signal's sender; other backends' signals arrive on this
-        // connection too.
-        let sender = header.sender().map(|name| name.as_str());
-        if sender.is_none() || sender != self.owner.as_ref().map(|name| name.as_str()) {
+        if !bus::is_from(message, self.owner.as_deref()) {
             return false;
         }
-        let (Some(path), Some(interface), Some(member)) =
-            (header.path(), header.interface(), header.member())
-        else {
-            return false;
-        };
-        let body = message.body();
-        type Properties<'a> = HashMap<&'a str, Variant<'a>>;
-        match (interface.as_str(), member.as_str()) {
-            ("org.freedesktop.DBus.Properties", "PropertiesChanged") => {
-                let Ok((interface, changed, _)) =
-                    body.deserialize::<(&str, Properties<'_>, Vec<&str>)>()
-                else {
-                    return false;
-                };
-                let mut dirty = false;
-                for (name, value) in &changed {
-                    dirty |= self.system.set(path, interface, name, value);
+        match object_manager::change(message) {
+            Some(Change::Added { path, interfaces }) => self.system.add(&path, &interfaces),
+            Some(Change::Removed { path, interfaces }) => {
+                let mut known = false;
+                for interface in &interfaces {
+                    known |= self.system.remove(&path, interface);
                 }
-                dirty
+                known
             }
-            ("org.freedesktop.DBus.ObjectManager", "InterfacesAdded") => {
-                let Ok((path, interfaces)) =
-                    body.deserialize::<(ObjectPath<'_>, HashMap<&str, Properties<'_>>)>()
-                else {
-                    return false;
-                };
-                let mut dirty = false;
-                for (interface, properties) in &interfaces {
-                    for (name, value) in properties {
-                        dirty |= self.system.set(&path, interface, name, value);
-                    }
-                }
-                dirty
+            Some(Change::Properties {
+                path,
+                interface,
+                properties,
+            }) => self.system.update(&path, &interface, &properties),
+            None => {
+                let header = message.header();
+                let updated = header.interface().is_some_and(|name| name == PROFILE)
+                    && header.member().is_some_and(|name| name == "Updated");
+                updated
+                    && header
+                        .path()
+                        .is_some_and(|path| self.system.forget_settings(path))
             }
-            ("org.freedesktop.DBus.ObjectManager", "InterfacesRemoved") => {
-                let Ok((path, interfaces)) = body.deserialize::<(ObjectPath<'_>, Vec<&str>)>()
-                else {
-                    return false;
-                };
-                let mut dirty = false;
-                for interface in interfaces {
-                    dirty |= self.system.remove(&path, interface);
-                }
-                dirty
-            }
-            (PROFILE, "Updated") => self.system.forget_settings(path),
-            _ => false,
         }
     }
 
-    /// Asks to be woken once the changes have settled.
-    fn settle(&self) {
-        // Full means it has been asked already.
-        let _ = self.settle.try_send(());
+    fn settle(&mut self) {
+        self.settled.get_or_insert_with(|| Instant::now() + SETTLE);
     }
 
     /// Reads the settings of the saved connections that matter and are not
@@ -314,14 +252,6 @@ impl Backend {
             eprintln!("gniri: network: cannot {what}: {error}");
             return false;
         }
-        if let Request::Scan { device } = request {
-            let last_scan = self
-                .system
-                .devices
-                .get(&device)
-                .map(|device| device.last_scan);
-            self.system.scan = last_scan.map(|last_scan| (device, last_scan));
-        }
         true
     }
 
@@ -337,10 +267,10 @@ impl Backend {
                     .activate_connection(&path(profile)?, &path(device)?, &none)
                     .await?;
             }
-            // Port of `WirelessNetwork.activate`: NetworkManager fills the
-            // profile in from the access point, and asks the secret agent
-            // for a password it turns out to need. Someone who may not
-            // change settings for everybody gets a profile of their own.
+            // NetworkManager fills the profile in from the access point, and
+            // asks the secret agent for a password it turns out to need.
+            // Someone who may not change settings for everybody gets a
+            // profile of their own.
             Request::Join {
                 device,
                 access_point,
@@ -356,7 +286,6 @@ impl Backend {
                     .add_and_activate_connection(settings, &path(device)?, &path(access_point)?)
                     .await?;
             }
-            // Port of `NMDeviceItem._autoConnect`.
             Request::AutoConnect { device } => {
                 self.manager
                     .add_and_activate_connection(HashMap::new(), &path(device)?, &none)
@@ -388,8 +317,7 @@ impl Backend {
     }
 
     /// Whether the user may make connections for everybody without being
-    /// asked to authenticate: what GNOME asks polkit, from NetworkManager's
-    /// own answer.
+    /// asked to authenticate.
     async fn may_share(&self) -> bool {
         const MODIFY_SYSTEM: &str = "org.freedesktop.NetworkManager.settings.modify.system";
         self.manager
@@ -401,113 +329,70 @@ impl Backend {
     }
 }
 
-async fn serve(
-    connection: zbus::Connection,
-    events: Sender<Event>,
-    commands: Receiver<Command>,
-    signals: Receiver<Message>,
-) -> zbus::Result<()> {
-    let bus = DBusProxy::new(&connection).await?;
-    let owners = bus
-        .receive_name_owner_changed_with_args(&[(0, SERVICE)])
-        .await?;
-    let manager = ManagerProxy::builder(&connection)
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await?;
-    let objects = ObjectManagerProxy::builder(&connection)
-        .destination(SERVICE)
-        .path("/org/freedesktop")
-        .build()
-        .await?;
-    let (settle, settled) = settle_timer()?;
-    let mut backend = Backend {
-        connection,
-        manager,
-        objects,
-        events,
-        settle,
-        system: System::default(),
-        owner: None,
-        sent: None,
-    };
-
-    // NetworkManager is not started by asking for it, so this fails while
-    // it is not running.
-    let owner = bus.get_name_owner(BusName::try_from(SERVICE)?).await.ok();
-    backend.restart(owner).await;
-    if backend.report(true).await.is_err() {
-        return Ok(());
-    }
-
-    let mut wakes = merge(vec![
-        Box::pin(owners.map(|signal| {
-            let owner = signal
-                .args()
-                .ok()
-                .and_then(|args| args.new_owner().as_ref().map(|name| name.to_owned().into()));
-            Wake::Owner(owner)
-        })),
-        Box::pin(signals.map(Wake::Signal)),
-        wake(settled, Wake::Settled),
-        Box::pin(commands.map(Wake::Command)),
-    ]);
-    while let Some(wake) = wakes.next().await {
-        let sent = match wake {
-            Wake::Owner(owner) => {
-                backend.restart(owner).await;
-                backend.report(false).await
-            }
-            Wake::Signal(message) => {
-                if backend.signal(&message) {
-                    backend.settle();
-                }
-                Ok(())
-            }
-            Wake::Settled => backend.report(false).await,
-            Wake::Command(command) => {
-                if backend.command(&command).await {
-                    // Its effect arrives as signals; a scan is only noted.
-                    backend.settle();
-                    Ok(())
-                } else {
-                    backend.report(true).await
-                }
-            }
-        };
-        if sent.is_err() {
-            break; // The shell went away.
-        }
-    }
-    Ok(())
-}
-
 pub async fn run(
     connection: zbus::Connection,
     events: Sender<Event>,
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .sender(SERVICE)
-        .build()?;
-    let mut stream = MessageStream::for_match_rule(rule, &connection, None).await?;
-
-    // zbus stops reading the connection, for every backend on it, while a
-    // stream's queue is full. A scan fills this one faster than the loop
-    // empties it when the loop is waiting for a reply, which would then
-    // never be read. So the stream is drained into a queue without a bound
-    // whenever anything wakes the thread.
-    let (queue, signals) = async_channel::unbounded();
-    let drain = async move {
-        while let Some(message) = stream.next().await {
-            if let Ok(message) = message
-                && queue.send(message).await.is_err()
-            {
-                break;
+    let manager = ManagerProxy::builder(&connection)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
+    let owners = bus::follow_owner(&connection, SERVICE).await?;
+    let signals = bus::receive(&connection, bus::signals().sender(SERVICE)).await?;
+    let streams: Vec<Wakes<Wake>> = vec![
+        Box::pin(owners.map(Wake::Owner)),
+        Box::pin(signals.map(Wake::Signal)),
+        Box::pin(commands.map(Wake::Command)),
+    ];
+    let mut backend = Backend {
+        connection,
+        manager,
+        events,
+        settled: None,
+        system: System::default(),
+        owner: None,
+        sent: None,
+    };
+    bus::queued(streams, async |queue| {
+        loop {
+            let settled = async {
+                bus::until(backend.settled).await;
+                Ok(Wake::Settled)
+            };
+            let Ok(wake) = or(settled, queue.recv()).await else {
+                return;
+            };
+            let sent = match wake {
+                Wake::Owner(owner) => {
+                    backend.restart(owner).await;
+                    backend.report(false).await
+                }
+                Wake::Signal(message) => {
+                    if backend.signal(&message) {
+                        backend.settle();
+                    }
+                    Ok(())
+                }
+                Wake::Settled => {
+                    backend.settled = None;
+                    backend.report(false).await
+                }
+                Wake::Command(command) => {
+                    if backend.command(&command).await {
+                        // Its effect arrives as signals.
+                        backend.settle();
+                        Ok(())
+                    } else {
+                        backend.report(true).await
+                    }
+                }
+            };
+            if sent.is_err() {
+                return; // The shell went away.
             }
         }
-        Ok(())
-    };
-    future::or(drain, serve(connection, events, commands, signals)).await
+    })
+    .await;
+    Ok(())
 }

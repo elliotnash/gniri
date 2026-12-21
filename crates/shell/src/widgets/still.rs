@@ -3,7 +3,7 @@
 //! Pictures of what is slow to draw, to draw instead for as long as it stays
 //! the same.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 use gtk::prelude::*;
 use gtk::{gdk, graphene};
@@ -47,26 +47,26 @@ impl Picture {
 
 /// Pictures `P` of something that looks the same while its `look` is.
 pub struct Still<L, P> {
-    look: Cell<Option<L>>,
+    look: RefCell<Option<L>>,
     pictures: RefCell<Option<P>>,
 }
 
 impl<L, P> Default for Still<L, P> {
     fn default() -> Self {
         Self {
-            look: Cell::new(None),
+            look: RefCell::new(None),
             pictures: RefCell::new(None),
         }
     }
 }
 
-impl<L: Copy + PartialEq, P: Clone> Still<L, P> {
+impl<L: PartialEq, P: Clone> Still<L, P> {
     /// The pictures, taken once something has the same `look` for a second
     /// frame. Nothing while it changes, as a picture of each frame would
     /// only be more work, or where it has no look.
     pub fn pictures(&self, look: Option<L>, take: impl FnOnce() -> Option<P>) -> Option<P> {
-        if look.is_none() || self.look.replace(look) != look {
-            self.look.set(look);
+        if look.is_none() || *self.look.borrow() != look {
+            self.look.replace(look);
             self.pictures.take();
             return None;
         }
@@ -77,13 +77,13 @@ impl<L: Copy + PartialEq, P: Clone> Still<L, P> {
     /// even slower to draw where it would be drawn itself.
     pub fn at_once(&self, look: Option<L>, take: impl FnOnce() -> Option<P>) -> Option<P> {
         let mut pictures = self.pictures.borrow_mut();
-        if self.look.replace(look) != look {
+        if *self.look.borrow() != look {
             *pictures = None;
         }
-        self.look.set(look);
         if look.is_some() && pictures.is_none() {
             *pictures = take();
         }
+        self.look.replace(look);
         pictures.clone()
     }
 }

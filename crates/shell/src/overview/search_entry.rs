@@ -1,24 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The search entry at the top of the overview. Port of `SearchEntry` in
-//! `js/ui/search.js` and of the entry's part of `SearchController`
-//! (searchController.js).
-//!
-//! Widget tree, with the actors it stands for:
-//!
-//! ```text
-//! box.st-entry.search-entry           SearchEntry (an StEntry)
-//!   image.search-entry-icon             its primary icon
-//!   text                                its ClutterText
-//!     placeholder                         StLabel.hint-text
-//!   image.search-entry-icon             its secondary icon, to clear it
-//! ```
-//!
-//! GNOME gives the entry the keyboard focus when the first letter is
-//! typed. Here the overview's surface has the keyboard for as long as it
-//! is open (docs/DECISIONS.md, S9) and the text field has the focus
-//! inside it all along, so the focused look is a style class that goes by
-//! whether anything is typed.
+//! The overview's surface has the keyboard while it is open
+//! (docs/DECISIONS.md, S9) and the text field has the focus all along, so the
+//! focused look is a style class that goes by whether anything is typed.
 
 use gniri_core::tr;
 use std::cell::Cell;
@@ -27,9 +11,9 @@ use std::rc::Rc;
 use gniri_core::Subscription;
 use gtk::prelude::*;
 
-use super::icon::set_class;
 use crate::search_keys;
 use crate::services::Services;
+use crate::widgets::set_class;
 
 pub struct SearchEntry {
     pub widget: gtk::Box,
@@ -43,7 +27,6 @@ impl SearchEntry {
         self.text.grab_focus_without_selecting();
     }
 
-    /// Whether the cursor is at the end of what is typed.
     pub fn at_end(&self) -> bool {
         search_keys::at_end(&self.text)
     }
