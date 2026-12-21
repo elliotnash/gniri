@@ -36,8 +36,6 @@ pub struct Span {
 /// Where the overview's parts go, in a surface that starts under the panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Controls {
-    /// The tallest the dash may be; its icons shrink to fit.
-    pub max_dash_height: i32,
     pub dash: Span,
     pub app_display: Span,
     pub search_results: Span,
@@ -48,11 +46,9 @@ pub struct Controls {
 /// `dash_height`.
 pub fn controls(height: i32, search_height: i32, dash_height: i32) -> Controls {
     let spacing = round(f64::from(height) * VERTICAL_SPACING_RATIO);
-    let max_dash_height = max_dash_height(height);
-    let dash_height = dash_height.min(max_dash_height);
+    let dash_height = dash_height.min(max_dash_height(height));
     let workspaces = round(f64::from(height) * SMALL_WORKSPACE_RATIO);
     Controls {
-        max_dash_height,
         dash: Span {
             y: height - dash_height,
             height: dash_height,
@@ -480,7 +476,7 @@ mod tests {
     #[test]
     fn the_parts_go_where_gnome_puts_them() {
         let layout = controls(1088, 55, 114);
-        assert_eq!(layout.max_dash_height, 174);
+        assert_eq!(max_dash_height(1088), 174);
         assert_eq!(
             layout.dash,
             Span {
