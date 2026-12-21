@@ -8,7 +8,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gniri_config::Config;
 use gniri_core::Subscription;
-use gniri_services::{Fixture, bluetooth, network};
+use gniri_services::Fixture;
 use gtk::{gdk, gio, glib};
 
 use crate::Cli;
@@ -353,7 +353,8 @@ fn follow_dialog(services: &Rc<Services>) -> Subscription {
     })
 }
 
-/// Nothing stays open, or asks, under the lock screen.
+/// Menus and the quick search close under the lock screen; the dialogs close
+/// themselves (`dialogs::host`).
 fn follow_lock(services: &Rc<Services>) -> Subscription {
     let services = Rc::clone(services);
     services.session.state.clone().select(
@@ -363,16 +364,7 @@ fn follow_lock(services: &Rc<Services>) -> Subscription {
                 return;
             }
             services.menus.update(Menus::close);
-            services.end_session.set(None);
             quick_search::close(&services);
-            let network = &services.network_agent;
-            if network.state.with(|state| state.request.is_some()) {
-                network.send(network::agent::Command::Cancel);
-            }
-            let bluetooth = &services.bluetooth_agent;
-            if bluetooth.state.with(|state| state.request.is_some()) {
-                bluetooth.send(bluetooth::agent::Command::Reject);
-            }
         },
     )
 }
