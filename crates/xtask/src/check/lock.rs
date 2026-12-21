@@ -5,8 +5,8 @@ use std::fs;
 use anyhow::Result;
 
 use super::{
-    BAR, Checker, Tally, click_on, hover_on, key, key_until, near, on_surface, pixel, surface,
-    text_of, texts, type_text,
+    BAR, Checker, Tally, click_on, hover_on, key, key_until, key_with, near, on_surface, pixel,
+    surface, text_of, texts, type_into, type_text,
 };
 use crate::session::Session;
 
@@ -177,6 +177,12 @@ fn whatever_is_pressed(tally: &mut Tally) -> Result<()> {
     )?;
     println!("a password after anything else");
 
+    let quick_search = ("gniri-quick-search", ".quick-search-entry GtkText");
+    checker.session.gniri_msg(&["search"])?;
+    type_into(&checker.session, quick_search, "quick-search", "sesame")?;
+    key_with(&checker.session, "ctrl", "a")?;
+    key_with(&checker.session, "ctrl", "c")?;
+    key(&checker.session, "Escape")?;
     checker.session.gniri_msg(&["debug", "locked"])?;
 
     let prompt_is_up = |session: &Session| Ok(on_surface(session, LOCK, PROMPT)?.is_some());
@@ -209,6 +215,20 @@ fn whatever_is_pressed(tally: &mut Tally) -> Result<()> {
         let _ = locker.kill();
         locker.wait()?;
     }
+
+    let mut locker = checker.session.start_helper("lock")?;
+    key_until(&checker.session, "Return", prompt_is_up)?;
+    key_with(&checker.session, "ctrl", "v")?;
+    key(&checker.session, "Return")?;
+    // Long enough for a pasted password to have unlocked.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    checker.expect("what was copied before cannot be pasted", |session| {
+        Ok(session.helper_runs("lock"))
+    });
+    type_text(&checker.session, "sesame")?;
+    key(&checker.session, "Return")?;
+    checker.expect("(unlocked)", |session| Ok(!session.helper_runs("lock")));
+    locker.wait()?;
 
     checker.session.quit()
 }

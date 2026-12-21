@@ -50,6 +50,12 @@ pub fn build(lock: &Rc<Lock>) -> Prompt {
     entry.widget.set_halign(gtk::Align::Fill);
     entry.widget.set_hexpand(true);
     entry.set_hint(&tr("Password"));
+    // What was copied before the screen locked is the user's: the eye would
+    // show it to whoever pasted it.
+    entry
+        .text
+        .connect_paste_clipboard(|text| text.stop_signal_emission_by_name("paste-clipboard"));
+    entry.text.settings().set_gtk_enable_primary_paste(false);
 
     // `_defaultButtonWell`: the arrow that submits, inside the entry's
     // right end, and the spinner that takes its place while PAM works.
