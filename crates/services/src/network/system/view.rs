@@ -93,7 +93,7 @@ impl System {
         let wired = self.toggle_device(ETHERNET);
         State {
             primary: self.primary(wifi, wired),
-            wifi: wifi.map(|(path, device)| self.wifi(path, device)),
+            wifi: wifi.map(|(_, device)| self.wifi(device)),
             wired: wired.map(|(_, device)| {
                 let link = self.link(device);
                 Wired {
@@ -267,22 +267,16 @@ impl System {
         }
     }
 
-    fn wifi(&self, path: &str, device: &Device) -> Wifi {
+    fn wifi(&self, device: &Device) -> Wifi {
         let link = self.link(device);
-        let enabled = self.manager.wireless_enabled;
         Wifi {
-            enabled,
+            enabled: self.manager.wireless_enabled,
             hardware_enabled: self.manager.wireless_hardware_enabled,
             networks: self
                 .rows(device)
                 .into_iter()
                 .map(|(network, _)| network)
                 .collect(),
-            scanning: enabled
-                && self
-                    .scan
-                    .as_ref()
-                    .is_some_and(|(scanned, at)| scanned == path && *at == device.last_scan),
             hotspot: link.hotspot,
             limited: link.limited,
             active_strength: link.strength,
@@ -625,7 +619,7 @@ mod tests {
     fn access_points_become_the_rows_of_the_menu() {
         let system = neighbourhood();
         let wifi = wifi(&system);
-        assert!(wifi.enabled && wifi.hardware_enabled && !wifi.scanning);
+        assert!(wifi.enabled && wifi.hardware_enabled);
         assert_eq!(names(&wifi), ["home", "cafe", "office"]);
         assert_eq!(
             wifi.networks[0],
@@ -962,20 +956,11 @@ mod tests {
     }
 
     #[test]
-    fn a_scan_lasts_until_the_adapter_reports_one() {
+    fn the_adapter_is_scanned_while_its_radio_is_on() {
         let mut system = neighbourhood();
-        system.devices.get_mut(WLAN).unwrap().last_scan = 1000;
         let scan = Request::Scan { device: text(WLAN) };
         assert_eq!(system.plan(&Command::ScanWifi), Ok(Some(scan)));
-        system.scan = Some((text(WLAN), 1000));
-        assert!(wifi(&system).scanning);
-        system.devices.get_mut(WLAN).unwrap().last_scan = 2000;
-        assert!(!wifi(&system).scanning);
-
-        // Nothing is scanned for, or said to be, with the radio off.
-        system.scan = Some((text(WLAN), 2000));
         system.manager.wireless_enabled = false;
-        assert!(!wifi(&system).scanning);
         assert_eq!(system.plan(&Command::ScanWifi), Ok(None));
 
         // Nor with a hardware switch holding the radio off.

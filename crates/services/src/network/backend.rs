@@ -252,14 +252,6 @@ impl Backend {
             eprintln!("gniri: network: cannot {what}: {error}");
             return false;
         }
-        if let Request::Scan { device } = request {
-            let last_scan = self
-                .system
-                .devices
-                .get(&device)
-                .map(|device| device.last_scan);
-            self.system.scan = last_scan.map(|last_scan| (device, last_scan));
-        }
         true
     }
 
@@ -388,7 +380,7 @@ pub async fn run(
                 }
                 Wake::Command(command) => {
                     if backend.command(&command).await {
-                        // Its effect arrives as signals; a scan is only noted.
+                        // Its effect arrives as signals.
                         backend.settle();
                         Ok(())
                     } else {

@@ -82,8 +82,9 @@ are tested against a capture of GNOME's dark style (docs/TESTING.md). See
   (`gnome-control-center`, configurable). Much of it expects
   gnome-settings-daemon and will not work under niri.
 - **Wi-Fi.** A network name is listed once even when its access points
-  differ in security. Hotspot, modem and Bluetooth-tether toggles are not
-  there. See "Network passwords" for the dialog that asks for one.
+  differ in security. The menu shows no spinner while it scans. Hotspot,
+  modem and Bluetooth-tether toggles are not there. See "Network passwords"
+  for the dialog that asks for one.
 - **VPN.** The toggle, its menu and the VPN icon in the bar are GNOME's,
   for VPN and WireGuard connections. They differ in this:
   - A row's switch only shows whether its VPN is on: it cannot be dragged,

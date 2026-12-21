@@ -64,9 +64,6 @@ pub struct System {
     /// The settings of the saved connections [`System::wanted_profiles`]
     /// asks for.
     pub profiles: HashMap<String, Profile>,
-    /// The adapter the shell asked to scan and its `LastScan` at the time:
-    /// the scan is over once that moves.
-    pub scan: Option<(String, i64)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -91,7 +88,6 @@ pub struct Device {
     pub access_points: Vec<String>,
     pub active_access_point: String,
     pub capabilities: u32,
-    pub last_scan: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -187,7 +183,6 @@ impl Device {
             "AccessPoints" => put(&mut self.access_points, texts(value)),
             "ActiveAccessPoint" => put(&mut self.active_access_point, text(value)),
             "WirelessCapabilities" => put(&mut self.capabilities, unsigned(value)),
-            "LastScan" => put(&mut self.last_scan, integer(value)),
             _ => false,
         }
     }
@@ -446,17 +441,15 @@ mod tests {
         assert_eq!(system.manager.devices, [WLAN]);
 
         assert!(system.set(WLAN, DEVICE, "DeviceType", &Variant::from(2u32)));
-        assert!(system.set(WLAN, WIRELESS, "LastScan", &Variant::from(123_456i64)));
         let capabilities = Variant::from(0x3fu32);
         assert!(system.set(WLAN, WIRELESS, "WirelessCapabilities", &capabilities));
         // One interface's property under another's name is not taken, nor
         // is an interface that is not followed.
-        assert!(!system.set(WLAN, DEVICE, "LastScan", &Variant::from(5i64)));
+        assert!(!system.set(WLAN, DEVICE, "WirelessCapabilities", &Variant::from(5u32)));
         let statistics = "org.freedesktop.NetworkManager.Device.Statistics";
         assert!(!system.set(WLAN, statistics, "State", &Variant::from(5u32)));
         let device = &system.devices[WLAN];
         assert_eq!(device.kind, 2);
-        assert_eq!(device.last_scan, 123_456);
         assert_eq!(device.capabilities, 0x3f);
 
         let ssid = Variant::from(b"home".to_vec());

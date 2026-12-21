@@ -79,8 +79,6 @@ pub struct Wifi {
     pub hardware_enabled: bool,
     /// Networks in range, in the order the menu lists them, one per SSID.
     pub networks: Vec<Network>,
-    /// A scan the shell asked for is under way.
-    pub scanning: bool,
     /// The adapter is sharing a connection as a hotspot.
     pub hotspot: bool,
     /// The network in use is up, but the internet cannot be reached
@@ -98,7 +96,6 @@ impl Default for Wifi {
             enabled: false,
             hardware_enabled: true,
             networks: Vec::new(),
-            scanning: false,
             hotspot: false,
             limited: false,
             active_strength: None,
@@ -449,7 +446,6 @@ impl Model for State {
                 if !enabled {
                     // The adapter forgets what it saw.
                     wifi.networks.clear();
-                    wifi.scanning = false;
                     wifi.disconnect();
                     if matches!(self.primary, Some(Connection::Wifi { .. })) {
                         self.primary = None;
@@ -490,11 +486,7 @@ impl Model for State {
                     self.primary = None;
                 }
             }
-            Command::ScanWifi => {
-                if let Some(wifi) = &mut self.wifi {
-                    wifi.scanning = wifi.enabled;
-                }
-            }
+            Command::ScanWifi => {}
             Command::SetWiredConnected(connected) => {
                 let Some(wired) = &mut self.wired else { return };
                 if *connected == wired.is_active() {
@@ -905,20 +897,13 @@ mod tests {
         assert_eq!(wifi.networks.len(), 5);
 
         let mut state = connected_state();
-        state.predict(&Command::ScanWifi);
-        assert!(state.wifi.as_ref().unwrap().scanning);
         state.predict(&Command::SetWifiEnabled(false));
         assert_eq!(state.primary, None);
         let wifi = state.wifi.as_ref().unwrap();
         assert_eq!(wifi.subtitle(), None);
         assert_eq!(wifi.icon_name(), "network-wireless-disabled-symbolic");
         assert!(wifi.networks.is_empty());
-        assert!(!wifi.scanning);
         assert_eq!(state.panel_icon_name(), None);
-
-        // Nothing is scanned for while the radio is off.
-        state.predict(&Command::ScanWifi);
-        assert!(!state.wifi.as_ref().unwrap().scanning);
         state.predict(&Command::SetWifiEnabled(true));
         assert!(state.wifi.as_ref().unwrap().enabled);
     }
