@@ -22,13 +22,14 @@ They need ImageMagick (`magick`), `check` also `wtype`, and `--headless`
 `check --headless` runs four parts at a time, each with its own output printed
 when it ends. Pictures and logs are in `target/visual/`.
 
-Nothing of yours is read or changed. Each session has a D-Bus session bus and an
-`XDG_RUNTIME_DIR` of its own (`gniri-test-<pid>-<n>` in yours, which goes when
-the session ends), and in that its config, state and data directories. It uses
+Your config, state and Claude Code sessions are never used. Each session has a
+D-Bus session bus and an `XDG_RUNTIME_DIR` of its own (`gniri-test-<pid>-<n>` in
+yours, which goes when the session ends), and in that its config and state
+directories and a data directory that comes before yours. It uses
 `tests/visual/scenes/config.toml`, a fixture in place of the system, and
-American English, as the reference does. A few sessions have no fixture, and read
-the real system's state. Set `GNIRI_CLAUDE_DIR` to show Claude Code sessions in
-those.
+American English, as the reference does. A few sessions have no fixture: they
+read the real system's state and your applications, and reach your sound
+server. Set `GNIRI_CLAUDE_DIR` to show Claude Code sessions in those.
 
 ## Backends
 
