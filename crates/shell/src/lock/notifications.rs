@@ -68,12 +68,7 @@ pub fn listed(state: &notifications::State) -> Vec<Listed> {
                 .then(|| {
                     unseen
                         .iter()
-                        .map(|notification| {
-                            (
-                                notification.title.replace('\n', " "),
-                                notification.body.replace('\n', " "),
-                            )
-                        })
+                        .map(|notification| (notification.title.clone(), notification.body.clone()))
                         .collect()
                 });
             Some(Listed {
@@ -282,6 +277,12 @@ fn label(class: &str) -> gtk::Label {
         .build()
 }
 
+/// A notification about the system: its title in bold, then its body, each
+/// as the list shows it.
+fn detail(title: &str, body: &str) -> String {
+    format!("<b>{}</b> {}", markup::title(title), markup::body(body))
+}
+
 /// `_makeNotificationSource` and `_makeNotificationDetailedSource`.
 fn source_box(source: &Listed) -> gtk::Box {
     let row = gtk::Box::builder()
@@ -293,7 +294,7 @@ fn source_box(source: &Listed) -> gtk::Box {
     }
     row.append(&icon(source.icon.as_deref()));
     let title = label("unlock-dialog-notification-label");
-    title.set_label(&source.title.replace('\n', " "));
+    title.set_markup(&markup::title(&source.title));
     title.set_ellipsize(pango::EllipsizeMode::End);
     match &source.details {
         Some(details) => {
@@ -305,8 +306,7 @@ fn source_box(source: &Listed) -> gtk::Box {
                 let line = label("unlock-dialog-notification-count-text");
                 line.set_wrap(true);
                 line.set_wrap_mode(pango::WrapMode::WordChar);
-                let summary = glib::markup_escape_text(summary);
-                line.set_markup(&format!("<b>{summary}</b> {}", markup::fix(body, true)));
+                line.set_markup(&detail(summary, body));
                 text.append(&line);
             }
             row.append(&text);
@@ -386,7 +386,20 @@ mod tests {
         // About the system only: what it says, of what was not seen.
         assert_eq!(
             listed[1].details,
-            Some(vec![("Title 4".to_owned(), "Line break".to_owned())])
+            Some(vec![("Title 4".to_owned(), "Line\nbreak".to_owned())])
+        );
+    }
+
+    #[test]
+    fn a_body_is_shown_as_the_list_shows_it() {
+        assert_eq!(
+            detail("Disk <full>", "Line\nbreak in <b>bold</b>"),
+            "<b>Disk &lt;full&gt;</b> Line break in <b>bold</b>"
+        );
+        let long = detail("", &"x".repeat(2000));
+        assert_eq!(
+            long.chars().filter(|&c| c == 'x').count(),
+            markup::MAX_BODY_LENGTH
         );
     }
 }
