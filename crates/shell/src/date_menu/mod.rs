@@ -358,19 +358,19 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
     );
     widget.append(&area);
 
-    // The selected day decides the events card's title and whether the
-    // today button has anything to do.
-    calendar.connect_selected_date_changed({
+    // The selected day and today decide the events card's title and
+    // whether the today button has anything to do.
+    let show_selected = Rc::new({
         // Held weakly: the today button holds the calendar.
         let (services, events_title, today_button) = (
             Rc::clone(services),
             events_title.downgrade(),
             today_button.downgrade(),
         );
-        move |selected: Date| {
-            selected_day.set(selected);
+        let selected_day = Rc::clone(&selected_day);
+        move || {
             list_events();
-            let today = services.time.with(|time| time.date());
+            let (selected, today) = (selected_day.get(), services.time.with(|time| time.date()));
             if let Some(events_title) = events_title.upgrade() {
                 events_title.set_label(&selected.events_title(today));
             }
@@ -379,12 +379,20 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
             }
         }
     });
+    calendar.connect_selected_date_changed({
+        let show_selected = Rc::clone(&show_selected);
+        move |selected: Date| {
+            selected_day.set(selected);
+            show_selected();
+        }
+    });
     subscriptions.push(services.time.select(|time| time.date(), {
         let calendar = calendar.clone();
         move |today: &Date| {
             day_label.set_label(&today.weekday().name());
             date_label.set_label(&today.long_text());
             calendar.set_today(*today);
+            show_selected();
         }
     }));
 
