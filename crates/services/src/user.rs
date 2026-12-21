@@ -34,11 +34,7 @@ impl User {
 
     /// The user this process runs as.
     pub fn current() -> Self {
-        // The owner of this process's own entry in /proc.
-        let uid = std::fs::metadata("/proc/self")
-            .map(|metadata| metadata.uid())
-            .ok();
-        let account = uid.and_then(|uid| {
+        let account = own_uid().and_then(|uid| {
             let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
             passwd
                 .lines()
@@ -80,13 +76,28 @@ impl User {
     }
 }
 
-/// The login name of the local account with this id.
+/// The owner of this process's own entry in /proc.
+fn own_uid() -> Option<u32> {
+    std::fs::metadata("/proc/self")
+        .map(|metadata| metadata.uid())
+        .ok()
+}
+
+/// The login name of the user with this id. Of the users of a directory
+/// service, who are not in `/etc/passwd`, only this process's own is known.
 pub fn login_name(uid: u32) -> Option<String> {
-    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
-    passwd
-        .lines()
-        .find_map(|line| account(line, Some(uid), None))
-        .map(|(name, _)| name)
+    let local = std::fs::read_to_string("/etc/passwd")
+        .ok()
+        .and_then(|passwd| {
+            passwd
+                .lines()
+                .find_map(|line| account(line, Some(uid), None))
+                .map(|(name, _)| name)
+        });
+    local.or_else(|| {
+        let user = std::env::var("USER").ok().filter(|name| !name.is_empty());
+        user.filter(|_| own_uid() == Some(uid))
+    })
 }
 
 /// The login name and full name on one line of `/etc/passwd`, if the line
@@ -151,6 +162,8 @@ mod tests {
 
     #[test]
     fn the_current_user_has_a_name() {
-        assert!(!User::current().name.is_empty());
+        let name = User::current().name;
+        assert!(!name.is_empty());
+        assert_eq!(login_name(own_uid().unwrap()), Some(name));
     }
 }
