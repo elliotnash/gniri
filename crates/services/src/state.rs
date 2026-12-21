@@ -59,20 +59,24 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 /// Reads the file. One that is not there gives the defaults; so does one
-/// that cannot be read or understood, which is first set aside under
-/// another name, so that the next [`save`] does not write over the only
-/// copy of an arrangement someone made.
+/// that cannot be read or understood.
 pub fn load(path: &Path) -> Saved {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Saved::default(),
-        Err(error) => {
-            eprintln!("gniri: cannot read {}: {error}", path.display());
-            return Saved::default();
-        }
+    read(path).unwrap_or_else(|error| {
+        eprintln!("gniri: cannot read {}: {error}", path.display());
+        Saved::default()
+    })
+}
+
+/// Reads the file, setting one that cannot be understood aside under another
+/// name first: [`keep`] must not write over the only copy of an arrangement
+/// someone made. An error means that the file is still there.
+fn read(path: &Path) -> std::io::Result<Saved> {
+    let bytes = match std::fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Saved::default()),
+        bytes => bytes?,
     };
-    match toml::from_str(&text) {
-        Ok(saved) => saved,
+    match toml::from_slice(&bytes) {
+        Ok(saved) => Ok(saved),
         Err(error) => {
             let aside = path.with_extension("toml.unreadable");
             eprintln!(
@@ -81,8 +85,8 @@ pub fn load(path: &Path) -> Saved {
                 error.message(),
                 aside.display()
             );
-            let _ = std::fs::rename(path, aside);
-            Saved::default()
+            std::fs::rename(path, aside)?;
+            Ok(Saved::default())
         }
     }
 }
@@ -102,10 +106,16 @@ pub type Change = Box<dyn FnOnce(&mut Saved) + Send>;
 pub fn keep(path: PathBuf) -> mpsc::Sender<Change> {
     let (changes, queue) = mpsc::channel::<Change>();
     let write = move || {
-        while let Ok(change) = queue.recv() {
-            let mut saved = load(&path);
-            change(&mut saved);
-            for change in queue.try_iter() {
+        while let Ok(first) = queue.recv() {
+            let changes: Vec<Change> = std::iter::once(first).chain(queue.try_iter()).collect();
+            let mut saved = match read(&path) {
+                Ok(saved) => saved,
+                Err(error) => {
+                    eprintln!("gniri: not writing {}: {error}", path.display());
+                    continue;
+                }
+            };
+            for change in changes {
                 change(&mut saved);
             }
             if let Err(error) = save(&path, &saved) {
@@ -244,10 +254,38 @@ mod tests {
         let directory = directory("unreadable");
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("state.toml");
-        std::fs::write(&path, "do_not_disturb = \"perhaps\"").unwrap();
-        assert_eq!(load(&path), Saved::default());
-        assert!(!path.exists());
-        assert!(directory.join("state.toml.unreadable").exists());
+        let aside = directory.join("state.toml.unreadable");
+        for nonsense in [&b"do_not_disturb = \"perhaps\""[..], b"apps = \"\xff\""] {
+            std::fs::write(&path, nonsense).unwrap();
+            assert_eq!(load(&path), Saved::default());
+            assert!(!path.exists());
+            assert_eq!(std::fs::read(&aside).unwrap(), nonsense);
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = directory("forbidden");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("state.toml");
+        std::fs::write(&path, "night_light = true\n").unwrap();
+        let permissions = |mode| std::fs::set_permissions(&path, PermissionsExt::from_mode(mode));
+        permissions(0o000).unwrap();
+        if std::fs::read(&path).is_err() {
+            assert_eq!(load(&path), Saved::default());
+            let changes = keep(path.clone());
+            changes
+                .send(Box::new(|saved| saved.do_not_disturb = true))
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            permissions(0o600).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                "night_light = true\n"
+            );
+        }
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
