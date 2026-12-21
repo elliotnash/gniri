@@ -9,11 +9,6 @@
 
 pub mod backend;
 
-/// GNOME's default `night-light-temperature`, in kelvin.
-pub const DEFAULT_TEMPERATURE: u32 = 2700;
-/// The ends of the slider in GNOME Settings.
-pub const TEMPERATURE_RANGE: std::ops::RangeInclusive<u32> = 1700..=4700;
-
 /// How much of each of red, green and blue a black body of `kelvin` emits,
 /// 0.0 to 1.0, with 6600 K as white.
 ///
