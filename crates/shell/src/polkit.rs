@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gniri_core::Subscription;
 use gniri_services::polkit::{self, Command, Event, Prompt, State};
@@ -23,9 +23,11 @@ use crate::ipc::Role;
 use crate::monitors;
 use crate::services::{self, CommandLog, Service};
 
-/// How often the shell starts an agent again that crashed.
+/// How often in a row the shell starts an agent again that crashed.
 const RESTARTS: u32 = 5;
 const RESTART_DELAY: Duration = Duration::from_secs(1);
+/// An agent that ran this long before it crashed starts the count again.
+const STEADY: Duration = Duration::from_secs(60);
 
 /// The agent's process, which the shell starts and stops with itself.
 ///
@@ -56,7 +58,8 @@ impl Drop for Process {
 
 async fn supervise(arguments: Vec<String>, running: Weak<RefCell<Option<gio::Subprocess>>>) {
     let path = program::path();
-    for _ in 0..=RESTARTS {
+    let mut failures = 0;
+    loop {
         let mut command = vec![program::file(&path).as_os_str()];
         command.extend(arguments.iter().map(OsStr::new));
         command.extend(["polkit", "--with-shell"].map(OsStr::new));
@@ -71,16 +74,25 @@ async fn supervise(arguments: Vec<String>, running: Weak<RefCell<Option<gio::Sub
             Some(running) => running.replace(Some(agent.clone())),
             None => return,
         };
+        let started = Instant::now();
         let _ = agent.wait_future().await;
         // Stopped by the shell, or ended by itself where polkit will not have
         // it.
         if running.strong_count() == 0 || agent.is_successful() {
             return;
         }
+        failures = if started.elapsed() < STEADY {
+            failures + 1
+        } else {
+            1
+        };
+        if failures > RESTARTS {
+            eprintln!("gniri: the polkit agent keeps failing; giving up");
+            return;
+        }
         eprintln!("gniri: the polkit agent failed");
         glib::timeout_future(RESTART_DELAY).await;
     }
-    eprintln!("gniri: the polkit agent keeps failing; giving up");
 }
 
 /// Everything that must live as long as the agent.
