@@ -78,7 +78,7 @@ pub fn session_id_from_env() -> Option<String> {
 
 /// The object of the session gniri runs in. `id` is the session's id where
 /// it is known.
-pub async fn session_path(
+async fn session_path(
     connection: &zbus::Connection,
     id: Option<&str>,
 ) -> zbus::Result<OwnedObjectPath> {
