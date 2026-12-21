@@ -215,7 +215,8 @@ impl Asking {
 }
 
 struct Runner {
-    manager: AgentManagerProxy<'static>,
+    /// Asks [`register`] to tell NetworkManager about this agent.
+    registering: Sender<()>,
     events: Sender<Event>,
     /// NetworkManager's unique name: who may ask.
     owner: Option<String>,
@@ -242,17 +243,6 @@ impl Runner {
     /// as in libnm's `verify_sender`.
     fn is_network_manager(&self, sender: &Option<String>) -> bool {
         sender.is_some() && *sender == self.owner
-    }
-
-    /// Tells the NetworkManager that now owns the name, if any, about this
-    /// agent.
-    async fn register(&self) {
-        if self.owner.is_none() {
-            return;
-        }
-        if let Err(error) = bus::limited(PATIENCE, self.manager.register(IDENTIFIER)).await {
-            eprintln!("gniri: network agent: cannot register with NetworkManager: {error}");
-        }
     }
 
     async fn begin(&mut self, asking: Asking) {
@@ -475,8 +465,10 @@ impl Runner {
                     let _ = get.reply.send(Err(gone())).await;
                 }
                 self.end(Err(gone())).await;
+                if owner.is_some() {
+                    let _ = self.registering.send(()).await;
+                }
                 self.owner = owner;
-                self.register().await;
             }
         }
     }
@@ -514,8 +506,9 @@ pub async fn run_with(
         .build()
         .await?;
 
+    let (registering, registrations) = async_channel::unbounded();
     let mut runner = Runner {
-        manager,
+        registering,
         events,
         owner: None,
         active: None,
@@ -532,12 +525,25 @@ pub async fn run_with(
         Box::pin(owners.map(Wake::Owner)),
         Box::pin(founds),
     ]);
-    while let Some(wake) = wakes.next().await {
-        // The shell closing its end means it is shutting down.
-        if runner.events.is_closed() {
-            break;
+    let follow = async {
+        while let Some(wake) = wakes.next().await {
+            // The shell closing its end means it is shutting down.
+            if runner.events.is_closed() {
+                break;
+            }
+            runner.handle(wake).await;
         }
-        runner.handle(wake).await;
-    }
+    };
+    futures_lite::future::or(follow, register(&manager, registrations)).await;
     Ok(())
+}
+
+/// Tells each NetworkManager that takes the name about this agent, beside
+/// the loop: NetworkManager may be slow to answer while it starts.
+async fn register(manager: &AgentManagerProxy<'_>, registrations: Receiver<()>) {
+    while registrations.recv().await.is_ok() {
+        if let Err(error) = bus::limited(PATIENCE, manager.register(IDENTIFIER)).await {
+            eprintln!("gniri: network agent: cannot register with NetworkManager: {error}");
+        }
+    }
 }

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
-use gniri_services::bus::within;
+use gniri_services::bus::{PATIENCE, within};
 use gniri_services::polkit::backend::{self, Options, PATH};
 use gniri_services::polkit::helper::Helper;
 use gniri_services::polkit::{self, Command, Notice, try_again};
@@ -62,16 +62,15 @@ impl Authority {
         _locale: String,
         path: String,
     ) -> zbus::fdo::Result<()> {
+        let _ = self.registered.send(path).await;
         match self.answer {
-            Answer::Takes => {}
+            Answer::Takes => Ok(()),
             Answer::Refuses => {
                 let reason = "An authentication agent already exists for the given subject";
-                return Err(zbus::fdo::Error::Failed(reason.to_owned()));
+                Err(zbus::fdo::Error::Failed(reason.to_owned()))
             }
             Answer::Never => std::future::pending().await,
         }
-        let _ = self.registered.send(path).await;
-        Ok(())
     }
 }
 
@@ -403,6 +402,24 @@ fn a_polkit_that_restarts_hears_of_the_agent_again() {
     let (_polkit, agents) = authority(&setup.bus, Answer::Takes);
     let agent = block_on(within(TIMEOUT, agents.recv()));
     assert_eq!(agent.expect("the agent registers in time").unwrap(), PATH);
+}
+
+#[test]
+fn a_polkit_that_restarts_slowly_is_answered_meanwhile() {
+    let Some(mut setup) = setup("slow-restart") else {
+        return;
+    };
+    setup.bus.stop_templates();
+    let (_polkit, agents) = authority(&setup.bus, Answer::Never);
+    let agent = block_on(within(TIMEOUT, agents.recv()));
+    assert_eq!(agent.expect("the agent registers in time").unwrap(), PATH);
+    let asked = Instant::now();
+    let _call = setup.begin("cookie-1", &[own_uid()]);
+    setup.wait_for_prompt();
+    assert!(
+        asked.elapsed() < PATIENCE / 2,
+        "the request waited for the registration"
+    );
 }
 
 #[test]

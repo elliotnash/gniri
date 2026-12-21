@@ -341,17 +341,27 @@ pub async fn run(
         waiting: VecDeque::new(),
         helper: 0,
     };
-    while let Some(wake) = wakes.next().await {
-        // The dialog closing its end means the agent is shutting down.
-        if runner.events.is_closed() {
-            break;
+    let (restarted, restarts) = async_channel::unbounded();
+    let follow = async {
+        while let Some(wake) = wakes.next().await {
+            // The dialog closing its end means the agent is shutting down.
+            if runner.events.is_closed() {
+                break;
+            }
+            if let Wake::Polkit(true) = wake {
+                let _ = restarted.send(()).await;
+            }
+            runner.handle(wake).await;
         }
-        if let Wake::Polkit(true) = wake
-            && let Err(error) = register().await
-        {
-            eprintln!("gniri: polkit: cannot register again: {error}");
+    };
+    // Beside the loop, as polkit may be slow to answer while it starts.
+    let register_again = async {
+        while restarts.recv().await.is_ok() {
+            if let Err(error) = register().await {
+                eprintln!("gniri: polkit: cannot register again: {error}");
+            }
         }
-        runner.handle(wake).await;
-    }
+    };
+    futures_lite::future::or(follow, register_again).await;
     Ok(())
 }
