@@ -74,6 +74,14 @@ enum AgentError {
     Failed(String),
 }
 
+fn failed(reason: &str) -> Result<(), AgentError> {
+    Err(AgentError::Failed(reason.to_owned()))
+}
+
+fn cancelled(reason: &str) -> Result<(), AgentError> {
+    Err(AgentError::Cancelled(reason.to_owned()))
+}
+
 /// One `BeginAuthentication` call.
 struct Begin {
     action_id: String,
@@ -172,27 +180,25 @@ impl Runner {
         let _ = self.events.send(event).await;
     }
 
-    /// Starts a helper for the active request. False if none would start.
-    fn start_helper(&mut self) -> bool {
+    /// Starts a helper for the active request, which ends if none will start.
+    async fn start_helper(&mut self) {
         let Some(active) = &mut self.active else {
-            return false;
+            return;
         };
         self.helper += 1;
         // The old one first: two helpers must never hold the same cookie.
         active.session = None;
-        match self.options.helper.start(
+        let started = self.options.helper.start(
             &active.user,
             &active.begin.cookie,
             self.lines.clone(),
             self.helper,
-        ) {
-            Ok(session) => {
-                active.session = Some(session);
-                true
-            }
+        );
+        match started {
+            Ok(session) => active.session = Some(session),
             Err(error) => {
                 eprintln!("gniri: polkit: cannot start polkit's helper: {error}");
-                false
+                self.end(failed("polkit's helper did not start")).await;
             }
         }
     }
@@ -200,12 +206,7 @@ impl Runner {
     /// Makes `begin` the active request.
     async fn begin(&mut self, begin: Begin) {
         let Some(user) = choose_identity(&self.options.user, &begin.identities) else {
-            let _ = begin
-                .reply
-                .send(Err(AgentError::Failed(
-                    "no user to authenticate as".to_owned(),
-                )))
-                .await;
+            let _ = begin.reply.send(failed("no user to authenticate as")).await;
             return;
         };
         let user = user.to_owned();
@@ -221,64 +222,43 @@ impl Runner {
             user,
             session: None,
         });
-        if !self.start_helper() {
-            self.end(Err(AgentError::Failed(
-                "polkit's helper did not start".to_owned(),
-            )))
-            .await;
-        }
+        self.start_helper().await;
     }
 
-    /// Ends the active request with `result` and takes up the next.
+    /// Ends the active request with `result`.
     async fn end(&mut self, result: Result<(), AgentError>) {
+        // Dropping its session stops a helper that is still waiting.
         if let Some(active) = self.active.take() {
-            // Dropping the session stops a helper that is still waiting.
             let _ = active.begin.reply.send(result).await;
             self.tell(Event::End).await;
-        }
-        while self.active.is_none() {
-            match self.waiting.pop_front() {
-                Some(next) => Box::pin(self.begin(next)).await,
-                None => break,
-            }
         }
     }
 
     async fn handle(&mut self, wake: Wake) {
         match wake {
-            Wake::Call(Call::Begin(begin)) => {
-                if self.active.is_some() {
-                    self.waiting.push_back(begin);
-                } else {
-                    self.begin(begin).await;
-                }
-            }
+            Wake::Call(Call::Begin(begin)) => self.waiting.push_back(begin),
             Wake::Call(Call::Cancel(cookie)) => {
-                let withdrawn = || AgentError::Cancelled("polkit withdrew the request".to_owned());
+                let withdrawn = cancelled("polkit withdrew the request");
                 if self
                     .active
                     .as_ref()
                     .is_some_and(|active| active.begin.cookie == cookie)
                 {
-                    self.end(Err(withdrawn())).await;
+                    self.end(withdrawn).await;
                 } else if let Some(index) =
                     self.waiting.iter().position(|begin| begin.cookie == cookie)
                     && let Some(begin) = self.waiting.remove(index)
                 {
-                    let _ = begin.reply.send(Err(withdrawn())).await;
+                    let _ = begin.reply.send(withdrawn).await;
                 }
             }
             // Its requests went with it, the waiting ones too.
             Wake::Polkit(_) => {
                 self.waiting.clear();
-                self.end(Err(AgentError::Failed("polkit went away".to_owned())))
-                    .await;
+                self.end(failed("polkit went away")).await;
             }
             Wake::Command(Command::Cancel) => {
-                self.end(Err(AgentError::Cancelled(
-                    "the user dismissed the dialog".to_owned(),
-                )))
-                .await;
+                self.end(cancelled("the user dismissed the dialog")).await;
             }
             Wake::Command(Command::Respond(answer)) => {
                 let sent = self
@@ -290,35 +270,30 @@ impl Runner {
                     eprintln!("gniri: polkit: cannot answer polkit's helper: {error}");
                 }
             }
-            Wake::Helper(number, line) => {
-                if number != self.helper || self.active.is_none() {
-                    return;
-                }
+            Wake::Helper(number, line) if number == self.helper && self.active.is_some() => {
                 match line {
                     Line::Prompt(prompt) => self.tell(Event::Prompt(prompt)).await,
                     Line::Info(text) => self.tell(Event::Info(text)).await,
                     Line::Error(text) => self.tell(Event::Error(text)).await,
                     // The helper has told polkit itself.
                     Line::Success => self.end(Ok(())).await,
-                    // `_onSessionCompleted`: say so and ask again.
                     Line::Failure => {
                         self.tell(Event::Denied).await;
-                        if !self.start_helper() {
-                            self.end(Err(AgentError::Failed(
-                                "polkit's helper did not start".to_owned(),
-                            )))
-                            .await;
-                        }
+                        self.start_helper().await;
                     }
                     // It went away without a verdict; another would too.
                     Line::Closed => {
-                        self.end(Err(AgentError::Failed(
-                            "polkit's helper stopped without an answer".to_owned(),
-                        )))
-                        .await;
+                        self.end(failed("polkit's helper stopped without an answer"))
+                            .await;
                     }
                 }
             }
+            Wake::Helper(..) => {}
+        }
+        while self.active.is_none()
+            && let Some(next) = self.waiting.pop_front()
+        {
+            self.begin(next).await;
         }
     }
 }
