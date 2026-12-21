@@ -172,9 +172,7 @@ impl Inner {
         // Without the round ends, which what is beside the entry shows
         // through, and without the edge.
         let (ends, edge) = (bounds.height() / 2, 2);
-        // The surface starts under whatever reserves the top of the
-        // output, and the entry comes out from under that.
-        let above = (self.monitor.geometry().height() - self.window.height()).max(0);
+        let above = self.above();
         let top = (above + bounds.y() + edge).max(0);
         let rect = capture::Rect {
             x: bounds.x() + ends,
@@ -371,11 +369,14 @@ impl Inner {
         }
     }
 
-    /// The surface starts under whatever reserves the top of the output.
+    /// How much of the output is above the surface, which starts under
+    /// whatever reserves the top of it.
+    fn above(&self) -> i32 {
+        (self.monitor.geometry().height() - self.window.height()).max(0)
+    }
+
     fn update_above(&self) {
-        let output_height = self.monitor.geometry().height();
-        self.controls
-            .set_above((output_height - self.window.height()).max(0));
+        self.controls.set_above(self.above());
     }
 
     /// Moves the selection with an arrow key. Returns whether the key was
@@ -439,14 +440,12 @@ impl Inner {
         let Some(bounds) = self.bounds(button) else {
             return false;
         };
-        // The stage covers the output; this surface starts under whatever
-        // reserves the top of it.
-        let above = (self.monitor.geometry().height() - self.window.height()).max(0);
+        // The stage covers the whole output.
         let menu = AppMenu {
             app: app.to_owned(),
             source: Rect {
                 x: bounds.x(),
-                y: above + bounds.y(),
+                y: self.above() + bounds.y(),
                 width: bounds.width(),
                 height: bounds.height(),
             },
