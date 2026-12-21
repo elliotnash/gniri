@@ -245,7 +245,7 @@ impl View {
         let fresh = *self.built_for.borrow() != built_for;
         self.built_for.replace(built_for);
         match self.mark() {
-            _ if fresh => self.fade.to_top(),
+            _ if fresh => self.fade.to_start(),
             Some((index, true)) => self.reveal(index),
             _ => {}
         }

@@ -402,7 +402,7 @@ impl Inner {
         self.shown_for.replace(terms);
         let chosen = self.mark();
         if fresh {
-            self.fade.to_top();
+            self.fade.to_start();
         } else if let Some((widget, true)) = chosen {
             self.fade.reveal(&widget, false);
         }

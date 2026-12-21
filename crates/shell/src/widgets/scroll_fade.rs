@@ -2,7 +2,7 @@
 
 //! What a scrolled window scrolls, faded out toward an edge that has more
 //! beyond it. The fade is as long as what is left to scroll that way, up to the
-//! theme's `vfade-offset`.
+//! theme's `vfade-offset` or `hfade-offset`.
 //!
 //! It sits in the viewport, under the scrollbar, which is not faded.
 
@@ -50,6 +50,7 @@ mod imp {
     pub struct ScrollFade {
         pub(super) child: RefCell<Option<gtk::Widget>>,
         pub(super) adjustment: RefCell<Option<gtk::Adjustment>>,
+        pub(super) horizontal: Cell<bool>,
         pub(super) offset: Cell<f64>,
         pub(super) curve: Cell<Curve>,
         pub(super) scrolling: RefCell<Option<adw::TimedAnimation>>,
@@ -92,16 +93,16 @@ mod imp {
             };
             let offset = self.offset.get();
             let (value, page) = (adjustment.value(), adjustment.page_size());
-            let top = offset.min(value - adjustment.lower()).max(0.0);
-            let bottom = offset.min(adjustment.upper() - page - value).max(0.0);
-            if page <= 0.0 || top + bottom <= 0.0 {
+            let start = offset.min(value - adjustment.lower()).max(0.0);
+            let end = offset.min(adjustment.upper() - page - value).max(0.0);
+            if page <= 0.0 || start + end <= 0.0 {
                 widget.snapshot_child(&child, snapshot);
                 return;
             }
-            let squeeze = (page / (top + bottom)).min(1.0);
-            let (top, bottom) = (
-                (top * squeeze / page) as f32,
-                (bottom * squeeze / page) as f32,
+            let squeeze = (page / (start + end)).min(1.0);
+            let (start, end) = (
+                (start * squeeze / page) as f32,
+                (end * squeeze / page) as f32,
             );
 
             let curve = self.curve.get();
@@ -111,17 +112,25 @@ mod imp {
                 let alpha = if length > 0.0 { curve.at(x) } else { 1.0 };
                 gsk::ColorStop::new(at, gdk::RGBA::new(0.0, 0.0, 0.0, alpha))
             };
-            let mut stops: Vec<_> = ramp.clone().map(|x| stop(top * x, top, x)).collect();
-            stops.extend(ramp.rev().map(|x| stop(1.0 - bottom * x, bottom, x)));
+            let mut stops: Vec<_> = ramp.clone().map(|x| stop(start * x, start, x)).collect();
+            stops.extend(ramp.rev().map(|x| stop(1.0 - end * x, end, x)));
 
-            let (y, height) = (value as f32, page as f32);
+            let (at, length) = (value as f32, page as f32);
+            let (bounds, from, to) = if self.horizontal.get() {
+                (
+                    graphene::Rect::new(at, 0.0, length, widget.height() as f32),
+                    graphene::Point::new(at, 0.0),
+                    graphene::Point::new(at + length, 0.0),
+                )
+            } else {
+                (
+                    graphene::Rect::new(0.0, at, widget.width() as f32, length),
+                    graphene::Point::new(0.0, at),
+                    graphene::Point::new(0.0, at + length),
+                )
+            };
             snapshot.push_mask(gsk::MaskMode::Alpha);
-            snapshot.append_linear_gradient(
-                &graphene::Rect::new(0.0, y, widget.width() as f32, height),
-                &graphene::Point::new(0.0, y),
-                &graphene::Point::new(0.0, y + height),
-                &stops,
-            );
+            snapshot.append_linear_gradient(&bounds, &from, &to, &stops);
             snapshot.pop();
             widget.snapshot_child(&child, snapshot);
             snapshot.pop();
@@ -136,19 +145,47 @@ glib::wrapper! {
 }
 
 impl ScrollFade {
-    /// Makes `child` what `scrolled` scrolls, faded at its ends.
+    /// Makes `child` what `scrolled` scrolls, faded at its top and bottom.
     pub fn wrap(
         scrolled: &gtk::ScrolledWindow,
         child: &impl IsA<gtk::Widget>,
         curve: Curve,
     ) -> Self {
+        Self::new(scrolled, child, curve, false)
+    }
+
+    /// Makes `child` what `scrolled` scrolls, faded at its left and right.
+    pub fn wrap_horizontal(
+        scrolled: &gtk::ScrolledWindow,
+        child: &impl IsA<gtk::Widget>,
+        curve: Curve,
+    ) -> Self {
+        Self::new(scrolled, child, curve, true)
+    }
+
+    fn new(
+        scrolled: &gtk::ScrolledWindow,
+        child: &impl IsA<gtk::Widget>,
+        curve: Curve,
+        horizontal: bool,
+    ) -> Self {
         let fade: Self = glib::Object::new();
         child.set_parent(&fade);
         let imp = fade.imp();
         imp.child.replace(Some(child.clone().upcast()));
-        imp.offset.set(f64::from(pixels("vfade-offset")));
+        imp.horizontal.set(horizontal);
+        let token = if horizontal {
+            "hfade-offset"
+        } else {
+            "vfade-offset"
+        };
+        imp.offset.set(f64::from(pixels(token)));
         imp.curve.set(curve);
-        let adjustment = scrolled.vadjustment();
+        let adjustment = if horizontal {
+            scrolled.hadjustment()
+        } else {
+            scrolled.vadjustment()
+        };
         let redraw = {
             let fade = fade.downgrade();
             move |_: &gtk::Adjustment| {
@@ -189,7 +226,7 @@ impl ScrollFade {
     }
 
     /// Scrolls back to the start, and forgets what was to be revealed.
-    pub fn to_top(&self) {
+    pub fn to_start(&self) {
         let imp = self.imp();
         imp.revealing.take();
         if let Some(scrolling) = imp.scrolling.take() {
@@ -221,13 +258,18 @@ impl ScrollFade {
             return;
         };
         let offset = imp.offset.get();
-        let top = f64::from(bounds.y());
-        let bottom = top + f64::from(bounds.height());
+        let (start, length) = if imp.horizontal.get() {
+            (bounds.x(), bounds.width())
+        } else {
+            (bounds.y(), bounds.height())
+        };
+        let start = f64::from(start);
+        let end = start + f64::from(length);
         let (value, page) = (adjustment.value(), adjustment.page_size());
-        let to = if top < value + offset {
-            top - offset
-        } else if bottom > value + page - offset {
-            bottom + offset - page
+        let to = if start < value + offset {
+            start - offset
+        } else if end > value + page - offset {
+            end + offset - page
         } else {
             return;
         };
