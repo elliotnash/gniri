@@ -49,25 +49,40 @@ fn well_formed(text: &str) -> bool {
     open.is_empty()
 }
 
+/// `text` as [`fix`] reads it: the tags and entities it knows, and single
+/// characters.
+fn pieces(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let first = rest.chars().next()?;
+        let after = &rest[first.len_utf8()..];
+        let known: &[&str] = match first {
+            '&' => &ENTITIES,
+            '<' => &TAGS,
+            _ => &[],
+        };
+        let name = known
+            .iter()
+            .find(|known| after.starts_with(**known))
+            .map_or(0, |known| known.len());
+        let (piece, next) = rest.split_at(first.len_utf8() + name);
+        rest = next;
+        Some(piece)
+    })
+}
+
 /// Pango markup that shows `text`: with its `<b>`, `<i>`, `<u>` and
 /// entities kept if `allow_markup` and they are well formed, and as plain
 /// characters otherwise.
 pub fn fix(text: &str, allow_markup: bool) -> String {
     if allow_markup {
-        let mut fixed = String::with_capacity(text.len());
-        let mut rest = text;
-        while let Some(start) = rest.find(['&', '<']) {
-            fixed.push_str(&rest[..start]);
-            let (mark, after) = rest[start..].split_at(1);
-            let known: &[&str] = if mark == "&" { &ENTITIES } else { &TAGS };
-            if known.iter().any(|known| after.starts_with(known)) {
-                fixed.push_str(mark);
-            } else {
-                fixed.push_str(if mark == "&" { "&amp;" } else { "&lt;" });
-            }
-            rest = after;
-        }
-        fixed.push_str(rest);
+        let fixed: String = pieces(text)
+            .map(|piece| match piece {
+                "&" => "&amp;",
+                "<" => "&lt;",
+                piece => piece,
+            })
+            .collect();
         if well_formed(&fixed) {
             return fixed;
         }
