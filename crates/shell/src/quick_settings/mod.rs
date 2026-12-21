@@ -53,12 +53,7 @@ fn follow_submenu(
                 return;
             }
             menu.shut();
-            if services
-                .menus
-                .with(|menus| menus.submenu() == Some(submenu))
-            {
-                close_submenu(&services);
-            }
+            close_if_open(&services, submenu);
         }
     });
     let menu = menu.clone();
@@ -104,6 +99,16 @@ pub fn scan_while_open(services: &Rc<Services>) -> Subscription {
 /// (`PopupMenuBase.itemActivated`).
 fn close_submenu(services: &Rc<Services>) {
     services.menus.update(|menus| menus.set_submenu(None));
+}
+
+/// Closes `submenu` if it is the open one: its arrow or its item went away.
+fn close_if_open(services: &Rc<Services>, submenu: Submenu) {
+    if services
+        .menus
+        .with(|menus| menus.submenu() == Some(submenu))
+    {
+        close_submenu(services);
+    }
 }
 
 /// An entry that opens a panel of the settings application and closes the
@@ -283,7 +288,11 @@ fn volume_slider(
             }
             let devices = (slider.devices)(state);
             // A device menu is offered only when there is a choice.
-            row.set_menu_enabled(devices.len() > 1);
+            let choice = devices.len() > 1;
+            row.set_menu_enabled(choice);
+            if !choice {
+                close_if_open(&services, slider.submenu);
+            }
             let entries: Vec<Entry> = devices
                 .iter()
                 .map(|device| {
@@ -641,7 +650,11 @@ fn power_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut V
                 toggle.set_icon(active.icon_name());
                 toggle.set_subtitle(Some(&active.label()));
                 toggle.set_checked(active != power::Profile::Balanced);
-                toggle.set_menu_enabled(profiles.len() > 2);
+                let choice = profiles.len() > 2;
+                toggle.set_menu_enabled(choice);
+                if !choice {
+                    close_if_open(&services, Submenu::PowerMode);
+                }
                 menu.set_active(active != power::Profile::Balanced);
 
                 let entries: Vec<Entry> = profiles
