@@ -184,38 +184,42 @@ impl View {
         self.services.menus.update(|menus| menus.close());
     }
 
-    /// Shows what there is to show now, or closes the menu if that is nothing.
-    /// Not while a row is dragged, which does this as it ends.
-    fn refresh(self: &Rc<Self>) {
+    /// Shows the menu of the indicator `key`.
+    fn show_own(self: &Rc<Self>, key: &str) {
+        let menu = self
+            .services
+            .tray
+            .state
+            .with(|state| state.item(key)?.menu.clone())
+            .filter(|menu| !menu.is_empty());
+        self.show(menu.map(Shown::Own));
+    }
+
+    /// Shows a row for each indicator of the overflow. Not while a row is
+    /// dragged, which does this as it ends.
+    fn show_overflow(self: &Rc<Self>, overflow: &[(String, Item)]) {
         if self.drag.borrow().is_some() {
             return;
         }
-        let now = match &self.item {
-            Some(key) => self
-                .services
-                .tray
-                .state
-                .with(|state| state.item(key)?.menu.clone())
-                .filter(|menu| !menu.is_empty())
-                .map(Shown::Own),
-            None => {
-                let overflow = super::place(&self.services).overflow;
-                let mut icons = self.icons.borrow_mut();
-                icons.retain(|key, _| overflow.iter().any(|(_, item)| item.key == *key));
-                for (_, item) in &overflow {
-                    icons
-                        .entry(item.key.clone())
-                        .or_insert_with(|| {
-                            let icon = Icon::new(&["popup-menu-icon", "tray-menu-icon"]);
-                            icon.image.set_valign(gtk::Align::Center);
-                            icon
-                        })
-                        .show(item);
-                }
-                let rows: Vec<Row> = overflow.iter().map(|(_, item)| Row::of(item)).collect();
-                (!rows.is_empty()).then_some(Shown::Overflow(rows))
-            }
-        };
+        let mut icons = self.icons.borrow_mut();
+        icons.retain(|key, _| overflow.iter().any(|(_, item)| item.key == *key));
+        for (_, item) in overflow {
+            icons
+                .entry(item.key.clone())
+                .or_insert_with(|| {
+                    let icon = Icon::new(&["popup-menu-icon", "tray-menu-icon"]);
+                    icon.image.set_valign(gtk::Align::Center);
+                    icon
+                })
+                .show(item);
+        }
+        drop(icons);
+        let rows: Vec<Row> = overflow.iter().map(|(_, item)| Row::of(item)).collect();
+        self.show((!rows.is_empty()).then_some(Shown::Overflow(rows)));
+    }
+
+    /// Shows `now`, or closes the menu if that is nothing.
+    fn show(self: &Rc<Self>, now: Option<Shown>) {
         let Some(now) = now else {
             self.services.menus.update(|menus| menus.close());
             return;
@@ -352,13 +356,14 @@ impl View {
         let to = self.clear_drag();
         // The rows were moved about.
         self.shown.take();
-        if let Some(to) = to.filter(|_| let_go) {
-            let overflow = super::place(&self.services).overflow;
-            if let Some((id, _)) = overflow.iter().find(|(_, item)| item.key == key) {
-                super::move_to(&self.services, id, to);
-            }
+        let mut overflow = super::place(&self.services).overflow;
+        if let Some(to) = to.filter(|_| let_go)
+            && let Some((id, _)) = overflow.iter().find(|(_, item)| item.key == key)
+        {
+            super::move_to(&self.services, id, to);
+            overflow = super::place(&self.services).overflow;
         }
-        self.refresh();
+        self.show_overflow(&overflow);
     }
 
     /// Fills the menu in again, keeping what was unfolded and the entry the
@@ -683,7 +688,26 @@ pub fn build(
         rows: RefCell::default(),
         drag: RefCell::default(),
     });
-    view.refresh();
+    let weak = Rc::downgrade(&view);
+    let subscription = match &menu.item {
+        Some(key) => {
+            view.show_own(key);
+            let key = key.clone();
+            services.tray.state.subscribe(move |_| {
+                if let Some(view) = weak.upgrade() {
+                    view.show_own(&key);
+                }
+            })
+        }
+        None => {
+            drag_rows(&view);
+            super::follow(services, move |placement| {
+                if let Some(view) = weak.upgrade() {
+                    view.show_overflow(&placement.overflow);
+                }
+            })
+        }
+    };
     if view.shown.borrow().is_none() {
         return None;
     }
@@ -693,20 +717,6 @@ pub fn build(
             id: 0,
         });
     }
-    let refresh = {
-        let view = Rc::downgrade(&view);
-        move || {
-            if let Some(view) = view.upgrade() {
-                view.refresh();
-            }
-        }
-    };
-    let subscription = if menu.item.is_some() {
-        services.tray.state.subscribe(move |_| refresh())
-    } else {
-        drag_rows(&view);
-        super::follow(services, move |_| refresh())
-    };
 
     let widget = popup_menu::frame(&items, "tray-menu", Side::Top, popup_menu::MAX_WIDTH);
     Some((
