@@ -268,6 +268,7 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
         events_box.upcast_ref(),
     );
     events.set_can_target(services.has_app(CALENDAR_APP));
+    events.set_focusable(services.has_app(CALENDAR_APP));
     subscriptions.push(services.events.state.select(|state| state.has_calendars, {
         let events = events.downgrade();
         move |has| {

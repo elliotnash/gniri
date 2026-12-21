@@ -60,6 +60,7 @@ pub fn build(services: &Rc<Services>, subscriptions: &mut Vec<Subscription>) -> 
     });
     // Without a settings program the level is still shown, as a label.
     battery.set_can_target(services.has_settings());
+    battery.set_focusable(services.has_settings());
     subscriptions.push(services.power.state.select(
         |state| {
             state
