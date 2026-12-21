@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! One output's lock surface: the blurred wallpaper, and on it either the
-//! clock or the password prompt. Port of `UnlockDialog`, `UnlockDialogClock`
-//! and `UnlockDialogLayout` in `js/ui/unlockDialog.js`.
+//! clock or the password prompt.
 
 use gniri_core::tr;
 use std::cell::Cell;
@@ -23,21 +22,17 @@ use crate::timer::Timer;
 use crate::widgets::motion::Eased;
 use crate::widgets::scale_bin::ScaleBin;
 
-/// unlockDialog.js `CROSSFADE_TIME`: the clock and the prompt change
-/// places this fast.
+/// The clock and the prompt change places this fast.
 const CROSSFADE_TIME: u32 = 300;
-/// unlockDialog.js `HINT_TIMEOUT`: how long the clock shows before it
-/// says what to do.
+/// How long the clock shows before it says what to do.
 const HINT_TIMEOUT: Duration = Duration::from_secs(4);
-/// unlockDialog.js `IDLE_TIMEOUT`: a prompt nobody types into goes back
-/// to the clock after this long.
+/// A prompt nobody types into goes back to the clock after this long.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
-/// unlockDialog.js `AUTH_PROMPT_VERTICAL_CENTER_OFFSET`: the prompt sits
-/// this far below the middle of the screen.
+/// The prompt sits this far below the middle of the screen.
 const AUTH_PROMPT_VERTICAL_CENTER_OFFSET: i32 = 50;
 
-/// unlockDialog.js `FADE_OUT_TRANSLATION` and `FADE_OUT_SCALE`: the clock
-/// rises and shrinks away as the prompt comes up from below and grows.
+/// The clock rises and shrinks away as the prompt comes up from below and
+/// grows.
 const FADE_OUT_TRANSLATION: f64 = 200.0;
 const FADE_OUT_SCALE: f64 = 0.3;
 
@@ -48,8 +43,8 @@ mod imp {
     use gtk::prelude::*;
     use gtk::subclass::prelude::*;
 
-    /// `UnlockStack`: the clock and the prompt over each other, as tall
-    /// as the one that shows, and between the two while they change.
+    /// The clock and the prompt over each other, as tall as the one that
+    /// shows, and between the two while they change.
     #[derive(Default)]
     pub struct UnlockStack {
         pub(super) progress: Cell<f64>,
@@ -142,7 +137,7 @@ impl UnlockStack {
 
 struct Inner {
     lock: std::rc::Weak<Lock>,
-    /// 0 on the clock, 1 on the prompt (`_adjustment`).
+    /// 0 on the clock, 1 on the prompt.
     progress: Eased,
     hint: gtk::Label,
     prompt: Prompt,
@@ -170,7 +165,6 @@ impl Screen {
 }
 
 impl Inner {
-    /// `_showClock`
     fn show_clock(self: &Rc<Self>) {
         self.on_prompt.set(false);
         self.wants_prompt.set(false);
@@ -183,8 +177,8 @@ impl Inner {
             lock.prompt_shown(false);
         }
 
-        // `UnlockDialogClock`: the hint appears once the user has looked
-        // at the clock for a while without doing anything.
+        // The hint appears once the user has looked at the clock for a
+        // while without doing anything.
         self.hint.remove_css_class("shown");
         self.hint_timer.cancel();
         if !self.still {
@@ -197,7 +191,6 @@ impl Inner {
         }
     }
 
-    /// `_showPrompt`
     fn show_prompt(self: &Rc<Self>) {
         self.on_prompt.set(true);
         self.wants_prompt.set(true);
@@ -309,9 +302,8 @@ pub fn build(lock: &Rc<Lock>, monitor: &gdk::Monitor) -> Screen {
     let mut subscriptions = Vec::new();
     let (clock, hint) = clock(lock, &mut subscriptions);
     let prompt = prompt::build(lock);
-    // `UnlockDialogLayout.vfunc_allocate` centres both in one column and
-    // then moves the prompt down; a top margin of twice the offset does
-    // the same.
+    // A top margin of twice the offset moves the centred prompt down by
+    // the offset.
     let column = gtk::Box::builder()
         .css_classes(["unlock-dialog-column"])
         .halign(gtk::Align::Center)
@@ -321,8 +313,7 @@ pub fn build(lock: &Rc<Lock>, monitor: &gdk::Monitor) -> Screen {
     prompt.root.set_hexpand(true);
     column.append(&prompt.root);
 
-    // Each scaled about its middle, without changing what it takes up
-    // (`set_pivot_point(0.5, 0.5)`).
+    // Each scaled about its middle, without changing what it takes up.
     let clock_page = ScaleBin::new(&clock);
     clock_page.keep_size();
     let prompt_page = ScaleBin::new(&column);
@@ -336,7 +327,6 @@ pub fn build(lock: &Rc<Lock>, monitor: &gdk::Monitor) -> Screen {
         let (clock_page, prompt_page) = (clock_page.downgrade(), prompt_page.downgrade());
         let stack = stack.downgrade();
         let wants_prompt = Rc::clone(&wants_prompt);
-        // `_setTransitionProgress`
         move |progress| {
             let (Some(clock), Some(prompt), Some(stack)) =
                 (clock_page.upgrade(), prompt_page.upgrade(), stack.upgrade())
@@ -357,8 +347,8 @@ pub fn build(lock: &Rc<Lock>, monitor: &gdk::Monitor) -> Screen {
     });
     progress.jump(0.0);
 
-    // `NotificationsBox`, at the foot of the screen; the clock moves up
-    // rather than be covered by it (`UnlockDialogLayout`).
+    // The notifications at the foot of the screen; the clock moves up
+    // rather than be covered by them.
     let notifications = Rc::new(super::notifications::NotificationsBox::new({
         let lock = Rc::downgrade(lock);
         move |command| {
@@ -388,9 +378,9 @@ pub fn build(lock: &Rc<Lock>, monitor: &gdk::Monitor) -> Screen {
     }
     overlay.add_overlay(&stack);
     overlay.add_overlay(&notifications.widget);
-    // `UnlockDialogLayout.vfunc_allocate`: the notifications at the foot,
-    // no taller than leaves a tenth of the screen and the clock above
-    // them, and the clock centred unless that would put it over them.
+    // The notifications at the foot, no taller than leaves a tenth of the
+    // screen and the clock above them, and the clock centred unless that
+    // would put it over them.
     overlay.connect_get_child_position({
         let (stack, notifications) = (stack.clone(), notifications.widget.clone());
         move |overlay, child| {
@@ -440,8 +430,8 @@ pub fn build(lock: &Rc<Lock>, monitor: &gdk::Monitor) -> Screen {
         on_prompt: Cell::new(false),
     });
 
-    // `_onKeyPress`: any key brings the prompt up, and a key that types
-    // something types it there. Escape goes back to the clock.
+    // Any key brings the prompt up, and a key that types something types
+    // it there. Escape goes back to the clock.
     let keys = gtk::EventControllerKey::builder()
         .propagation_phase(gtk::PropagationPhase::Capture)
         .build();

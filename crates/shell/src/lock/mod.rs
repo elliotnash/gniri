@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `gniri lock`: the lock screen, a process of its own. Port of
-//! `js/ui/screenShield.js` and `js/ui/unlockDialog.js`.
+//! `gniri lock`: the lock screen, a process of its own.
 //!
 //! The compositor does the locking (`ext-session-lock`): from the moment it
 //! confirms, nothing of the session is shown or takes input, on any output,
@@ -58,9 +57,9 @@ pub struct Notice {
     pub warning: bool,
 }
 
-/// What a wrong password is answered with (`gdm/util.js`).
+/// What a wrong password is answered with.
 const TRY_AGAIN: &str = "Sorry, that didn’t work. Please try again.";
-/// gniri's own, for when PAM cannot be asked at all.
+/// For when PAM cannot be asked at all.
 const CANNOT_CHECK: &str = "Passwords cannot be checked right now";
 
 /// What the worker threads tell the main loop.

@@ -2,15 +2,13 @@
 
 //! The notifications the lock screen lists: for each application with
 //! notifications nobody has seen yet, its icon, its name and how many.
-//! Port of `NotificationsBox` (unlockDialog.js).
 //!
 //! The lock screen is a process of its own and the notifications are the
 //! shell's: it asks the shell with what it already shows, and the shell
 //! answers when that is no longer what there is ([`Request::LockNotifications`]).
 //!
-//! As in GNOME, only notifications about the system
-//! (`x-gnome-privacy-scope` "system") are shown in full; of the others
-//! only that they are there.
+//! Only notifications about the system (`x-gnome-privacy-scope` "system")
+//! are shown in full; of the others only that they are there.
 //!
 //! [`Request::LockNotifications`]: crate::ipc::Request::LockNotifications
 
@@ -44,8 +42,8 @@ pub struct Listed {
     pub details: Option<Vec<(String, String)>>,
 }
 
-/// What the lock screen lists (`NotificationsBox._sourceAdded` and
-/// `_showSource`), in the order the notification list has the sources.
+/// What the lock screen lists, in the order the notification list has the
+/// sources.
 pub fn listed(state: &notifications::State) -> Vec<Listed> {
     state
         .sources
@@ -59,8 +57,7 @@ pub fn listed(state: &notifications::State) -> Vec<Listed> {
             if unseen.is_empty() {
                 return None;
             }
-            // `_shouldShowDetails`: every notification of it is about the
-            // system.
+            // Every notification of it is about the system.
             let details = source
                 .notifications
                 .iter()
@@ -173,13 +170,12 @@ impl NotificationsBox {
         }
     }
 
-    /// Shows `listed` (`_sourceAdded` and `_showSource`).
     pub fn show(&self, listed: &[Listed]) {
         *self.rows.borrow_mut() = listed.iter().map(source_box).collect();
         self.arrange();
     }
 
-    /// Shows a card for each of `players` (`_addPlayer`, `_removePlayer`).
+    /// Shows a card for each of `players`.
     pub fn show_players(&self, players: &[Player]) {
         let order = || -> Vec<String> {
             let cards = self.cards.borrow();
@@ -197,11 +193,10 @@ impl NotificationsBox {
                     Some(index) => index,
                     None => {
                         let send = Rc::clone(&self.send);
-                        // `MediaMessage.vfunc_clicked`: nothing to raise
-                        // while the session is locked.
+                        // Nothing to raise while the session is locked.
                         let card =
                             MediaCard::new(&player.bus_name, move |command| send(command), |_| {});
-                        // The newest player first, as `insert_child_at_index(…, 0)`.
+                        // The newest player first.
                         cards.insert(0, (player.bus_name.clone(), card));
                         0
                     }
@@ -214,8 +209,7 @@ impl NotificationsBox {
         }
     }
 
-    /// The players, then the applications; nothing to show hides the box
-    /// (`_updateVisibility`).
+    /// The players, then the applications; nothing to show hides the box.
     fn arrange(&self) {
         while let Some(child) = self.container.first_child() {
             self.container.remove(&child);
@@ -255,7 +249,8 @@ fn detail(title: &str, body: &str) -> String {
     format!("<b>{}</b> {}", markup::title(title), markup::body(body))
 }
 
-/// `_makeNotificationSource` and `_makeNotificationDetailedSource`.
+/// One application's line: its icon and name, then how many or, about the
+/// system, what each says.
 fn source_box(source: &Listed) -> gtk::Box {
     let row = gtk::Box::builder()
         .css_classes(["unlock-dialog-notification-source"])
