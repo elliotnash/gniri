@@ -166,17 +166,17 @@ fn main() -> glib::ExitCode {
             run_for_claude(command);
             glib::ExitCode::SUCCESS
         }
+        // `println!` and `eprintln!` panic where the output is closed early,
+        // as `head` does.
         Some(Command::Msg { to, request }) => match ipc::send(*to, request) {
             Ok(value) => {
                 if !value.is_null() {
-                    // `println!` panics where the output is closed early, as
-                    // `head` does.
                     let _ = writeln!(std::io::stdout(), "{value:#}");
                 }
                 glib::ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("gniri: {error}");
+                let _ = writeln!(std::io::stderr(), "gniri: {error}");
                 glib::ExitCode::FAILURE
             }
         },
@@ -192,7 +192,7 @@ fn run_for_claude(command: &Claude) {
         Claude::Hook => {
             let input = std::io::read_to_string(input).unwrap_or_default();
             if let Some(decision) = claude_service::client::hook(&input, &socket) {
-                println!("{decision}");
+                let _ = writeln!(std::io::stdout(), "{decision}");
             }
         }
         Claude::Bridge { pid } => {
