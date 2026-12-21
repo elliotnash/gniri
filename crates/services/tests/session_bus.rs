@@ -423,13 +423,17 @@ fn the_screen_locks_while_logind_does_not_answer() {
     );
 }
 
-/// A logind that never answers what gniri asks it at login.
-struct Slow;
+/// A logind that answers what gniri asks it at login only once `answer`
+/// is sent.
+struct Slow {
+    answer: Receiver<()>,
+}
 
 #[zbus::interface(name = "org.freedesktop.login1.Manager")]
 impl Slow {
     async fn get_session(&self, _id: &str) -> zbus::OwnedObjectPath {
-        std::future::pending().await
+        let _ = self.answer.recv().await;
+        zbus::OwnedObjectPath::try_from(SESSION_PATH).unwrap()
     }
 
     async fn can_suspend(&self) -> String {
@@ -437,17 +441,65 @@ impl Slow {
     }
 }
 
-#[test]
-fn the_screen_locks_while_logind_is_still_asked_about_the_session() {
-    let Some(bus) = MockBus::start_empty() else {
-        return;
-    };
+/// The session of [`Slow`], which reports each hint.
+struct Hinted {
+    hints: Sender<bool>,
+}
+
+#[zbus::interface(name = "org.freedesktop.login1.Session")]
+impl Hinted {
+    async fn set_locked_hint(&self, locked: bool) {
+        let _ = self.hints.send(locked).await;
+    }
+}
+
+struct SlowLogind {
+    _connection: zbus::Connection,
+    /// Lets it answer.
+    answer: Sender<()>,
+    hinted: Receiver<bool>,
+}
+
+/// The backend with a [`Slow`] logind.
+fn slow() -> Option<(Setup, SlowLogind)> {
+    let bus = MockBus::start_empty()?;
+    let (answer, answering) = async_channel::unbounded();
+    let (hints, hinted) = async_channel::unbounded();
     let logind = bus.connection();
     block_on(async {
-        logind.object_server().at(MANAGER_PATH, Slow).await.unwrap();
+        let objects = logind.object_server();
+        let slow = Slow { answer: answering };
+        objects.at(MANAGER_PATH, slow).await.unwrap();
+        objects.at(SESSION_PATH, Hinted { hints }).await.unwrap();
         logind.request_name(LOGIND).await.unwrap();
     });
-    let setup = start(bus, true);
+    let logind = SlowLogind {
+        _connection: logind,
+        answer,
+        hinted,
+    };
+    Some((start(bus, true), logind))
+}
+
+#[test]
+fn the_screen_locks_while_logind_is_still_asked_about_the_session() {
+    let Some((setup, _logind)) = slow() else {
+        return;
+    };
     setup.session.send(Command::Lock);
     setup.started();
+}
+
+#[test]
+fn a_session_found_while_locked_is_hinted_locked() {
+    let Some((mut setup, logind)) = slow() else {
+        return;
+    };
+    setup.session.send(Command::Lock);
+    let locker = setup.started();
+    locker.send_blocking(Report::Locked).unwrap();
+    setup.session.wait("the lock", |state| state.locked);
+    logind.answer.send_blocking(()).unwrap();
+    let hint = block_on(within(TIMEOUT, logind.hinted.recv()));
+    assert_eq!(hint, Some(Ok(true)), "logind is told of the lock");
 }

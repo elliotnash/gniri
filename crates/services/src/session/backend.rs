@@ -94,13 +94,17 @@ impl Lock<'_> {
     async fn set_locked(&mut self, locked: bool) -> bool {
         self.locked = locked;
         let told = self.events.send(Event::Locked(locked)).await.is_ok();
-        // Other programs read the hint (`loginctl show-session`).
+        self.hint().await;
+        told
+    }
+
+    /// Other programs read the hint (`loginctl show-session`).
+    async fn hint(&self) {
         if let Some(session) = &self.session
-            && let Err(error) = bus::limited(PATIENCE, session.set_locked_hint(locked)).await
+            && let Err(error) = bus::limited(PATIENCE, session.set_locked_hint(self.locked)).await
         {
             eprintln!("gniri: session: cannot set the locked hint: {error}");
         }
-        told
     }
 
     /// Returns false once the shell has gone away.
@@ -309,7 +313,12 @@ pub async fn run(
                         break; // The shell went away.
                     }
                 }
-                Wake::Session(session) => lock.session = Some(session),
+                Wake::Session(session) => {
+                    lock.session = Some(session);
+                    if lock.locked {
+                        lock.hint().await;
+                    }
+                }
             }
         }
     };
