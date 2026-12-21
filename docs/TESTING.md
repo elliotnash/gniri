@@ -193,7 +193,7 @@ name and picture are blacked out of the committed references.
 |---|---|
 | `panel` | Workspace dots, the overview's look, fullscreen, with real services; screen sharing |
 | `overview` | The dash, the app grid, the search and its keys |
-| `quick-search` | What it finds, its keys, what Enter does, the paths it opens, its filters and menus, the overview's text carried over |
+| `quick-search` | What it finds, its keys, what Enter does, the paths it opens, its filters (which scroll rather than widen the card) and menus, the overview's text carried over |
 | `installing` | Applications installed, changed and removed while gniri runs, and an icon that arrives after its application |
 | `folders` | App folders, and dragging icons in the grid, a folder and the dash |
 | `app-menus` | The menus of the applications' icons: what they hold, where they open, what choosing does |

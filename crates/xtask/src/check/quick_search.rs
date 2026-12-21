@@ -558,6 +558,52 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
 
     checker.session.quit()?;
 
+    println!("quick-search: more filters than fit");
+    let mut checker = Checker::with_scene(tally, "quick-search-filters")?;
+    let width = |session: &Session, selector: &str| -> Result<Option<f64>> {
+        on(session, selector)?
+            .map(|node| Ok(tree::rect(&node, "box")?[2]))
+            .transpose()
+    };
+    let card_keeps_its_width =
+        |session: &Session| Ok(width(session, ".quick-search")? == Some(640.0));
+    checker
+        .session
+        .gniri_msg(&["debug", "quick-search", "set"])?;
+    checker.expect("(the filters run past the card)", |session| {
+        Ok(
+            match (
+                width(session, ".quick-search-filters")?,
+                width(session, ".quick-search-filters-scroll")?,
+            ) {
+                (Some(chips), Some(room)) => chips > room,
+                _ => false,
+            },
+        )
+    });
+    checker.expect("the card keeps its width", card_keeps_its_width);
+    checker.picture("filters")?;
+    let chips = all(&checker.session, "quick-search-filter")?;
+    for _ in &chips {
+        key(&checker.session, "Tab")?;
+    }
+    checker.expect("Tab to the last filter scrolls it into sight", |session| {
+        let (Some(scroll), Some(chosen)) = (
+            on(session, ".quick-search-filters-scroll")?,
+            on(session, ".quick-search-filter.selected")?,
+        ) else {
+            return Ok(false);
+        };
+        let [left, _, room, _] = tree::rect(&scroll, "box")?;
+        let [x, _, chip, _] = tree::rect(&chosen, "box")?;
+        Ok(texts(&chosen).last() == chips.last()
+            && x >= left - 0.5
+            && x + chip <= left + room + 0.5)
+    });
+    checker.expect("and the card still keeps its width", card_keeps_its_width);
+    checker.picture("filters-last")?;
+    checker.session.quit()?;
+
     println!("quick-search: a calculation");
     let mut checker = Checker::with_scene(tally, "quick-search-calculation")?;
     type_path(&checker.session, "(708-32)/4")?;

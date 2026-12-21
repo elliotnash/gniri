@@ -110,6 +110,8 @@ struct View {
     clear: gtk::Image,
     tips: Rc<Tips>,
     filters: gtk::Box,
+    filters_scroll: gtk::ScrolledWindow,
+    filters_fade: ScrollFade,
     scroll: gtk::ScrolledWindow,
     fade: ScrollFade,
     results: gtk::Box,
@@ -187,8 +189,15 @@ impl View {
         let filters = gtk::Box::builder()
             .css_classes(["quick-search-filters"])
             .halign(gtk::Align::Center)
+            .build();
+        let filters_scroll = gtk::ScrolledWindow::builder()
+            .css_classes(["quick-search-filters-scroll"])
+            .hscrollbar_policy(gtk::PolicyType::External)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
             .visible(false)
             .build();
+        let filters_fade = ScrollFade::wrap_horizontal(&filters_scroll, &filters, Curve::Linear);
         let results_box = gtk::Box::builder()
             .css_classes(["quick-search-results"])
             .orientation(gtk::Orientation::Vertical)
@@ -207,7 +216,7 @@ impl View {
             .hexpand(true)
             .build();
         content.append(&bar);
-        content.append(&filters);
+        content.append(&filters_scroll);
         content.append(&scroll);
 
         let card = Frosted::new(&["quick-search"], pixels("quick-search-radius"));
@@ -237,6 +246,8 @@ impl View {
             clear: clear.clone(),
             tips,
             filters,
+            filters_scroll,
+            filters_fade,
             scroll,
             fade,
             parts: Keyed::new(&results_box),

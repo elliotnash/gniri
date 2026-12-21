@@ -202,7 +202,12 @@ impl View {
         });
         let without_results = |block: &Block| matches!(block, Block::Status(_));
         self.without_results.set(blocks.iter().any(without_results));
-        self.build_filters(sections, filter.as_ref());
+        // Results that come for the same search leave the scroll alone, but
+        // for what the keys are on.
+        let built_for = Some((query.clone(), filter.clone()));
+        let fresh = *self.built_for.borrow() != built_for;
+        self.built_for.replace(built_for);
+        self.build_filters(sections, filter.as_ref(), fresh);
 
         let terms: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
         let parts: Vec<(Part, &Block)> = blocks
@@ -239,11 +244,6 @@ impl View {
         self.headers.replace(found.headers);
         self.scroll.set_visible(!blocks.is_empty());
         self.targets.replace(found.targets);
-        // Results that come for the same search leave the scroll alone, but
-        // for what the keys are on.
-        let built_for = Some((query, filter));
-        let fresh = *self.built_for.borrow() != built_for;
-        self.built_for.replace(built_for);
         match self.mark() {
             _ if fresh => self.fade.to_start(),
             Some((index, true)) => self.reveal(index),
@@ -253,7 +253,12 @@ impl View {
 
     /// The filters: one a section that found something, while there is
     /// more than one of them or one is chosen.
-    fn build_filters(self: &Rc<Self>, mut sections: Vec<Section>, filter: Option<&Section>) {
+    fn build_filters(
+        self: &Rc<Self>,
+        mut sections: Vec<Section>,
+        filter: Option<&Section>,
+        fresh: bool,
+    ) {
         while let Some(child) = self.filters.first_child() {
             self.filters.remove(&child);
         }
@@ -262,7 +267,7 @@ impl View {
         {
             sections.push(filter.clone());
         }
-        self.filters
+        self.filters_scroll
             .set_visible(sections.len() > 1 || filter.is_some());
         for section in sections {
             let button = gtk::Button::builder()
@@ -270,7 +275,11 @@ impl View {
                 .label(section_name(&self.services, &section))
                 .focusable(false)
                 .build();
-            set_class(&button, "selected", filter == Some(&section));
+            let selected = filter == Some(&section);
+            set_class(&button, "selected", selected);
+            if fresh && selected {
+                self.filters_fade.reveal(&button, true);
+            }
             button.connect_clicked({
                 let services = Rc::clone(&self.services);
                 move |_| {
@@ -281,6 +290,9 @@ impl View {
                 }
             });
             self.filters.append(&button);
+        }
+        if fresh && filter.is_none() {
+            self.filters_fade.to_start();
         }
     }
 

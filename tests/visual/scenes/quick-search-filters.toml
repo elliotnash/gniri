@@ -1,0 +1,37 @@
+# "set" finds something in more sections than their filters fit in a line.
+
+extends = "quick-search"
+
+[fixture.search]
+providers = [
+    { id = "org.gnome.Settings", name = "Settings", icon = "org.gnome.Settings", total = 1, results = [
+        { id = "sound", name = "Sound", icon = { name = "audio-speakers-symbolic" } },
+    ] },
+    { id = "org.gnome.Nautilus", name = "Files", icon = "org.gnome.Nautilus", total = 1, results = [
+        { id = "settings.toml", name = "settings.toml", icon = { name = "text-x-generic" } },
+    ] },
+    { id = "org.gnome.Characters", name = "Characters", icon = "org.gnome.Characters", total = 1, results = [
+        { id = "set-minus", name = "Set Minus", icon = { name = "accessories-character-map-symbolic" } },
+    ] },
+    { id = "org.gnome.Contacts", name = "Contacts", icon = "org.gnome.Contacts", total = 1, results = [
+        { id = "seth", name = "Seth", icon = { name = "avatar-default-symbolic" } },
+    ] },
+    { id = "org.gnome.Calendar", name = "Calendar", icon = "org.gnome.Calendar", total = 1, results = [
+        { id = "sets-at-the-gym", name = "Sets at the gym", icon = { name = "x-office-calendar-symbolic" } },
+    ] },
+    { id = "org.gnome.clocks", name = "Clocks", icon = "org.gnome.clocks", total = 1, results = [
+        { id = "setúbal", name = "Setúbal", icon = { name = "preferences-system-time-symbolic" } },
+    ] },
+    { id = "org.gnome.Software", name = "Software", icon = "org.gnome.Software", total = 1, results = [
+        { id = "settings-sync", name = "Settings Sync", icon = { name = "system-software-install-symbolic" } },
+    ] },
+    { id = "org.gnome.seahorse.Application", name = "Passwords and Keys", icon = "org.gnome.seahorse.Application", total = 1, results = [
+        { id = "settings.example.org", name = "settings.example.org", icon = { name = "dialog-password-symbolic" } },
+    ] },
+    { id = "org.gnome.Weather", name = "Weather", icon = "org.gnome.Weather", total = 1, results = [
+        { id = "sète", name = "Sète", icon = { name = "weather-clear-symbolic" } },
+    ] },
+    { id = "org.gnome.Boxes", name = "Boxes", icon = "org.gnome.Boxes", total = 1, results = [
+        { id = "setup-test", name = "Setup Test", icon = { name = "computer-symbolic" } },
+    ] },
+]

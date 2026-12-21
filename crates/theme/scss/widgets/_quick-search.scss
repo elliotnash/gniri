@@ -71,7 +71,8 @@ $quick_search_spacing: 10px;
         &.selected { @include bms-accent-button; }
     }
 
-    .quick-search-scroll { background: none; }
+    .quick-search-scroll,
+    .quick-search-filters-scroll { background: none; }
 
     .quick-search-results { border-spacing: $quick_search_spacing; }
 
