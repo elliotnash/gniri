@@ -72,8 +72,8 @@ impl Parts {
 const ENTRY_AWAY: f64 = 64.0;
 const DASH_AWAY: f64 = 126.0;
 
-/// Told the width and height the dash may take.
-type DashRoom = Box<dyn Fn(i32, i32)>;
+/// Told the width and height a part may take.
+type Room = Box<dyn Fn(i32, i32)>;
 /// Says where the dash item is that the label names: its left edge, its
 /// width and its top.
 type LabelAnchor = Box<dyn Fn() -> Option<(i32, i32, i32)>>;
@@ -161,10 +161,10 @@ mod imp {
         /// height. The cover is the output's size, not the surface's.
         pub(super) above: Cell<i32>,
         /// Told how much room the dash may take, before it is measured.
-        pub(super) on_dash_room: RefCell<Option<DashRoom>>,
+        pub(super) on_dash_room: RefCell<Option<Room>>,
         /// Told how much room the folder dialog has, before it is laid
         /// out.
-        pub(super) on_folder_room: RefCell<Option<DashRoom>>,
+        pub(super) on_folder_room: RefCell<Option<Room>>,
         pub(super) label_anchor: RefCell<Option<LabelAnchor>>,
         /// 0 with the windows, 1 with the app grid, between while it
         /// comes or goes: the grid rises from below the screen
