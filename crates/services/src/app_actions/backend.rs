@@ -95,7 +95,9 @@ impl Worker {
     async fn look(&mut self, app: &str) -> bool {
         self.owners.retain(|_, other| other != app);
         let mut remote = None;
-        if let Some(owner) = bus::owner(&self.connection, app).await {
+        if object_path(app).is_some()
+            && let Some(owner) = bus::owner(&self.connection, app).await
+        {
             remote = self.describe(app, &owner).await;
             self.owners.insert(owner, app.to_owned());
         }
