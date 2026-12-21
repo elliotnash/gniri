@@ -23,6 +23,8 @@ pub struct Entry {
     pub detail: Option<String>,
     /// Small icon after the label, such as a network's padlock.
     pub badge: Option<&'static str>,
+    /// A device's charge in percent, after the label.
+    pub battery: Option<u8>,
     /// Draw the check mark ornament.
     pub checked: bool,
     /// A switch at the end, on or off, in place of the ornament.
@@ -37,6 +39,7 @@ impl Entry {
             label: label.to_owned(),
             detail: None,
             badge: None,
+            battery: None,
             checked: false,
             switch: None,
             activate: Rc::new(activate),
@@ -65,11 +68,12 @@ impl Entry {
                 label,
                 detail,
                 badge,
+                battery,
                 checked,
                 switch,
                 activate: _,
             } = entry.clone();
-            (icon, label, detail, badge, checked, switch)
+            (icon, label, detail, badge, battery, checked, switch)
         };
         look(self) == look(other)
     }
@@ -135,6 +139,9 @@ fn row(entry: &Entry) -> Row {
                 .upcast(),
         );
     }
+    if let Some(level) = entry.battery {
+        children.push(battery(level).upcast());
+    }
     // `PopupMenu.Ornament.CHECK`: after the label, and keeping its place
     // when not shown. A row with a switch has none (`Ornament.HIDDEN`).
     if entry.switch.is_none() {
@@ -173,6 +180,20 @@ fn row(entry: &Entry) -> Row {
         }
     });
     Row { entry, button }
+}
+
+/// A battery's level, as an icon and a percentage.
+fn battery(level: u8) -> gtk::Box {
+    let level = level.min(100);
+    let icon = gtk::Image::builder()
+        .icon_name(format!("battery-level-{}-symbolic", level / 10 * 10))
+        .valign(gtk::Align::Center)
+        .build();
+    let text = gtk::Label::new(Some(&format!("{level}%")));
+    let battery = gtk::Box::builder().css_classes(["device-battery"]).build();
+    battery.append(&icon);
+    battery.append(&text);
+    battery
 }
 
 impl ToggleMenu {

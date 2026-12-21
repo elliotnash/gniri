@@ -550,6 +550,7 @@ fn device_entry(services: &Rc<Services>, device: &bluetooth::Device) -> Entry {
         bluetooth::Status::Disconnecting => tr("Disconnecting…"),
         _ => device.action_label(),
     });
+    entry.battery = device.battery;
     entry
 }
 

@@ -203,7 +203,36 @@ pub(super) fn quick_settings(tally: &mut Tally) -> Result<()> {
     checker.expect("clicking the status button again closes it", menu_is_closed);
     checker.session.quit()?;
 
-    wifi_behind_a_switch(tally)
+    wifi_behind_a_switch(tally)?;
+    bluetooth_devices(tally)
+}
+
+fn bluetooth_devices(tally: &mut Tally) -> Result<()> {
+    let mut checker = Checker::with_scene(tally, "quick-settings-bluetooth")?;
+
+    println!("Bluetooth devices");
+    checker
+        .session
+        .gniri_msg(&["debug", "open-menu", "quick-settings"])?;
+    checker
+        .session
+        .gniri_msg(&["debug", "open-submenu", "bluetooth"])?;
+    let rows = |session: &Session| super::texts_on(session, "gniri-stage", ".quick-toggle-menu");
+    checker.expect(
+        "a device that reports its battery shows its level",
+        |session| {
+            Ok(rows(session)?
+                .windows(3)
+                .any(|row| row == ["Headphones", "80%", "Disconnect"]))
+        },
+    );
+    checker.expect("one that does not shows none", |session| {
+        Ok(rows(session)?
+            .windows(2)
+            .any(|row| row == ["Mouse", "Connect"]))
+    });
+
+    checker.session.quit()
 }
 
 fn wifi_behind_a_switch(tally: &mut Tally) -> Result<()> {

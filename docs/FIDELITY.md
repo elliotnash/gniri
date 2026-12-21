@@ -99,7 +99,8 @@ are tested against a capture of GNOME's dark style (docs/TESTING.md). See
   - A VPN that asks for a password needs another agent: see "No VPN
     passwords".
 - **Bluetooth.** A device that is connecting shows text where GNOME shows a
-  spinner. As in GNOME, the menu lists the devices that are set up and does
+  spinner, and a device's battery level shows after its name, where GNOME
+  shows none. As in GNOME, the menu lists the devices that are set up and does
   not look for new ones: see "Bluetooth pairing".
 - **Airplane mode** reads and writes `/dev/rfkill` itself, where GNOME asks
   gnome-settings-daemon. A modem's WWAN switch does not count, the kernel

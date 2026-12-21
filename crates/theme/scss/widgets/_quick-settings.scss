@@ -193,6 +193,11 @@ $submenu_white: bms-pick(0.08, alpha($bms_popup_tint));
 
 .device-subtitle { color: transparentize($fg_color, 0.5); }
 
+.device-battery {
+    border-spacing: $base_padding * 0.5;
+    color: transparentize($fg_color, 0.5);
+}
+
 :root {
     --gniri-quick-settings-padding: #{$base_padding * 3};
     --gniri-quick-settings-radius: #{$modal_radius * 2.25};
