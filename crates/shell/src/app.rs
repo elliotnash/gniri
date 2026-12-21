@@ -121,11 +121,16 @@ fn read_files(cli: &Cli) -> Option<(Config, Option<Fixture>)> {
 /// What a scene and `--no-pointer` ask of each of gniri's processes.
 fn hold_still(cli: &Cli, fixture: Option<&Fixture>) {
     // A fixture is for reproducible screenshots: nothing may be half way
-    // through an animation when one is taken.
-    if fixture.is_some_and(|fixture| !fixture.animations)
-        && let Some(settings) = gtk::Settings::default()
-    {
-        settings.set_gtk_enable_animations(false);
+    // through an animation when one is taken, and no list may have the
+    // scrollbar that GTK shows for two seconds after the list changes.
+    if fixture.is_some_and(|fixture| !fixture.animations) {
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_enable_animations(false);
+        }
+        style::set_rule(
+            "still-scrollbars",
+            "scrollbar.overlay-indicator { opacity: 0; }",
+        );
     }
     if cli.no_pointer {
         crate::surfaces::layer::ignore_pointer();

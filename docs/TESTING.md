@@ -157,7 +157,8 @@ the real shell starts from GNOME's.
 ### Watching things move
 
 A scene's shell shows the end of every animation at once, so that a
-screenshot never catches one half way. A fixture with `animations = true`
+screenshot never catches one half way, and hides the scrollbar GTK shows
+for a while after a list changes. A fixture with `animations = true`
 lets them run: the `motion` scene is the date menu's with that, for
 `cargo xtask nest --scene motion` and screenshots taken in a quick
 succession (`niri msg action screenshot-screen` with the `NIRI_SOCKET` it
