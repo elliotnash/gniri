@@ -11,7 +11,7 @@ pub type Properties = HashMap<String, OwnedVariant>;
 /// The property called `name`, if it is there and of exactly the type `T`.
 /// Where senders do not agree on a type, use the functions further down.
 pub fn read<T: TryFrom<OwnedVariant>>(properties: &Properties, name: &str) -> Option<T> {
-    T::try_from(properties.get(name)?.try_clone().ok()?).ok()
+    T::try_from(plain(properties.get(name)?).try_to_owned().ok()?).ok()
 }
 
 pub fn flag(properties: &Properties, name: &str) -> bool {
@@ -100,6 +100,17 @@ mod tests {
         assert_eq!(non_empty(&properties, "Name"), Some("x".to_owned()));
         assert_eq!(non_empty(&properties, "Empty"), None);
         assert!(!flag(&properties, "Level"));
+    }
+
+    #[test]
+    fn a_property_is_read_past_the_variants_it_is_wrapped_in() {
+        let wrapped = |value: Variant<'static>| Variant::Variant(Box::new(value)).try_into();
+        let properties = Properties::from([
+            ("Name".to_owned(), wrapped(Variant::from("x")).unwrap()),
+            ("Shown".to_owned(), wrapped(Variant::Bool(true)).unwrap()),
+        ]);
+        assert_eq!(read(&properties, "Name"), Some("x".to_owned()));
+        assert!(flag(&properties, "Shown"));
     }
 
     #[test]
