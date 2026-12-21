@@ -90,9 +90,10 @@
 # restore = true
 
 [idle]
-# Seconds without input after which the screens turn off (GNOME's "Blank
-# Screen Delay"). A video or a call that asks the compositor to stay awake
-# holds this off. Default: 300. Set to 0 for never.
+# Seconds without input after which the screens fade to black, to turn off
+# ten seconds later (GNOME's "Blank Screen Delay"). A video or a call that
+# asks the compositor to stay awake holds this off. Default: 300. Set to 0 for
+# never.
 # blank_after = 600
 
 # Dim the screen for the last fifth of that time. Default: true.

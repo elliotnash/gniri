@@ -486,9 +486,9 @@ square purple toggles. gniri takes that stylesheet out again
   comparison.
 - **LRCLIB's times for words** are only in its `lyricsfile` field, which is
   YAML.
-- **ureq, on threads.** The services crate has neither GLib, which libsoup
-  needs, nor an async runtime with timers. A provider gets a thread for each
-  song.
+- **ureq, on threads.** The services crate has no GLib, which libsoup needs,
+  and no HTTP client that runs on zbus's runtime. A provider gets a thread for
+  each song.
 
 ## Covers on the web
 
@@ -541,10 +541,11 @@ docs/TESTING.md says how to use it. These are the reasons for how it works.
 
 ### S8: a nested niri needs a host that draws
 
-Behind a host's lock screen a nested niri stops: no frames, no IPC, and it
+Behind GNOME's lock screen a nested niri stops: no frames, no IPC, and it
 ignores SIGTERM. So the harness refuses to start on a locked GNOME session,
 inhibits idle during a run, and stops the session's process group with SIGKILL
-at the timeout. Covered by other windows a nested niri works.
+at the timeout. Behind gniri's it goes on slowly, and the harness waits five
+times as long. Covered by other windows a nested niri works.
 
 ### A test host off the screen
 
