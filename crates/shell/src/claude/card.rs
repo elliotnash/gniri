@@ -459,6 +459,9 @@ impl Inner {
                 surface.window.destroy();
             }
         }
+        if self.surface.borrow().is_none() {
+            self.ages.cancel();
+        }
         self.render();
     }
 
