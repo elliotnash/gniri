@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use common::{Follower, MockBus, TIMEOUT};
 use futures_lite::future::block_on;
-use gniri_services::bus::within;
+use gniri_services::bus::{PATIENCE, within};
 use gniri_services::session::backend::{self, Options};
 use gniri_services::session::locker::{Exit, Locker, Report};
 use gniri_services::session::{self, Command};
@@ -144,9 +144,21 @@ impl Setup {
         );
     }
 
-    fn locked_hint(&self) -> bool {
-        self.bus
-            .property(LOGIND, SESSION_PATH, SESSION, "LockedHint")
+    /// Waits for logind's `LockedHint` to be `locked`: the backend sets it
+    /// after it tells the shell.
+    fn wait_for_locked_hint(&self, locked: bool) {
+        let deadline = Instant::now() + TIMEOUT;
+        while self
+            .bus
+            .property::<bool>(LOGIND, SESSION_PATH, SESSION, "LockedHint")
+            != locked
+        {
+            assert!(
+                Instant::now() < deadline,
+                "the locked hint never became {locked}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -169,7 +181,7 @@ fn a_lock_request_starts_the_locker_and_its_reports_become_state() {
     assert!(!setup.session.state.locked, "not until the locker says so");
     locker.send_blocking(Report::Locked).unwrap();
     setup.session.wait("the lock", |state| state.locked);
-    assert!(setup.locked_hint());
+    setup.wait_for_locked_hint(true);
 
     // A second request while one locker runs starts no second one.
     setup.session.send(Command::Lock);
@@ -177,7 +189,7 @@ fn a_lock_request_starts_the_locker_and_its_reports_become_state() {
 
     locker.send_blocking(Report::Gone(Exit::Unlocked)).unwrap();
     setup.session.wait("the unlock", |state| !state.locked);
-    assert!(!setup.locked_hint());
+    setup.wait_for_locked_hint(false);
 }
 
 #[test]
@@ -363,6 +375,10 @@ impl Silent {
         SESSION_PATH.try_into().unwrap()
     }
 
+    fn can_suspend(&self) -> String {
+        "yes".to_owned()
+    }
+
     async fn inhibit(&self, _what: &str, _who: &str, _why: &str, _mode: &str) -> zbus::OwnedFd {
         std::future::pending().await
     }
@@ -394,10 +410,17 @@ fn the_screen_locks_while_logind_does_not_answer() {
         logind.request_name(LOGIND).await.unwrap();
     });
     let mut setup = start(bus, true);
+    // Asked once the session is found.
+    setup.session.wait("logind", |state| state.can_suspend);
     setup.session.send(Command::Lock);
     let locker = setup.started();
     locker.send_blocking(Report::Locked).unwrap();
+    let reported = Instant::now();
     setup.session.wait("the lock", |state| state.locked);
+    assert!(
+        reported.elapsed() < PATIENCE / 2,
+        "the shell is told of the lock before logind is"
+    );
 }
 
 /// A logind that never answers what gniri asks it at login.

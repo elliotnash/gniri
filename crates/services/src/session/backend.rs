@@ -93,13 +93,14 @@ impl Lock<'_> {
 
     async fn set_locked(&mut self, locked: bool) -> bool {
         self.locked = locked;
+        let told = self.events.send(Event::Locked(locked)).await.is_ok();
         // Other programs read the hint (`loginctl show-session`).
         if let Some(session) = &self.session
             && let Err(error) = bus::limited(PATIENCE, session.set_locked_hint(locked)).await
         {
             eprintln!("gniri: session: cannot set the locked hint: {error}");
         }
-        self.events.send(Event::Locked(locked)).await.is_ok()
+        told
     }
 
     /// Returns false once the shell has gone away.
