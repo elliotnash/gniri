@@ -260,6 +260,11 @@ BlueZ's agent all the time.
   by distance from it; gniri dims the rest evenly.
 - **Links.** GNOME underlines web addresses in a notification's text and
   opens them on a click. gniri shows them as plain text.
+- **Long text.** A title is cut to 150 characters and a body to 850 as the
+  notification arrives, so the lock screen shows no more either. GNOME keeps
+  the whole text, cuts it only in banners and the list, and counts what
+  reads as one letter (a letter with its accents, an emoji sequence) where
+  gniri counts characters.
 - **Keyboard.** A banner cannot be given the keyboard focus (GNOME:
   Super+N).
 - **Activation.** After a click on a notification gniri hands the

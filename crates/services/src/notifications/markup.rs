@@ -90,6 +90,52 @@ pub fn fix(text: &str, allow_markup: bool) -> String {
     escape(text)
 }
 
+/// The tags open after `piece`, given those open before it; `None` once one
+/// closes out of order, as [`fix`] then shows the markup as typed.
+fn open_after<'a>(open: Option<Vec<&'a str>>, piece: &'a str) -> Option<Vec<&'a str>> {
+    let mut open = open?;
+    match piece.strip_prefix('<') {
+        None | Some("") => {}
+        Some(tag) => match tag.strip_prefix('/') {
+            Some(name) => {
+                if open.pop() != Some(name) {
+                    return None;
+                }
+            }
+            None => open.push(tag),
+        },
+    }
+    Some(open)
+}
+
+/// At most `limit` characters of a body: cut between the pieces [`fix`]
+/// reads, with the tags left open closed, so that it shows as the start of
+/// the whole.
+pub fn shorten(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_owned();
+    }
+    let mut kept = String::new();
+    let mut length = 0;
+    let mut open = Some(Vec::new());
+    for piece in pieces(text) {
+        let next = open_after(open.clone(), piece);
+        let size = piece.chars().count();
+        let closing = next.as_ref().map_or(0, |tags| tags.len() * "</b>".len());
+        if length + size + closing > limit {
+            break;
+        }
+        kept.push_str(piece);
+        length += size;
+        open = next;
+    }
+    for name in open.into_iter().flatten().rev() {
+        kept.push_str("</");
+        kept.push_str(name);
+    }
+    kept
+}
+
 /// At most `limit` characters of `text`, on one line.
 fn one_line(text: &str, limit: usize) -> String {
     text.chars()
@@ -146,6 +192,47 @@ mod tests {
             escape("<b><i>crossed</b></i>")
         );
         assert_eq!(fix("closed</b>", true), "closed&lt;/b&gt;");
+    }
+
+    #[test]
+    fn a_short_body_is_not_cut() {
+        assert_eq!(shorten("<b>never closed", 15), "<b>never closed");
+    }
+
+    #[test]
+    fn a_long_body_is_cut_between_characters() {
+        let text = "é".repeat(2000);
+        assert_eq!(shorten(&text, 850), "é".repeat(850));
+        // What the list shows is the same as before.
+        let text = format!("<b>Hi</b> {}", "x".repeat(1000));
+        assert_eq!(body(&shorten(&text, MAX_BODY_LENGTH)), body(&text));
+    }
+
+    #[test]
+    fn a_cut_keeps_entities_whole() {
+        let text = format!("{}&amp;{}", "a".repeat(8), "b".repeat(10));
+        assert_eq!(shorten(&text, 10), "a".repeat(8));
+        // Not one `fix` knows: a character like any other.
+        let text = format!("{}&nbsp;", "a".repeat(8));
+        assert_eq!(shorten(&text, 10), "aaaaaaaa&n");
+    }
+
+    #[test]
+    fn a_cut_keeps_tags_whole_and_closes_them() {
+        let text = format!("{}<b>bold <i>both</i></b>", "a".repeat(8));
+        let cut = shorten(&text, 20);
+        assert_eq!(cut, "aaaaaaaa<b>bold </b>");
+        assert_eq!(fix(&cut, true), cut);
+        assert_eq!(shorten(&text, 27), "aaaaaaaa<b>bold <i></i></b>");
+        // A tag goes in only with room to close it.
+        assert_eq!(shorten(&text, 14), "aaaaaaaa");
+    }
+
+    #[test]
+    fn broken_markup_is_cut_as_typed() {
+        // `fix` shows it as typed, so nothing is closed for it.
+        let text = format!("</i><b>{}", "x".repeat(20));
+        assert_eq!(shorten(&text, 10), "</i><b>xxx");
     }
 
     #[test]

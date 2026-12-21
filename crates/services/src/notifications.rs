@@ -72,9 +72,11 @@ fn epoch() -> LocalTime {
 #[serde(default, deny_unknown_fields)]
 pub struct Notification {
     pub id: u32,
+    /// As the application sent it, cut to [`markup::MAX_TITLE_LENGTH`]
+    /// characters.
     pub title: String,
-    /// As the application sent it: it may hold `<b>`, `<i>` and `<u>`
-    /// (see [`markup::fix`]).
+    /// As the application sent it, cut to [`markup::MAX_BODY_LENGTH`]
+    /// characters: it may hold `<b>`, `<i>` and `<u>` (see [`markup::fix`]).
     pub body: String,
     pub image: Option<Image>,
     pub urgency: Urgency,

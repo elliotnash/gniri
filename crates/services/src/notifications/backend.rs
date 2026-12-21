@@ -16,6 +16,7 @@ use zbus::names::BusName;
 use zbus::object_server::SignalEmitter;
 
 use super::hints::{Hints, PICTURES};
+use super::markup::{self, MAX_BODY_LENGTH, MAX_TITLE_LENGTH};
 use super::{
     Action, ClosedReason, Command, Event, Image, Incoming, Notification, Sound, State, Urgency,
 };
@@ -214,8 +215,8 @@ pub fn incoming(
     Incoming {
         notification: Notification {
             id,
-            title: call.summary.clone(),
-            body: call.body.clone(),
+            title: call.summary.chars().take(MAX_TITLE_LENGTH).collect(),
+            body: markup::shorten(&call.body, MAX_BODY_LENGTH),
             image: hint_image(&call.hints),
             urgency: hint_urgency(hints),
             actions,
@@ -484,6 +485,17 @@ mod tests {
         assert_eq!(notification.image, None, "the app icon is the source's");
         assert!(!notification.default_action && notification.actions.is_empty());
         assert_eq!(notification.time, time());
+    }
+
+    #[test]
+    fn a_long_title_and_body_are_cut_as_they_arrive() {
+        let mut long = call("notify-send", &[], vec![]);
+        long.summary = "t".repeat(400);
+        long.body = format!("<b>{}</b>", "b".repeat(1000));
+        let notification = incoming(&long, 1, time(), no_apps).notification;
+        assert_eq!(notification.title, "t".repeat(MAX_TITLE_LENGTH));
+        let kept = MAX_BODY_LENGTH - "<b></b>".len();
+        assert_eq!(notification.body, format!("<b>{}</b>", "b".repeat(kept)));
     }
 
     #[test]
