@@ -247,10 +247,7 @@ impl Inner {
             }
         };
         fn wants_cover(inner: &Inner) -> bool {
-            inner
-                .services
-                .overview
-                .with(|overview| overview.apps || overview.searching())
+            inner.services.overview.with(overview::Overview::covered)
         }
         fn wants_grid(inner: &Inner) -> bool {
             inner
