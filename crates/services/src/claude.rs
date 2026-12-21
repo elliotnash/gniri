@@ -188,12 +188,7 @@ impl Session {
         folder_name(&self.cwd)
     }
 
-    /// Wants something of the user: an answer, or a look at what it did.
-    pub fn needs_you(&self) -> bool {
-        self.status == Status::Waiting
-    }
-
-    /// The asks the shell can show and answer.
+    /// The ask the shell shows: the oldest.
     pub fn open_ask(&self) -> Option<&Ask> {
         self.asks.first()
     }
@@ -220,7 +215,7 @@ pub enum Attention {
 
 impl Session {
     pub fn attention(&self) -> Attention {
-        if self.needs_you() {
+        if self.status == Status::Waiting {
             Attention::Waiting
         } else if self.unread {
             Attention::Finished
@@ -296,8 +291,6 @@ pub enum Command {
         ask: u64,
         answer: Answer,
     },
-    /// The card was put away: the terminal asks on its own.
-    Dismiss(u64),
     /// Sends the session a prompt, as if typed and sent there.
     Reply {
         session: String,
@@ -335,7 +328,7 @@ impl Model for State {
                     session.unread = false;
                 }
             }
-            Command::Answer { ask, .. } | Command::Dismiss(ask) => {
+            Command::Answer { ask, .. } => {
                 for session in &mut self.sessions {
                     session.asks.retain(|open| open.id != *ask);
                 }

@@ -336,13 +336,6 @@ impl Worker {
                     self.publish();
                 }
             }
-            Command::Dismiss(ask) => {
-                if let Some(at) = self.pending.iter().position(|pending| pending.id == ask) {
-                    let pending = self.pending.remove(at);
-                    let _ = pending.writer.shutdown(Shutdown::Both);
-                    self.publish();
-                }
-            }
             Command::Reply { session, text } => {
                 self.order(&session, &Order::Submit(text));
                 self.unread.remove(&session);
