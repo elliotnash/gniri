@@ -84,6 +84,10 @@ pub fn bridge(
                 && let Ok(writer) = stream.try_clone()
             {
                 *current.lock().unwrap() = Some(writer);
+                // The input may have ended before there was a stream to close.
+                if end.try_recv().is_ok() {
+                    return;
+                }
                 for line in BufReader::new(stream).lines() {
                     let Ok(line) = line else { break };
                     if writeln!(output, "{line}")
