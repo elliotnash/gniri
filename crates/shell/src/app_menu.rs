@@ -336,7 +336,7 @@ pub fn build(services: &Rc<Services>, id: &str, side: Side) -> Option<Frosted> {
         }
     }
     // The pointer's rise is part of the menu's width where the menu is
-    // beside its icon (`BoxPointer.vfunc_get_preferred_width`).
+    // beside its icon.
     let rise = if side.vertical() { 0.0 } else { RISE };
     let width = popup_menu::MAX_WIDTH - rise;
     Some(popup_menu::frame(&items, "app-menu", side, width))
