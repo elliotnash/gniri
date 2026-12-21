@@ -522,6 +522,10 @@ still go to GIO.
   the session's surface (`GHOSTTY_SURFACE_ID`) with an activation token made
   without input. niri then marks the window urgent instead of focusing it, which
   names it.
+- **A background session is found by its title alone.** It runs under Claude
+  Code's daemon, which keeps the `GHOSTTY_SURFACE_ID` and process tree of the
+  terminal that started it, not of the one attached to it. Only when no window
+  has its title does gniri run `claude attach` in a new terminal.
 - **A session that wants the user marks its window urgent.** niri clears that as
   the window takes the focus, which is also when gniri counts a turn as seen. An
   urgent window is no longer named by the token above, but its title changes to

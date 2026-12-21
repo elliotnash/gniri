@@ -169,16 +169,23 @@ fn session(record: Record, proc: &Proc) -> Option<Session> {
         .name
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| super::folder_name(&record.cwd));
+    let background = record.kind == "bg" || record.kind == "background";
+    // A background session inherits these from wherever its daemon started,
+    // not from the terminal it is attached in.
+    let (surface, terminal) = match background {
+        true => (None, None),
+        false => (proc.surface(record.pid), proc.terminal(record.pid)),
+    };
     Some(Session {
         pid: record.pid,
         id: record.session_id,
         name,
-        background: record.kind == "bg" || record.kind == "background",
+        background,
         status,
         waiting_for: record.waiting_for.filter(|_| status == Status::Waiting),
         since: record.status_updated_at.unwrap_or(record.started_at),
-        surface: proc.surface(record.pid),
-        terminal: proc.terminal(record.pid),
+        surface,
+        terminal,
         detached: process.state == 'T' || proc.orphaned(record.pid),
         cwd: record.cwd,
         ..Session::default()
@@ -298,6 +305,22 @@ pub(crate) mod tests {
         assert_eq!(session.surface, Some(255));
         assert_eq!(session.terminal, Some(10));
         assert!(!session.detached);
+    }
+
+    #[test]
+    fn a_background_session_has_no_surface_or_terminal_of_its_own() {
+        let fake = Fake::new("background");
+        fake.claude(100, "parent", "idle");
+        fake.process(200, "2.1.353", 'S', 100);
+        fake.environ(200, &["GHOSTTY_SURFACE_ID=0x00000000000000ff"]);
+        fake.record(
+            200,
+            r#"{"pid":200,"sessionId":"fork","cwd":"/","procStart":"1200","kind":"bg"}"#,
+        );
+        let sessions = read(&fake.sessions(), &fake.proc());
+        let fork = sessions.iter().find(|s| s.id == "fork").unwrap();
+        assert!(fork.background);
+        assert_eq!((fork.surface, fork.terminal), (None, None));
     }
 
     #[test]

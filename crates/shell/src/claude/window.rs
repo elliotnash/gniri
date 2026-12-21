@@ -108,10 +108,6 @@ pub fn jump(services: &Rc<Services>, session: &Session) {
     services
         .claude
         .send(gniri_services::claude::Command::Seen(session.id.clone()));
-    if session.background {
-        services.run_in_terminal(&session.cwd, &["claude", "attach", session.short_id()]);
-        return;
-    }
     let learned = services.claude_windows.get();
     let found = services.niri.with(|niri| {
         let window = find(session, niri, &learned)?;
@@ -131,6 +127,9 @@ pub fn jump(services: &Rc<Services>, session: &Session) {
                     present(services, surface, None);
                 }
             }
+        }
+        (None, _) if session.background => {
+            services.run_in_terminal(&session.cwd, &["claude", "attach", session.short_id()]);
         }
         (None, Some(surface)) => seek(services, session, surface),
         (None, None) => {}
@@ -340,6 +339,13 @@ mod tests {
         assert_eq!(find(&session("Behind", 50, 9), &niri, &learned), None);
         // A terminal with a process for each window.
         assert_eq!(find(&session("Anything", 60, 1), &niri, &learned), Some(4));
+        // A background session, attached in whichever terminal.
+        let attached = Session {
+            name: "Fix the tray".to_owned(),
+            background: true,
+            ..Session::default()
+        };
+        assert_eq!(find(&attached, &niri, &learned), Some(1));
         // What was learned of a window that closed does not count.
         learned.insert(9, 99);
         assert_eq!(find(&session("Behind", 50, 9), &niri, &learned), None);
