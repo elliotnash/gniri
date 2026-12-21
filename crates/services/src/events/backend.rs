@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use async_channel::{Receiver, Sender};
 use futures_lite::stream::StreamExt;
-use zbus::OwnedVariant as OwnedValue;
+use zbus::OwnedVariant;
 
 use super::{CalendarEvent, Command, Event};
 use crate::bus::{self, PROPERTIES, STARTING, Wakes};
@@ -26,7 +26,7 @@ enum Work {
     Command(Command),
 }
 
-type Appointment = (String, String, i64, i64, HashMap<String, OwnedValue>);
+type Appointment = (String, String, i64, i64, HashMap<String, OwnedVariant>);
 
 /// The event a signal stands for, if it is one of the server's.
 fn event_of(message: &zbus::Message) -> Option<Event> {
@@ -58,7 +58,7 @@ fn event_of(message: &zbus::Message) -> Option<Event> {
             Some(Event::CalendarGone(source))
         }
         (PROPERTIES, "PropertiesChanged") => {
-            let (_, changed, _): (String, HashMap<String, OwnedValue>, Vec<String>) =
+            let (_, changed, _): (String, HashMap<String, OwnedVariant>, Vec<String>) =
                 body.deserialize().ok()?;
             let has = changed.get("HasCalendars")?;
             Some(Event::HasCalendars(bool::try_from(has).ok()?))
@@ -71,7 +71,7 @@ async fn has_calendars(connection: &zbus::Connection) -> zbus::Result<bool> {
     let object = (NAME, PATH, PROPERTIES);
     let body = (INTERFACE, "HasCalendars");
     let reply = bus::call(connection, object, "Get", &body, STARTING).await?;
-    let value: OwnedValue = reply.body().deserialize()?;
+    let value: OwnedVariant = reply.body().deserialize()?;
     Ok(bool::try_from(value).unwrap_or(false))
 }
 
