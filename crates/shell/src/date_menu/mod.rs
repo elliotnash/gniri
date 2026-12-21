@@ -328,10 +328,7 @@ pub fn build(services: &Rc<Services>) -> DateMenu {
         );
     }
     if settings.weather && services.has_app(WEATHER_APP) {
-        let header = header_label(
-            &["weather-header", "no-location"],
-            &tr("Select Weather Location…"),
-        );
+        let header = header_label(&["weather-header"], &tr("Select Weather Location…"));
         displays.append(&card(
             services,
             "weather-button",

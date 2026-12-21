@@ -89,16 +89,8 @@ impl Inner {
                 .label(format!("{:02}", day.date.day))
                 .css_classes(["calendar-day"])
                 .build();
-            button.add_css_class(if day.date.weekday().is_work_day() {
-                "calendar-weekday"
-            } else {
-                "calendar-weekend"
-            });
-            if row == 0 {
-                button.add_css_class("calendar-day-top");
-            }
-            if column == 0 {
-                button.add_css_class("calendar-day-left");
+            if !day.date.weekday().is_work_day() {
+                button.add_css_class("calendar-weekend");
             }
             if day.date == today {
                 button.add_css_class("calendar-today");
