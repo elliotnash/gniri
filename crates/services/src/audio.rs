@@ -185,18 +185,29 @@ impl Input {
 }
 
 impl State {
-    /// The command a volume key sends: one step up or down from the current
-    /// output volume, never above 100%. `None` without an output.
-    pub fn step_output(&self, steps: i32) -> Option<Command> {
+    /// What Volume Up sends: one step up, to 100% at most. A volume above
+    /// that, which another mixer can set, stays. `None` without an output.
+    pub fn raise_output(&self) -> Option<Vec<Command>> {
         let output = self.output.as_ref()?;
-        let volume = (output.volume + f64::from(steps) * VOLUME_STEP).clamp(0.0, 1.0);
-        Some(Command::SetOutputVolume(volume))
+        let mut commands = Vec::new();
+        if output.volume < 1.0 {
+            let volume = (output.volume + VOLUME_STEP).min(1.0);
+            commands.push(Command::SetOutputVolume(volume));
+        }
+        Some(commands)
     }
 
-    /// The command the mute key sends.
-    pub fn toggle_output_mute(&self) -> Option<Command> {
+    /// What Volume Down sends: one step down. `None` without an output.
+    pub fn lower_output(&self) -> Option<Vec<Command>> {
         let output = self.output.as_ref()?;
-        Some(Command::SetOutputMuted(!output.muted))
+        let volume = (output.volume - VOLUME_STEP).max(0.0);
+        Some(vec![Command::SetOutputVolume(volume)])
+    }
+
+    /// What the mute key sends.
+    pub fn toggle_output_mute(&self) -> Option<Vec<Command>> {
+        let output = self.output.as_ref()?;
+        Some(vec![Command::SetOutputMuted(!output.muted)])
     }
 
     /// The commands for the output slider moving to `value`: its bottom
@@ -469,14 +480,37 @@ mod tests {
             output: Some(output(0.97, false)),
             ..State::default()
         };
-        assert_eq!(state.step_output(1), Some(Command::SetOutputVolume(1.0)));
+        assert_eq!(
+            state.raise_output(),
+            Some(vec![Command::SetOutputVolume(1.0)])
+        );
+        state.predict(&Command::SetOutputVolume(1.0));
+        assert_eq!(state.raise_output(), Some(vec![]));
         state.predict(&Command::SetOutputVolume(0.03));
-        assert_eq!(state.step_output(-1), Some(Command::SetOutputVolume(0.0)));
+        assert_eq!(
+            state.lower_output(),
+            Some(vec![Command::SetOutputVolume(0.0)])
+        );
         assert_eq!(
             state.toggle_output_mute(),
-            Some(Command::SetOutputMuted(true))
+            Some(vec![Command::SetOutputMuted(true)])
         );
-        assert_eq!(State::default().step_output(1), None);
+        assert_eq!(State::default().raise_output(), None);
+        assert_eq!(State::default().lower_output(), None);
+    }
+
+    #[test]
+    fn volume_up_leaves_a_volume_above_100_percent_alone() {
+        let state = State {
+            output: Some(output(1.3, false)),
+            ..State::default()
+        };
+        assert_eq!(state.raise_output(), Some(vec![]));
+        let lower = 1.3 - VOLUME_STEP;
+        assert_eq!(
+            state.lower_output(),
+            Some(vec![Command::SetOutputVolume(lower)])
+        );
     }
 
     #[test]

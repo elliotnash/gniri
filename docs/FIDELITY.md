@@ -107,10 +107,12 @@ are tested against a capture of GNOME's dark style (docs/TESTING.md). See
   waited for, and Bluetooth is not unblocked a second time for machines whose
   platform switch brings back an adapter that is still blocked.
 - **Sound.** The slider ends at 100%; GNOME's over-amplification setting is
-  not supported. The level meter of any mixer does not count as recording,
-  where GNOME skips only its own settings and pavucontrol. A sink whose card
-  has no ports of its own, as under PipeWire's Pro Audio profile, is a device
-  of its own; GNOME files it under another port of the card.
+  not supported. Volume Up leaves a volume above 100%, which another mixer
+  can set, where it is; GNOME lowers it to 100%. The level meter of any
+  mixer does not count as recording, where GNOME skips only its own settings
+  and pavucontrol. A sink whose card has no ports of its own, as under
+  PipeWire's Pro Audio profile, is a device of its own; GNOME files it under
+  another port of the card.
 - **Night Light** is on while its toggle is, at one colour temperature from
   the config file. GNOME's follows a schedule and fades in. Whether it is
   on is kept in gniri's state file (see "Settings").

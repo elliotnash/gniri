@@ -66,12 +66,14 @@ pub fn answer(
 
 fn change_volume(services: &Services, outputs: &Outputs, key: VolumeKey) -> Reply {
     let audio = &services.audio;
-    let command = audio.state.with(|state| match key {
-        VolumeKey::Up => state.step_output(1),
-        VolumeKey::Down => state.step_output(-1),
+    let commands = audio.state.with(|state| match key {
+        VolumeKey::Up => state.raise_output(),
+        VolumeKey::Down => state.lower_output(),
         VolumeKey::Mute => state.toggle_output_mute(),
     });
-    audio.send(command.ok_or("there is no sound output")?);
+    for command in commands.ok_or("there is no sound output")? {
+        audio.send(command);
+    }
     // The state holds the predicted result by now.
     if let Some(content) = audio.state.with(keys::volume_osd) {
         outputs.show_osd(&content);
