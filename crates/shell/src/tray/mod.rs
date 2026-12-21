@@ -171,9 +171,49 @@ fn calls_back<T, F: Fn() + 'static>(update: &Rc<F>) -> impl Fn(&T) + use<T, F> {
 }
 
 /// Calls `changed` with where the indicators go, now and whenever that, or
-/// something about one of them, changes.
+/// something about one of them but its menu, changes.
 pub fn follow(services: &Rc<Services>, changed: impl Fn(&Placement) + 'static) -> Subscription {
-    let followed = FOLLOWED.with(|followed| {
+    let followed = followed(services);
+    followed.placement.clone().select(
+        |placement| Placement {
+            bar: without_menus(&placement.bar),
+            overflow: without_menus(&placement.overflow),
+        },
+        move |placement| {
+            // What is followed is kept by what follows it.
+            let _kept = &followed;
+            changed(placement);
+        },
+    )
+}
+
+/// As [`follow`], and also when a menu changes.
+pub fn follow_with_menus(
+    services: &Rc<Services>,
+    changed: impl Fn(&Placement) + 'static,
+) -> Subscription {
+    let followed = followed(services);
+    followed.placement.clone().observe(move |placement| {
+        let _kept = &followed;
+        changed(placement);
+    })
+}
+
+fn without_menus(placed: &[(String, Item)]) -> Vec<(String, Item)> {
+    placed
+        .iter()
+        .map(|(id, item)| {
+            let item = Item {
+                menu: None,
+                ..item.clone()
+            };
+            (id.clone(), item)
+        })
+        .collect()
+}
+
+fn followed(services: &Rc<Services>) -> Rc<Followed> {
+    FOLLOWED.with(|followed| {
         let known = followed
             .borrow()
             .upgrade()
@@ -183,12 +223,6 @@ pub fn follow(services: &Rc<Services>, changed: impl Fn(&Placement) + 'static) -
             followed.replace(Rc::downgrade(&new));
             new
         })
-    });
-    let placement = followed.placement.clone();
-    placement.observe(move |placement| {
-        // What is followed is kept by what follows it.
-        let _kept = &followed;
-        changed(placement);
     })
 }
 

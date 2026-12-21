@@ -701,7 +701,7 @@ pub fn build(
         }
         None => {
             drag_rows(&view);
-            super::follow(services, move |placement| {
+            super::follow_with_menus(services, move |placement| {
                 if let Some(view) = weak.upgrade() {
                     view.show_overflow(&placement.overflow);
                 }
