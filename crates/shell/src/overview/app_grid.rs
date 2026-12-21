@@ -24,7 +24,7 @@
 //! (`overview/drag.rs`), and while a drag is under way the grid shows the
 //! icons where they would be after it ([`AppView::preview`]).
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -38,7 +38,7 @@ use gtk::subclass::prelude::*;
 use super::icon::Tile;
 use super::layout::{self, DropTarget, Grid, GridKind, GridStyle};
 use crate::services::Services;
-use crate::widgets::motion;
+use crate::widgets::motion::{self, Eased};
 use crate::widgets::set_class;
 use crate::widgets::snap;
 
@@ -93,16 +93,14 @@ mod imp {
         /// The page that shows, or is being turned to.
         pub(super) page: Cell<usize>,
         /// Where the turning is: `page` once it has arrived.
-        pub(super) position: Cell<f64>,
-        pub(super) animation: RefCell<Option<adw::TimedAnimation>>,
+        pub(super) position: OnceCell<Eased>,
         /// Where each icon was last put, through every page.
         pub(super) placed: RefCell<Vec<Option<(f64, f64)>>>,
         /// Where each icon that is moving set out from, and how long after
         /// the start it sets out.
         pub(super) moving: RefCell<Vec<Departure>>,
         /// Milliseconds since the icons started moving.
-        pub(super) moved_for: Cell<f64>,
-        pub(super) move_animation: RefCell<Option<adw::TimedAnimation>>,
+        pub(super) moved_for: OnceCell<Eased>,
         pub(super) icon_size: Cell<i32>,
         /// How the last layout came out.
         pub(super) geometry: Cell<Option<Grid>>,
@@ -121,8 +119,19 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
             self.icon_size.set(LARGEST_ICON);
+            let obj = self.obj();
             // A page being turned is cut off at the grid's edge.
-            self.obj().set_overflow(gtk::Overflow::Hidden);
+            obj.set_overflow(gtk::Overflow::Hidden);
+            let relayout = || {
+                let obj = obj.downgrade();
+                move |_| {
+                    if let Some(obj) = obj.upgrade() {
+                        obj.queue_allocate();
+                    }
+                }
+            };
+            let _ = self.position.set(Eased::new(&*obj, 0.0, relayout()));
+            let _ = self.moved_for.set(Eased::new(&*obj, 0.0, relayout()));
         }
 
         fn dispose(&self) {
@@ -138,6 +147,25 @@ mod imp {
     }
 
     impl IconGrid {
+        pub(super) fn position(&self) -> f64 {
+            self.position.get().map_or(0.0, Eased::value)
+        }
+
+        /// Where icon `index` is drawn on its way to `target`.
+        pub(super) fn on_its_way(&self, index: usize, target: (f64, f64)) -> (f64, f64) {
+            match self.moving.borrow().get(index).copied().flatten() {
+                Some((from, delay)) => {
+                    let moved_for = self.moved_for.get().map_or(0.0, Eased::value);
+                    let done = ease((moved_for - delay) / ICON_MOVE_TIME_MS);
+                    (
+                        from.0 + (target.0 - from.0) * done,
+                        from.1 + (target.1 - from.1) * done,
+                    )
+                }
+                None => target,
+            }
+        }
+
         /// The side of an item's square as it is now.
         fn child_size(&self) -> Option<i32> {
             let tiles = self.tiles.borrow();
@@ -210,9 +238,7 @@ mod imp {
 
             let grid = layout::grid(size, &STYLE, f64::from(arrow), f64::from(child), kind);
             let tiles = self.tiles.borrow();
-            let position = self.position.get();
-            let moved_for = self.moved_for.get();
-            let moving = self.moving.borrow();
+            let position = self.position();
             let mut placed = vec![None; tiles.len()];
             let mut laid_out = vec![false; tiles.len()];
             let scale = snap::scale(&*obj).unwrap_or(1.0);
@@ -229,14 +255,8 @@ mod imp {
                 // Through every page, as if they lay side by side.
                 let target = (f64::from(x) + page as f64 * size.0, f64::from(y));
                 placed[index] = Some(target);
-                // How far it still is from there.
-                let away = match moving.get(index).copied().flatten() {
-                    Some((from, delay)) => {
-                        let left = 1.0 - ease((moved_for - delay) / ICON_MOVE_TIME_MS);
-                        ((from.0 - target.0) * left, (from.1 - target.1) * left)
-                    }
-                    None => (0.0, 0.0),
-                };
+                let now = self.on_its_way(index, target);
+                let away = (now.0 - target.0, now.1 - target.1);
                 let turned = (page as f64 - position) * size.0;
                 let x = f64::from(x) + snap::whole(turned + away.0, scale);
                 let y = f64::from(y) + snap::whole(away.1, scale);
@@ -254,7 +274,6 @@ mod imp {
                     tile.button.set_child_visible(false);
                 }
             }
-            drop(moving);
             self.placed.replace(placed);
 
             // The arrows are centred in the bands at the sides
@@ -341,38 +360,22 @@ impl IconGrid {
         let animated = motion::animated();
         // Where each icon is drawn now, mid-move or not: where it sets out
         // from.
-        let now: Vec<Option<(f64, f64)>> = {
-            let placed = imp.placed.borrow();
-            let moving = imp.moving.borrow();
-            let moved_for = imp.moved_for.get();
-            placed
-                .iter()
-                .enumerate()
-                .map(|(index, target)| {
-                    let target = (*target)?;
-                    Some(match moving.get(index).copied().flatten() {
-                        Some((from, delay)) => {
-                            let progress = (moved_for - delay) / ICON_MOVE_TIME_MS;
-                            let progress = 1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(2);
-                            (
-                                from.0 + (target.0 - from.0) * progress,
-                                from.1 + (target.1 - from.1) * progress,
-                            )
-                        }
-                        None => target,
-                    })
-                })
-                .collect()
-        };
+        let now: Vec<Option<(f64, f64)>> = imp
+            .placed
+            .borrow()
+            .iter()
+            .enumerate()
+            .map(|(index, target)| Some(imp.on_its_way(index, (*target)?)))
+            .collect();
         let old_slots = imp.slots();
         imp.order.replace(order);
         let new_slots = imp.slots();
-        if let Some(animation) = imp.move_animation.take() {
-            animation.pause();
-        }
+        let Some(moved_for) = imp.moved_for.get() else {
+            return;
+        };
         if !animated || !self.is_mapped() {
             imp.moving.replace(Vec::new());
-            self.queue_allocate();
+            moved_for.jump(0.0);
             return;
         }
         // Those whose place changed set out, one a little after another.
@@ -390,41 +393,18 @@ impl IconGrid {
             }
         }
         imp.moving.replace(moving);
-        imp.moved_for.set(0.0);
+        moved_for.jump(0.0);
         if changed == 0 {
-            self.queue_allocate();
             return;
         }
         let total = ICON_MOVE_TIME_MS + (changed - 1) as f64 * ICON_POSITION_DELAY_MS;
         let grid = self.downgrade();
-        let target = adw::CallbackAnimationTarget::new(move |value| {
+        moved_for.ease(total, total as u32, adw::Easing::Linear, move || {
             if let Some(grid) = grid.upgrade() {
-                grid.imp().moved_for.set(value);
+                grid.imp().moving.replace(Vec::new());
                 grid.queue_allocate();
             }
         });
-        let animation = adw::TimedAnimation::builder()
-            .widget(self)
-            .value_from(0.0)
-            .value_to(total)
-            .duration(total as u32)
-            .easing(adw::Easing::Linear)
-            .target(&target)
-            .build();
-        animation.connect_done({
-            let grid = self.downgrade();
-            move |_| {
-                if let Some(grid) = grid.upgrade() {
-                    grid.imp().moving.replace(Vec::new());
-                    grid.imp().move_animation.take();
-                    grid.queue_allocate();
-                }
-            }
-        });
-        animation.play();
-        if animation.state() == adw::AnimationState::Playing {
-            imp.move_animation.replace(Some(animation));
-        }
     }
 
     /// The columns and rows of a page, once the grid has been laid out.
@@ -446,49 +426,28 @@ impl IconGrid {
     /// Turns to `page` (`IconGrid.goToPage`).
     fn set_page(&self, page: usize) {
         let imp = self.imp();
-        if imp.page.replace(page) == page && imp.animation.borrow().is_none() {
-            return;
-        }
-        if let Some(animation) = imp.animation.take() {
-            animation.pause();
-        }
         let target = page as f64;
-        if imp.position.get() == target {
+        if imp.page.replace(page) == page && !self.turning() {
             return;
         }
-        let grid = self.downgrade();
-        let callback = adw::CallbackAnimationTarget::new(move |value| {
-            if let Some(grid) = grid.upgrade() {
-                grid.imp().position.set(value);
-                grid.queue_allocate();
-            }
-        });
-        let animation = adw::TimedAnimation::builder()
-            .widget(self)
-            .value_from(imp.position.get())
-            .value_to(target)
-            .duration(PAGE_SWITCH_TIME_MS)
-            .easing(adw::Easing::EaseOutCubic)
-            .target(&callback)
-            .build();
-        animation.connect_done({
-            let grid = self.downgrade();
-            move |_| {
-                if let Some(grid) = grid.upgrade() {
-                    grid.imp().animation.take();
-                }
-            }
-        });
-        animation.play();
-        // With animations off it is done already, and `done` has run.
-        if animation.state() == adw::AnimationState::Playing {
-            imp.animation.replace(Some(animation));
+        let Some(position) = imp.position.get() else {
+            return;
+        };
+        if position.value() == target {
+            position.jump(target);
+        } else {
+            position.ease(
+                target,
+                PAGE_SWITCH_TIME_MS,
+                adw::Easing::EaseOutCubic,
+                || {},
+            );
         }
     }
 
     /// Whether a page is being turned.
     fn turning(&self) -> bool {
-        self.imp().animation.borrow().is_some()
+        self.imp().position() != self.imp().page.get() as f64
     }
 }
 
