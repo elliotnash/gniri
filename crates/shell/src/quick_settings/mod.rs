@@ -551,6 +551,7 @@ fn device_entry(services: &Rc<Services>, device: &bluetooth::Device) -> Entry {
         _ => device.action_label(),
     });
     entry.battery = device.battery;
+    entry.accessible_name = Some(device.accessible_name());
     entry
 }
 

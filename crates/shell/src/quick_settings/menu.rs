@@ -29,6 +29,8 @@ pub struct Entry {
     pub checked: bool,
     /// A switch at the end, on or off, in place of the ornament.
     pub switch: Option<bool>,
+    /// What a screen reader calls the row, when its texts would not say.
+    pub accessible_name: Option<String>,
     pub activate: Rc<dyn Fn()>,
 }
 
@@ -42,6 +44,7 @@ impl Entry {
             battery: None,
             checked: false,
             switch: None,
+            accessible_name: None,
             activate: Rc::new(activate),
         }
     }
@@ -71,9 +74,19 @@ impl Entry {
                 battery,
                 checked,
                 switch,
+                accessible_name,
                 activate: _,
             } = entry.clone();
-            (icon, label, detail, badge, battery, checked, switch)
+            (
+                icon,
+                label,
+                detail,
+                badge,
+                battery,
+                checked,
+                switch,
+                accessible_name,
+            )
         };
         look(self) == look(other)
     }
@@ -171,6 +184,9 @@ fn row(entry: &Entry) -> Row {
     }
 
     let button = item(&children);
+    if let Some(name) = &entry.accessible_name {
+        button.update_property(&[gtk::accessible::Property::Label(name)]);
+    }
     let entry = Rc::new(RefCell::new(entry.clone()));
     button.connect_clicked({
         let entry = Rc::clone(&entry);
