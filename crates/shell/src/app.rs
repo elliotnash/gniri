@@ -121,12 +121,15 @@ fn read_files(cli: &Cli) -> Option<(Config, Option<Fixture>)> {
 /// What a scene and `--no-pointer` ask of each of gniri's processes.
 fn hold_still(cli: &Cli, fixture: Option<&Fixture>) {
     // A fixture is for reproducible screenshots: nothing may be half way
-    // through an animation when one is taken, and no list may have the
-    // scrollbar that GTK shows for two seconds after the list changes.
+    // through an animation or a blink of the text cursor when one is taken,
+    // and no list may have the scrollbar that GTK shows for two seconds
+    // after the list changes.
     if fixture.is_some_and(|fixture| !fixture.animations) {
         if let Some(settings) = gtk::Settings::default() {
             settings.set_gtk_enable_animations(false);
+            settings.set_gtk_cursor_blink(false);
         }
+        draw_cursors_on_activation();
         style::set_rule(
             "still-scrollbars",
             "scrollbar.overlay-indicator { opacity: 0; }",
@@ -135,6 +138,26 @@ fn hold_still(cli: &Cli, fixture: Option<&Fixture>) {
     if cli.no_pointer {
         crate::surfaces::layer::ignore_pointer();
     }
+}
+
+/// GTK draws the cursor of a field whose window takes the keyboard only
+/// when the blink next changes it, which a cursor that doesn't blink never
+/// does.
+fn draw_cursors_on_activation() {
+    let follow = |windows: &gio::ListModel, first: u32, count: u32| {
+        for window in (first..first + count).filter_map(|index| windows.item(index)) {
+            if let Ok(window) = window.downcast::<gtk::Window>() {
+                window.connect_is_active_notify(|window| {
+                    if let Some(field) = GtkWindowExt::focus(window) {
+                        field.queue_draw();
+                    }
+                });
+            }
+        }
+    };
+    let windows = gtk::Window::toplevels();
+    follow(&windows, 0, windows.n_items());
+    windows.connect_items_changed(move |windows, first, _, added| follow(windows, first, added));
 }
 
 /// An application for one of gniri's processes, themed as the shell is.
