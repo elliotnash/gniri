@@ -134,11 +134,26 @@ async fn contain(name: &str, backend: impl Future<Output = zbus::Result<()>>) {
 
 /// Waits until `at`, or for ever without one.
 pub async fn until(at: Option<Instant>) {
+    let Some(at) = at else {
+        return std::future::pending().await;
+    };
     // The clock is that of the runtime zbus reads the connections with.
-    match (at, SharedRuntime::current()) {
-        (Some(at), Ok(clock)) => clock.sleep_until(at).await,
-        _ => std::future::pending().await,
+    match SharedRuntime::current() {
+        Ok(clock) => clock.sleep_until(at).await,
+        // Waiting for ever would undo every time limit.
+        Err(_) => sleep_on_thread(at).await,
     }
+}
+
+/// Waits until `at` on a thread of its own, or not at all if there can be
+/// none.
+async fn sleep_on_thread(at: Instant) {
+    let (rang, ringing) = async_channel::bounded(1);
+    thread::spawn("timer", move || {
+        std::thread::sleep(at.saturating_duration_since(Instant::now()));
+        let _ = rang.send_blocking(());
+    });
+    let _ = ringing.recv().await;
 }
 
 /// Waits for `future`, but no longer than `limit`: `None` once that has
@@ -373,6 +388,13 @@ mod tests {
         assert_eq!(waited, None);
         let at_once = futures_lite::future::block_on(within(Duration::from_secs(60), async { 7 }));
         assert_eq!(at_once, Some(7));
+    }
+
+    #[test]
+    fn a_wait_without_the_runtime_ends_at_its_time_too() {
+        let at = Instant::now() + Duration::from_millis(50);
+        futures_lite::future::block_on(sleep_on_thread(at));
+        assert!(Instant::now() >= at);
     }
 
     #[test]
