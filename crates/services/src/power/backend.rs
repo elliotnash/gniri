@@ -9,7 +9,7 @@ use futures_lite::StreamExt;
 use zbus::OwnedVariant;
 
 use super::{Battery, Charge, Command, Event, Profile};
-use crate::bus::{PATIENCE, merge, wake, within};
+use crate::bus::{PATIENCE, limited, merge, wake, within};
 
 /// The display device is UPower's summary of every battery in the machine.
 #[zbus::proxy(
@@ -137,19 +137,14 @@ pub async fn run(
                 .map(Event::Battery),
             Wake::Profiles => within(PATIENCE, read_profiles(&profiles)).await,
             Wake::Command(Command::SetProfile(profile)) => {
-                let set = within(PATIENCE, profiles.set_active_profile(profile.id()));
-                let why = match set.await {
-                    Some(Ok(())) => None,
-                    Some(Err(error)) => Some(error.to_string()),
-                    None => Some("no answer".to_owned()),
-                };
-                match why {
-                    Some(why) => {
-                        eprintln!("gniri: power: cannot set the profile: {why}");
+                let set = limited(PATIENCE, profiles.set_active_profile(profile.id()));
+                match set.await {
+                    Ok(()) => None,
+                    Err(error) => {
+                        eprintln!("gniri: power: cannot set the profile: {error}");
                         // Undo the shell's prediction.
                         within(PATIENCE, read_profiles(&profiles)).await
                     }
-                    None => None,
                 }
             }
         };
