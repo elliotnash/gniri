@@ -21,8 +21,8 @@ use std::time::Duration;
 use gniri_services::mpris::{self, Player};
 use gniri_services::notifications::{self, Image, Urgency, markup};
 use gniri_services::thread;
-use gtk::glib;
 use gtk::prelude::*;
+use gtk::{glib, pango};
 use serde::{Deserialize, Serialize};
 
 use crate::ipc::{self, Request, Role};
@@ -272,6 +272,16 @@ fn icon(name: Option<&str>) -> gtk::Image {
     image
 }
 
+/// A label as wide as its place, however long what an application sent.
+fn label(class: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .css_classes([class])
+        .xalign(0.0)
+        .hexpand(true)
+        .max_width_chars(1)
+        .build()
+}
+
 /// `_makeNotificationSource` and `_makeNotificationDetailedSource`.
 fn source_box(source: &Listed) -> gtk::Box {
     let row = gtk::Box::builder()
@@ -282,11 +292,9 @@ fn source_box(source: &Listed) -> gtk::Box {
         row.add_css_class("critical");
     }
     row.append(&icon(source.icon.as_deref()));
-    let title = gtk::Label::builder()
-        .label(source.title.replace('\n', " "))
-        .css_classes(["unlock-dialog-notification-label"])
-        .xalign(0.0)
-        .build();
+    let title = label("unlock-dialog-notification-label");
+    title.set_label(&source.title.replace('\n', " "));
+    title.set_ellipsize(pango::EllipsizeMode::End);
     match &source.details {
         Some(details) => {
             let text = gtk::Box::builder()
@@ -294,11 +302,9 @@ fn source_box(source: &Listed) -> gtk::Box {
                 .build();
             text.append(&title);
             for (summary, body) in details {
-                let line = gtk::Label::builder()
-                    .css_classes(["unlock-dialog-notification-count-text"])
-                    .xalign(0.0)
-                    .wrap(true)
-                    .build();
+                let line = label("unlock-dialog-notification-count-text");
+                line.set_wrap(true);
+                line.set_wrap_mode(pango::WrapMode::WordChar);
                 let summary = glib::markup_escape_text(summary);
                 line.set_markup(&format!("<b>{summary}</b> {}", markup::fix(body, true)));
                 text.append(&line);
@@ -310,7 +316,6 @@ fn source_box(source: &Listed) -> gtk::Box {
                 .hexpand(true)
                 .valign(gtk::Align::Center)
                 .build();
-            title.set_hexpand(true);
             text.append(&title);
             let count = gtk::Label::builder()
                 .label(source.count.to_string())

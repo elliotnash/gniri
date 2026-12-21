@@ -5,8 +5,8 @@ use std::fs;
 use anyhow::Result;
 
 use super::{
-    BAR, Checker, Tally, click_on, hover_on, key, key_until, key_with, near, on_surface, pixel,
-    surface, text_of, texts, type_into, type_text,
+    BAR, Checker, Tally, area, click_on, hover_on, key, key_until, key_with, near, on_surface,
+    pixel, surface, text_of, texts, type_into, type_text,
 };
 use crate::session::Session;
 
@@ -155,6 +155,7 @@ pub(super) fn lock_screen(tally: &mut Tally) -> Result<()> {
 fn whatever_is_pressed(tally: &mut Tally) -> Result<()> {
     const LOCK: &str = "gniri-lock";
     const ENTRY: &str = ".login-dialog-prompt-entry";
+    const LIST: &str = "#unlockDialogNotifications";
     const PROMPT: &str = ".login-dialog-prompt-layout";
 
     let mut checker = Checker::with_fixture(
@@ -225,6 +226,28 @@ fn whatever_is_pressed(tally: &mut Tally) -> Result<()> {
     checker.expect("what was copied before cannot be pasted", |session| {
         Ok(session.helper_runs("lock"))
     });
+    type_text(&checker.session, "sesame")?;
+    key(&checker.session, "Return")?;
+    checker.expect("(unlocked)", |session| Ok(!session.helper_runs("lock")));
+    locker.wait()?;
+
+    let endless = "Endless".repeat(100);
+    checker
+        .session
+        .gniri_msg(&["debug", "notify", "--app", &endless, "Ada", "Hello?"])?;
+    checker.session.gniri_msg(&[
+        "debug", "notify", "--app", "Updates", "--system", &endless, &endless,
+    ])?;
+    let mut locker = checker.session.start_helper("lock")?;
+    checker.expect("no name or text is wider than its place", |session| {
+        let listed = on_surface(session, LOCK, LIST)?.is_some_and(|list| {
+            texts(&list)
+                .iter()
+                .any(|text| text.starts_with("EndlessEndless"))
+        });
+        Ok(listed && area(session, LOCK, LIST)?[2] < 600.0)
+    });
+    key_until(&checker.session, "Return", prompt_is_up)?;
     type_text(&checker.session, "sesame")?;
     key(&checker.session, "Return")?;
     checker.expect("(unlocked)", |session| Ok(!session.helper_runs("lock")));
