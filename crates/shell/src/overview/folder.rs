@@ -384,12 +384,9 @@ pub struct FolderDialog {
 }
 
 impl Inner {
-    /// The open folder's id and name.
+    /// The id and name of the folder last opened.
     fn folder(&self) -> Option<(String, String)> {
-        let id = self
-            .services
-            .overview
-            .with(|overview| overview.folder.clone())?;
+        let id = self.opened.borrow().clone()?;
         let favorites = self.services.favorites();
         let name = self.services.apps.state.with(|apps| {
             apps.grid_items(&favorites)
@@ -439,6 +436,7 @@ impl Inner {
                 .overview
                 .with(|overview| overview.folder.clone()),
         );
+        self.sync_name();
         self.zooming.jump(0.0);
         self.fading.jump(0.0);
         // Laid out first, so that where the icon is can be known; then
@@ -471,6 +469,8 @@ impl Inner {
         if !self.container.is_visible() {
             return;
         }
+        // A name that is being typed is kept, as Enter would keep it.
+        self.show_label(true);
         self.set_lighter(false);
         self.container.remove_css_class("open");
         // Nothing of it takes the pointer while it fades.
@@ -765,7 +765,6 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
                 let inner = Rc::clone(&inner);
                 move |folder: &Option<String>| {
                     if folder.is_some() {
-                        inner.sync_name();
                         inner.open();
                     } else {
                         inner.close();

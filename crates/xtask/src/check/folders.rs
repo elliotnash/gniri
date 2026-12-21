@@ -197,6 +197,24 @@ pub(super) fn folders_and_dragging(tally: &mut Tally) -> Result<()> {
     checker.expect("in the grid too", |session| {
         Ok(dialog(session)?.is_empty() && grid(session)?.iter().any(|name| name == "Work"))
     });
+    checker
+        .session
+        .gniri_msg(&["debug", "open-folder", "folder-1"])?;
+    checker.session.sync()?;
+    checker.session.pointer()?.click(edit)?;
+    type_text(&checker.session, "Tools")?;
+    checker
+        .session
+        .pointer()?
+        .click((20.0, f64::from(height) / 2.0))?;
+    checker.expect("a name typed as the dialog is closed is kept", |session| {
+        Ok(dialog(session)?.is_empty() && grid(session)?.iter().any(|name| name == "Tools"))
+    });
+    key(&checker.session, "Escape")?;
+    checker.expect("and the keys are the overview's again", |session| {
+        Ok(grid(session)?.is_empty())
+    });
+    checker.session.gniri_msg(&["debug", "show-apps"])?;
     println!("the dash");
     checker.session.sync()?;
     let favorites = dash(&checker.session)?.len();
