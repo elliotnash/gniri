@@ -53,6 +53,9 @@ mod imp {
         pub(super) offset: Cell<f64>,
         pub(super) curve: Cell<Curve>,
         pub(super) scrolling: RefCell<Option<adw::TimedAnimation>>,
+        /// What to reveal once the frame is laid out, and whether eased.
+        pub(super) revealing: RefCell<Option<(glib::WeakRef<gtk::Widget>, bool)>>,
+        pub(super) after_layout: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
     }
 
     #[glib::object_subclass]
@@ -68,6 +71,9 @@ mod imp {
 
     impl ObjectImpl for ScrollFade {
         fn dispose(&self) {
+            if let Some((clock, handler)) = self.after_layout.take() {
+                clock.disconnect(handler);
+            }
             if let Some(child) = self.child.take() {
                 child.unparent();
             }
@@ -159,8 +165,54 @@ impl ScrollFade {
     }
 
     /// Scrolls `widget`, somewhere in the child, into sight and out of the
-    /// fade.
+    /// fade, where it is once the rows are laid out again.
     pub fn reveal(&self, widget: &impl IsA<gtk::Widget>, eased: bool) {
+        let imp = self.imp();
+        let widget = widget.upcast_ref::<gtk::Widget>();
+        let Some(clock) = self.frame_clock() else {
+            self.scroll_to(widget, eased);
+            return;
+        };
+        imp.revealing.replace(Some((widget.downgrade(), eased)));
+        if imp.after_layout.borrow().is_none() {
+            // Run after the window's own handler: a change to the scroll
+            // made while the viewport is being laid out would be lost.
+            let fade = self.downgrade();
+            let handler = clock.connect_layout(move |_| {
+                if let Some(fade) = fade.upgrade() {
+                    fade.laid_out();
+                }
+            });
+            imp.after_layout.replace(Some((clock, handler)));
+        }
+        self.queue_allocate();
+    }
+
+    /// Scrolls back to the start, and forgets what was to be revealed.
+    pub fn to_top(&self) {
+        let imp = self.imp();
+        imp.revealing.take();
+        if let Some(scrolling) = imp.scrolling.take() {
+            scrolling.pause();
+        }
+        if let Some(adjustment) = imp.adjustment.borrow().as_ref() {
+            adjustment.set_value(adjustment.lower());
+        }
+    }
+
+    fn laid_out(&self) {
+        let imp = self.imp();
+        if let Some((clock, handler)) = imp.after_layout.take() {
+            clock.disconnect(handler);
+        }
+        if let Some((widget, eased)) = imp.revealing.take()
+            && let Some(widget) = widget.upgrade()
+        {
+            self.scroll_to(&widget, eased);
+        }
+    }
+
+    fn scroll_to(&self, widget: &gtk::Widget, eased: bool) {
         let imp = self.imp();
         let Some(adjustment) = imp.adjustment.borrow().clone() else {
             return;

@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use niri_ipc::Action;
+use niri_ipc::{Action, Request, Response};
 use serde_json::Value;
 
 use super::{
@@ -116,6 +116,39 @@ pub(super) fn quick_search(tally: &mut Tally) -> Result<()> {
         clear_of_fade,
     );
     checker.picture("scrolled")?;
+    const ANOTHER: &str = "Another Settings window";
+    let shows_another = |session: &Session| -> Result<bool> {
+        Ok(texts_on(session, SURFACE, ".quick-search-results")?.contains(&ANOTHER.to_owned()))
+    };
+    checker.session.spawn_debug_window(&[
+        "--color",
+        WINDOW,
+        "--app-id",
+        "org.gnome.Settings",
+        "--title",
+        ANOTHER,
+    ])?;
+    checker.expect(
+        "and keeps it clear when a window found above it opens",
+        |session| {
+            Ok(shows_another(session)?
+                && selected(session)? == ["Files", "Show All"]
+                && clear_of_fade(session)?)
+        },
+    );
+    let Response::Windows(windows) = checker.session.request(Request::Windows)? else {
+        bail!("niri did not list its windows");
+    };
+    let another = windows
+        .iter()
+        .find(|window| window.title.as_deref() == Some(ANOTHER))
+        .context("the other Settings window")?;
+    checker.session.action(Action::CloseWindow {
+        id: Some(another.id),
+    })?;
+    checker.expect("(the window has gone)", |session| {
+        Ok(!shows_another(session)? && clear_of_fade(session)?)
+    });
     key(&checker.session, "Return")?;
     checker.expect(
         "Enter on Show All shows the section alone, with its filter chosen",

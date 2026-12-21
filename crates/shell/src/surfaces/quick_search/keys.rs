@@ -20,7 +20,7 @@ impl View {
     pub(super) fn select(&self) {
         match self.mark() {
             Some((index, true)) => self.reveal(index),
-            _ => self.scroll.vadjustment().set_value(0.0),
+            _ => self.fade.to_top(),
         }
     }
 
