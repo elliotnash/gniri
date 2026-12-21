@@ -45,6 +45,7 @@ $quick_toggle_height: 48px;
     transition: background-color 150ms $st_transition_easing;
 
     &:checked { @include bms-accent-button; }
+    &:disabled { @include bms-button-disabled; }
 
     // The box has the padding, so that the menu's arrow reaches the border.
     &.button { padding: 0; }
@@ -94,6 +95,8 @@ $quick_toggle_menu_button_checked: bms-pick(
             &:hover { background-color: bms-accent-state($quick_toggle_menu_button_checked, 4%); }
             &:active { background-color: bms-accent-state($quick_toggle_menu_button_checked, 9%); }
         }
+
+        &:disabled { @include bms-button-disabled; }
     }
 
     .quick-toggle-separator {

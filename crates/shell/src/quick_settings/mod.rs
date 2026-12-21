@@ -460,6 +460,7 @@ fn wifi_toggle(services: &Rc<Services>, grid: &QuickGrid, subscriptions: &mut Ve
             toggle.set_icon(wifi.icon_name());
             toggle.set_subtitle(wifi.subtitle().as_deref());
             toggle.set_checked(wifi.enabled);
+            toggle.root.set_sensitive(wifi.hardware_enabled);
             menu.set_active(wifi.enabled);
             let entries: Vec<Entry> = wifi
                 .visible_networks()

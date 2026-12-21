@@ -201,5 +201,43 @@ pub(super) fn quick_settings(tally: &mut Tally) -> Result<()> {
     checker.expect("(the menu is open again)", menu_is_open);
     click_status_button(&checker.session)?;
     checker.expect("clicking the status button again closes it", menu_is_closed);
+    checker.session.quit()?;
+
+    wifi_behind_a_switch(tally)
+}
+
+fn wifi_behind_a_switch(tally: &mut Tally) -> Result<()> {
+    const WIFI: &str = ".quick-toggle-has-menu:0";
+
+    let mut checker = Checker::with_fixture(
+        tally,
+        r#"
+        time = "2026-11-14T08:28:00"
+        network = { wifi = { enabled = false, hardware_enabled = false } }
+        "#,
+    )?;
+
+    println!("Wi-Fi behind a hardware switch");
+    checker
+        .session
+        .gniri_msg(&["debug", "open-menu", "quick-settings"])?;
+    checker.expect("the Wi-Fi toggle cannot be used", |session| {
+        Ok(on_stage(session, WIFI)?.is_some_and(|toggle| {
+            text_of(&toggle, ".quick-toggle-title").as_deref() == Some("Wi-Fi")
+                && has_state(&toggle, "insensitive")
+        }))
+    });
+    let at = super::spot(
+        &checker.session,
+        "gniri-stage",
+        &format!("{WIFI} .quick-toggle"),
+    )?;
+    checker.session.pointer()?.click(at)?;
+    // Long enough for a click to have been answered.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    checker.expect("so a click asks nothing", |session| {
+        Ok(!sent(session, "network: SetWifiEnabled")?)
+    });
+
     checker.session.quit()
 }
