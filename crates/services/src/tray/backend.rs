@@ -619,8 +619,7 @@ pub async fn run(
     let watcher = bus::receive(&connection, bus::signals().interface(WATCHER))
         .await?
         .filter_map(move |message| {
-            let sender = message.header().sender()?.to_string();
-            if own_name.as_deref() == Some(sender.as_str()) {
+            if bus::is_from(&message, own_name.as_deref()) {
                 return None;
             }
             let member = message.header().member()?.to_string();
