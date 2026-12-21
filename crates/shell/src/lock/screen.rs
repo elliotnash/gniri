@@ -177,6 +177,7 @@ impl Inner {
         self.progress
             .ease(0.0, CROSSFADE_TIME, adw::Easing::EaseOutQuad, || {});
         self.prompt.entry.clear();
+        self.prompt.entry.set_shown(false);
         self.idle_timer.cancel();
         if let Some(lock) = self.lock.upgrade() {
             lock.prompt_shown(false);
