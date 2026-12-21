@@ -43,6 +43,7 @@ use gtk::{glib, graphene, gsk};
 use super::app_grid::{self, AppView, View};
 use super::controls::Controls;
 use crate::services::Services;
+use crate::style::{colour, pixels};
 use crate::widgets::set_class;
 use crate::widgets::snap;
 use crate::widgets::still::{Picture, Still};
@@ -54,14 +55,6 @@ const ANIMATION_TIME_MS: u32 = 200;
 /// sigma of 7.5: docs/DECISIONS.md, S14), and its brightness.
 const BLUR_RADIUS: f32 = 15.0;
 const BLUR_BRIGHTNESS: f32 = 0.6;
-/// `DIALOG_SHADE_NORMAL` and `DIALOG_SHADE_HIGHLIGHT`, black at 204 and 85
-/// of 255, which blur-my-shell turns down to a quarter
-/// (`FOLDER_DIALOG_SHADE_FACTOR`). The theme has the same two colours.
-const SHADE: f32 = 51.0 / 255.0;
-const SHADE_LIGHTER: f32 = 21.0 / 255.0;
-/// `.app-folder-dialog`'s size and corners.
-const DIALOG_SIZE: i32 = 720;
-const DIALOG_RADIUS: f32 = 64.0;
 
 mod imp {
     use super::*;
@@ -126,16 +119,18 @@ mod imp {
             let (width, height) = (obj.width() as f32 * scale_x, obj.height() as f32 * scale_y);
             let bounds = graphene::Rect::new(corner.x(), corner.y(), width, height);
             if bounds.area() > 0.0 {
-                let round = graphene::Size::new(DIALOG_RADIUS * scale_x, DIALOG_RADIUS * scale_y);
+                let radius = pixels("app-folder-radius") as f32;
+                let round = graphene::Size::new(radius * scale_x, radius * scale_y);
                 let rounded = gsk::RoundedRect::new(bounds, round, round, round, round);
                 snapshot.push_rounded_clip(&rounded);
                 self.snapshot_behind(snapshot);
                 // The shade over the overview, then the blur's dimming.
-                let shade = if self.lighter.get() {
-                    SHADE_LIGHTER
+                let shade = colour(if self.lighter.get() {
+                    "bms-folder-shade-lighter"
                 } else {
-                    SHADE
-                };
+                    "bms-folder-shade"
+                })
+                .alpha();
                 let kept = (1.0 - shade) * BLUR_BRIGHTNESS;
                 snapshot.append_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 1.0 - kept), &bounds);
                 snapshot.pop();
@@ -607,7 +602,7 @@ impl FolderDialog {
     /// Fits the dialog in `(width, height)`: 720 by 720 where there is
     /// room.
     pub fn fit(&self, width: i32, height: i32) {
-        let side = |room: i32| DIALOG_SIZE.min(room).max(0);
+        let side = |room: i32| pixels("app-folder-size").min(room).max(0);
         let (width, height) = (side(width), side(height));
         if self.inner.zoomed.size_request() != (width, height) {
             self.inner.zoomed.set_size_request(width, height);
@@ -661,7 +656,8 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
     dialog.append(&name_row);
     dialog.append(&view.widget);
     let zoomed = Zoomed::new(&dialog);
-    zoomed.set_size_request(DIALOG_SIZE, DIALOG_SIZE);
+    let size = pixels("app-folder-size");
+    zoomed.set_size_request(size, size);
     zoomed.set_overflow(gtk::Overflow::Hidden);
     let zoom = Zoom::new(&zoomed);
     zoom.set_halign(gtk::Align::Center);
@@ -804,35 +800,5 @@ pub fn build(services: &Rc<Services>) -> FolderDialog {
         view,
         inner,
         _subscriptions: subscriptions,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The dialog's size and corners, and its shade, are in the code (it
-    /// draws the blur behind the dialog itself); the theme has the same.
-    #[test]
-    fn the_dialog_is_drawn_as_the_theme_has_it() {
-        assert_eq!(
-            gniri_theme::token("app-folder-size"),
-            Some(format!("{DIALOG_SIZE}px").as_str())
-        );
-        assert_eq!(
-            gniri_theme::token("app-folder-radius"),
-            Some(format!("{DIALOG_RADIUS}px").as_str())
-        );
-        let alpha = |name: &str| -> f32 {
-            let token = gniri_theme::token(name).unwrap_or_else(|| panic!("no token {name}"));
-            token
-                .trim_end_matches(')')
-                .rsplit(',')
-                .next()
-                .and_then(|alpha| alpha.trim().parse().ok())
-                .unwrap_or_else(|| panic!("{name} is no rgba colour: {token}"))
-        };
-        assert!((alpha("bms-folder-shade") - SHADE).abs() < 1e-3);
-        assert!((alpha("bms-folder-shade-lighter") - SHADE_LIGHTER).abs() < 1e-3);
     }
 }

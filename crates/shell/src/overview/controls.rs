@@ -67,9 +67,6 @@ impl Parts {
     }
 }
 
-/// `.dash-label { -y-offset }`: how far above its item the label floats.
-const DASH_LABEL_OFFSET: i32 = 8;
-
 /// How far the entry is above its place, and the dash below its own, while the
 /// overview is closed.
 const ENTRY_AWAY: f64 = 64.0;
@@ -265,7 +262,7 @@ mod imp {
                     label.measure(gtk::Orientation::Vertical, label_width);
                 let x = (x + (item_width - label_width).div_euclid(2))
                     .clamp(0, (width - label_width).max(0));
-                let y = top - label_height - DASH_LABEL_OFFSET;
+                let y = top - label_height - pixels("dash-label-offset");
                 label.size_allocate(&gtk::Allocation::new(x, y, label_width, label_height), -1);
             }
 
@@ -434,20 +431,5 @@ impl Controls {
         if self.imp().above.replace(above) != above {
             self.queue_allocate();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The label's distance from the dash is a style property in St; the
-    /// theme lists it and the code uses it.
-    #[test]
-    fn the_label_floats_as_far_above_the_dash_as_the_theme_says() {
-        assert_eq!(
-            gniri_theme::token("dash-label-offset"),
-            Some(format!("{DASH_LABEL_OFFSET}px").as_str())
-        );
     }
 }
