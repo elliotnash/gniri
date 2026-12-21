@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! One message: a notification or a media player's card. Port of
-//! `MessageHeader` and `Message` in `js/ui/messageList.js`.
+//! One message: a notification or a media player's card.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,9 +14,7 @@ use crate::widgets::frosted::Frosted;
 use crate::widgets::picture;
 use crate::widgets::set_class;
 
-/// messageList.js `DEFAULT_EXPAND_LINES`.
 const EXPAND_LINES: i32 = 6;
-/// messageList.js `MAX_NOTIFICATION_BUTTONS`.
 const MAX_NOTIFICATION_BUTTONS: usize = 3;
 
 type Callback = RefCell<Option<Rc<dyn Fn()>>>;
@@ -92,7 +89,6 @@ fn header_button(class: &str, icon_name: &str) -> gtk::Button {
 
 impl Message {
     pub fn new() -> Self {
-        // `MessageHeader`
         let source_icon = gtk::Image::builder()
             .css_classes(["message-source-icon"])
             .valign(gtk::Align::Center)
@@ -127,7 +123,6 @@ impl Message {
         header.append(&expand_button);
         header.append(&close_button);
 
-        // `Message`
         // The image is its own frame: it centres what it shows in the
         // size the theme gives it, and cuts a picture to its corners.
         let icon = gtk::Image::builder()
@@ -233,7 +228,7 @@ impl Message {
         });
         self.root.add_controller(click);
 
-        // Return activates; BackSpace and Delete close, as in GNOME.
+        // Return activates; BackSpace and Delete close.
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed({
             let handlers = Rc::clone(&self.handlers);
@@ -284,7 +279,6 @@ impl Message {
         });
     }
 
-    /// `.message`
     pub fn root(&self) -> &Frosted {
         &self.root
     }
@@ -341,8 +335,7 @@ impl Message {
         }
     }
 
-    /// The buttons under the text, shown while the message is expanded
-    /// (`NotificationMessage._addAction`).
+    /// The buttons under the text, shown while the message is expanded.
     pub fn set_actions(&self, actions: &[Action]) {
         if *self.actions.borrow() == actions {
             return;
@@ -379,7 +372,6 @@ impl Message {
         self.update_expand_button();
     }
 
-    /// `Message.addMediaControl`
     pub fn add_media_control(&self, icon_name: &str, clicked: impl Fn() + 'static) -> gtk::Button {
         let button = gtk::Button::builder()
             .css_classes(["message-media-control"])
@@ -404,7 +396,6 @@ impl Message {
     }
 
     /// Shows the whole body, up to six lines, and the action buttons.
-    /// `Message.expand`, without the animation.
     pub fn expand(&self) {
         if self.expanded.replace(true) {
             return;

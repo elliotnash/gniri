@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Messages: notifications and media players, as the banner and the list in
-//! the date menu show them. Port of `js/ui/messageList.js`.
+//! the date menu show them.
 
 mod group;
 mod list;
@@ -19,8 +19,7 @@ pub use self::list::MessageList;
 pub use self::message::Message;
 use crate::services::Services;
 
-/// A token the application can use to bring its window to the front
-/// (`FdoNotificationDaemon._emitActivationToken`).
+/// A token the application can use to bring its window to the front.
 fn activation_token() -> Option<String> {
     let context = gdk::Display::default()?.app_launch_context();
     context
@@ -62,7 +61,7 @@ pub fn age(notification: &Notification, now: &LocalTime) -> String {
     gniri_core::time_span_text(now.seconds_since(&notification.time))
 }
 
-/// Fills `message` in from a notification (`NotificationMessage`).
+/// Fills `message` in from a notification.
 pub fn show_notification(
     message: &Message,
     source: &Source,
@@ -107,7 +106,7 @@ pub fn notification_message(
                 .state
                 .with(|state| state.find(id).map(|(source, _)| source.key.clone()));
             match source {
-                // `NotificationMessageGroup.close`
+                // A closed group closes as one.
                 Some(key) if stacked() => {
                     services.notifications.send(Command::DismissSource(key));
                 }

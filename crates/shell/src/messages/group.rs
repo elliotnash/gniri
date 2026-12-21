@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A source's notifications: one card with the edges of up to two more
-//! showing under it, or all of them under a heading. Port of
-//! `NotificationMessageGroup` and `MessageGroupExpanderLayout` in
-//! `js/ui/messageList.js`.
+//! showing under it, or all of them under a heading.
 
 use std::cell::{Cell, RefCell};
 
@@ -12,20 +10,14 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 
-/// messageList.js `MAX_VISIBLE_STACKED_MESSAGES`.
 const MAX_VISIBLE_STACKED_MESSAGES: usize = 3;
-/// messageList.js `WIDTH_OFFSET_STACKED`: how much narrower each card under
-/// the first is, on each side.
+/// How much narrower each card under the first is, on each side.
 const WIDTH_OFFSET_STACKED: i32 = 6;
-/// messageList.js `HEIGHT_OFFSET_STACKED`: how far the second card shows
-/// under the first.
+/// How far the second card shows under the first.
 const HEIGHT_OFFSET_STACKED: f64 = 10.0;
-/// messageList.js `HEIGHT_OFFSET_REDUCTION_STACKED`: each further card shows
-/// this many times less.
+/// Each further card shows this many times less.
 const HEIGHT_OFFSET_REDUCTION_STACKED: f64 = 1.4;
-/// messageList.js `ADDITIONAL_BOTTOM_MARGIN_EXPANDED_GROUP`.
 const ADDITIONAL_BOTTOM_MARGIN_EXPANDED_GROUP: i32 = 15;
-/// messageList.js `GROUP_EXPENSION_TIME`
 const GROUP_EXPANSION_TIME: u32 = 200;
 
 mod imp {
@@ -33,13 +25,12 @@ mod imp {
 
     #[derive(Default)]
     pub struct MessageGroup {
-        /// `.message-group-header`, shown while expanded.
+        /// Shown while expanded.
         pub(super) header: RefCell<Option<gtk::Widget>>,
         /// Top first.
         pub(super) messages: RefCell<Vec<gtk::Widget>>,
         pub(super) expanded: Cell<bool>,
-        /// `MessageGroupExpanderLayout.expansion`: 0 a stack, 1 open, and
-        /// between while it opens or closes.
+        /// 0 a stack, 1 open, and between while it opens or closes.
         pub(super) expansion: Cell<f64>,
         pub(super) easing: RefCell<Option<crate::widgets::motion::Eased>>,
         /// Corner radius of a card, for cutting the cards under it to
@@ -105,7 +96,7 @@ mod imp {
             (stacked, (min, natural))
         }
 
-        /// `MessageGroupExpanderLayout.vfunc_allocate` part way open.
+        /// Lays the cards out part way open.
         fn allocate_between(&self, width: i32, height_limit: i32, expansion: f64) {
             let messages = self.messages.borrow();
             let mut y = 0.0;
@@ -131,7 +122,6 @@ mod imp {
                 inset += (1.0 - expansion) * f64::from(WIDTH_OFFSET_STACKED);
                 let child_width = (f64::from(width) - 2.0 * inset).max(0.0).round() as i32;
                 let (child_height, _) = height(message, child_width);
-                // "Stack children with a small reveal when collapsed"
                 bottom += offset + expansion * (f64::from(child_height) - offset);
                 if bottom > limit {
                     bottom = limit;
@@ -151,7 +141,7 @@ mod imp {
         }
 
         /// How far the bottom edge of each card under the first lies below
-        /// the one above it, whole pixels as St would place them.
+        /// the one above it, in whole pixels.
         fn stack_offsets(count: usize) -> Vec<i32> {
             let (mut total, mut offset) = (0.0, HEIGHT_OFFSET_STACKED);
             let mut offsets = Vec::new();
@@ -248,7 +238,7 @@ mod imp {
             // Each card under the first shows only where the card above
             // does not cover it. The cards are translucent, so the one
             // above cannot simply be painted over it: its shape is cut out
-            // of the one below instead, as blur-my-shell does.
+            // of the one below instead.
             // A stack shows three; a group on its way open or closed, all
             // it shows.
             if let Some(header) = &*self.header.borrow()
@@ -343,8 +333,8 @@ impl MessageGroup {
         self.imp().stacked()
     }
 
-    /// `NotificationMessageGroup.expand` and `collapse`: the cards move
-    /// apart under the heading, or together, which then goes.
+    /// The cards move apart under the heading, or together, which then
+    /// goes.
     pub fn set_expanded(&self, expanded: bool) {
         let imp = self.imp();
         if imp.expanded.replace(expanded) == expanded {
@@ -377,8 +367,8 @@ impl MessageGroup {
         );
     }
 
-    /// `_updateStackedMessagesFade`: marks the cards under the first of a
-    /// stack, and takes them out of the pointer's and the keyboard's way.
+    /// Marks the cards under the first of a stack, and takes them out of
+    /// the pointer's and the keyboard's way.
     fn update_stack(&self) {
         let imp = self.imp();
         let stacked = imp.stacked();

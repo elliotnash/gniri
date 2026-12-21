@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A media player's card: what it plays, and its controls. Port of
-//! `MediaMessage` (mpris.js). The date menu's list shows one per player,
-//! and so does the lock screen.
+//! A media player's card: what it plays, and its controls. The date menu's
+//! list shows one per player, and so does the lock screen.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -42,7 +41,6 @@ impl MediaCard {
         let play_pause = control("media-playback-start-symbolic", mpris::Command::PlayPause);
         let next = control("media-skip-forward-symbolic", mpris::Command::Next);
 
-        // `MediaMessage.vfunc_clicked`
         message.connect_clicked({
             let bus_name = bus_name.to_owned();
             move || clicked(&bus_name)
@@ -56,7 +54,6 @@ impl MediaCard {
         }
     }
 
-    /// `MediaMessage._update`
     pub fn update(&self, player: &Player) {
         let player = Player {
             position: mpris::Position::default(),
