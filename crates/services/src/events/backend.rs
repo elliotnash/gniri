@@ -78,9 +78,7 @@ pub async fn run(
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
     let signals = bus::receive(&connection, bus::signals().path(PATH)).await?;
-    let owners = bus::owner_changes(&connection)
-        .await?
-        .filter(|(name, _)| name == NAME);
+    let owners = bus::owner_changes(&connection, bus::signals().arg(0, NAME)).await?;
     let streams: Vec<Wakes<Work>> = vec![
         Box::pin(signals.map(Work::Signal)),
         Box::pin(owners.map(|(_, owner)| Work::Owner(owner.is_some()))),

@@ -247,15 +247,10 @@ pub async fn receive(
     Ok(stream.filter_map(Result::ok))
 }
 
-/// Each bus name that changes hands, with its new owner, if any. Every
-/// connection's own name (`:1.42`) is among them.
+/// Each bus name that changes hands, with its new owner, if any. `rule`
+/// lets the bus pick the names (`arg(0, ..)`, `arg0ns(..)`); [`signals`]
+/// alone takes every one, each connection's own (`:1.42`) too.
 pub async fn owner_changes(
-    connection: &zbus::Connection,
-) -> zbus::Result<impl Stream<Item = (String, Option<String>)> + use<>> {
-    changes_of(connection, signals()).await
-}
-
-async fn changes_of(
     connection: &zbus::Connection,
     rule: zbus::match_rule::Builder<'static>,
 ) -> zbus::Result<impl Stream<Item = (String, Option<String>)> + use<>> {
@@ -274,7 +269,7 @@ pub async fn follow_owner(
     connection: &zbus::Connection,
     name: &'static str,
 ) -> zbus::Result<impl Stream<Item = Option<String>> + use<>> {
-    let changes = changes_of(connection, signals().arg(0, name)).await?;
+    let changes = owner_changes(connection, signals().arg(0, name)).await?;
     let now = owner(connection, name).await;
     // The answer may know of a change that is still to be read.
     let mut last = None;

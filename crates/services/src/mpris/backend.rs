@@ -352,7 +352,7 @@ pub async fn run(
     events: Sender<Event>,
     commands: Receiver<Command>,
 ) -> zbus::Result<()> {
-    let names = bus::owner_changes(&connection)
+    let names = bus::owner_changes(&connection, bus::signals().arg0ns(ROOT))
         .await?
         .filter(|(name, _)| name.starts_with(PREFIX));
     let rule = bus::signals()

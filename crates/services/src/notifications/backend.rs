@@ -370,7 +370,7 @@ pub async fn run(
         )));
     }
 
-    let vanished = bus::owner_changes(&connection)
+    let vanished = bus::owner_changes(&connection, bus::signals())
         .await?
         .filter(|(name, owner)| name.starts_with(':') && owner.is_none());
     let mut wakes = merge(vec![

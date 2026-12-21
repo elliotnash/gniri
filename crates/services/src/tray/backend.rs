@@ -594,7 +594,7 @@ pub async fn run(
     let _ = connection.request_name(host.as_str()).await;
     let own_name = connection.unique_name().map(ToString::to_string);
 
-    let names = bus::owner_changes(&connection).await?;
+    let names = bus::owner_changes(&connection, bus::signals()).await?;
     let items = bus::receive(&connection, bus::signals().interface(ITEM)).await?;
     let rule = bus::signals()
         .interface(PROPERTIES)

@@ -211,7 +211,7 @@ pub async fn run(
 ) -> zbus::Result<()> {
     // An application coming to the bus after its window, or leaving it.
     // (A connection's own name comes and goes with every program.)
-    let names = bus::owner_changes(&connection)
+    let names = bus::owner_changes(&connection, bus::signals())
         .await?
         .filter(|(name, _)| !name.starts_with(':'));
     // Any application adding or removing an action.
