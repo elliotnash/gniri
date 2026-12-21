@@ -28,10 +28,8 @@ struct StandIn {
 }
 
 impl Locker for StandIn {
-    fn start(&self, reports: Sender<Report>) -> std::io::Result<()> {
-        self.starts
-            .send_blocking(reports)
-            .map_err(|error| std::io::Error::other(error.to_string()))
+    fn start(&self, reports: Sender<Report>) {
+        let _ = self.starts.send_blocking(reports);
     }
 }
 

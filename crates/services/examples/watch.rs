@@ -46,9 +46,8 @@ use gniri_services::{
 struct Printer;
 
 impl Locker for Printer {
-    fn start(&self, _reports: async_channel::Sender<Report>) -> std::io::Result<()> {
+    fn start(&self, _reports: async_channel::Sender<Report>) {
         println!("the screen locker would start now");
-        Ok(())
     }
 }
 

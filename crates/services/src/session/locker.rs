@@ -10,9 +10,11 @@
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use async_channel::Sender;
+
+use crate::thread;
 
 /// The line the locker prints once the screen is covered.
 pub const LOCKED_LINE: &str = "locked";
@@ -40,8 +42,9 @@ pub enum Report {
 }
 
 pub trait Locker: Send + 'static {
-    /// Starts a locker, which reports on `reports` until it is gone.
-    fn start(&self, reports: Sender<Report>) -> std::io::Result<()>;
+    /// Starts a locker, which reports on `reports` until it is gone. One
+    /// that cannot start is gone at once, as [`Exit::Failed`].
+    fn start(&self, reports: Sender<Report>);
 }
 
 /// A locker that is a program.
@@ -73,31 +76,40 @@ pub fn exit(status: Option<i32>) -> Exit {
 }
 
 impl Locker for Process {
-    fn start(&self, reports: Sender<Report>) -> std::io::Result<()> {
-        let mut child = Command::new(&self.program)
+    fn start(&self, reports: Sender<Report>) {
+        let mut command = Command::new(&self.program);
+        command
             .args(&self.arguments)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let output = child.stdout.take().expect("stdout is piped");
-        std::thread::Builder::new()
-            .name("locker".to_owned())
-            .spawn(move || {
-                for line in BufReader::new(output).lines() {
-                    match line {
-                        Ok(line) if line.trim() == LOCKED_LINE => {
-                            let _ = reports.send_blocking(Report::Locked);
-                        }
-                        Ok(_) => {}
-                        Err(_) => break,
+            .stdout(Stdio::piped());
+        let watch = {
+            let reports = reports.clone();
+            move || {
+                let exit = match command.spawn() {
+                    Ok(child) => follow(child, &reports),
+                    Err(error) => {
+                        eprintln!("gniri: session: cannot start the screen locker: {error}");
+                        Exit::Failed
                     }
-                }
-                // Its output closed: it is ending or has ended.
-                let status = child.wait().ok().and_then(|status| status.code());
-                let _ = reports.send_blocking(Report::Gone(exit(status)));
-            })?;
-        Ok(())
+                };
+                let _ = reports.send_blocking(Report::Gone(exit));
+            }
+        };
+        if !thread::spawn("locker", watch) {
+            let _ = reports.send_blocking(Report::Gone(Exit::Failed));
+        }
     }
+}
+
+/// Reports the lock, and returns once the locker has ended.
+fn follow(mut child: Child, reports: &Sender<Report>) -> Exit {
+    let output = child.stdout.take().expect("stdout is piped");
+    for line in BufReader::new(output).lines().map_while(Result::ok) {
+        if line.trim() == LOCKED_LINE {
+            let _ = reports.send_blocking(Report::Locked);
+        }
+    }
+    exit(child.wait().ok().and_then(|status| status.code()))
 }
 
 #[cfg(test)]
@@ -105,13 +117,15 @@ mod tests {
     use super::*;
 
     fn run(script: &str) -> Vec<Report> {
-        let (sender, receiver) = async_channel::unbounded();
-        Process {
+        reports_of(Process {
             program: "sh".into(),
             arguments: vec!["-c".to_owned(), script.to_owned()],
-        }
-        .start(sender)
-        .unwrap();
+        })
+    }
+
+    fn reports_of(locker: Process) -> Vec<Report> {
+        let (sender, receiver) = async_channel::unbounded();
+        locker.start(sender);
         let mut reports = Vec::new();
         while let Ok(report) = receiver.recv_blocking() {
             reports.push(report);
@@ -131,5 +145,14 @@ mod tests {
             [Report::Locked, Report::Gone(Exit::Failed)]
         );
         assert_eq!(run("exit 1"), [Report::Gone(Exit::Failed)]);
+    }
+
+    #[test]
+    fn a_locker_that_cannot_start_has_failed() {
+        let missing = Process {
+            program: "/gniri-no-such-locker".into(),
+            arguments: Vec::new(),
+        };
+        assert_eq!(reports_of(missing), [Report::Gone(Exit::Failed)]);
     }
 }

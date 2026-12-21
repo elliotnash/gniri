@@ -65,14 +65,8 @@ impl Lock<'_> {
         if self.running {
             return;
         }
-        match self.locker.start(self.reports.clone()) {
-            Ok(()) => self.running = true,
-            Err(error) => {
-                eprintln!("gniri: session: cannot start the screen locker: {error}");
-                // Nothing will ever say "locked": do not hold sleep up.
-                self.let_sleep();
-            }
-        }
+        self.running = true;
+        self.locker.start(self.reports.clone());
     }
 
     /// Takes the inhibitor that makes logind wait before sleeping.
