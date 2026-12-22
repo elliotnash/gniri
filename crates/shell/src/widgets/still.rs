@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 
 use gtk::prelude::*;
-use gtk::{gdk, graphene};
+use gtk::{gdk, glib, graphene};
 
 /// A picture of a part of a widget, and where it goes there.
 #[derive(Clone)]
@@ -42,6 +42,35 @@ impl Picture {
 
     pub fn draw(&self, snapshot: &gtk::Snapshot) {
         snapshot.append_texture(&self.texture, &self.bounds);
+    }
+}
+
+/// Draws a widget anew when its surface's scale changes. GTK would keep what it
+/// drew, which is right for anything but a picture of one scale.
+#[derive(Default)]
+pub struct Rescaled(RefCell<Option<(gdk::Surface, glib::SignalHandlerId)>>);
+
+impl Rescaled {
+    /// From when `widget` is realized.
+    pub fn follow(&self, widget: &impl IsA<gtk::Widget>) {
+        self.forget();
+        let surface = widget.native().and_then(|native| native.surface());
+        self.0.replace(surface.map(|surface| {
+            let widget = widget.downgrade();
+            let handler = surface.connect_scale_notify(move |_| {
+                if let Some(widget) = widget.upgrade() {
+                    widget.queue_draw();
+                }
+            });
+            (surface, handler)
+        }));
+    }
+
+    /// Until it is unrealized.
+    pub fn forget(&self) {
+        if let Some((surface, handler)) = self.0.take() {
+            surface.disconnect(handler);
+        }
     }
 }
 

@@ -14,7 +14,7 @@ use gtk::{gdk, gio, glib, graphene, gsk};
 use super::accent::Accent;
 use crate::widgets::motion::Eased;
 use crate::widgets::picture;
-use crate::widgets::still::{Picture, Still};
+use crate::widgets::still::{Picture, Rescaled, Still};
 
 const SIZE: f32 = 24.0;
 const ART: f32 = 17.0;
@@ -90,7 +90,7 @@ mod imp {
         /// GTK would draw the ring and the round corners anew, and without
         /// the GPU, for every frame in which something beside them moves.
         drawn: Still<Look, Picture>,
-        rescaled: RefCell<Option<(gdk::Surface, glib::SignalHandlerId)>>,
+        rescaled: Rescaled,
     }
 
     #[glib::object_subclass]
@@ -105,23 +105,11 @@ mod imp {
     impl WidgetImpl for Ringed {
         fn realize(&self) {
             self.parent_realize();
-            let widget = self.obj();
-            let surface = widget.native().and_then(|native| native.surface());
-            self.rescaled.replace(surface.map(|surface| {
-                let widget = widget.downgrade();
-                let handler = surface.connect_scale_notify(move |_| {
-                    if let Some(widget) = widget.upgrade() {
-                        widget.queue_draw();
-                    }
-                });
-                (surface, handler)
-            }));
+            self.rescaled.follow(&*self.obj());
         }
 
         fn unrealize(&self) {
-            if let Some((surface, handler)) = self.rescaled.take() {
-                surface.disconnect(handler);
-            }
+            self.rescaled.forget();
             // It is the renderer's, which goes with the window.
             self.drawn.at_once(None, || None);
             self.parent_unrealize();
