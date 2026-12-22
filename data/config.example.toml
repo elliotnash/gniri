@@ -163,8 +163,13 @@
 # found, as for applications that run in one.
 # terminal = ["ghostty", "-e"]
 
-# The percentage of a plan limit from which the menu draws it in amber, and
-# the one from which it draws it in red. Default: 80 and 95.
+# Draw a ring round the indicator's icon for how much of the plan's limits
+# is used: the 5-hour limit in the accent colour, the weekly one paler. Needs
+# gniri's plugin. Default: true.
+# usage_ring = false
+
+# The percentage of a plan limit from which the ring and the menu draw it in
+# amber, and the one from which they draw it in red. Default: 80 and 95.
 # usage_warning = 70
 # usage_critical = 90
 

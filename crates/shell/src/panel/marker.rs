@@ -120,7 +120,7 @@ mod imp {
 
     pub struct Marker {
         /// What it shows. Without it is a pill in the text colour.
-        pub(super) icon: OnceCell<gtk::Image>,
+        pub(super) icon: OnceCell<gtk::Widget>,
         pub(super) pill: Cell<Pill>,
         pub(super) attention: Cell<Attention>,
         pub(super) vigour: Cell<Vigour>,
@@ -249,7 +249,7 @@ mod imp {
 
         /// An arrow is thinner than a dot and its shadow has no spread: two
         /// on top of each other glow as a dot's does.
-        fn draw_icon(&self, icon: &gtk::Image, snapshot: &gtk::Snapshot, breath: f64) {
+        fn draw_icon(&self, icon: &gtk::Widget, snapshot: &gtk::Snapshot, breath: f64) {
             if breath > 0.0 {
                 let colour = self.obj().color();
                 let glow = gsk::Shadow::new(
@@ -318,11 +318,11 @@ impl Marker {
             .build()
     }
 
-    pub fn icon(icon: gtk::Image, classes: &[&str], vigour: Vigour) -> Self {
+    pub fn icon(icon: &impl IsA<gtk::Widget>, classes: &[&str], vigour: Vigour) -> Self {
         let marker = Self::pill(classes);
         icon.set_parent(&marker);
         marker.imp().vigour.set(vigour);
-        let _ = marker.imp().icon.set(icon);
+        let _ = marker.imp().icon.set(icon.clone().upcast());
         marker
     }
 

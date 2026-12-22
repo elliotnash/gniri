@@ -28,7 +28,7 @@ impl Arrow {
             Direction::Down => ("down", "Claude Code, on the Screen Below"),
         };
         let icon = gtk::Image::from_icon_name("pan-up-symbolic");
-        let widget = Marker::icon(icon, &["claude-arrow", class], LIVELY);
+        let widget = Marker::icon(&icon, &["claude-arrow", class], LIVELY);
         widget.set_visible(false);
         widget.update_property(&[gtk::accessible::Property::Label(label)]);
         Rc::new(Self {

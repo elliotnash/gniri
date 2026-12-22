@@ -298,10 +298,16 @@ To turn it off, open `/config` in Claude Code and set notifications to
 `notifications_disabled`.
 
 **Sessions menu.** Click the asterisk to see all your sessions and your plan's
-limits. A limit turns amber at 80% and red at 95%; `usage_warning` and
-`usage_critical` in the config file change where. Click a session to go to its terminal, or the arrow beside it to read
+limits. Click a session to go to its terminal, or the arrow beside it to read
 its last answer and reply. Enter sends the reply. Ctrl+Enter takes it to the
 terminal so you can finish it there.
+
+**Plan limits.** With the plugin, a ring round the asterisk shows how much of
+your plan's limits you've used, clockwise from the top: the 5-hour limit in your
+accent colour and the weekly one in a paler shade, with a small break where the
+shorter one ends. A limit turns amber at 80% and red at 95%, in the ring and in
+the menu. `usage_warning` and `usage_critical` in the config file change those
+points, and `usage_ring = false` turns the ring off.
 
 **Computer use.** While Claude controls your desktop through
 `niri-computer-use`, an orange pill in the bar shows what it's doing. The pill

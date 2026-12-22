@@ -8,6 +8,7 @@ mod computer_use;
 mod keyboard;
 mod marker;
 mod media;
+mod ring;
 mod screencast;
 mod status;
 pub mod tray;

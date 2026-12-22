@@ -19,6 +19,14 @@ $claude_waiting_color: $privacy_indicator_color;
     &.claude-finished .system-status-icon {
         color: $accent_color;
     }
+
+    // The plan's limits round the icon, which makes room for them.
+    .claude-usage-ring.drawn {
+        min-width: to_em(20px);
+        min-height: to_em(20px);
+
+        .system-status-icon { -gtk-icon-size: to_em(14px); }
+    }
 }
 
 // Orange as the screen-sharing indicator is, while an agent drives the

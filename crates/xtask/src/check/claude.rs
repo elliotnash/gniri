@@ -58,6 +58,13 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         "the indicator is orange while no window shows the sessions that wait",
         |session| Ok(tree::classes(&indicator(session)?).contains(&"claude-waiting")),
     );
+    checker.expect("a ring round its icon shows the plan's limits", |session| {
+        let indicator = indicator(session)?;
+        let ring = tree::select(&indicator, ".claude-usage-ring.drawn")?;
+        let icon = tree::select(ring, ".system-status-icon")?["natural"][0].as_f64();
+        let [_, _, width, height] = tree::rect(ring, "box")?;
+        Ok(width == height && icon.is_some_and(|icon| width >= icon + 6.0))
+    });
 
     println!("claude: the workspace dots");
     // Stand-ins for the terminals. They open without the focus, which another

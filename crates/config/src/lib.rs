@@ -401,6 +401,8 @@ pub struct Claude {
     /// such as `["ghostty", "-e"]`. Empty: the first terminal found, as for
     /// applications that run in one.
     pub terminal: Vec<String>,
+    /// Draw the plan's limits in a ring round the indicator's icon.
+    pub usage_ring: bool,
     /// The percentage of a limit from which it is drawn as near its end.
     pub usage_warning: u32,
     /// The percentage from which it is drawn as at its end.
@@ -414,6 +416,7 @@ impl Default for Claude {
             cards: true,
             finished: true,
             terminal: Vec::new(),
+            usage_ring: true,
             usage_warning: 80,
             usage_critical: 95,
         }
@@ -683,6 +686,7 @@ mod tests {
         cards = false
         finished = false
         terminal = ["ghostty", "-e"]
+        usage_ring = false
         usage_warning = 70
         usage_critical = 90
 
@@ -759,6 +763,7 @@ mod tests {
                 cards: false,
                 finished: false,
                 terminal: strings(&["ghostty", "-e"]),
+                usage_ring: false,
                 usage_warning: 70,
                 usage_critical: 90,
             },

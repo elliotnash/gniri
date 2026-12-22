@@ -3,7 +3,8 @@
 //! The Claude indicator, after the workspace dots: shown while Claude Code
 //! sessions run. Clicking it opens the Claude menu (`crate::claude::menu`).
 //! The dots and the arrows beside them say where a session wants the user;
-//! this says it only for one whose terminal gniri cannot find.
+//! this says it only for one whose terminal gniri cannot find. A ring round
+//! its icon shows how much of the plan's limits is used.
 
 use std::rc::Rc;
 
@@ -12,8 +13,10 @@ use gniri_services::claude::Attention;
 use gtk::prelude::*;
 
 use super::marker::{ICON, Marker};
+use super::ring::UsageRing;
 use super::{button, mark, set_checked, source};
 use crate::claude::place::{self, Place};
+use crate::claude::usage::Ring;
 use crate::menus::{ClaudeMenu, Menu};
 use crate::services::Services;
 use crate::widgets::set_class;
@@ -28,7 +31,8 @@ pub fn build(
         .icon_name("claude-symbolic")
         .css_classes(["system-status-icon"])
         .build();
-    let marker = Marker::icon(icon, &[], ICON);
+    let ring = UsageRing::new(&icon);
+    let marker = Marker::icon(&ring, &[], ICON);
     let button = button(&marker);
     button.add_css_class("claude-indicator");
     button.update_property(&[gtk::accessible::Property::Label("Claude Code")]);
@@ -40,10 +44,15 @@ pub fn build(
             let Some(services) = services.upgrade() else {
                 return;
             };
-            let enabled = services.config.with(|config| config.claude.enabled);
+            let config = services.config.with(|config| config.claude.clone());
+            let now = services.unix_now();
             services.claude.state.with(|state| {
-                sliding::show(&button, enabled && !state.sessions.is_empty());
+                sliding::show(&button, config.enabled && !state.sessions.is_empty());
                 set_class(&button, "working", state.working());
+                ring.set_ring(match config.usage_ring {
+                    true => Ring::of(&state.usage, now, &config),
+                    false => Ring::default(),
+                });
             });
         }
     };
@@ -51,10 +60,15 @@ pub fn build(
         let show = show.clone();
         move |_| show()
     }));
+    subscriptions.push(services.config.select(|config| config.claude.clone(), {
+        let show = show.clone();
+        move |_| show()
+    }));
+    // A limit that resets is empty until a session says otherwise.
     subscriptions.push(
         services
-            .config
-            .select(|config| config.claude.enabled, move |_| show()),
+            .time
+            .select(|time| (time.hour, time.minute), move |_| show()),
     );
     subscriptions.extend(place::follow(services, output, {
         let button = button.clone();
