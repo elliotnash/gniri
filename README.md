@@ -298,7 +298,8 @@ To turn it off, open `/config` in Claude Code and set notifications to
 `notifications_disabled`.
 
 **Sessions menu.** Click the asterisk to see all your sessions and your plan's
-limits. Click a session to go to its terminal, or the arrow beside it to read
+limits. A limit turns amber at 80% and red at 95%; `usage_warning` and
+`usage_critical` in the config file change where. Click a session to go to its terminal, or the arrow beside it to read
 its last answer and reply. Enter sends the reply. Ctrl+Enter takes it to the
 terminal so you can finish it there.
 

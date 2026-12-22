@@ -233,7 +233,8 @@ $claude_hover_time: 120ms;
             border-radius: 3px;
         }
         block.empty { background-color: transparent; }
-        &.high block.filled { background-color: $warning_color; }
+        &.warning block.filled { background-color: $claude_usage_warning_color; }
+        &.critical block.filled { background-color: $claude_usage_critical_color; }
     }
 }
 

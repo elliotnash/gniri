@@ -19,6 +19,10 @@
     --gniri-accent-color: #{$accent_color};
 }
 
+// How full a Claude plan limit is: near its end, and at it.
+$claude_usage_warning_color: bms-pick($orange_4, $orange_5);
+$claude_usage_critical_color: bms-pick($red_2, $red_4);
+
 // The widgets that draw themselves read these (crates/shell/src/widgets).
 :root {
     --gniri-slider-trough-color: #{transparentize($fg_color, 0.9)};
@@ -26,4 +30,6 @@
     --gniri-osd-level-active-color: #{bms-pick(#ffffff, #222226)};
     --gniri-vfade-offset: 68px;
     --gniri-hfade-offset: 48px;
+    --gniri-claude-usage-warning-color: #{$claude_usage_warning_color};
+    --gniri-claude-usage-critical-color: #{$claude_usage_critical_color};
 }

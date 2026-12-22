@@ -163,6 +163,11 @@
 # found, as for applications that run in one.
 # terminal = ["ghostty", "-e"]
 
+# The percentage of a plan limit from which the menu draws it in amber, and
+# the one from which it draws it in red. Default: 80 and 95.
+# usage_warning = 70
+# usage_critical = 90
+
 [commands]
 # The settings application, started as `<settings> <panel>` by entries such
 # as "Power Settings" (panels: power, wifi, network, bluetooth, sound). Default:

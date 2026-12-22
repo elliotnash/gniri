@@ -12,6 +12,7 @@ use gniri_core::Subscription;
 use gniri_services::claude::{Command, Limit, Session, State, Status};
 use gtk::{gdk, glib};
 
+use super::usage::Level;
 use super::{AGES, age, card, two_lines, window};
 use crate::panel::computer_use_tool;
 use crate::services::Services;
@@ -24,8 +25,6 @@ use crate::widgets::{set_class, weakly};
 
 /// In points.
 const MAX_WIDTH: f64 = 300.0;
-/// The share of a limit used from which it shows as nearly used up.
-const HIGH: f64 = 80.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Section {
@@ -288,6 +287,7 @@ impl View {
             self.usage.remove(&child);
         }
         self.usage.set_visible(!limits.is_empty());
+        let config = self.services.config.with(|config| config.claude.clone());
         for (line, limit) in (0..).zip(limits) {
             let name = match limit.kind.as_str() {
                 "five_hour" => "5-hour limit",
@@ -322,7 +322,9 @@ impl View {
             ] {
                 level.remove_offset_value(Some(offset));
             }
-            set_class(&level, "high", percent >= HIGH);
+            let shown = Level::of(percent, &config);
+            set_class(&level, "warning", shown == Level::Warning);
+            set_class(&level, "critical", shown == Level::Critical);
             let cells = [
                 label(name, "claude-limit-name").upcast::<gtk::Widget>(),
                 level.upcast(),

@@ -401,6 +401,10 @@ pub struct Claude {
     /// such as `["ghostty", "-e"]`. Empty: the first terminal found, as for
     /// applications that run in one.
     pub terminal: Vec<String>,
+    /// The percentage of a limit from which it is drawn as near its end.
+    pub usage_warning: u32,
+    /// The percentage from which it is drawn as at its end.
+    pub usage_critical: u32,
 }
 
 impl Default for Claude {
@@ -410,6 +414,8 @@ impl Default for Claude {
             cards: true,
             finished: true,
             terminal: Vec::new(),
+            usage_warning: 80,
+            usage_critical: 95,
         }
     }
 }
@@ -512,6 +518,19 @@ impl Config {
         {
             return Err(Error::Invalid(format!(
                 "dash.icon_size: {size} is not one of 16, 22, 24, 32, 48 and 64"
+            )));
+        }
+        let claude = &config.claude;
+        if claude.usage_critical > 100 {
+            return Err(Error::Invalid(format!(
+                "claude.usage_critical: {} is more than 100",
+                claude.usage_critical
+            )));
+        }
+        if claude.usage_warning > claude.usage_critical {
+            return Err(Error::Invalid(format!(
+                "claude.usage_warning: {} is more than usage_critical, {}",
+                claude.usage_warning, claude.usage_critical
             )));
         }
         let web_search = &config.quick_search.web_search;
@@ -664,6 +683,8 @@ mod tests {
         cards = false
         finished = false
         terminal = ["ghostty", "-e"]
+        usage_warning = 70
+        usage_critical = 90
 
         [commands]
         settings = "my-settings"
@@ -738,6 +759,8 @@ mod tests {
                 cards: false,
                 finished: false,
                 terminal: strings(&["ghostty", "-e"]),
+                usage_warning: 70,
+                usage_critical: 90,
             },
             commands: Commands {
                 settings: "my-settings".to_owned(),
@@ -890,6 +913,14 @@ mod tests {
         ));
         assert!(matches!(
             Config::from_toml("[wallpaper]\nimage = \"~/a.png\"", None),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            parse("[claude]\nusage_critical = 101"),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            parse("[claude]\nusage_warning = 96"),
             Err(Error::Invalid(_))
         ));
         assert!(matches!(

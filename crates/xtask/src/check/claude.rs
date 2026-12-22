@@ -258,7 +258,7 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
                     "Weekly limit",
                     "84% · resets in 2 d",
                 ]
-                && on_stage(session, ".claude-limit-level.high")?.is_some())
+                && on_stage(session, ".claude-limit-level.warning")?.is_some())
         },
     );
     key(&checker.session, "Escape")?;

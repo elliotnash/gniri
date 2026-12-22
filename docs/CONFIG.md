@@ -208,6 +208,8 @@ Claude Code's sessions: see "Claude Code" in the README.
 | `cards` | `true` | Pop Claude's questions, plans and permission prompts up on a card under the bar, to answer there. Needs gniri's plugin. Off, they are answered from the menu or the terminal. |
 | `finished` | `true` | Pop a turn that finishes while its terminal is not in front up under the bar for ten seconds, with the start of its answer when the plugin runs. |
 | `terminal` | the first found | What opens a new terminal window running a command, the command after it: `["ghostty", "-e"]`. Used to resume and attach to sessions. Without it, the first terminal found, as for applications that run in one. |
+| `usage_warning` | `80` | The percentage of a plan limit from which the menu draws it in amber. |
+| `usage_critical` | `95` | The percentage from which it draws it in red. At most 100, and not below `usage_warning`. |
 
 ### `[commands]`
 

@@ -10,6 +10,7 @@ pub mod menu;
 pub mod peek;
 pub mod place;
 mod popup;
+pub mod usage;
 pub mod window;
 
 use std::cell::RefCell;
