@@ -146,6 +146,22 @@ pub struct Limit {
     pub resets: Option<i64>,
 }
 
+impl Limit {
+    /// The percentage used at `now`: none once it has reset, until a session
+    /// reports it again.
+    pub fn percent_at(&self, now: i64) -> f64 {
+        match self.resets {
+            Some(resets) if resets <= now => 0.0,
+            _ => self.percent.clamp(0.0, 100.0),
+        }
+    }
+
+    /// When it resets, if that is still to come.
+    pub fn resets_after(&self, now: i64) -> Option<i64> {
+        self.resets.filter(|resets| *resets > now)
+    }
+}
+
 /// An agent holds niri-computer-use's lease on the desktop.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -395,6 +411,25 @@ mod tests {
         let queue: Vec<&str> = state.queue().iter().map(|s| s.id.as_str()).collect();
         assert_eq!(queue, ["waiting-early", "waiting-late", "finished-early"]);
         assert!(state.working());
+    }
+
+    #[test]
+    fn a_limit_is_unused_once_it_has_reset() {
+        let limit = Limit {
+            kind: "five_hour".to_owned(),
+            percent: 97.0,
+            resets: Some(1000),
+        };
+        assert_eq!(limit.percent_at(999), 97.0);
+        assert_eq!(limit.resets_after(999), Some(1000));
+        assert_eq!(limit.percent_at(1000), 0.0);
+        assert_eq!(limit.resets_after(1000), None);
+        let unknown = Limit {
+            resets: None,
+            percent: 130.0,
+            ..limit
+        };
+        assert_eq!(unknown.percent_at(5000), 100.0);
     }
 
     #[test]

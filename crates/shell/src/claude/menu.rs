@@ -295,9 +295,10 @@ impl View {
                 "spend_limit" => "Spending limit",
                 other => other,
             };
-            let value = match limit.resets {
-                Some(resets) => format!("{:.0}% · resets {}", limit.percent, until(resets, now)),
-                None => format!("{:.0}%", limit.percent),
+            let percent = limit.percent_at(now);
+            let value = match limit.resets_after(now) {
+                Some(resets) => format!("{percent:.0}% · resets {}", until(resets, now)),
+                None => format!("{percent:.0}%"),
             };
             let label = |text: &str, class: &str| {
                 gtk::Label::builder()
@@ -310,7 +311,7 @@ impl View {
                 .css_classes(["claude-limit-level"])
                 .min_value(0.0)
                 .max_value(100.0)
-                .value(limit.percent.clamp(0.0, 100.0))
+                .value(percent)
                 .hexpand(true)
                 .valign(gtk::Align::Center)
                 .build();
@@ -321,7 +322,7 @@ impl View {
             ] {
                 level.remove_offset_value(Some(offset));
             }
-            set_class(&level, "high", limit.percent >= HIGH);
+            set_class(&level, "high", percent >= HIGH);
             let cells = [
                 label(name, "claude-limit-name").upcast::<gtk::Widget>(),
                 level.upcast(),
