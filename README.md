@@ -307,7 +307,9 @@ your plan's limits you've used, clockwise from the top: the 5-hour limit in your
 accent colour and the weekly one in a paler shade, with a small break where the
 shorter one ends. A limit turns amber at 80% and red at 95%, in the ring and in
 the menu. `usage_warning` and `usage_critical` in the config file change those
-points, and `usage_ring = false` turns the ring off.
+points, and `usage_ring = false` turns the ring off. To see a number beside the
+asterisk as well, set `usage_percent` to `"five_hour"`, `"weekly"` or
+`"higher"`, whichever limit is fuller.
 
 **Computer use.** While Claude controls your desktop through
 `niri-computer-use`, an orange pill in the bar shows what it's doing. The pill

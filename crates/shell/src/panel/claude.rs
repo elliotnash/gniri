@@ -4,7 +4,8 @@
 //! sessions run. Clicking it opens the Claude menu (`crate::claude::menu`).
 //! The dots and the arrows beside them say where a session wants the user;
 //! this says it only for one whose terminal gniri cannot find. A ring round
-//! its icon shows how much of the plan's limits is used.
+//! its icon shows how much of the plan's limits is used, and a percentage
+//! beside it may too.
 
 use std::rc::Rc;
 
@@ -16,7 +17,7 @@ use super::marker::{ICON, Marker};
 use super::ring::UsageRing;
 use super::{button, mark, set_checked, source};
 use crate::claude::place::{self, Place};
-use crate::claude::usage::Ring;
+use crate::claude::usage::{self, Ring};
 use crate::menus::{ClaudeMenu, Menu};
 use crate::services::Services;
 use crate::widgets::set_class;
@@ -33,7 +34,13 @@ pub fn build(
         .build();
     let ring = UsageRing::new(&icon);
     let marker = Marker::icon(&ring, &[], ICON);
-    let button = button(&marker);
+    let percent = gtk::Label::builder()
+        .css_classes(["claude-usage-percent"])
+        .build();
+    let row = sliding::row(0);
+    row.append(&marker);
+    row.append(&percent);
+    let button = button(&row);
     button.add_css_class("claude-indicator");
     button.update_property(&[gtk::accessible::Property::Label("Claude Code")]);
     subscriptions.push(open_menu_on_click(&button, services, output));
@@ -53,6 +60,11 @@ pub fn build(
                     true => Ring::of(&state.usage, now, &config),
                     false => Ring::default(),
                 });
+                let shown = usage::percent(&state.usage, now, config.usage_percent);
+                sliding::show(&percent, shown.is_some());
+                if let Some(shown) = shown {
+                    percent.set_label(&format!("{shown:.0}%"));
+                }
             });
         }
     };

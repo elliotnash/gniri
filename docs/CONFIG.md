@@ -209,6 +209,7 @@ Claude Code's sessions: see "Claude Code" in the README.
 | `finished` | `true` | Pop a turn that finishes while its terminal is not in front up under the bar for ten seconds, with the start of its answer when the plugin runs. |
 | `terminal` | the first found | What opens a new terminal window running a command, the command after it: `["ghostty", "-e"]`. Used to resume and attach to sessions. Without it, the first terminal found, as for applications that run in one. |
 | `usage_ring` | `true` | Draw a ring round the indicator's icon for how much of the plan's limits is used: the 5-hour limit in the accent colour, the weekly one paler. Needs gniri's plugin. |
+| `usage_percent` | `"none"` | Show a percentage beside the indicator's icon: `"five_hour"`, `"weekly"`, or `"higher"` for whichever limit is fuller. Needs gniri's plugin. |
 | `usage_warning` | `80` | The percentage of a plan limit from which the ring and the menu draw it in amber. |
 | `usage_critical` | `95` | The percentage from which they draw it in red. At most 100, and not below `usage_warning`. |
 

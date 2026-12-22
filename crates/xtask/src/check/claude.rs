@@ -737,14 +737,15 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     });
     checker.session.quit()?;
 
-    println!("claude: without cards");
+    println!("claude: without cards, with a percentage");
     const LONGEST: &str = "11111111-0000-0000-0000-000000000001";
-    let config = fs::read_to_string(session::shared_config())?
-        .replace("[claude]", "[claude]\ncards = false");
+    let base = fs::read_to_string(session::shared_config())?;
+    let config =
+        |claude: &str| base.replace("[claude]", &format!("[claude]\ncards = false\n{claude}"));
     let mut checker = Checker::start(
         tally,
         SessionOptions {
-            config: Some(config),
+            config: Some(config("usage_percent = \"higher\"")),
             fixture: Some(Scene::load("claude")?.fixture(None)?),
             wallpaper: Some(WALLPAPER.to_owned()),
             ..Default::default()
@@ -758,6 +759,22 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
     checker.expect(
         "and no card pops up",
         |session| Ok(card(session)?.is_none()),
+    );
+    let percent = |session: &Session| text_on(session, "gniri-panel", ".claude-usage-percent");
+    checker.expect(
+        "the fullest limit's percentage shows beside the asterisk",
+        |session| Ok(percent(session)?.as_deref() == Some("84%")),
+    );
+    checker.picture("usage-percent")?;
+    checker
+        .session
+        .configure(&config("usage_percent = \"five_hour\"\nusage_ring = false"))?;
+    checker.expect(
+        "or the 5-hour limit's, and the ring goes when it is turned off",
+        |session| {
+            Ok(percent(session)?.as_deref() == Some("23%")
+                && on_surface(session, "gniri-panel", ".claude-usage-ring.drawn")?.is_none())
+        },
     );
 
     checker.session.quit()

@@ -27,6 +27,8 @@ $claude_waiting_color: $privacy_indicator_color;
 
         .system-status-icon { -gtk-icon-size: to_em(14px); }
     }
+
+    .claude-usage-percent { margin-left: $base_margin; }
 }
 
 // Orange as the screen-sharing indicator is, while an agent drives the

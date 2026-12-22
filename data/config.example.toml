@@ -168,6 +168,10 @@
 # gniri's plugin. Default: true.
 # usage_ring = false
 
+# Show a percentage beside the indicator's icon: "five_hour", "weekly",
+# "higher" for whichever limit is fuller, or "none". Default: "none".
+# usage_percent = "higher"
+
 # The percentage of a plan limit from which the ring and the menu draw it in
 # amber, and the one from which they draw it in red. Default: 80 and 95.
 # usage_warning = 70

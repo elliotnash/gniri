@@ -2,7 +2,7 @@
 
 //! How full the plan's limits are, as the menu and the indicator show them.
 
-use gniri_config::Claude;
+use gniri_config::{Claude, UsagePercent};
 use gniri_services::claude::Limit;
 
 pub const FIVE_HOUR: &str = "five_hour";
@@ -113,6 +113,18 @@ impl Ring {
     }
 }
 
+/// The percentage `which` asks to show beside the indicator's icon.
+pub fn percent(limits: &[Limit], now: i64, which: UsagePercent) -> Option<f64> {
+    let of = |kind: &str| limits.iter().find(|limit| limit.kind == kind);
+    let limit = match which {
+        UsagePercent::None => None,
+        UsagePercent::FiveHour => of(FIVE_HOUR),
+        UsagePercent::Weekly => of(WEEKLY),
+        UsagePercent::Higher => fullest(limits, now),
+    };
+    limit.map(|limit| limit.percent_at(now))
+}
+
 /// The limit closest to its end.
 fn fullest(limits: &[Limit], now: i64) -> Option<&Limit> {
     limits
@@ -183,6 +195,18 @@ mod tests {
             arc(0.5, Level::Normal)
         );
         assert!(Ring::of(&[], NOW, &config).is_empty());
+    }
+
+    #[test]
+    fn the_percentage_is_of_the_limit_chosen() {
+        let both = [limit(FIVE_HOUR, 23.0), limit(WEEKLY, 84.0)];
+        let of = |which| percent(&both, NOW, which);
+        assert_eq!(of(UsagePercent::FiveHour), Some(23.0));
+        assert_eq!(of(UsagePercent::Weekly), Some(84.0));
+        assert_eq!(of(UsagePercent::Higher), Some(84.0));
+        assert_eq!(of(UsagePercent::None), None);
+        let weekly = [limit(WEEKLY, 40.0)];
+        assert_eq!(percent(&weekly, NOW, UsagePercent::FiveHour), None);
     }
 
     #[test]

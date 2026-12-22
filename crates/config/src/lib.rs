@@ -403,6 +403,8 @@ pub struct Claude {
     pub terminal: Vec<String>,
     /// Draw the plan's limits in a ring round the indicator's icon.
     pub usage_ring: bool,
+    /// The limit whose percentage shows beside the indicator's icon.
+    pub usage_percent: UsagePercent,
     /// The percentage of a limit from which it is drawn as near its end.
     pub usage_warning: u32,
     /// The percentage from which it is drawn as at its end.
@@ -417,10 +419,22 @@ impl Default for Claude {
             finished: true,
             terminal: Vec::new(),
             usage_ring: true,
+            usage_percent: UsagePercent::None,
             usage_warning: 80,
             usage_critical: 95,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsagePercent {
+    #[default]
+    None,
+    FiveHour,
+    Weekly,
+    /// The fullest of the plan's limits.
+    Higher,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -687,6 +701,7 @@ mod tests {
         finished = false
         terminal = ["ghostty", "-e"]
         usage_ring = false
+        usage_percent = "higher"
         usage_warning = 70
         usage_critical = 90
 
@@ -764,6 +779,7 @@ mod tests {
                 finished: false,
                 terminal: strings(&["ghostty", "-e"]),
                 usage_ring: false,
+                usage_percent: UsagePercent::Higher,
                 usage_warning: 70,
                 usage_critical: 90,
             },
