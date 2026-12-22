@@ -182,6 +182,14 @@ fn ask_claude(services: &Rc<Services>, outputs: &Outputs, request: ClaudeRequest
                 .with(|state| serde_json::to_value(&state.sessions))
                 .map_err(|error| error.to_string());
         }
+        ClaudeRequest::Usage => {
+            let now = services.unix_now();
+            return services
+                .claude
+                .state
+                .with(|state| serde_json::to_value(state.usage_at(now)))
+                .map_err(|error| error.to_string());
+        }
     }
     DONE
 }

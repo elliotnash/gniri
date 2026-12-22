@@ -66,6 +66,13 @@ pub(super) fn claude(tally: &mut Tally) -> Result<()> {
         Ok(width == height && icon.is_some_and(|icon| width >= icon + 6.0))
     });
 
+    checker.expect("`gniri msg claude usage` lists them", |session| {
+        let limits: Value = serde_json::from_str(&session.gniri_msg(&["claude", "usage"])?)?;
+        let limit = |at: usize| (limits[at]["kind"].as_str(), limits[at]["percent"].as_f64());
+        Ok(limit(0) == (Some("five_hour"), Some(23.0))
+            && limit(1) == (Some("seven_day"), Some(84.0)))
+    });
+
     println!("claude: the workspace dots");
     // Stand-ins for the terminals. They open without the focus, which another
     // window on each workspace keeps: looking at one marks its session seen.

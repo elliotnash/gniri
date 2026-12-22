@@ -262,6 +262,18 @@ impl State {
         asks
     }
 
+    /// The limits as they stand at `now`.
+    pub fn usage_at(&self, now: i64) -> Vec<Limit> {
+        self.usage
+            .iter()
+            .map(|limit| Limit {
+                kind: limit.kind.clone(),
+                percent: limit.percent_at(now),
+                resets: limit.resets_after(now),
+            })
+            .collect()
+    }
+
     pub fn working(&self) -> bool {
         self.sessions
             .iter()
@@ -427,9 +439,29 @@ mod tests {
         let unknown = Limit {
             resets: None,
             percent: 130.0,
-            ..limit
+            ..limit.clone()
         };
         assert_eq!(unknown.percent_at(5000), 100.0);
+
+        let state = State {
+            usage: vec![limit.clone(), unknown.clone()],
+            ..State::default()
+        };
+        assert_eq!(state.usage_at(999)[0], limit);
+        assert_eq!(
+            state.usage_at(1000),
+            [
+                Limit {
+                    percent: 0.0,
+                    resets: None,
+                    ..limit.clone()
+                },
+                Limit {
+                    percent: 100.0,
+                    ..unknown
+                },
+            ]
+        );
     }
 
     #[test]

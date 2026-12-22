@@ -43,8 +43,8 @@ pub enum Request {
     Search,
     /// Give Claude's card the keyboard, or go to the Claude Code session
     /// that has waited longest for you, or from one of those to the next;
-    /// open the Claude menu; or list the sessions. Bind `jump` to Super+G
-    /// and `menu` to Super+Shift+G.
+    /// open the Claude menu; or list the sessions or the plan's limits.
+    /// Bind `jump` to Super+G and `menu` to Super+Shift+G.
     Claude { request: ClaudeRequest },
     /// Inspect or drive the running shell (for tests).
     Debug {
@@ -324,6 +324,9 @@ pub enum ClaudeRequest {
     Menu,
     /// List the sessions.
     List,
+    /// List how much of the plan's limits is used, 0 to 100. Needs gniri's
+    /// plugin.
+    Usage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
