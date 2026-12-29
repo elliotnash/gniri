@@ -47,6 +47,8 @@ tools are not installed:
 | Lyrics | a web server in the test | |
 
 The network agent's test keeps its secrets in a gnome-keyring of its own.
+The lock screen's unlocks one of oo7's, with the real PAM and a made-up user,
+and needs `bwrap`, `dbus-daemon`, `oo7-daemon` and `pam_oo7`.
 
 One test asks the system's real PAM, with a wrong password, and so only runs on
 request: `cargo test -p gniri-services -- --ignored real_pam`.

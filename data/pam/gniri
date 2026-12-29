@@ -14,3 +14,9 @@
 # `@include common-auth`, on Arch `auth include system-auth`.
 auth        substack      password-auth
 account     include       password-auth
+
+# The password also unlocks the keyring, which is still locked after an
+# automatic login. A module that is not installed is skipped ("-").
+-auth       optional      pam_gnome_keyring.so
+-auth       optional      pam_oo7.so
+-session    optional      pam_oo7.so

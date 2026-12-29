@@ -112,7 +112,13 @@ fn run(service: &str, user: &str, password: Option<&str>, tell: &dyn Fn(Message)
         Err(error) => return Outcome::Unavailable(format!("PAM would not start: {error}")),
     };
     match context.authenticate(Flag::NONE) {
-        Ok(()) => Outcome::Granted,
+        Ok(()) => {
+            // Any other service's session is a whole login.
+            if service == PASSWORD_SERVICES[0] {
+                unlock_keyring(&mut context);
+            }
+            Outcome::Granted
+        }
         Err(error) => match error.code() {
             ErrorCode::AUTHINFO_UNAVAIL
             | ErrorCode::SERVICE_ERR
@@ -121,6 +127,14 @@ fn run(service: &str, user: &str, password: Option<&str>, tell: &dyn Fn(Message)
             | ErrorCode::SYMBOL_ERR => Outcome::Unavailable(error.to_string()),
             _ => Outcome::Denied,
         },
+    }
+}
+
+/// `pam_oo7` hands the password to the keyring when a session opens. A
+/// keyring that stays locked must not keep the user out.
+fn unlock_keyring(context: &mut Context<Conversation<'_>>) {
+    if let Err(error) = context.open_session(Flag::SILENT) {
+        eprintln!("gniri: lock: the keyring was not unlocked: {error}");
     }
 }
 

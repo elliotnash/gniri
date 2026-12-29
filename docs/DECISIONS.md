@@ -381,6 +381,10 @@ texts like any other.
   fingerprints waits for the reader before it looks at a password. Without the
   files in `data/pam/` gniri uses the distribution's `password-auth` and
   `fingerprint-auth`, then `login`.
+- **The keyring is unlocked through PAM**, not over the session bus, where any
+  of the user's programs could read the password. `pam_oo7` passes it on when a
+  session opens, so the locker opens one, but only of gniri's own service: any
+  other's is a whole login.
 - **A layer-shell function must not be asked about a lock window.**
   `gtk_layer_is_layer_window` says yes, and `gtk_layer_get_namespace` then
   crashes.

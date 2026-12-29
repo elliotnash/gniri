@@ -253,6 +253,10 @@ They're written for Fedora, with comments on what to change for other systems.
 Without them gniri falls back to the system's PAM services, and some of those
 make you wait for the fingerprint reader before you can use your password.
 
+Unlocking with your password also unlocks your keyring if it's still locked, as
+it is after an automatic login. This needs the PAM files too, and a fingerprint
+can't do it.
+
 ### Claude Code
 
 <picture>
