@@ -5,10 +5,10 @@
 //! side by side through two services (`data/pam/`): an ordinary login stack
 //! may only look at the password once the reader has given up waiting.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{CStr, CString};
 use std::path::Path;
 
-use nonstick::{AuthnFlags, ConversationAdapter, ErrorCode, Transaction, TransactionBuilder};
+use pam_client2::{Context, ConversationHandler, ErrorCode, Flag};
 
 /// The PAM services of the password check, best first: gniri's own, the
 /// password-only stack of Fedora and its relatives (what GDM's password
@@ -83,51 +83,44 @@ struct Conversation<'a> {
     tell: &'a dyn Fn(Message),
 }
 
-impl ConversationAdapter for Conversation<'_> {
+impl ConversationHandler for Conversation<'_> {
     /// A visible prompt would be for a user name or a one-time code;
     /// neither is asked for on the lock screen.
-    fn prompt(&self, _request: impl AsRef<OsStr>) -> nonstick::Result<OsString> {
-        Err(ErrorCode::ConversationError)
+    fn prompt_echo_on(&mut self, _prompt: &CStr) -> Result<CString, ErrorCode> {
+        Err(ErrorCode::CONV_ERR)
     }
 
-    fn masked_prompt(&self, _request: impl AsRef<OsStr>) -> nonstick::Result<OsString> {
+    fn prompt_echo_off(&mut self, _prompt: &CStr) -> Result<CString, ErrorCode> {
         self.password
-            .map(OsString::from)
-            .ok_or(ErrorCode::ConversationError)
+            .and_then(|password| CString::new(password).ok())
+            .ok_or(ErrorCode::CONV_ERR)
     }
 
-    fn error_msg(&self, message: impl AsRef<OsStr>) {
-        (self.tell)(Message::Error(
-            message.as_ref().to_string_lossy().into_owned(),
-        ));
+    fn error_msg(&mut self, message: &CStr) {
+        (self.tell)(Message::Error(message.to_string_lossy().into_owned()));
     }
 
-    fn info_msg(&self, message: impl AsRef<OsStr>) {
-        (self.tell)(Message::Info(
-            message.as_ref().to_string_lossy().into_owned(),
-        ));
+    fn text_info(&mut self, message: &CStr) {
+        (self.tell)(Message::Info(message.to_string_lossy().into_owned()));
     }
 }
 
 fn run(service: &str, user: &str, password: Option<&str>, tell: &dyn Fn(Message)) -> Outcome {
     let conversation = Conversation { password, tell };
-    let transaction = TransactionBuilder::new_with_service(service)
-        .username(user)
-        .build(conversation.into_conversation());
-    let mut transaction = match transaction {
-        Ok(transaction) => transaction,
+    let mut context = match Context::new(service, Some(user), conversation) {
+        Ok(context) => context,
         Err(error) => return Outcome::Unavailable(format!("PAM would not start: {error}")),
     };
-    match transaction.authenticate(AuthnFlags::empty()) {
+    match context.authenticate(Flag::NONE) {
         Ok(()) => Outcome::Granted,
-        Err(
-            error @ (ErrorCode::AuthInfoUnavailable
-            | ErrorCode::ServiceError
-            | ErrorCode::SystemError
-            | ErrorCode::OpenError
-            | ErrorCode::SymbolError),
-        ) => Outcome::Unavailable(error.to_string()),
-        Err(_) => Outcome::Denied,
+        Err(error) => match error.code() {
+            ErrorCode::AUTHINFO_UNAVAIL
+            | ErrorCode::SERVICE_ERR
+            | ErrorCode::SYSTEM_ERR
+            | ErrorCode::OPEN_ERR
+            | ErrorCode::SYMBOL_ERR => Outcome::Unavailable(error.to_string()),
+            _ => Outcome::Denied,
+        },
     }
 }
 

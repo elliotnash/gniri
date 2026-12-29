@@ -44,7 +44,7 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 libpulse-binding = "2.30"
 # PAM, for the lock screen. Links libpam (Fedora: pam-devel).
-nonstick = "0.1"
+pam-client2 = { version = "0.5", default-features = false }
 # For looking lyrics up. Blocking, for threads of its own.
 ureq = "3.6"
 # LRCLIB's lyrics with a time for each word.
